@@ -12,7 +12,6 @@ import {
   sameFilterSeen,
   serializeFilterStateForApi,
   withoutAndLocalModes,
-  withRevisedTags,
   type FilterState,
   type FilterView,
   type HeaderPresetList,
@@ -22,9 +21,10 @@ import { statusLogLine } from "../logging/relayLogLines";
 import { createLoadingHolds, type LoadingHolds } from "../playback/loadingHolds";
 import { findPresetById } from "../presets/presetNames";
 import { defaultProfileOf, shownSourceIds, type Profile, type ProfileState } from "../profiles/profileModel";
-import { filterAsSeen, hiddenInProfile, projectFilter, showsPreset, tagFold, type NewProfiles, type ProfileHidden } from "../profiles/profileVisibility";
+import { categoryFold, filterAsSeen, hiddenInProfile, projectFilter, showsPreset, type NewProfiles, type ProfileHidden } from "../profiles/profileVisibility";
 import { readRandomOptions, type RandomOptions } from "../random/randomOptions";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
+import { reviseCategoryIds, reviseFilter, type TagCatalogChange } from "../tags/tagCatalogChange";
 import type { components } from "../types/openapi.generated";
 import { isBoolean, isRecord, type DeviceStore } from "./deviceStore";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "./profileValues";
@@ -341,10 +341,15 @@ export interface AppStore {
    */
   enterProfile(id: string, state: ProfileState): void;
   /**
-   * Takes a tag renamed or deleted, as `revise` rewrites a filter's included and excluded tags and says whether it
-   * changed them, into each profile's default filter, as the server takes it, so a page on Default stays on Default.
+   * Takes a tag catalog change into each profile's default filter, as `reviseFilter` revises it and the server
+   * revises the default filters it keeps, so a page on Default stays on Default.
    */
-  reviseDefaultFilters(revise: (selected: string[], excluded: string[]) => boolean): void;
+  reviseDefaultFilters(change: TagCatalogChange): void;
+  /**
+   * Takes a tag catalog change into the random pick options, saved and held alike: the categories the catalog lacks
+   * leave tag spread's, as the server removes them from the options it keeps, so the Randomization tab shows no change.
+   */
+  reviseRandomOptions(change: TagCatalogChange): void;
   /** The value of the preset dropdown's selected entry: a preset id, empty for Default, or the starred row. */
   selectedPresetValue(): string;
   /** Sets the Randomization tab's options, which its Apply saves. */
@@ -377,7 +382,7 @@ export interface AppStoreOptions {
   /** Remembers the active profile, Loop, and Autoplay on this device. */
   device: DeviceStore;
   /** Keeps Advance after, the autoplay settings, Play behavior, Don't record plays, and the random pick options in the profile. */
-  values: Pick<ProfileValues, "setting" | "randomOptions" | "take">;
+  values: Pick<ProfileValues, "setting" | "randomOptions" | "take" | "kinds">;
   /** Sends one line to the server log. */
   relay: (level: string, message: string) => void;
   now?: () => number;
@@ -408,11 +413,12 @@ function sameSet(a: ReadonlySet<string> | null, b: ReadonlySet<string> | null): 
 
 /** Whether two lists of the same profile show the same: the same sources, and the same tags and categories hidden. */
 function sameView(a: Profile, b: Profile): boolean {
-  const hidden = (profile: Profile, list: string[]) => (profile.isDefault ? new Set<string>() : new Set(list.map(tagFold)));
+  const hidden = (profile: Profile, list: string[], fold: (id: string) => string = (id) => id) =>
+    profile.isDefault ? new Set<string>() : new Set(list.map(fold));
   return (
     sameSet(shownSourceIds(a), shownSourceIds(b)) &&
-    sameSet(hidden(a, a.hiddenTags), hidden(b, b.hiddenTags)) &&
-    sameSet(hidden(a, a.hiddenCategoryIds), hidden(b, b.hiddenCategoryIds))
+    sameSet(hidden(a, a.hiddenTagIds), hidden(b, b.hiddenTagIds)) &&
+    sameSet(hidden(a, a.hiddenCategoryIds, categoryFold), hidden(b, b.hiddenCategoryIds, categoryFold))
   );
 }
 
@@ -671,16 +677,36 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       return listsTaken;
     },
 
-    reviseDefaultFilters(revise) {
+    reviseDefaultFilters(change) {
       let changed = false;
       const next = (profiles.peek() ?? []).map((profile) => {
-        const defaultFilter = withRevisedTags(profile.defaultFilter, revise);
-        changed ||= defaultFilter !== null;
-        return defaultFilter ? { ...profile, defaultFilter } : profile;
+        const defaultFilter = profile.defaultFilter && reviseFilter(profile.defaultFilter, change);
+        if (defaultFilter === profile.defaultFilter) {
+          return profile;
+        }
+        changed = true;
+        return { ...profile, defaultFilter };
       });
       if (changed) {
         profiles.value = next;
       }
+    },
+
+    reviseRandomOptions(change) {
+      const revised = (options: RandomOptions): RandomOptions => {
+        const spreadCategoryIds = reviseCategoryIds(options.spreadCategoryIds, change);
+        return spreadCategoryIds === options.spreadCategoryIds ? options : { ...options, spreadCategoryIds };
+      };
+      const saved = randomOptions.saved.peek();
+      const savedAfter = revised(saved);
+      batch(() => {
+        // The saved options are the randomization kind's only values, so they land whole, keeping its preset.
+        if (savedAfter !== saved) {
+          const kind = values.kinds.randomization;
+          kind.landed({ ...savedAfter, spreadCategoryIds: [...savedAfter.spreadCategoryIds] }, kind.preset.peek());
+        }
+        randomOptions.set(revised(randomOptions.value.peek()));
+      });
     },
 
     enterProfile(id, state) {

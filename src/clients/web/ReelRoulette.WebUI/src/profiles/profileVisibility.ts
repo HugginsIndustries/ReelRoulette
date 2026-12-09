@@ -13,12 +13,12 @@ export type SetVisibilityRequest = components["schemas"]["SetVisibilityRequest"]
 /** One of its changes: whether new profiles show a tag, category, or preset, and which profiles do. */
 export type VisibilityChange = components["schemas"]["VisibilityChange"];
 
-/** What Show in chooses for: a tag, by name, or a category or preset, by id. */
+/** What Show in chooses for: a tag, a category, or a preset, each by its id. */
 export type VisibilityKind = VisibilityChange["kind"];
 
-/** A tag in the catalog, with the id of its category, empty for none. */
+/** A tag in the catalog: its id, and the id of its category, empty for none. */
 interface CatalogTagLike {
-  name: string;
+  id: string;
   categoryId: string;
 }
 
@@ -27,16 +27,16 @@ interface CatalogTagLike {
  * its category. The default profile, and a profile that hides nothing, read as null: they show everything.
  */
 export interface ProfileHidden {
-  /** The tags hidden by their own visibility, by their name trimmed and lower-cased. */
+  /** The ids of the tags hidden by their own visibility. */
   readonly ownTags: ReadonlySet<string>;
-  /** Every tag the profile hides: its own hidden tags and the catalog's tags in a hidden category, keyed the same way. */
+  /** The ids of every tag the profile hides: its own hidden tags and the catalog's tags in a hidden category. */
   readonly tags: ReadonlySet<string>;
   /** The categories it hides, by id lower-cased, Uncategorized as "uncategorized". */
   readonly categories: ReadonlySet<string>;
   readonly presets: ReadonlySet<string>;
 }
 
-/** A tag's name for comparing with others: trimmed, ignoring case, as the server folds it. */
+/** A tag's name for comparing with other names: trimmed, ignoring case, as the server folds it. */
 export function tagFold(name: unknown): string {
   return String(name ?? "").trim().toLowerCase();
 }
@@ -48,35 +48,22 @@ export function categoryFold(id: unknown): string {
 }
 
 /**
- * The catalog's tags, each once, by its first entry, which places it in its category, as the server reads the catalog.
- */
-export function placedTags<T extends CatalogTagLike>(catalogTags: readonly T[]): T[] {
-  const placed = new Map<string, T>();
-  for (const tag of catalogTags) {
-    if (!placed.has(tagFold(tag.name))) {
-      placed.set(tagFold(tag.name), tag);
-    }
-  }
-  return [...placed.values()];
-}
-
-/**
- * What `profile` hides, given the catalog's tags, which place each tag in its category: a tag's category is its first
- * catalog entry's, as the server reads it. Null for the default profile and for one that hides nothing.
+ * What `profile` hides, given the catalog's tags, which place each tag in its category. Null for the default profile
+ * and for one that hides nothing.
  */
 export function hiddenInProfile(profile: Profile | null, catalogTags: readonly CatalogTagLike[] | null | undefined): ProfileHidden | null {
   if (!profile || profile.isDefault) {
     return null;
   }
-  if (profile.hiddenTags.length === 0 && profile.hiddenCategoryIds.length === 0 && profile.hiddenPresetIds.length === 0) {
+  if (profile.hiddenTagIds.length === 0 && profile.hiddenCategoryIds.length === 0 && profile.hiddenPresetIds.length === 0) {
     return null;
   }
-  const ownTags = new Set(profile.hiddenTags.map(tagFold));
+  const ownTags = new Set(profile.hiddenTagIds);
   const categories = new Set(profile.hiddenCategoryIds.map(categoryFold));
   const tags = new Set(ownTags);
-  for (const tag of placedTags(catalogTags ?? [])) {
+  for (const tag of catalogTags ?? []) {
     if (categories.has(categoryFold(tag.categoryId))) {
-      tags.add(tagFold(tag.name));
+      tags.add(tag.id);
     }
   }
   return { ownTags, tags, categories, presets: new Set(profile.hiddenPresetIds) };
@@ -88,16 +75,17 @@ export function showsCategory(hidden: ProfileHidden | null, id: string): boolean
 }
 
 /**
- * Whether a profile hiding `hidden` shows the tag `name` in the category with `categoryId`: neither the tag itself nor
- * its category is hidden. For a list whose tags carry their category, such as the Tags tab's.
+ * Whether a profile hiding `hidden` shows `tag` in the category it names: neither the tag itself nor that category is
+ * hidden. For a list whose tags carry their category, such as the Tags tab's, which may place a tag in another
+ * category than the catalog does.
  */
-export function showsTagIn(hidden: ProfileHidden | null, name: string, categoryId: string): boolean {
-  return !hidden || (!hidden.ownTags.has(tagFold(name)) && !hidden.categories.has(categoryFold(categoryId)));
+export function showsTagIn(hidden: ProfileHidden | null, tag: CatalogTagLike): boolean {
+  return !hidden || (!hidden.ownTags.has(tag.id) && !hidden.categories.has(categoryFold(tag.categoryId)));
 }
 
-/** Whether a profile hiding `hidden` shows the tag `name`, placed in its category by the catalog, as an item's tags are. */
-export function showsTag(hidden: ProfileHidden | null, name: string): boolean {
-  return !hidden || !hidden.tags.has(tagFold(name));
+/** Whether a profile hiding `hidden` shows the tag of `id`, placed in its category by the catalog, as an item's tags are. */
+export function showsTag(hidden: ProfileHidden | null, id: string): boolean {
+  return !hidden || !hidden.tags.has(id);
 }
 
 export function showsPreset(hidden: ProfileHidden | null, id: string): boolean {
@@ -114,12 +102,12 @@ export function shownCatalog<C extends { id: string }, T extends CatalogTagLike>
   }
   return {
     categories: catalog.categories.filter((category) => showsCategory(hidden, category.id)),
-    tags: catalog.tags.filter((tag) => showsTagIn(hidden, tag.name, tag.categoryId))
+    tags: catalog.tags.filter((tag) => showsTagIn(hidden, tag))
   };
 }
 
 /**
- * A filter as a profile hiding `hidden` reads it: without its selected and excluded tags that the profile hides,
+ * A filter as a profile hiding `hidden` reads it: without its included and excluded tags that the profile hides,
  * itself or through their category, and without the match modes of the categories it hides. A tag the catalog doesn't
  * have stays, and so do the global match mode and the sources, since dropping a hidden source's id would turn a list
  * of only hidden sources into every source. Gives back the same filter when the profile hides no tag. Locked to
@@ -129,13 +117,13 @@ export function projectFilter(filter: FilterState, hidden: ProfileHidden | null)
   if (!hidden || (hidden.tags.size === 0 && hidden.categories.size === 0)) {
     return filter;
   }
-  const shown = (tag: string) => !tag.trim() || !hidden.tags.has(tagFold(tag));
+  const shown = (id: string) => !id.trim() || !hidden.tags.has(id);
   const modes = filter.categoryLocalMatchModes;
   const keptModes = modes ? Object.entries(modes).filter(([id]) => !hidden.categories.has(id.trim().toLowerCase())) : [];
   return {
     ...filter,
-    selectedTags: filter.selectedTags.filter(shown),
-    excludedTags: filter.excludedTags.filter(shown),
+    includedTagIds: filter.includedTagIds.filter(shown),
+    excludedTagIds: filter.excludedTagIds.filter(shown),
     categoryLocalMatchModes: keptModes.length > 0 ? Object.fromEntries(keptModes) : null
   };
 }
@@ -189,9 +177,9 @@ export interface ShowInChoice {
 /** What a press on one of Show in's checkboxes changes in a choice. */
 export type ShowInPress = (choice: ShowInChoice) => ShowInChoice;
 
-function hiddenList(kind: VisibilityKind, lists: { hiddenTags: string[]; hiddenCategoryIds: string[]; hiddenPresetIds: string[] }, id: string): boolean {
+function hiddenList(kind: VisibilityKind, lists: { hiddenTagIds: string[]; hiddenCategoryIds: string[]; hiddenPresetIds: string[] }, id: string): boolean {
   if (kind === "tag") {
-    return lists.hiddenTags.some((name) => tagFold(name) === tagFold(id));
+    return lists.hiddenTagIds.includes(id);
   }
   if (kind === "category") {
     return lists.hiddenCategoryIds.some((each) => categoryFold(each) === categoryFold(id));
@@ -247,7 +235,7 @@ export function sameShowIn(a: ShowInChoice, b: ShowInChoice): boolean {
   return a.showsInNewProfiles === b.showsInNewProfiles && a.profileIds.length === b.profileIds.length && a.profileIds.every((id) => b.profileIds.includes(id));
 }
 
-/** The change that saves a Show in choice for the tag named `id`, or the category or preset with that id. */
+/** The change that saves a Show in choice for the tag, category, or preset with `id`. */
 export function visibilityChange(kind: VisibilityKind, id: string, choice: ShowInChoice): VisibilityChange {
   return { kind, id, showsInNewProfiles: choice.showsInNewProfiles, profileIds: [...choice.profileIds] };
 }

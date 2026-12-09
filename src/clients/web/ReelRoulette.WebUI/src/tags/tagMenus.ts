@@ -26,7 +26,7 @@ export interface TagMenus {
    */
   categoryGroups(category: TagCategoryRow): MenuGroups;
   /** An Info tab tag's menu: Filter by this tag, while the Filter tab's filter doesn't include the tag, then Copy name. */
-  infoTagGroups(name: string): MenuGroups;
+  infoTagGroups(tag: { id: string; name: string }): MenuGroups;
   /** An Auto Tag file row's menu: Copy path, and Show in File Manager while the server offers it. */
   autoTagFileGroups(file: AutoTagFile): MenuGroups;
 }
@@ -43,13 +43,13 @@ export interface TagMenusOptions {
 export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog, fileLocation, copyText }: TagMenusOptions): TagMenus {
   /**
    * Filter by this tag, or these, or nothing while the Filter tab's filter includes every one. A tag Save hasn't
-   * created or renamed yet isn't in the catalog the filter matches against, so it is disabled, saying why, until Save.
+   * created yet isn't in the catalog the filter matches against, so it is disabled, saying why, until Save.
    * `onPick` runs as it is picked.
    */
-  function filterGroup(tags: readonly Pick<TagChipRow, "name" | "saved">[], onPick?: () => void): MenuItem[] {
-    const names = tags.map((tag) => tag.name);
+  function filterGroup(tags: readonly Pick<TagChipRow, "id" | "saved">[], onPick?: () => void): MenuItem[] {
+    const ids = tags.map((tag) => tag.id);
     const which = tags.length === 1 ? "this tag" : "these tags";
-    if (filterDialog.includesTags(names)) {
+    if (filterDialog.includesTags(ids)) {
       return [];
     }
     return [
@@ -58,7 +58,7 @@ export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog
         icon: "filter_alt",
         onPick() {
           onPick?.();
-          void filterDialog.filterByTags(names);
+          void filterDialog.filterByTags(ids);
         },
         disabledReason: tags.every((tag) => tag.saved) ? null : `Save ${which} first`
       }
@@ -75,7 +75,7 @@ export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog
 
   return {
     tagGroups(chip) {
-      const selected = tagSelection.has(chip.name);
+      const selected = tagSelection.has(chip.id);
       const tags = selected ? tagSelection.tags() : [chip];
       const several = tags.length > 1;
       const endSelection = selected ? tagSelection.clear : undefined;
@@ -83,19 +83,19 @@ export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog
         [
           selected
             ? { label: "Clear selection", icon: "deselect", onPick: tagSelection.clear }
-            : { label: "Select", icon: "check_circle", onPick: () => tagSelection.toggle(chip.name) }
+            : { label: "Select", icon: "check_circle", onPick: () => tagSelection.toggle(chip.id) }
         ],
         filterGroup(tags, endSelection),
-        [editItem(several ? tagsEdit.open : () => tagEditor.editTag(chip.name, endSelection))],
+        [editItem(several ? tagsEdit.open : () => tagEditor.editTag(chip.id, endSelection))],
         several ? [] : [copyNameItem(copyText, chip.name)],
         // The deleted tags leave the selection, which ends it.
-        [deleteItem(() => void tagEditor.deleteTags(tags.map((tag) => tag.name)))]
+        [deleteItem(() => void tagEditor.deleteTags(tags.map((tag) => tag.id)))]
       ];
     },
 
     categoryGroups(category) {
       const fixed = category.uncategorized;
-      const allSelected = category.chips.every((tag) => tagSelection.has(tag.name));
+      const allSelected = category.chips.every((tag) => tagSelection.has(tag.id));
       return [
         allSelected ? [] : [{ label: "Select all tags", icon: "select_all", onPick: () => tagSelection.selectCategory(category) }],
         [{ label: "New tag in this category", icon: "new_label", onPick: () => tagEditor.newTagIn(category.id) }],
@@ -105,9 +105,9 @@ export function createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog
       ];
     },
 
-    infoTagGroups(name) {
+    infoTagGroups(tag) {
       // The Info tab's tags come from the catalog, so they are saved.
-      return [filterGroup([{ name, saved: true }]), [copyNameItem(copyText, name)]];
+      return [filterGroup([{ id: tag.id, saved: true }]), [copyNameItem(copyText, tag.name)]];
     },
 
     autoTagFileGroups(file) {

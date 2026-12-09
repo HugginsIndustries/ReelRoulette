@@ -1508,7 +1508,7 @@ const LIBRARY_ITEM = {
   playCount: 0,
   isFavorite: false,
   isBlacklisted: false,
-  tags: [] as string[],
+  tagIds: [] as string[],
   hasThumbnail: false,
   thumbnailWidth: 1920,
   thumbnailHeight: 1080

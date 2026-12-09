@@ -25,7 +25,7 @@ export interface LibraryProjectionItem {
   peakDb: number | null;
   /** The rating in stars, from 0.5 to 5 in half-star steps, or null for an unrated item. */
   rating: number | null;
-  tags: string[];
+  tagIds: string[];
   /** Its title and release date, each null while it isn't set. */
   metadata: ItemMetadata;
   hasThumbnail: boolean;
@@ -75,7 +75,7 @@ export function projectionItemOf(row: ItemResponse): LibraryProjectionItem {
     integratedLoudness: row.integratedLoudness ?? null,
     peakDb: row.peakDb ?? null,
     rating: row.rating ?? null,
-    tags: row.tags,
+    tagIds: row.tagIds,
     metadata: metadataOf(row),
     hasThumbnail: row.hasThumbnail ?? false,
     thumbnailVersion: row.thumbnailVersion || null,

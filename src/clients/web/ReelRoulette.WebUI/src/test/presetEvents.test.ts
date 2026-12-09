@@ -4,9 +4,9 @@ import { hiddenInProfile } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
 import { KIDS_PROFILE } from "./profileFixtures";
 
-const DOGS: ApiPreset = { id: "preset-dogs", kind: "filter", name: "Dogs", filterState: { selectedTags: ["Dogs"] } };
-const CATS: ApiPreset = { id: "preset-cats", kind: "filter", name: "Cats", filterState: { selectedTags: ["Cats"] } };
-const BIRDS: ApiPreset = { id: "preset-birds", kind: "filter", name: "Birds", filterState: { selectedTags: ["Birds"] } };
+const DOGS: ApiPreset = { id: "preset-dogs", kind: "filter", name: "Dogs", filterState: { includedTagIds: ["t-dogs"] } };
+const CATS: ApiPreset = { id: "preset-cats", kind: "filter", name: "Cats", filterState: { includedTagIds: ["t-cats"] } };
+const BIRDS: ApiPreset = { id: "preset-birds", kind: "filter", name: "Birds", filterState: { includedTagIds: ["t-birds"] } };
 
 /** Records for presets another device changed, each as the page held it before, or null for one it didn't have. */
 function fromAnotherDevice(...entries: Array<[string, ApiPreset | null]>): Map<string, PresetEventRecord> {
@@ -16,7 +16,7 @@ function fromAnotherDevice(...entries: Array<[string, ApiPreset | null]>): Map<s
 describe("presetChanges", () => {
   it("tells an add, a rename, an update, and a delete apart by comparing the reloaded list with the one before", () => {
     const puppies = { ...DOGS, name: "Puppies" };
-    const longCats = { ...CATS, filterState: { selectedTags: ["Cats"], minDuration: "00:01:00" } };
+    const longCats = { ...CATS, filterState: { includedTagIds: ["t-cats"], minDuration: "00:01:00" } };
     expect(presetChanges(fromAnotherDevice([DOGS.id, null]), [DOGS], null)).toEqual([{ kind: "added", presetKind: "filter", id: DOGS.id, name: "Dogs" }]);
     expect(presetChanges(fromAnotherDevice([DOGS.id, DOGS]), [puppies], null)).toEqual([
       { kind: "renamed", presetKind: "filter", id: DOGS.id, name: "Dogs", to: "Puppies" }
@@ -26,12 +26,12 @@ describe("presetChanges", () => {
   });
 
   it("reads a rename and a filter change in one burst as an update, by the new name", () => {
-    const changed = { ...DOGS, name: "Puppies", filterState: { selectedTags: ["Puppies"] } };
+    const changed = { ...DOGS, name: "Puppies", filterState: { includedTagIds: ["t-puppies"] } };
     expect(presetChanges(fromAnotherDevice([DOGS.id, DOGS]), [changed], null)).toEqual([{ kind: "updated", presetKind: "filter", id: DOGS.id, name: "Puppies" }]);
   });
 
   it("compares filters by the preset rule, so a category's AND mode left in a stored filter changes nothing", () => {
-    const withAnd = { ...DOGS, filterState: { selectedTags: ["Dogs"], categoryLocalMatchModes: { animals: 0 } } };
+    const withAnd = { ...DOGS, filterState: { includedTagIds: ["t-dogs"], categoryLocalMatchModes: { animals: 0 } } };
     expect(presetChanges(fromAnotherDevice([DOGS.id, DOGS]), [withAnd], null)).toEqual([]);
   });
 
@@ -65,7 +65,7 @@ describe("presetChanges", () => {
   });
 
   it("leaves out a preset the active profile hid when its event arrived or hides now, in either order", () => {
-    const longCats = { ...CATS, filterState: { selectedTags: ["Cats"], minDuration: "00:01:00" } };
+    const longCats = { ...CATS, filterState: { includedTagIds: ["t-cats"], minDuration: "00:01:00" } };
     const hidesCats = hiddenInProfile({ ...KIDS_PROFILE, hiddenPresetIds: [CATS.id] }, []);
     const recorded = (hidden: boolean) =>
       new Map<string, PresetEventRecord>([

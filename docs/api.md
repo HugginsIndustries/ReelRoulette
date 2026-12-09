@@ -115,7 +115,6 @@ Reconnect/resync behavior:
 - Server replays buffered events newer than last revision when available.
 - If replay gap exceeds retention, server emits `resyncRequired`. A last event ID ahead of the current revision, as after a server restart, also gets `resyncRequired` with reason `revisionGap`, carrying the client's last event ID as `lastEventId` and the server's revision as `currentRevision`.
 - The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, or `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
-  - A tag rename's or delete's `itemTagsChanged` is never replaced, since other devices retarget their filters from it.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
 - WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
@@ -124,7 +123,12 @@ Reconnect/resync behavior:
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
   - The WebUI tells another device's changes from its own by `clientId`, a null one counting as another device's, and what changed by comparing the reloaded list with each preset as it held it when the event came.
   - When another device changes the filter of the preset the page has applied unchanged, or a resync finds it changed, the page applies the new filter.
-- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows without unsaved changes, the Tags tab loads its tags again on `tagCatalogChanged` and `resyncRequired`, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
+- WebUI Filter and Tags tabs: while it shows, the Filter tab loads its sources, tags, and presets again on `tagCatalogChanged`, `sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`, and `resyncRequired`, and while it shows, the Tags tab loads its tags again on `tagCatalogChanged`, keeping its unsaved changes, and on `resyncRequired` while it has none, or, while it has some, once the catalog after the resync comes, keeping them, a burst sharing one load. A hidden tab loads when it next shows. The source list (`GET /api/sources`) loads again once for a burst of source events or a resync, once something has loaded it, so an open profile dialog's Sources tab follows them too.
+- WebUI tag catalog: `tagCatalogChanged` carries the catalog, `categories` and `tags`, each tag with its `id`, and `merges`, each tag the change merged into another as `{ fromId, intoId }`.
+  - On each, the page moves each merged tag's id to the tag it merged into, and drops the ids of tags and categories the catalog no longer has, in what it holds: its applied filter, the Filter tab's unsaved changes and presets, the presets and each profile's default filter it holds, the Tags tab's held changes and selection, its loaded tiles, and the Randomization tab's tag spread, as the server did in what it stores. It queries the library again when that changed the library's query, and while the query names any tag, since a merge or a move can change what its tags match, as the page's own tag save does.
+  - A kept Auto Tag scan clears when one of its rows' tags left the catalog.
+  - The Info tab, Auto Tag, and duplicate review name the tags items hold by id from the catalog, leaving out an id it no longer has, and duplicate review's cards take a merge too.
+  - After a resync, which may have missed one, the page takes the catalog as a `tagCatalogChanged` without merges once the presets reload the resync asked for has ended, whether the presets loaded or not, loading it (`POST /api/tag-editor/model`) unless something has since: an id the catalog no longer has goes from what the page holds, while the presets and the profile list bring a missed merge's tag into the applied preset and Default first. It queries the library again only when that changed the query, which the resync reloaded already.
 - WebUI profiles: the page reads the active profile's state once the server is ready, before its first query and before any play, and a reconnect or a resync loads only the profile list again. `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Info tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
 - WebUI Info tab and loudness baseline: `sourceStateChanged` loads the Info tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
@@ -153,7 +157,7 @@ Reconnect/resync behavior:
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once.
 - `sourceAdded` and `sourceUpdated`, from changing a source's name, media types, or both, include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
-- `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to. The WebUI matches tiles and its own saves by them.
+- `itemTagsChanged` includes `resolvedItemIds`, the catalog item ids of the files the change applies to, which the WebUI matches tiles and its own saves by, and `addedTagIds` and `removedTagIds`.
 - The WebUI matches every item event to loaded tiles and the playing item by item id only, so two files whose paths differ only in case stay apart. It names items by id in favorite, blacklist, rating, record-playback, and tag-editor requests.
 
 ## Error Semantics
@@ -299,7 +303,7 @@ Reconnect/resync behavior:
 - Clients send a full `filterState` on every random request.
 - For `minDuration` / `maxDuration`, a JSON number is seconds and a string is .NET `TimeSpan` text, such as **`HH:MM:SS`** or `d.HH:MM:SS.fffffff`, so the string `"90"` is 90 days, not 90 seconds, and two-part `H:MM` strings are hours and minutes, not minutes and seconds.
 - The WebUI decides which saved preset the applied filter equals, and Core's `FilterStateComparison` compares filters by the same rule.
-- It compares the Favorites and Blacklisted modes, treats a missing or `null` `globalMatchMode` as `true` (AND) the same as filtering does, compares included and excluded tags as case-insensitive sets and `includedSourceIds` as sets, compares `categoryLocalMatchModes` by key in any order, treats a missing tag or source list as empty, ignores empty tag and source names, and treats an empty `categoryLocalMatchModes`, or a category's AND entry, as none.
+- It compares the Favorites and Blacklisted modes, treats a missing or `null` `globalMatchMode` as `true` (AND) the same as filtering does, compares `includedTagIds`, `excludedTagIds`, and `includedSourceIds` as sets, compares `categoryLocalMatchModes` by key in any order, treats a missing tag or source list as empty, ignores empty tag and source ids, and treats an empty `categoryLocalMatchModes`, or a category's AND entry, as none.
 - `shared/fixtures/preset-filter-equality.json`, which Core and the WebUI both read, locks that comparison.
 - Both compare `onlyBrowserPlayable` and `onlyUnrated`, each missing equal to false, and `minRating`, missing equal to null, as is a value that isn't a rating.
 - Both also compare `addedRange`, `createdRange`, and `releasedRange` by the choice, a preset's name or a custom range's days, so `last30Days` differs from a custom range of the same days, and the WebUI reads them as the server does, locked to `shared/fixtures/filter-date-ranges.json`.
@@ -378,10 +382,10 @@ Reconnect/resync behavior:
   - An empty source list, stored or posted, means every source, and a result naming every source in the catalog, turned on or off, is stored as an empty list; sources are stored as posted when the profile hides none.
   - The refusals above apply to the filter as it would be stored, so a filter that is the default one in the profile can still update a preset that keeps a hidden condition.
   - No `profileId`, the default profile's, or one the library doesn't have stores the filter as posted.
-- The catalog holds a filter preset's tags by id, and the routes take and answer them by name, so a tag's rename or move changes no preset, and presets answer with the tag's name as it is now.
-- A tag's merge and delete change the filter presets that hold the tag in the tag's own write, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`, so clients see the presets they change through `tagCatalogChanged`.
+- A filter preset holds its tags by id, so a tag's rename or move changes no preset.
+- A tag's merge and delete change the filter presets that hold the tag in the tag's own write, keeping their ids, are never refused for the filters they leave, and publish no `presetCatalogChanged`: each device applies `tagCatalogChanged`'s merges and drops the ids it no longer lists in the presets it holds.
   - Each tag list a merge changes keeps one entry for the tag merged into, where the first entry of either tag was, so a merge never leaves it twice.
-  - `shared/fixtures/filter-tag-retarget.json` locks this rule, which the server's change to the filters it stores and the WebUI's retarget of the filters it holds both follow.
+  - `shared/fixtures/filter-tag-merge-delete.json` locks this rule, which the server's change to the filters it stores and the WebUI's change to the filters it holds both follow.
   - A merge or delete the catalog doesn't take changes nothing: the tag, its files, presets, and profiles' filters stay as they were.
 - A category's delete removes its id from filter presets' `categoryLocalMatchModes` and randomization presets' `spreadCategoryIds` in the same write, publishing no `presetCatalogChanged`.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
@@ -390,16 +394,16 @@ Reconnect/resync behavior:
 
 - A profile is a named view of the library that shows every source, following newly added ones, or a chosen list, with its own color and default filter.
 - `GET /api/profiles` answers `ProfileListResponse`: `profiles`, each a `ProfileResponse`, in the order they were added, so the default profile comes first, and `newProfiles`, what a profile added later would hide (see Visibility below).
-  - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTags`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides.
+  - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides.
 - The default profile, `"Main"` in `#ef7f22` in a new library, always shows every source and can't be deleted; its name, color, and default filter change like any profile's.
-- `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
-- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTags?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
+- `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
+- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
 - `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile with its chosen list, what it keeps for its devices, and its shuffle cycle, answering 200 with no body.
 - Names are trimmed, a name another profile has, ignoring case, is **409** with `error` naming it, and a profile may take its own name in another case.
 - An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
 - A write the catalog doesn't take answers **500**, changes and publishes nothing, and writes a `last.log` warning.
 - Each write publishes `profilesChanged` with every profile and the request's `clientId`.
-- A tag's merge and delete change each profile's default filter as they change presets, and a category's delete removes its id from it and from the profile's randomization options; each publishes one `profilesChanged`, with a null `clientId`, when what a profile shows of them changed, a rename of a tag a profile hides or a default filter holds included.
+- A tag's merge and delete change each profile's default filter as they change presets, and a category's delete removes its id from it and from the profile's randomization options; each publishes one `profilesChanged`, with a null `clientId`, when what a profile shows of them changed. A tag's rename or move changes no profile, so it publishes none.
 - Profiles live in catalog tables, so they travel with catalog export, import, and backups.
 - Each profile keeps its settings, its randomization options, and its current filter for the devices that use it. Every profile starts with the defaults and no current filter.
   - `GET /api/profiles/{profileId}/state` answers `ProfileStateResponse`: `settings` and `randomization`, each `{ presetId, values, unchanged }`, and `filter`, `{ filterState, presetId, unchanged }`, or null for the profile's default filter.
@@ -426,15 +430,15 @@ Reconnect/resync behavior:
 
 - Each tag, category, and preset shows either in every profile or only in some, and the default profile shows them all.
 - It is kept as whether new profiles show it and which profiles differ from that, so a profile added later shows what new profiles show, and hiding one that new profiles show in one profile leaves it shown in profiles added later.
-- A profile hides a tag in a category it hides, and its `hiddenTags` lists only the tags it hides by their own visibility.
-- A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/upsert-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` alike, as from Auto Tag or a tag added to a file by a new name, so a create publishes no `profilesChanged`.
-- `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, or preset: `kind` is `tag`, `category`, or `preset`, `id` the tag's name or the category's or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
+- A profile hides a tag in a category it hides, and its `hiddenTagIds` lists only the tags it hides by their own visibility.
+- A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` alike, so a create publishes no `profilesChanged`.
+- `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, or preset: `kind` is `tag`, `category`, or `preset`, `id` the tag's, category's, or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
   - It makes every change in one write, skipping one the library doesn't have, answers 200 with no body, and publishes one `profilesChanged`.
   - It answers **404** when the library has none of them, with the reason for the first, **400** for no changes or any with another `kind`, which makes none of them, and **500** for a write the catalog doesn't take.
-- A profile's create and update take `hiddenTags`, by name, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and names the library doesn't have are ignored.
+- A profile's create and update take `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and ids the library doesn't have are ignored.
 - A tag rename keeps its visibility, a rename that merges a tag into another keeps that tag's own visibility, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
-  - The rename, delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
-- In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
+  - The tag update and delete, category delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
+- In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's included and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
   - `shared/fixtures/profile-filter-projection.json` locks this rule.
 - In a profile, random picks' tag spread counts only the tags it shows, so a file whose tags are all hidden counts as having none, and `POST /api/autotag/scan` matches only the tags it shows.
 
@@ -483,12 +487,12 @@ Reconnect/resync behavior:
     - `limit` (default 100, maximum 10,000, so a client can reload the window it has loaded in one request).
     - `profileId` (the device's active profile, as Profiles describes).
   - Search is an invariant-lowercase substring and stays accent-sensitive.
-  - Selected and excluded tags match an item's tags, and find their category, by the invariant-lowercase fold the catalog identifies tags by.
+  - `includedTagIds` and `excludedTagIds` match an item's tags by id, and find each tag's category by its id; an id no tag has matches no item.
   - Name sort is accent-sensitive and ignores case.
   - Null last-played, duration, date added, date created, rating, and release date sort as the minimum.
   - Ties break by the name ascending, the title or else the filename, then item id ascending, including when the primary sort is descending.
   - The response has `items`, `totalCount` (after search and filter), and `searchBaselineCount` (after search, before filter), both within the profile's sources.
-  - Every item carries `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tags`, which OpenAPI's `LibraryProjectionItem` requires.
+  - Every item carries `id`, `sourceId`, `fullPath`, `relativePath`, `fileName`, `mediaType`, `isFavorite`, `isBlacklisted`, `playCount`, `fingerprintAlgorithm`, `fingerprintVersion`, and `tagIds`, the ids of its tags, which OpenAPI's `LibraryProjectionItem` requires.
   - Items carry `duration` as `hh:mm:ss` in whole seconds and `durationSeconds` as a number when the catalog has a duration, `integratedLoudness` in LUFS when the loudness scan has measured it, `peakDb`, the true peak in dBTP, when the scan has measured it, `dateAddedUtc` and `dateCreatedUtc`, the date added and the file's modified time as ISO UTC strings, when the catalog has them, and `title` and `releaseDate`, `YYYY-MM-DD`, once each is set.
     - A missing value is left out rather than sent as null.
   - Listed items include `hasThumbnail`, `thumbnailVersion`, `thumbnailWidth`, and `thumbnailHeight` for that page only.
@@ -505,7 +509,7 @@ Reconnect/resync behavior:
   - Each request writes one `Library ids query` line to `last.log` with the count, how many ids `itemIds` named when the request has it, and its elapsed time.
   - A non-object `filterState` returns **400**.
 - `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, and have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, as `{ count, favoriteCount, blacklistedCount, playedCount, details }`.
-  - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tags` the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `releaseDate`, and `title`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
+  - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tagIds` the ids of the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `releaseDate`, and `title`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
   - Without it, `details` is null, and the menus' reads don't pay for the figures.
   - The WebUI's library menus ask it when they open on several items that reach items they haven't loaded, to show only the actions that would change something; a menu on one item reads that item with `POST /api/library/item` instead.
   - Ids match exactly and each counts once, an id no item has isn't counted, and an empty or missing list answers zeros.
@@ -524,7 +528,7 @@ Reconnect/resync behavior:
   - A removed item's thumbnail is deleted by the next refresh's thumbnail stage.
 - `POST /api/library/item` — one catalog item by its catalog id.
   - A full path finds no item.
-  - The body matches a list-query item (tags, favorite, blacklist, rating, play count, last played, duration, audio, loudness, and the dates added and created) and does not add thumbnail fields.
+  - The body matches a list-query item (tag ids, favorite, blacklist, rating, play count, last played, duration, audio, loudness, and the dates added and created) and does not add thumbnail fields.
   - A rated item carries `rating` in stars, from 0.5 to 5 in half-star steps, and an unrated one leaves it out.
   - The WebUI's menus on one item it hasn't loaded read it: Selection actions on one selected item, and the player's menu while the playing item isn't a loaded tile.
   - A blank id returns **400**.
@@ -603,9 +607,10 @@ Reconnect/resync behavior:
 
 - Item/tag/category operations are API-driven.
 - Batch-oriented contracts support multi-item updates.
-- Tag-editor model reads, item-tag add and remove, category and tag upsert, rename, and delete, and `POST /api/autotag/apply` update SQLite catalog rows.
-  - Tag-editor reads and item-tag edits match an item by catalog id only, matched exactly, and auto-tag apply's `itemPaths` by full path.
-  - A model read (`{ itemIds }`) answers the categories and tags, `tagCounts`, each tag the named items hold with how many of them hold it, its name compared ignoring case, and `itemCount`, how many of the ids are items in the library, so editing many items' tags doesn't send each item's tags.
+- Tag-editor model reads, item-tag add and remove, category upsert, tag create, update, and delete, and `POST /api/autotag/apply` update SQLite catalog rows.
+  - Tags are known by their `id` everywhere: items, filters, presets, profiles, and every tag route and event name a tag by it, and a name is used only to show the tag and to find a name already taken.
+  - Tag-editor reads, item-tag edits, and Auto Tag apply match an item by catalog id only, matched exactly.
+  - A model read (`{ itemIds }`) answers the categories and the tags, each `{ id, name, categoryId }`, `tagCounts`, each tag the named items hold, by `tagId`, with how many of them hold it, and `itemCount`, how many of the ids are items in the library, so editing many items' tags doesn't send each item's tags.
   - The WebUI's Tags tab reads it for one item too.
   - No item ids answer no counts and an `itemCount` of 0.
   - Categories are ordered by `sortOrder`, then by name.
@@ -614,30 +619,27 @@ Reconnect/resync behavior:
   - The WebUI sorts tag and category names, including tags still pending in the editor and auto-tag scan rows, with this same rule.
   - The server and WebUI order is guaranteed identical only for ASCII names, because JavaScript `toLowerCase` and .NET `ToLowerInvariant` lower-case some non-ASCII letters differently (for example, a final sigma).
   - Uncategorized is included in that response when the table has no such row, and that read does not write one.
-  - The tag table is the catalog's tag list.
-  - An item can still hold a tag name that is not in that table.
-  - The WebUI shows that same delta on the current file and loaded tiles while the request runs.
-  - A failed request restores tags an event has not already confirmed.
-  - Every `itemTagsChanged` event carries `resolvedItemIds`.
-  - The save's own exact `itemTagsChanged` event updates the tiles loaded now and does not apply that delta a second time.
-  - `POST /api/tag-editor/rename-tag` publishes `itemTagsChanged` for the files that had the tag when the visible name changes, with the new name added and the old name removed, `catalogReplacedTag` set to the old name, and `catalogReplacementTag` set to the new name, and still publishes `tagCatalogChanged`.
-  - A rename that keeps the same display name, as the WebUI sends a tag's move to another category, writes no item's row and publishes only `tagCatalogChanged`.
-  - `POST /api/tag-editor/delete-tag` publishes `itemTagsChanged` for the files that had the tag, with that name removed and `catalogReplacedTag` set to it, and still publishes `tagCatalogChanged`.
-  - Every `itemTagsChanged` carries both catalog fields, null for a per-item edit, and `catalogReplacementTag` null for a delete.
-  - `POST /api/tag-editor/apply-item-tags` (`{ itemIds, addTags, removeTags }`) adds and removes the tags on every named item in one write, skipping ids no item has, answers `{ count }`, how many named items are in the library, as the bulk routes do, and publishes one `itemTagsChanged` listing every named item in the library, or `resyncRequired` in its place past 1,000.
+  - The tag table is the catalog's tag list, and every tag an item holds is in it.
+- `POST /api/tag-editor/create-tag` (`{ id, name, categoryId? }`) creates a tag with the id the WebUI made for it, as a category's is, in its category or Uncategorized, and refuses a name another tag has, ignoring case, in any category, or an id that is already a tag's.
+- `POST /api/tag-editor/update-tag` (`{ id, name?, categoryId? }`) renames the tag, moves it to the category named, or both, changing only the tag; a null name or category keeps its own, so the WebUI sends a move with no name, which keeps a rename another device made meanwhile.
+  - When another tag has the new name, ignoring case, it merges into that one, which keeps its id and its own visibility, takes the new name, and moves to the category of the two that isn't Uncategorized, the older tag's when neither is: every item, preset, and profile filter that held the merged tag holds that one instead, in one write.
+- `POST /api/tag-editor/delete-tag` (`{ id }`) deletes the tag from the catalog, every item, presets, and profile filters, in one write.
+- Upsert category, create, update, and delete tag, and delete category publish `tagCatalogChanged`, which lists a merge in `merges`, and no `itemTagsChanged`, and answer 200 with no body.
+- `POST /api/tag-editor/apply-item-tags` (`{ itemIds, addTagIds, removeTagIds }`) adds and removes the tags on every named item in one write, creating none, skipping item ids no item has, answers `{ count }`, how many named items are in the library, as the bulk routes do, and publishes one `itemTagsChanged` listing every named item in the library, or `resyncRequired` in its place past 1,000.
   - It writes one `last.log` line with its counts and elapsed time.
   - It answers **409** when nothing changed, and the WebUI disables Add on a tag every item it edits has and Remove on one none of them has.
   - Item-tag writes find an item's rows by its primary key, through statements prepared once per write, so an apply on every item of a 49,455-item catalog takes under a second.
-  - The WebUI replaces or removes that name in the applied filter and saved presets before it patches or reloads, including on another device.
-  - A rename or delete of a tag no file has publishes only `tagCatalogChanged`, without the old name, so on it the WebUI clears a kept Auto Tag scan that names a tag the event's tags leave out.
+  - The WebUI shows that same delta on the current file and loaded tiles while the request runs, and a failed request restores tags an event has not already confirmed.
+  - The save's own exact `itemTagsChanged` event updates the tiles loaded now and does not apply that delta a second time.
+- The WebUI's Tags tab Save sends the changed categories, then the tags' creates, updates, and deletes in the order they were made, so a new tag can take a name a rename or delete before it freed, then Show in, then the item tags.
 - A new tag or category shows in every profile, as Visibility above describes.
-- A change the catalog doesn't take is refused with **409** and a reason the WebUI shows after the step that failed: a new tag already in the category it names, a rename or delete of a tag the catalog doesn't have, a delete of a category it doesn't have, or an item-tag edit that changes nothing. An item-tag edit naming no item still in the library is refused with **404**. A category upsert is refused only for a blank id or name, with **400**.
+- A change the catalog doesn't take is refused with **409** and a reason the WebUI shows after the step that failed: a new tag whose name or id another tag has, an update or delete of a tag the catalog doesn't have, an item-tag edit or Auto Tag apply naming a tag the catalog doesn't have, a delete of a category it doesn't have, or an item-tag edit that changes nothing. An item-tag edit naming no item still in the library is refused with **404**. A category upsert is refused only for a blank id or name, with **400**.
 
 - `POST /api/tag-editor/model`
 - `POST /api/tag-editor/apply-item-tags`
 - `POST /api/tag-editor/upsert-category`
-- `POST /api/tag-editor/upsert-tag`
-- `POST /api/tag-editor/rename-tag`
+- `POST /api/tag-editor/create-tag`
+- `POST /api/tag-editor/update-tag`
 - `POST /api/tag-editor/delete-tag`
 - `POST /api/tag-editor/delete-category`
 
@@ -710,7 +712,7 @@ Reconnect/resync behavior:
 
 ### Duplicates and auto-tag
 
-- Each duplicate scan item carries its `itemId`, `fullPath`, `sourceId`, favorite and blacklist flags, `playCount`, and `tags`, its tag names in name order ignoring case, for the keep or delete review.
+- Each duplicate scan item carries its `itemId`, `fullPath`, `sourceId`, favorite and blacklist flags, `playCount`, and `tagIds`, the ids of its tags, for the keep or delete review.
   - It carries `rating`, in stars, only for a rated item, `dateCreatedUtc`, the file's modified time, and `fileSizeBytes` when the catalog has them.
 - `POST /api/duplicates/scan` reads catalog rows. Groups are items whose fingerprint status is ready and whose fingerprint is set. Pending, failed, and stale fingerprints stay excluded. Scope is the current source, all enabled sources, or every item.
 - `POST /api/duplicates/apply` deletes the non-kept files and catalog rows through the same code as `POST /api/library/delete-files`, and leaves the kept item.
@@ -721,8 +723,10 @@ Reconnect/resync behavior:
   - It publishes one `itemsRemoved` for the items it removed, when it removed any, or `resyncRequired` in its place past 1,000, writes delete files' `last.log` lines named `Duplicate apply`, and takes delete files' admin check, with the same **403** and warning line for any other caller.
 - `POST /api/autotag/scan` — body `scanFullLibrary` and an optional `profileId`. The scan reads catalog rows. `scanFullLibrary: true` scans every item in the profile's sources, and `false` only those in enabled sources (zero enabled sources scans nothing). Each matched file carries its `itemId` beside `fullPath`.
   - A tag matches a file whose name, or path inside its source, contains the tag's name, ignoring case. The source's own folder isn't matched, so a tag named after it doesn't match every file in that source.
-- `POST /api/autotag/apply` returns `applied`, one entry per tag that was newly written, with only the files that gained that tag by item id in `changedItemIds`.
-  - When any file gains a tag, it publishes one `itemTagsChanged` event per tag that was newly applied, listing only the files that gained that tag in `resolvedItemIds`, except that one `resyncRequired`, published after them, stands in for every tag's event that would list more than 1,000, and one `tagCatalogChanged` event.
+  - Each row names its tag by `tagId`.
+- `POST /api/autotag/apply` (`{ assignments: [{ tagId, itemIds }] }`) adds each assignment's tag to its items, by item id, skipping an id no item has, and returns `applied`, one entry per tag that was newly written, by `tagId`, with only the files that gained that tag by item id in `changedItemIds`.
+  - It creates no tag: an assignment whose tag the catalog no longer has, as after another device deleted it, refuses the whole apply with **409**, applying nothing.
+  - When any file gains a tag, it publishes one `itemTagsChanged` event per tag that was newly applied, listing only the files that gained that tag in `resolvedItemIds`, except that one `resyncRequired`, published after them, stands in for every tag's event that would list more than 1,000.
 
 ### Media, thumbnail, events, client logs
 

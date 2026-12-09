@@ -1,0 +1,50 @@
+[
+  {
+    "name": "a merge puts the tag merged into in the merged tag's place",
+    "tagIds": ["ann", "bob", "cid"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["ann", "rob", "cid"]
+  },
+  {
+    "name": "a merge keeps the tag merged into once, where the merged tag was when it came first",
+    "tagIds": ["ann", "bob", "cid", "rob"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["ann", "rob", "cid"]
+  },
+  {
+    "name": "a merge keeps the tag merged into once, where it was when it came first",
+    "tagIds": ["rob", "ann", "bob"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["rob", "ann"]
+  },
+  {
+    "name": "a merge keeps one entry however often either tag is there",
+    "tagIds": ["bob", "ann", "rob", "bob", "rob"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["rob", "ann"]
+  },
+  {
+    "name": "another tag there twice stays as it is",
+    "tagIds": ["ann", "bob", "ann"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["ann", "rob", "ann"]
+  },
+  {
+    "name": "the tag merged into there twice stays as it is when the merged tag isn't there",
+    "tagIds": ["rob", "rob"],
+    "merge": { "fromId": "bob", "intoId": "rob" },
+    "expected": ["rob", "rob"]
+  },
+  {
+    "name": "a delete removes every entry of the tag",
+    "tagIds": ["bob", "ann", "bob", "ann"],
+    "delete": "bob",
+    "expected": ["ann", "ann"]
+  },
+  {
+    "name": "a delete of a tag that isn't there changes nothing",
+    "tagIds": ["ann", "cid"],
+    "delete": "bob",
+    "expected": ["ann", "cid"]
+  }
+]

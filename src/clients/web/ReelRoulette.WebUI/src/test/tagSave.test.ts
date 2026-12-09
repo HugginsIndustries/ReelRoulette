@@ -1,25 +1,21 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
 import {
   applyTagSaveLocally,
   createTagSaveSession,
-  handleIncomingItemTags,
   planTagEditorSave,
-  retargetTagFilter,
   runTagEditorSave,
   type TaggedItem,
   type TagSaveStep
 } from "../library/tagSave";
-import type { ServerEventPayloads } from "../types/serverContracts";
-import { noTagNamed } from "./serverReasons";
+import { TAG_GONE } from "./serverReasons";
 
 const people = { id: "people", name: "People", sortOrder: 0 };
 const places = { id: "places", name: "Places", sortOrder: 1 };
 const years = { id: "years", name: "Years", sortOrder: 2 };
 
-function item(id: string, tags: string[]): TaggedItem {
-  return { id, tags: tags.slice() };
+function item(id: string, tagIds: string[]): TaggedItem {
+  return { id, tagIds: tagIds.slice() };
 }
 
 describe("planTagEditorSave", () => {
@@ -28,17 +24,15 @@ describe("planTagEditorSave", () => {
       baselineCategories: [people, places],
       displayCategories: [people, places],
       deleteCategoryIds: [],
-      upsertTags: [],
-      renameTags: [],
-      deleteTags: [],
+      tagChanges: [],
       itemIds: ["item-1"],
-      addTags: ["Night"],
-      removeTags: [],
+      addTagIds: ["Night"],
+      removeTagIds: [],
       autoTagAssignments: []
     });
 
     expect(steps).toEqual([
-      { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Night"], removeTags: [] }
+      { kind: "apply-item-tags", itemIds: ["item-1"], addTagIds: ["Night"], removeTagIds: [] }
     ]);
     const posted: TagSaveStep[] = [];
     const result = await runTagEditorSave(steps, {
@@ -62,12 +56,10 @@ describe("planTagEditorSave", () => {
         years
       ],
       deleteCategoryIds: [],
-      upsertTags: [],
-      renameTags: [],
-      deleteTags: [],
+      tagChanges: [],
       itemIds: [],
-      addTags: [],
-      removeTags: [],
+      addTagIds: [],
+      removeTagIds: [],
       autoTagAssignments: []
     });
 
@@ -85,17 +77,15 @@ describe("planTagEditorSave", () => {
         { id: "places", name: "Places", sortOrder: 1 }
       ],
       deleteCategoryIds: [],
-      upsertTags: [],
-      renameTags: [],
-      deleteTags: [],
+      tagChanges: [],
       itemIds: ["item-1"],
-      addTags: ["Night"],
-      removeTags: [],
+      addTagIds: ["Night"],
+      removeTagIds: [],
       autoTagAssignments: []
     });
 
     expect(steps).toEqual([
-      { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Night"], removeTags: [] }
+      { kind: "apply-item-tags", itemIds: ["item-1"], addTagIds: ["Night"], removeTagIds: [] }
     ]);
   });
 
@@ -104,12 +94,10 @@ describe("planTagEditorSave", () => {
       baselineCategories: [people],
       displayCategories: [{ id: "people", name: "people", sortOrder: 0 }],
       deleteCategoryIds: [],
-      upsertTags: [],
-      renameTags: [],
-      deleteTags: [],
+      tagChanges: [],
       itemIds: [],
-      addTags: [],
-      removeTags: [],
+      addTagIds: [],
+      removeTagIds: [],
       autoTagAssignments: []
     });
 
@@ -120,37 +108,63 @@ describe("planTagEditorSave", () => {
 });
 
 describe("planTagEditorSave in profiles", () => {
-  it("sends Show in after the deletes, before the item tags", () => {
+  it("sends Show in after the tags' changes, before the item tags", () => {
     const visibility = {
-      changes: [{ kind: "tag" as const, id: "Night", showsInNewProfiles: false, profileIds: ["kids"] }],
+      changes: [{ kind: "tag" as const, id: "t-night", showsInNewProfiles: false, profileIds: ["kids"] }],
       clientId: "client-1"
     };
     const steps = planTagEditorSave({
       baselineCategories: [people],
       displayCategories: [people, places],
       deleteCategoryIds: [],
-      upsertTags: [{ name: "Night", categoryId: "places" }],
-      renameTags: [],
-      deleteTags: [{ name: "Dusk" }],
+      tagChanges: [
+        { kind: "create-tag", id: "t-night", name: "Night", categoryId: "places" },
+        { kind: "delete-tag", id: "t-dusk" }
+      ],
       visibility,
       itemIds: ["item-1"],
-      addTags: ["Night"],
-      removeTags: [],
+      addTagIds: ["t-night"],
+      removeTagIds: [],
       autoTagAssignments: []
     });
     expect(steps).toEqual([
       { kind: "upsert-category", id: "places", name: "Places", sortOrder: 1 },
-      { kind: "upsert-tag", name: "Night", categoryId: "places" },
-      { kind: "delete-tag", name: "Dusk" },
+      { kind: "create-tag", id: "t-night", name: "Night", categoryId: "places" },
+      { kind: "delete-tag", id: "t-dusk" },
       { kind: "set-visibility", request: visibility },
-      { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Night"], removeTags: [] }
+      { kind: "apply-item-tags", itemIds: ["item-1"], addTagIds: ["t-night"], removeTagIds: [] }
+    ]);
+  });
+
+  it("sends the tags' changes in the order they were made, so a new tag can take a name a rename freed and a rename can merge into a new tag", () => {
+    const tagChanges = [
+      { kind: "update-tag" as const, id: "t-comedy", name: "Comedies", categoryId: null },
+      { kind: "create-tag" as const, id: "t-new", name: "Comedy", categoryId: "" },
+      { kind: "update-tag" as const, id: "t-funny", name: "Comedy", categoryId: "people" },
+      { kind: "delete-tag" as const, id: "t-old" }
+    ];
+    const steps = planTagEditorSave({
+      baselineCategories: [people],
+      displayCategories: [people],
+      deleteCategoryIds: [],
+      tagChanges,
+      itemIds: [],
+      addTagIds: [],
+      removeTagIds: [],
+      autoTagAssignments: []
+    });
+    expect(steps).toEqual([
+      tagChanges[0],
+      { ...tagChanges[1], categoryId: "uncategorized" },
+      tagChanges[2],
+      tagChanges[3]
     ]);
   });
 
   it("leaves a Show in step out of the tiles, which it doesn't change", () => {
     const items = [item("a", ["Day"])];
-    applyTagSaveLocally(items, [{ kind: "set-visibility", request: { changes: [{ kind: "tag", id: "Day", showsInNewProfiles: true, profileIds: [] }], clientId: "c" } }]);
-    expect(items[0]!.tags).toEqual(["Day"]);
+    applyTagSaveLocally(items, [{ kind: "set-visibility", request: { changes: [{ kind: "tag", id: "t-day", showsInNewProfiles: true, profileIds: [] }], clientId: "c" } }]);
+    expect(items[0]!.tagIds).toEqual(["Day"]);
   });
 });
 
@@ -158,18 +172,18 @@ describe("tag save apply", () => {
   it("closes over an immediate tile update and ignores the save's own echo", () => {
     const items = [item("a", ["Day"])];
     const steps: TagSaveStep[] = [
-      { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null },
-      { kind: "apply-item-tags", itemIds: ["a"], addTags: ["Night"], removeTags: [] }
+      { kind: "update-tag", id: "Day", name: "Evening", categoryId: null },
+      { kind: "apply-item-tags", itemIds: ["a"], addTagIds: ["Night"], removeTagIds: [] }
     ];
     const session = createTagSaveSession();
     const handle = session.begin(items, steps, false);
-    expect(items[0]?.tags).toEqual(["Evening", "Night"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night"]);
 
     let reloads = 0;
-    const ownEcho = { itemIds: ["a"], addedTags: ["Night"], removedTags: [] };
+    const ownEcho = { itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] };
     const echoed = session.onEcho(ownEcho, true);
     if (!echoed.skipPatch) {
-      items[0]!.tags = items[0]!.tags.concat(ownEcho.addedTags);
+      items[0]!.tagIds = items[0]!.tagIds.concat(ownEcho.addedTagIds);
     }
     if (echoed.reload) {
       reloads += 1;
@@ -181,10 +195,10 @@ describe("tag save apply", () => {
     expect(echoed).toEqual({ skipPatch: true, reload: true });
     expect(landed.reload).toBe(false);
     expect(reloads).toBe(1);
-    expect(items[0]?.tags).toEqual(["Evening", "Night"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night"]);
   });
 
-  it("reloads once when a rename has no item-tag echo and a tag filter can change membership", () => {
+  it("reloads once when a save has no item-tag echo and a tag filter can change membership", () => {
     const session = createTagSaveSession();
     const items: TaggedItem[] = [];
     const handle = session.begin(items, [], false);
@@ -196,8 +210,8 @@ describe("tag save apply", () => {
 
   it("keeps the accepted prefix when a later step throws", async () => {
     const steps: TagSaveStep[] = [
-      { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null },
-      { kind: "apply-item-tags", itemIds: ["a"], addTags: ["Night"], removeTags: [] }
+      { kind: "update-tag", id: "Day", name: "Evening", categoryId: null },
+      { kind: "apply-item-tags", itemIds: ["a"], addTagIds: ["Night"], removeTagIds: [] }
     ];
     const result = await runTagEditorSave(steps, {
       post: async (step) => {
@@ -214,7 +228,7 @@ describe("tag save apply", () => {
   });
 
   it("has no error to show for a step the server answered with 401, whose pairing prompt shows instead", async () => {
-    const steps: TagSaveStep[] = [{ kind: "apply-item-tags", itemIds: ["a"], addTags: ["Night"], removeTags: [] }];
+    const steps: TagSaveStep[] = [{ kind: "apply-item-tags", itemIds: ["a"], addTagIds: ["Night"], removeTagIds: [] }];
     const result = await runTagEditorSave(steps, {
       post: async () => {
         throw new UnauthorizedError();
@@ -226,16 +240,16 @@ describe("tag save apply", () => {
 
   it("reports the refused step with the server's reason, or without one, keeping its status for the log, and sends no step after it", async () => {
     const steps: TagSaveStep[] = [
-      { kind: "upsert-tag", name: "Night", categoryId: "uncategorized" },
-      { kind: "delete-tag", name: "Day" },
-      { kind: "apply-item-tags", itemIds: ["a"], addTags: ["Night"], removeTags: [] }
+      { kind: "create-tag", id: "Night", name: "Night", categoryId: "uncategorized" },
+      { kind: "delete-tag", id: "Day" },
+      { kind: "apply-item-tags", itemIds: ["a"], addTagIds: ["Night"], removeTagIds: [] }
     ];
     const posted: TagSaveStep["kind"][] = [];
     const result = await runTagEditorSave(steps, {
       post: async (step) => {
         posted.push(step.kind);
         if (step.kind === "delete-tag") {
-          throw new HttpStatusError(409, noTagNamed("Day"));
+          throw new HttpStatusError(409, TAG_GONE);
         }
       },
       label: (step) => (step.kind === "delete-tag" ? "Tag delete" : "Other")
@@ -244,9 +258,9 @@ describe("tag save apply", () => {
       ok: false,
       accepted: [steps[0]],
       failed: steps[1],
-      failure: { text: `Tag delete failed: ${noTagNamed("Day")}`, logText: "Tag delete failed (HTTP 409)." }
+      failure: { text: `Tag delete failed: ${TAG_GONE}`, logText: "Tag delete failed (HTTP 409)." }
     });
-    expect(posted).toEqual(["upsert-tag", "delete-tag"]);
+    expect(posted).toEqual(["create-tag", "delete-tag"]);
 
     const withoutReason = await runTagEditorSave([steps[1]!], {
       post: async () => {
@@ -260,7 +274,7 @@ describe("tag save apply", () => {
   it("still applies an echo from another client", () => {
     const session = createTagSaveSession();
     const decision = session.onEcho(
-      { itemIds: ["other"], addedTags: ["Night"], removedTags: [] },
+      { itemIds: ["other"], addedTagIds: ["Night"], removedTagIds: [] },
       true
     );
     expect(decision).toEqual({ skipPatch: false, reload: false });
@@ -272,12 +286,12 @@ describe("tag save apply", () => {
     const older = session.begin(items, [add("Night")], false);
     const newer = session.begin(items, [add("Evening")], true);
     const landed = session.succeed(newer, false);
-    const olderEcho = session.onEcho({ itemIds: ["a"], addedTags: ["Night"], removedTags: [] }, false);
+    const olderEcho = session.onEcho({ itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] }, false);
     const olderLanded = session.succeed(older, false);
     expect(landed.reload).toBe(true);
     expect(olderEcho).toEqual({ skipPatch: true, reload: false });
     expect(olderLanded.reload).toBe(false);
-    expect(items[0]?.tags).toEqual(["Day", "Night", "Evening"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night", "Evening"]);
   });
 
   it("keeps the older echo when the newer save fails", () => {
@@ -286,8 +300,8 @@ describe("tag save apply", () => {
     session.begin(items, [add("Night")], false);
     const newer = session.begin(items, [add("Evening")], false);
     session.fail(newer, items, []);
-    const olderEcho = session.onEcho({ itemIds: ["a"], addedTags: ["Night"], removedTags: [] }, false);
-    expect(items[0]?.tags).toEqual(["Day", "Night"]);
+    const olderEcho = session.onEcho({ itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] }, false);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night"]);
     expect(olderEcho).toEqual({ skipPatch: true, reload: false });
   });
 
@@ -297,37 +311,26 @@ describe("tag save apply", () => {
     const older = session.begin(items, [add("Night")], false);
     session.begin(items, [add("Evening")], false);
     session.fail(older, items, []);
-    expect(items[0]?.tags).toEqual(["Day", "Evening"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Evening"]);
   });
 
   it("keeps a tag that arrived after the save started", () => {
     const items = [item("a", ["Day"])];
     const session = createTagSaveSession();
     const handle = session.begin(items, [add("Night")], false);
-    items[0]?.tags.push("Bonus");
+    items[0]?.tagIds.push("Bonus");
     session.fail(handle, items, []);
-    expect(items[0]?.tags).toEqual(["Day", "Bonus"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Bonus"]);
   });
 
-  it("keeps an accepted rename and a tag that arrived during the save when the tail fails", () => {
+  it("rolls back the tail after an accepted rename and keeps a tag that arrived during the save", () => {
     const items = [item("a", ["Day"])];
-    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null };
+    const rename: TagSaveStep = { kind: "update-tag", id: "Day", name: "Evening", categoryId: null };
     const session = createTagSaveSession();
     const handle = session.begin(items, [rename, add("Night")], false);
-    items[0]?.tags.push("Bonus");
+    items[0]?.tagIds.push("Bonus");
     session.fail(handle, items, [rename]);
-    expect(items[0]?.tags).toEqual(["Evening", "Bonus"]);
-  });
-
-  it("puts a renamed tag back and keeps a name that was already there", () => {
-    const items = [item("a", ["Day", "Evening"])];
-    const session = createTagSaveSession();
-    const handle = session.begin(items, [
-      { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null }
-    ], false);
-    items[0]?.tags.push("Bonus");
-    session.fail(handle, items, []);
-    expect(items[0]?.tags).toEqual(["Evening", "Bonus", "Day"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Bonus"]);
   });
 
   it("reloads once when the save started under a tag filter that is now empty", () => {
@@ -351,8 +354,8 @@ describe("tag save apply", () => {
       ["Cat", ["a", "b"]],
       ["Dog", ["c", "d"]]
     ])], false);
-    const cat = session.onEcho({ itemIds: ["a"], addedTags: ["Cat"], removedTags: [] }, false);
-    const other = session.onEcho({ itemIds: ["a"], addedTags: ["Night"], removedTags: [] }, false);
+    const cat = session.onEcho({ itemIds: ["a"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
+    const other = session.onEcho({ itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] }, false);
     expect(cat).toEqual({ skipPatch: true, reload: false });
     expect(other).toEqual({ skipPatch: false, reload: false });
   });
@@ -362,10 +365,10 @@ describe("tag save apply", () => {
     session.begin([item("a", ["Day"])], [{
       kind: "apply-item-tags",
       itemIds: ["a", "b"],
-      addTags: ["Night"],
-      removeTags: []
+      addTagIds: ["Night"],
+      removeTagIds: []
     }], false);
-    const decision = session.onEcho({ itemIds: ["a"], addedTags: ["Night"], removedTags: [] }, false);
+    const decision = session.onEcho({ itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] }, false);
     expect(decision).toEqual({ skipPatch: false, reload: false });
   });
 
@@ -373,7 +376,7 @@ describe("tag save apply", () => {
     const session = createTagSaveSession();
     session.begin([item("a", ["Day"])], [auto("Cat", ["a", "b", "c"])], false);
     session.begin([item("a", ["Day"])], [auto("Cat", ["a"])], true);
-    const decision = session.onEcho({ itemIds: ["a"], addedTags: ["Cat"], removedTags: [] }, false);
+    const decision = session.onEcho({ itemIds: ["a"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
     expect(decision).toEqual({ skipPatch: true, reload: true });
   });
 
@@ -383,9 +386,9 @@ describe("tag save apply", () => {
       ["Cat", ["a", "b"]],
       ["Dog", ["c"]]
     ])], false);
-    session.noteAutoTagResult(handle, [{ tagName: "Dog", changedItemIds: ["c"] }]);
-    const cat = session.onEcho({ itemIds: ["a"], addedTags: ["Cat"], removedTags: [] }, false);
-    const dog = session.onEcho({ itemIds: ["c"], addedTags: ["Dog"], removedTags: [] }, false);
+    session.noteAutoTagResult(handle, [{ tagId: "Dog", changedItemIds: ["c"] }]);
+    const cat = session.onEcho({ itemIds: ["a"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
+    const dog = session.onEcho({ itemIds: ["c"], addedTagIds: ["Dog"], removedTagIds: [] }, false);
     expect(cat).toEqual({ skipPatch: false, reload: false });
     expect(dog).toEqual({ skipPatch: true, reload: false });
   });
@@ -396,9 +399,9 @@ describe("tag save apply", () => {
       ["Cat", ["a"]],
       ["Dog", ["a"]]
     ])], false);
-    session.noteAutoTagResult(handle, [{ tagName: "Dog", changedItemIds: ["a"] }]);
-    const cat = session.onEcho({ itemIds: ["a"], addedTags: ["Cat"], removedTags: [] }, false);
-    const dog = session.onEcho({ itemIds: ["a"], addedTags: ["Dog"], removedTags: [] }, false);
+    session.noteAutoTagResult(handle, [{ tagId: "Dog", changedItemIds: ["a"] }]);
+    const cat = session.onEcho({ itemIds: ["a"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
+    const dog = session.onEcho({ itemIds: ["a"], addedTagIds: ["Dog"], removedTagIds: [] }, false);
     expect(cat).toEqual({ skipPatch: false, reload: false });
     expect(dog).toEqual({ skipPatch: true, reload: false });
   });
@@ -407,29 +410,12 @@ describe("tag save apply", () => {
     const items = [item("a", ["Day"])];
     const session = createTagSaveSession();
     const handle = session.begin(items, [add("Night")], false);
-    const echoed = session.onEcho({ itemIds: ["a"], addedTags: ["Night"], removedTags: [] }, false);
+    const echoed = session.onEcho({ itemIds: ["a"], addedTagIds: ["Night"], removedTagIds: [] }, false);
     expect(echoed).toEqual({ skipPatch: true, reload: false });
 
-    items[0]!.tags = ["Day"];
+    items[0]!.tagIds = ["Day"];
     expect(session.fail(handle, items, [])).toBe(false);
-    expect(items[0]?.tags).toEqual(["Day", "Night"]);
-  });
-
-  it("keeps a confirmed rename when a later step rolls back", () => {
-    const items = [item("a", ["Day"])];
-    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "Evening", newCategoryId: null };
-    const session = createTagSaveSession();
-    const handle = session.begin(items, [rename, add("Night")], false);
-    const echoed = session.onEcho({
-      itemIds: ["a", "library-other"],
-      addedTags: ["Evening"],
-      removedTags: ["Day"]
-    }, false);
-    expect(echoed).toEqual({ skipPatch: false, reload: false });
-
-    items[0]!.tags = ["Day"];
-    expect(session.fail(handle, items, [])).toBe(true);
-    expect(items[0]?.tags).toEqual(["Evening"]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night"]);
   });
 
   it("projects an in-flight save onto items that were replaced", () => {
@@ -437,7 +423,7 @@ describe("tag save apply", () => {
     session.begin([item("a", ["Day"])], [add("Night")], false);
     const current = [item("a", ["Day"])];
     session.project(current);
-    expect(current[0]?.tags).toEqual(["Day", "Night"]);
+    expect(current[0]?.tagIds).toEqual(["Day", "Night"]);
   });
 
   it("keeps a confirmed auto-tag assignment when the other one rolls back", () => {
@@ -447,14 +433,14 @@ describe("tag save apply", () => {
       ["Cat", ["a"]],
       ["Dog", ["c"]]
     ])], false);
-    const dog = session.onEcho({ itemIds: ["c"], addedTags: ["Dog"], removedTags: [] }, false);
+    const dog = session.onEcho({ itemIds: ["c"], addedTagIds: ["Dog"], removedTagIds: [] }, false);
     expect(dog).toEqual({ skipPatch: true, reload: false });
 
-    items[0]!.tags = ["Day"];
-    items[1]!.tags = ["Day"];
+    items[0]!.tagIds = ["Day"];
+    items[1]!.tagIds = ["Day"];
     expect(session.fail(handle, items, [])).toBe(true);
-    expect(items[0]?.tags).toEqual(["Day"]);
-    expect(items[1]?.tags).toEqual(["Day", "Dog"]);
+    expect(items[0]?.tagIds).toEqual(["Day"]);
+    expect(items[1]?.tagIds).toEqual(["Day", "Dog"]);
   });
 
   it("rolls back an auto-tag the server did not newly write", () => {
@@ -463,46 +449,46 @@ describe("tag save apply", () => {
     const handle = session.begin(items, [auto("Cat", ["a"])], false);
     session.noteAutoTagResult(handle, []);
     expect(session.fail(handle, items, [])).toBe(true);
-    expect(items[0]?.tags).toEqual(["Day"]);
+    expect(items[0]?.tagIds).toEqual(["Day"]);
   });
 
   it("applies an item-tag save to the tile with that item id, not to one whose path differs only in case", () => {
     const items = [item("id-upper", ["Day"]), item("id-lower", ["Day"])];
-    applyTagSaveLocally(items, [{ kind: "apply-item-tags", itemIds: ["id-lower"], addTags: ["Night"], removeTags: [] }]);
-    expect(items.map((entry) => entry.tags)).toEqual([["Day"], ["Day", "Night"]]);
+    applyTagSaveLocally(items, [{ kind: "apply-item-tags", itemIds: ["id-lower"], addTagIds: ["Night"], removeTagIds: [] }]);
+    expect(items.map((entry) => entry.tagIds)).toEqual([["Day"], ["Day", "Night"]]);
   });
 
-  it("applies an auto-tag save by the scan rows' item ids, not by the paths it sends", () => {
+  it("applies an auto-tag save by its item ids", () => {
     const items = [item("id-upper", ["Day"]), item("id-lower", ["Day"])];
     applyTagSaveLocally(items, [{
       kind: "apply-auto-tag",
-      assignments: [{ tagName: "Cat", itemPaths: ["/media/Clip.mp4"], itemIds: ["id-lower"] }]
+      assignments: [{ tagId: "Cat", itemIds: ["id-lower"] }]
     }]);
-    expect(items.map((entry) => entry.tags)).toEqual([["Day"], ["Day", "Cat"]]);
+    expect(items.map((entry) => entry.tagIds)).toEqual([["Day"], ["Day", "Cat"]]);
   });
 
   it("does not treat an auto-tag event for another item id as that save", () => {
     const session = createTagSaveSession();
     session.begin([item("id-lower", ["Day"])], [auto("Cat", ["id-lower"])], false);
-    const other = session.onEcho({ itemIds: ["id-upper"], addedTags: ["Cat"], removedTags: [] }, false);
-    const own = session.onEcho({ itemIds: ["id-lower"], addedTags: ["Cat"], removedTags: [] }, false);
+    const other = session.onEcho({ itemIds: ["id-upper"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
+    const own = session.onEcho({ itemIds: ["id-lower"], addedTagIds: ["Cat"], removedTagIds: [] }, false);
     expect(other).toEqual({ skipPatch: false, reload: false });
     expect(own).toEqual({ skipPatch: true, reload: false });
   });
 
   it("matches item ids exactly, so an id in another casing names no tile and its echo isn't the save's", () => {
     const items = [item("item-a", ["Day"])];
-    applyTagSaveLocally(items, [{ kind: "apply-item-tags", itemIds: ["ITEM-A"], addTags: ["Night"], removeTags: [] }]);
-    expect(items[0]?.tags).toEqual(["Day"]);
+    applyTagSaveLocally(items, [{ kind: "apply-item-tags", itemIds: ["ITEM-A"], addTagIds: ["Night"], removeTagIds: [] }]);
+    expect(items[0]?.tagIds).toEqual(["Day"]);
 
     const session = createTagSaveSession();
-    const steps: TagSaveStep[] = [{ kind: "apply-item-tags", itemIds: ["item-a"], addTags: ["Night"], removeTags: [] }];
+    const steps: TagSaveStep[] = [{ kind: "apply-item-tags", itemIds: ["item-a"], addTagIds: ["Night"], removeTagIds: [] }];
     session.begin([item("item-a", ["Day"])], steps, false);
-    expect(session.onEcho({ itemIds: ["ITEM-A"], addedTags: ["Night"], removedTags: [] }, false)).toEqual({
+    expect(session.onEcho({ itemIds: ["ITEM-A"], addedTagIds: ["Night"], removedTagIds: [] }, false)).toEqual({
       skipPatch: false,
       reload: false
     });
-    expect(session.onEcho({ itemIds: ["item-a"], addedTags: ["Night"], removedTags: [] }, false)).toEqual({
+    expect(session.onEcho({ itemIds: ["item-a"], addedTagIds: ["Night"], removedTagIds: [] }, false)).toEqual({
       skipPatch: true,
       reload: false
     });
@@ -517,9 +503,9 @@ describe("tag save apply", () => {
 
     // Another device took Night off, and a later save projects every save this page still waits for.
     const current = [item("a", ["Day"]), item("b", [])];
-    session.begin(current, [{ kind: "apply-item-tags", itemIds: ["b"], addTags: ["Cat"], removeTags: [] }], false);
+    session.begin(current, [{ kind: "apply-item-tags", itemIds: ["b"], addTagIds: ["Cat"], removeTagIds: [] }], false);
     session.project(current);
-    expect(current.map((entry) => entry.tags)).toEqual([["Day"], ["Cat"]]);
+    expect(current.map((entry) => entry.tagIds)).toEqual([["Day"], ["Cat"]]);
   });
 
   it("rolls back a save still on its way when it fails after a resync, since the forgotten event confirmed nothing", () => {
@@ -528,105 +514,22 @@ describe("tag save apply", () => {
     const handle = session.begin(items, [add("Night")], false);
     session.forgetEchoes();
     expect(session.fail(handle, items, [])).toBe(true);
-    expect(items[0]?.tags).toEqual(["Day"]);
+    expect(items[0]?.tagIds).toEqual(["Day"]);
   });
 
-  it("takes a rename that only changes capitals", () => {
-    const rename: TagSaveStep = { kind: "rename-tag", oldName: "Day", newName: "DAY", newCategoryId: null };
+  it("leaves the tiles alone for a tag's create, rename, and delete, which change only the catalog", () => {
     const items = [item("a", ["Day", "Night"])];
-    applyTagSaveLocally(items, [rename]);
-    expect(items[0]?.tags).toEqual(["Night", "DAY"]);
-  });
-});
-
-describe("handleIncomingItemTags", () => {
-  function applyIncoming(payload: ServerEventPayloads["itemTagsChanged"]) {
-    const selected = ["Night"];
-    const excluded = ["Night"];
-    let seen: { selected: string[]; excluded: string[]; reloadBecauseFilterCleared: boolean } | null = null;
-    handleIncomingItemTags(payload, {
-      tagFilterCanChangeMembership: () => selected.length > 0 || excluded.length > 0,
-      retarget(step) {
-        retargetTagFilter(selected, excluded, step);
-      },
-      afterRetarget(handling) {
-        seen = {
-          selected: selected.slice(),
-          excluded: excluded.slice(),
-          reloadBecauseFilterCleared: handling.reloadBecauseFilterCleared
-        };
-      }
-    });
-    return seen;
-  }
-
-  it("renames the filter before the other client reloads", () => {
-    expect(applyIncoming({
-      resolvedItemIds: ["a"],
-      addedTags: ["Late"],
-      removedTags: ["Night"],
-      catalogReplacedTag: "Night",
-      catalogReplacementTag: "Late"
-    })).toEqual({
-      selected: ["Late"],
-      excluded: ["Late"],
-      reloadBecauseFilterCleared: false
-    });
-  });
-
-  it("leaves the filter in place when a per-item edit adds and removes tags", () => {
-    expect(applyIncoming({
-      resolvedItemIds: ["a"],
-      addedTags: ["Late"],
-      removedTags: ["Night"],
-      catalogReplacedTag: null,
-      catalogReplacementTag: null
-    })).toEqual({
-      selected: ["Night"],
-      excluded: ["Night"],
-      reloadBecauseFilterCleared: false
-    });
-  });
-
-  it("removes a deleted tag before the other client reloads", () => {
-    expect(applyIncoming({
-      resolvedItemIds: ["a"],
-      addedTags: [],
-      removedTags: ["Night"],
-      catalogReplacedTag: "Night",
-      catalogReplacementTag: null
-    })).toEqual({
-      selected: [],
-      excluded: [],
-      reloadBecauseFilterCleared: true
-    });
-  });
-});
-
-interface RetargetCase {
-  name: string;
-  tags: string[];
-  rename?: { oldName: string; newName: string };
-  delete?: string;
-  expected: string[];
-}
-
-const retargetCases = JSON.parse(
-  readFileSync(new URL("../../../../../../shared/fixtures/filter-tag-retarget.json", import.meta.url), "utf8")
-) as RetargetCase[];
-
-describe("retargetTagFilter", () => {
-  it.each(retargetCases)("$name, in the included and excluded tags", ({ tags, rename, delete: deleted, expected }) => {
-    const selected = [...tags];
-    const excluded = [...tags];
-    const step: TagSaveStep = rename ? { kind: "rename-tag", ...rename, newCategoryId: null } : { kind: "delete-tag", name: deleted! };
-    expect(retargetTagFilter(selected, excluded, step)).toBe(JSON.stringify(tags) !== JSON.stringify(expected));
-    expect({ selected, excluded }).toEqual({ selected: expected, excluded: expected });
+    applyTagSaveLocally(items, [
+      { kind: "create-tag", id: "Dawn", name: "Dawn", categoryId: "" },
+      { kind: "update-tag", id: "Day", name: "Morning", categoryId: "people" },
+      { kind: "delete-tag", id: "Night" }
+    ]);
+    expect(items[0]?.tagIds).toEqual(["Day", "Night"]);
   });
 });
 
 function add(tag: string): TagSaveStep {
-  return { kind: "apply-item-tags", itemIds: ["a"], addTags: [tag], removeTags: [] };
+  return { kind: "apply-item-tags", itemIds: ["a"], addTagIds: [tag], removeTagIds: [] };
 }
 
 function auto(tag: string, itemIds: string[]): TagSaveStep {
@@ -636,10 +539,6 @@ function auto(tag: string, itemIds: string[]): TagSaveStep {
 function autoTags(assignments: Array<[string, string[]]>): TagSaveStep {
   return {
     kind: "apply-auto-tag",
-    assignments: assignments.map(([tagName, itemIds]) => ({
-      tagName,
-      itemPaths: itemIds.map((id) => `/media/${id}.mp4`),
-      itemIds
-    }))
+    assignments: assignments.map(([tagId, itemIds]) => ({ tagId, itemIds }))
   };
 }

@@ -25,7 +25,7 @@ export function testItemResponse(
     playCount: 0,
     fingerprintAlgorithm: "sha256",
     fingerprintVersion: 1,
-    tags: [],
+    tagIds: [],
     ...fields
   };
 }

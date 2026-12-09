@@ -2582,11 +2582,11 @@ paths:
     post:
       summary: Apply batch add/remove tag deltas to items
       description: |
-        Adds `addTags` to and removes `removeTags` from every named item in one write, adding a new added tag to the
-        catalog. An id no item has is skipped. It publishes one `itemTagsChanged` listing every named item in the
-        library, or, when that event would list more than 1,000 items, `resyncRequired` with the reason
-        `itemTagsChanged` in its place, and writes a `last.log` line saying so. An added tag new to the catalog also
-        publishes `tagCatalogChanged`. Each apply writes a `last.log` line with its counts and elapsed time.
+        Adds the tags of `addTagIds` to and removes those of `removeTagIds` from every named item in one write. It
+        creates no tag, so a new tag is created first. An item id no item has is skipped. It publishes one
+        `itemTagsChanged` listing every named item in the library, or, when that event would list more than 1,000
+        items, `resyncRequired` with the reason `itemTagsChanged` in its place, and writes a `last.log` line saying so.
+        Each apply writes a `last.log` line with its counts and elapsed time.
       operationId: postTagEditorApplyItemTags
       requestBody:
         required: true
@@ -2618,12 +2618,17 @@ paths:
                   value:
                     error: The file is no longer in the library.
         "409":
-          description: Every named item already has each added tag and lacks each removed one, so nothing changes.
+          description: >-
+            A tag id the catalog doesn't have, as after another device deleted the tag, or every named item already has
+            each added tag and lacks each removed one, so nothing changes.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               examples:
+                noTag:
+                  value:
+                    error: One of the tags no longer exists.
                 unchanged:
                   value:
                     error: The tags were already that way.
@@ -2634,7 +2639,7 @@ paths:
     post:
       summary: Create or update category metadata
       description: |
-        A new category shows in every profile.
+        A new category shows in every profile. Publishes `tagCatalogChanged`.
       operationId: postTagEditorUpsertCategory
       requestBody:
         required: true
@@ -2654,21 +2659,22 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/tag-editor/upsert-tag:
+  /api/tag-editor/create-tag:
     post:
-      summary: Create or update tag metadata
+      summary: Create a tag
       description: |
-        A new tag shows in every profile.
-      operationId: postTagEditorUpsertTag
+        Creates a tag with the id the request gives it, in the category it names, or Uncategorized, shown in every
+        profile, and publishes `tagCatalogChanged`.
+      operationId: postTagEditorCreateTag
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UpsertTagRequest"
+              $ref: "#/components/schemas/CreateTagRequest"
       responses:
         "200":
-          description: Tag upserted
+          description: Tag created
         "400":
           description: Invalid request
           content:
@@ -2676,9 +2682,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: >
-            A tag with that name is already in the category the request names, or exists and no category is
-            named.
+          description: >-
+            Another tag has the name, ignoring case, in any category, or the id is already a tag's.
           content:
             application/json:
               schema:
@@ -2690,26 +2695,26 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/tag-editor/rename-tag:
+  /api/tag-editor/update-tag:
     post:
-      summary: Rename tag and optionally move category
+      summary: Rename a tag, move it to another category, or both
       description: |
-        Renames the tag, changing only the tag, or merges it into a tag with the new name, so every item, preset, and
-        profile filter that held it holds that tag instead, in one write. It publishes one `itemTagsChanged` listing
-        every item that held it, however many, since other devices retarget their filters from it. A rename to the same
-        name, as for a move to another category, publishes no `itemTagsChanged`. The tag keeps its visibility, a merge
-        keeps the visibility of the tag it merges into, and the route publishes `profilesChanged` too when a profile hid
-        either tag or a default filter named the old one.
-      operationId: postTagEditorRenameTag
+        Renames the tag, moves it to the category named, or both, changing only the tag, and publishes only
+        `tagCatalogChanged`. When another tag has the new name, ignoring case, the tag merges into that one, which
+        keeps its id and its own visibility, takes the new name, and moves to the category of the two that isn't
+        Uncategorized, the older tag's when neither is: every item, preset, and profile filter that held the merged tag
+        holds that one instead, in one write, and `tagCatalogChanged` lists the merge in `merges`. A merge publishes
+        `profilesChanged` too when a profile hid the merged tag or a default filter named it.
+      operationId: postTagEditorUpdateTag
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RenameTagRequest"
+              $ref: "#/components/schemas/UpdateTagRequest"
       responses:
         "200":
-          description: Tag renamed
+          description: Tag updated
         "400":
           description: Invalid request
           content:
@@ -2717,7 +2722,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: No tag has the old name.
+          description: The catalog has no tag of that id, as after another device deleted it.
           content:
             application/json:
               schema:
@@ -2725,7 +2730,7 @@ paths:
               examples:
                 noTag:
                   value:
-                    error: There's no tag named "Bob".
+                    error: That tag no longer exists.
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
@@ -2733,9 +2738,9 @@ paths:
     post:
       summary: Delete a tag
       description: |
-        Deletes the tag from the catalog, every item, presets, and profile filters, in one write, and publishes one
-        `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
-        from it, and `profilesChanged` too when a profile hid the tag or a default filter named it.
+        Deletes the tag from the catalog, every item, presets, and profile filters, in one write, and publishes only
+        `tagCatalogChanged`, from which each device drops the id, and `profilesChanged` too when a profile hid the tag
+        or a default filter named it.
       operationId: postTagEditorDeleteTag
       requestBody:
         required: true
@@ -2753,7 +2758,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: The library has no tag of that name.
+          description: The catalog has no tag of that id, as after another device deleted it.
           content:
             application/json:
               schema:
@@ -2761,7 +2766,7 @@ paths:
               examples:
                 noTag:
                   value:
-                    error: There's no tag named "Bob".
+                    error: That tag no longer exists.
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
@@ -2770,8 +2775,9 @@ paths:
       summary: Delete a category and optionally reassign tags
       description: |
         Its tags keep their own visibility, and its id leaves the match modes of presets' and profiles' filters and the
-        tag spread of their randomization settings, in one write. Publishes `profilesChanged` too when a profile hid the
-        category or a default filter had its match mode.
+        tag spread of their randomization settings, in one write, from which each device drops the id when
+        `tagCatalogChanged` arrives. Publishes `profilesChanged` too when a profile hid the category or a default filter
+        had its match mode.
       operationId: postTagEditorDeleteCategory
       requestBody:
         required: true
@@ -3015,10 +3021,10 @@ paths:
     post:
       summary: Apply auto-tag assignments
       description: |
-        Adds each assignment's tag to the files it names. For each tag that gained a file, it publishes one
-        `itemTagsChanged` listing the files that gained it, except that one `resyncRequired` with the reason
-        `itemTagsChanged`, published after the others, stands in for every tag's event that would list more than
-        1,000 items, with a `last.log` line saying so.
+        Adds each assignment's tag to the items it names, by item id, skipping an id no item has. For each tag that
+        gained an item, it publishes one `itemTagsChanged` listing the items that gained it, except that one
+        `resyncRequired` with the reason `itemTagsChanged`, published after the others, stands in for every tag's event
+        that would list more than 1,000 items, with a `last.log` line saying so.
       operationId: postAutoTagApply
       requestBody:
         required: true
@@ -3039,6 +3045,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >-
+            An assignment names a tag id the catalog doesn't have, as after another device deleted the tag, so nothing
+            is applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                noTag:
+                  value:
+                    error: One of the tags no longer exists.
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
@@ -3803,20 +3821,20 @@ components:
           description: |
             How selected tags in one category combine, keyed by category id: `And` (0) or `Or` (1), as a number
             or a name in any case. A category not listed is `And`.
-        selectedTags:
+        includedTagIds:
           type: array
           nullable: true
           items:
             type: string
           description: |
-            Tag names an item must match, ignoring case, combined by `globalMatchMode` and
-            `categoryLocalMatchModes`. Defaults to none.
-        excludedTags:
+            The ids of the tags an item must hold, combined by `globalMatchMode` and `categoryLocalMatchModes`. An id
+            no tag has matches no item. Defaults to none.
+        excludedTagIds:
           type: array
           nullable: true
           items:
             type: string
-          description: Tag names, ignoring case, that leave out any item holding one. Defaults to none.
+          description: The ids of the tags that leave out any item holding one. Defaults to none.
         includedSourceIds:
           type: array
           nullable: true
@@ -3917,7 +3935,7 @@ components:
             - $ref: "#/components/schemas/FilterState"
             - type: "null"
           description: >-
-            The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied.
+            The filter a filter preset was saved with, as it was posted, with later tag merges and deletions applied.
             Null for another kind's preset.
         values:
           anyOf:
@@ -4188,7 +4206,7 @@ components:
         - hasAudio
         - releaseDate
         - title
-        - tags
+        - tagIds
       properties:
         playCount:
           type: integer
@@ -4219,9 +4237,9 @@ components:
           $ref: "#/components/schemas/SharedDateValue"
         title:
           $ref: "#/components/schemas/SharedTextValue"
-        tags:
+        tagIds:
           type: array
-          description: The tags every one of them has, by name.
+          description: The ids of the tags every one of them has.
           items:
             type: string
 
@@ -4393,7 +4411,7 @@ components:
         - playCount
         - fingerprintAlgorithm
         - fingerprintVersion
-        - tags
+        - tagIds
       properties:
         id:
           type: string
@@ -4422,9 +4440,9 @@ components:
         fingerprintVersion:
           type: integer
           format: int32
-        tags:
+        tagIds:
           type: array
-          description: The item's tag names.
+          description: The ids of the item's tags, in the order the item holds them.
           items:
             type: string
         rating:
@@ -5299,8 +5317,7 @@ components:
         for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
         library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
         `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
-        more than 1,000 items. A
-        tag rename's or delete's `itemTagsChanged` is never replaced.
+        more than 1,000 items.
       required:
         - reason
         - lastEventId
@@ -5483,7 +5500,7 @@ components:
         - followsAllSources
         - sourceIds
         - defaultFilter
-        - hiddenTags
+        - hiddenTagIds
         - hiddenCategoryIds
         - hiddenPresetIds
       properties:
@@ -5513,10 +5530,10 @@ components:
           description: >-
             The profile's default filter, which Default and Clear all load, as it was saved, or null for the built-in
             default filter. A new profile starts with the default profile's.
-        hiddenTags:
+        hiddenTagIds:
           type: array
           description: >-
-            The tags, by name, that the profile hides by their own visibility, none for the default profile. A tag in
+            The ids of the tags that the profile hides by their own visibility, none for the default profile. A tag in
             a hidden category is hidden too, without being listed.
           items:
             type: string
@@ -5551,13 +5568,13 @@ components:
         What a profile added later would hide: the tags, categories, and presets new profiles don't show, which Show
         in's "Profiles added later" leaves unchecked. A new profile shows the rest.
       required:
-        - hiddenTags
+        - hiddenTagIds
         - hiddenCategoryIds
         - hiddenPresetIds
       properties:
-        hiddenTags:
+        hiddenTagIds:
           type: array
-          description: The tags, by name, that new profiles don't show.
+          description: The ids of the tags that new profiles don't show.
           items:
             type: string
         hiddenCategoryIds:
@@ -5591,11 +5608,11 @@ components:
           description: The chosen sources, read only when `followsAllSources` is false.
           items:
             type: string
-        hiddenTags:
+        hiddenTagIds:
           type: array
           nullable: true
           description: >-
-            The tags, by name, that the profile hides by their own visibility. Omitted or null hides what new
+            The ids of the tags that the profile hides by their own visibility. Omitted or null hides what new
             profiles hide.
           items:
             type: string
@@ -5645,10 +5662,10 @@ components:
             - $ref: "#/components/schemas/FilterState"
             - type: "null"
           description: The profile's new default filter.
-        hiddenTags:
+        hiddenTagIds:
           type: array
           nullable: true
-          description: The tags, by name, that the profile hides by their own visibility from now on.
+          description: The ids of the tags that the profile hides by their own visibility from now on.
           items:
             type: string
         hiddenCategoryIds:
@@ -5821,7 +5838,7 @@ components:
           enum: [tag, category, preset]
         id:
           type: string
-          description: The tag's name, or the category's or preset's id.
+          description: The tag's, category's, or preset's id.
         showsInNewProfiles:
           type: boolean
           description: Whether profiles added later show it, "Profiles added later" in Show in.
@@ -5846,8 +5863,11 @@ components:
 
     TagSnapshot:
       type: object
-      required: [name, categoryId]
+      required: [id, name, categoryId]
       properties:
+        id:
+          type: string
+          description: The tag's id, which never changes, as items, filters, presets, and profiles hold it.
         name:
           type: string
         categoryId:
@@ -5886,11 +5906,11 @@ components:
 
     TagItemCount:
       type: object
-      required: [name, itemCount]
+      required: [tagId, itemCount]
       properties:
-        name:
+        tagId:
           type: string
-          description: The tag's name.
+          description: The tag's id.
         itemCount:
           type: integer
           format: int32
@@ -5904,11 +5924,11 @@ components:
           type: array
           items:
             type: string
-        addTags:
+        addTagIds:
           type: array
           items:
             type: string
-        removeTags:
+        removeTagIds:
           type: array
           items:
             type: string
@@ -5926,32 +5946,42 @@ components:
           format: int32
           nullable: true
 
-    UpsertTagRequest:
+    CreateTagRequest:
       type: object
-      required: [name]
+      required: [id, name]
       properties:
+        id:
+          type: string
+          description: The new tag's id, made by the client, as a category's is.
         name:
           type: string
         categoryId:
           type: string
+          nullable: true
+          description: The tag's category. Omitted, null, or empty is Uncategorized.
 
-    RenameTagRequest:
+    UpdateTagRequest:
       type: object
-      required: [oldName, newName]
+      required: [id]
       properties:
-        oldName:
+        id:
           type: string
-        newName:
-          type: string
-        newCategoryId:
+        name:
           type: string
           nullable: true
+          description: >-
+            The tag's name from now on, its own in another case included. Omitted or null keeps its own, as a move to
+            another category sends, so it keeps a rename another device made meanwhile.
+        categoryId:
+          type: string
+          nullable: true
+          description: The tag's category from now on. Omitted or null keeps its own.
 
     DeleteTagRequest:
       type: object
-      required: [name]
+      required: [id]
       properties:
-        name:
+        id:
           type: string
 
     DeleteCategoryRequest:
@@ -6273,7 +6303,7 @@ components:
 
     DuplicateGroupItemResponse:
       type: object
-      required: [itemId, fullPath, sourceId, isFavorite, isBlacklisted, playCount, tags]
+      required: [itemId, fullPath, sourceId, isFavorite, isBlacklisted, playCount, tagIds]
       properties:
         itemId:
           type: string
@@ -6288,9 +6318,9 @@ components:
         playCount:
           type: integer
           format: int32
-        tags:
+        tagIds:
           type: array
-          description: The item's tag names, in name order, ignoring case.
+          description: The ids of the item's tags.
           items:
             type: string
         rating:
@@ -6377,9 +6407,9 @@ components:
 
     AutoTagMatchRowResponse:
       type: object
-      required: [tagName, totalMatchedCount, wouldChangeCount, files]
+      required: [tagId, totalMatchedCount, wouldChangeCount, files]
       properties:
-        tagName:
+        tagId:
           type: string
         totalMatchedCount:
           type: integer
@@ -6416,20 +6446,21 @@ components:
 
     AutoTagAssignment:
       type: object
-      required: [tagName, itemPaths]
+      required: [tagId, itemIds]
       properties:
-        tagName:
+        tagId:
           type: string
-        itemPaths:
+        itemIds:
           type: array
+          description: The catalog ids of the items to add the tag to.
           items:
             type: string
 
     AutoTagAppliedAssignment:
       type: object
-      required: [tagName, changedItemIds]
+      required: [tagId, changedItemIds]
       properties:
-        tagName:
+        tagId:
           type: string
         changedItemIds:
           type: array
@@ -6793,33 +6824,30 @@ components:
 
     ItemTagsChangedPayload:
       type: object
-      required: [resolvedItemIds, addedTags, removedTags, catalogReplacedTag, catalogReplacementTag]
+      required: [resolvedItemIds, addedTagIds, removedTagIds]
       properties:
         resolvedItemIds:
           type: array
           description: Catalog item ids of the files the change applies to.
           items:
             type: string
-        addedTags:
+        addedTagIds:
           type: array
+          description: The ids of the tags each of the files gained or already had.
           items:
             type: string
-        removedTags:
+        removedTagIds:
           type: array
+          description: The ids of the tags none of the files holds any longer.
           items:
             type: string
-        catalogReplacedTag:
-          type: string
-          nullable: true
-          description: Set when this event renames or deletes the tag in the catalog. Null for a per-item edit.
-        catalogReplacementTag:
-          type: string
-          nullable: true
-          description: The new name when catalogReplacedTag is a rename. Null when that tag was deleted, and for a per-item edit.
 
     TagCatalogChangedPayload:
       type: object
-      required: [reason, categories, tags]
+      description: >-
+        The tag catalog after a change. Each device drops the tag ids and category ids the catalog lacks from what it
+        holds, and moves each merge's `fromId` to its `intoId`.
+      required: [reason, categories, tags, merges]
       properties:
         reason:
           type: string
@@ -6831,12 +6859,30 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TagSnapshot"
+        merges:
+          type: array
+          description: The tags the change merged into another, none for any other change.
+          items:
+            $ref: "#/components/schemas/TagMerge"
+
+    TagMerge:
+      type: object
+      description: A tag merged into another, whose id items, filters, presets, and profiles now hold in its place.
+      required: [fromId, intoId]
+      properties:
+        fromId:
+          type: string
+          description: The id of the tag merged, which the catalog no longer has.
+        intoId:
+          type: string
+          description: The id of the tag it merged into.
 
     PresetCatalogChangedPayload:
       type: object
       description: >-
-        Published by each preset create, update, rename, reorder, and delete. Tag rename and delete publish none,
-        so clients see the presets they change through `tagCatalogChanged`.
+        Published by each preset create, update, rename, reorder, and delete. A tag's merge and delete publish none:
+        each device applies `tagCatalogChanged`'s merges and drops the ids it no longer lists in the presets it holds, as
+        the server did in the ones it stores.
       required:
         - presetId
         - clientId

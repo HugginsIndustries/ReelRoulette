@@ -17,6 +17,7 @@ import {
   type LibraryQueryRequest,
   type LibraryTileChange
 } from "../library/libraryQuerySession";
+import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 
 interface TileEffectCase {
@@ -25,8 +26,8 @@ interface TileEffectCase {
   loaded: boolean;
   before?: LibraryTileChange["before"];
   after?: LibraryTileChange["after"];
-  addedTags?: string[];
-  removedTags?: string[];
+  addedTagIds?: string[];
+  removedTagIds?: string[];
   rating?: number | null;
   previousRating?: number | null;
   playCount?: number;
@@ -68,7 +69,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     integratedLoudness: null,
     peakDb: null,
     rating: null,
-    tags: [],
+    tagIds: [],
     metadata: NO_METADATA,
     hasThumbnail: true,
     thumbnailVersion: "v1",
@@ -447,13 +448,13 @@ describe("libraryQuerySession", () => {
       previousIsBlacklisted: false
     }]);
     await session.applyPlayback(played("id-lower", 2));
-    await session.applyTags({ resolvedItemIds: ["id-lower"], addedTags: ["Night"], removedTags: [], catalogReplacedTag: null });
+    await session.applyTags({ resolvedItemIds: ["id-lower"], addedTagIds: ["t-night"], removedTagIds: [] });
 
     const [upper, lower] = session.snapshot().items;
     expect(calls).toBe(1);
     expect([upper?.isFavorite, lower?.isFavorite]).toEqual([false, true]);
     expect([upper?.playCount, lower?.playCount]).toEqual([0, 2]);
-    expect([upper?.tags, lower?.tags]).toEqual([[], ["Night"]]);
+    expect([upper?.tagIds, lower?.tagIds]).toEqual([[], ["t-night"]]);
   });
 
   it("patches playback while hidden and reloads when the sort can change order", async () => {
@@ -715,23 +716,23 @@ describe("libraryQuerySession", () => {
   it("reloads a tag filter and patches tags when no tag filter is active", async () => {
     const calls: string[] = [];
     const session = createLibraryQuerySession(async (request) => {
-      calls.push(String(request.filterState.selectedTags));
-      return page([item("a", { tags: calls.length > 1 ? ["Night"] : ["Day"] })], 1, 1);
+      calls.push(String(request.filterState.includedTagIds));
+      return page([item("a", { tagIds: calls.length > 1 ? ["t-night"] : ["t-day"] })], 1, 1);
     });
     await session.ensureLoaded(createDefaultFilterState(), controls());
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Night"], removedTags: ["Day"], catalogReplacedTag: null });
-    expect(session.snapshot().items[0]?.tags).toEqual(["Night"]);
+    await session.applyTags({ resolvedItemIds: ["a"], addedTagIds: ["t-night"], removedTagIds: ["t-day"] });
+    expect(session.snapshot().items[0]?.tagIds).toEqual(["t-night"]);
     expect(calls).toHaveLength(1);
 
-    await session.resetQuery({ ...createDefaultFilterState(), selectedTags: ["Night"] }, controls());
-    await session.applyTags({ resolvedItemIds: ["other"], addedTags: ["Night"], removedTags: [], catalogReplacedTag: null });
+    await session.resetQuery({ ...createDefaultFilterState(), includedTagIds: ["t-night"] }, controls());
+    await session.applyTags({ resolvedItemIds: ["other"], addedTagIds: ["t-night"], removedTagIds: [] });
     expect(calls).toHaveLength(3);
 
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Beach"], removedTags: [], catalogReplacedTag: null });
+    await session.applyTags({ resolvedItemIds: ["a"], addedTagIds: ["t-beach"], removedTagIds: [] });
     expect(calls).toHaveLength(3);
-    expect(session.snapshot().items[0]?.tags).toEqual(["Night", "Beach"]);
+    expect(session.snapshot().items[0]?.tagIds).toEqual(["t-night", "t-beach"]);
 
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: [], removedTags: ["Night"], catalogReplacedTag: null });
+    await session.applyTags({ resolvedItemIds: ["a"], addedTagIds: [], removedTagIds: ["t-night"] });
     expect(calls).toHaveLength(4);
   });
 
@@ -907,31 +908,34 @@ describe("libraryQuerySession", () => {
     expect(renders.slice(rendered)).toEqual(["keep"]);
   });
 
-  it("reloads a catalog rename or delete under any tag filter", async () => {
+  it("moves a merged tag's id to the tag it merged into on the loaded tiles, without a query", async () => {
     let calls = 0;
     const session = createLibraryQuerySession(async () => {
       calls += 1;
-      return page([item("a", { tags: ["Day"] })], 1, 1);
+      return page([item("a", { tagIds: ["t-day", "t-dawn"] }), item("b", { tagIds: ["t-night"] })], 2, 2);
     });
-    await session.ensureLoaded({ ...createDefaultFilterState(), selectedTags: ["Beach"] }, controls());
+    await session.ensureLoaded(createDefaultFilterState(), controls());
 
-    await session.applyTags({ resolvedItemIds: ["a"], addedTags: ["Dawn"], removedTags: ["Day"], catalogReplacedTag: "Day" });
+    session.applyTagMerges(new Map([["t-day", "t-dawn"]]));
 
-    expect(calls).toBe(2);
+    expect(session.snapshot().items.map((entry) => entry.tagIds)).toEqual([["t-dawn"], ["t-night"]]);
+    expect(calls).toBe(1);
   });
 
-  it("reloads with a tag name revised on the stored filter", async () => {
+  it("reloads with the filter a catalog change revised, and says whether it did", async () => {
     const calls: string[] = [];
     const session = createLibraryQuerySession(async (request) => {
-      calls.push(String(request.filterState.selectedTags));
+      calls.push(String(request.filterState.includedTagIds));
       return page([item("a")], 1, 1);
     });
-    await session.ensureLoaded({ ...createDefaultFilterState(), selectedTags: ["Day"] }, controls());
-    session.reviseStoredFilter((selected) => {
-      selected[0] = "Evening";
-    });
+    await session.ensureLoaded({ ...createDefaultFilterState(), includedTagIds: ["t-day", "t-gone"] }, controls());
+    const catalog = { categories: [], tags: [{ id: "t-dawn", name: "Dawn", categoryId: "" }] };
+
+    expect(session.reviseStoredFilter(tagCatalogChange({ ...catalog, merges: [{ fromId: "t-day", intoId: "t-dawn" }] }))).toBe(true);
+    expect(session.reviseStoredFilter(tagCatalogChange({ ...catalog, merges: [] }))).toBe(false);
     await session.reloadLoaded();
-    expect(calls).toEqual(["Day", "Evening"]);
+
+    expect(calls).toEqual(["t-day,t-gone", "t-dawn"]);
   });
 });
 
@@ -942,8 +946,8 @@ describe("library query decisions", () => {
       loaded: entry.loaded,
       before: entry.before ?? null,
       after: entry.after ?? null,
-      addedTags: entry.addedTags ?? [],
-      removedTags: entry.removedTags ?? [],
+      addedTagIds: entry.addedTagIds ?? [],
+      removedTagIds: entry.removedTagIds ?? [],
       rating: entry.rating ?? null,
       previousRating: entry.previousRating ?? null,
       playCount: entry.playCount,
@@ -956,7 +960,7 @@ describe("library query decisions", () => {
   it("reloads a tag save made here under any tag filter", () => {
     const open = createDefaultFilterState();
     expect(libraryQueryTagSaveEffect(open)).toBe("patch");
-    expect(libraryQueryTagSaveEffect({ ...open, excludedTags: ["Skip"] })).toBe("reload");
+    expect(libraryQueryTagSaveEffect({ ...open, excludedTagIds: ["t-skip"] })).toBe("reload");
   });
 
   it("sizes a reload to the loaded count, one request for up to the reload limit", () => {

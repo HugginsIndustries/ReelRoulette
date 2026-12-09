@@ -3,6 +3,7 @@ import { createDefaultFilterState, HEADER_PRESET_STARRED_VALUE, serializeFilterS
 import type { Profile } from "../profiles/profileModel";
 import { createAppStore, type ApiPreset, type AppStoreOptions, type KeptFilter, type PlayingItem } from "../state/appStore";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
+import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
@@ -334,7 +335,7 @@ const BEACH = {
   id: "preset-beach",
   kind: "filter" as const,
   name: "Beach",
-  filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach"] })
+  filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-beach"] })
 };
 
 /** A current filter as a profile keeps it. */
@@ -353,7 +354,7 @@ function loaded(active: Profile, filter: KeptFilter = null, profiles: Profile[] 
 
 describe("the current filter", () => {
   const labels = (store: ReturnType<typeof setup>["store"]) => store.presetMenu.value.entries.map((entry) => entry.label);
-  const shore = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) };
+  const shore = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-shore"] }) };
 
   it("is the one the profile keeps, with its preset, every field of it, and keeping it again changes nothing", () => {
     const full: FilterState = {
@@ -367,8 +368,8 @@ describe("the current filter", () => {
       mediaTypeFilter: 1,
       globalMatchMode: false,
       categoryLocalMatchModes: { "cat-mood": 1 },
-      selectedTags: ["Beach", "Sunset"],
-      excludedTags: ["Rain"],
+      includedTagIds: ["t-beach", "t-sunset"],
+      excludedTagIds: ["t-rain"],
       includedSourceIds: ["source-1"],
       minDurationSeconds: 90,
       maxDurationSeconds: 3600
@@ -417,7 +418,7 @@ describe("the current filter", () => {
 
   it("and a picked preset are read without AND match modes, so a preset saved with a leftover one shows unchanged", () => {
     const leftover = { ...BEACH, filterState: { ...BEACH.filterState, categoryLocalMatchModes: { "cat-places": 0 } } };
-    const { store } = loaded(MAIN, currentFilter({ selectedTags: ["Beach"], categoryLocalMatchModes: { "cat-places": 0, "cat-mood": 1 } }, null, false), [MAIN], [leftover]);
+    const { store } = loaded(MAIN, currentFilter({ includedTagIds: ["t-beach"], categoryLocalMatchModes: { "cat-places": 0, "cat-mood": 1 } }, null, false), [MAIN], [leftover]);
     expect(store.appliedFilter.value.categoryLocalMatchModes).toEqual({ "cat-mood": 1 });
 
     store.pickHeaderPreset("preset-beach");
@@ -426,11 +427,11 @@ describe("the current filter", () => {
   });
 
   it("stays as it was while changed, starred, and shows a deleted preset as Default*, keeping its id", () => {
-    const starred = loaded(MAIN, currentFilter({ selectedTags: ["Beach"], onlyNeverPlayed: true }, BEACH.id, false), [MAIN], [shore]).store;
-    expect([starred.appliedFilter.value.selectedTags, labels(starred)[0]]).toEqual([["Beach"], "Beach*"]);
+    const starred = loaded(MAIN, currentFilter({ includedTagIds: ["t-beach"], onlyNeverPlayed: true }, BEACH.id, false), [MAIN], [shore]).store;
+    expect([starred.appliedFilter.value.includedTagIds, labels(starred)[0]]).toEqual([["t-beach"], "Beach*"]);
 
-    const deleted = loaded(MAIN, currentFilter({ selectedTags: ["Beach"] }, BEACH.id, true), [MAIN], [FAVORITES]).store;
-    expect([deleted.appliedFilter.value.selectedTags, labels(deleted)[0], deleted.activePresetId.value]).toEqual([["Beach"], "Default*", BEACH.id]);
+    const deleted = loaded(MAIN, currentFilter({ includedTagIds: ["t-beach"] }, BEACH.id, true), [MAIN], [FAVORITES]).store;
+    expect([deleted.appliedFilter.value.includedTagIds, labels(deleted)[0], deleted.activePresetId.value]).toEqual([["t-beach"], "Default*", BEACH.id]);
 
     // A list that has the preset again shows it.
     deleted.presets.value = [BEACH];
@@ -452,19 +453,19 @@ describe("the current filter", () => {
     store.on("appliedFilterFollowed", followed);
 
     expect(store.presetsReloaded([shore], BEACH)).toBe(true);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-shore"]);
     expect(store.selectedPresetValue()).toBe("preset-beach");
     expect(followed).toHaveBeenCalledTimes(1);
     expect(picked).not.toHaveBeenCalled();
 
     // Without another device's change to the active preset, or while the applied filter isn't the preset's own as
     // it was, the filter stays, shown as modified.
-    const coast = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Coast"] }) };
+    const coast = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-coast"] }) };
     expect(store.presetsReloaded([coast], null)).toBe(false);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-shore"]);
     expect(labels(store)[0]).toBe("Beach*");
     expect(store.presetsReloaded([coast], BEACH)).toBe(false);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-shore"]);
     expect(followed).toHaveBeenCalledTimes(1);
     // Only the pick was kept.
     expect(filters).toHaveLength(1);
@@ -500,12 +501,12 @@ describe("the other kinds of presets", () => {
 
     store.pickHeaderPreset(BEACH.id);
     store.pickHeaderPreset(NIGHT.id);
-    expect([store.appliedFilter.value.selectedTags, store.selectedPresetValue(), filters.length]).toEqual([["Beach"], BEACH.id, 1]);
+    expect([store.appliedFilter.value.includedTagIds, store.selectedPresetValue(), filters.length]).toEqual([["t-beach"], BEACH.id, 1]);
 
     // Reloaded, with the filter preset changed elsewhere, after the others.
-    const shore = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) };
+    const shore = { ...BEACH, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-shore"] }) };
     expect(store.presetsReloaded([WILD, NIGHT, shore], BEACH)).toBe(true);
-    expect([store.appliedFilter.value.selectedTags, store.selectedPresetValue()]).toEqual([["Shore"], BEACH.id]);
+    expect([store.appliedFilter.value.includedTagIds, store.selectedPresetValue()]).toEqual([["t-shore"], BEACH.id]);
   });
 });
 
@@ -519,17 +520,40 @@ describe("profiles", () => {
     expect(store.profileListsTaken()).toBe(taken + 2);
   });
 
-  it("takes a renamed tag into each profile's default filter", () => {
-    const leavesOutBeach = serializeFilterStateForApi({ ...createDefaultFilterState(), excludedTags: ["Beach"] });
-    const { store } = loaded(MAIN, null, [MAIN, { ...KIDS, defaultFilter: leavesOutBeach }, TRAVEL]);
-    const rename = (tags: string[]) => {
-      const at = tags.indexOf("Beach");
-      if (at >= 0) tags[at] = "Shore";
-      return at >= 0;
-    };
+  it("takes a tag catalog change into each profile's default filter, keeping a profile whose filter it leaves as it is", () => {
+    const filter = serializeFilterStateForApi({
+      ...createDefaultFilterState(),
+      includedTagIds: ["t-sun"],
+      excludedTagIds: ["t-beach", "t-gone"],
+      categoryLocalMatchModes: { places: 1, weather: 1 }
+    });
+    const { store } = loaded(MAIN, null, [MAIN, { ...KIDS, defaultFilter: filter }, TRAVEL]);
+    const before = store.profiles.value!;
 
-    store.reviseDefaultFilters((selected, excluded) => rename(selected) || rename(excluded));
-    expect(store.profiles.value!.map((profile) => profile.defaultFilter?.excludedTags ?? null)).toEqual([null, ["Shore"], null]);
+    // Beach merged into Shore, the tag of t-gone and the Weather category deleted.
+    store.reviseDefaultFilters(
+      tagCatalogChange({
+        categories: [{ id: "places", name: "Places", sortOrder: 0 }],
+        tags: [
+          { id: "t-shore", name: "Shore", categoryId: "places" },
+          { id: "t-sun", name: "Sun", categoryId: "" }
+        ],
+        merges: [{ fromId: "t-beach", intoId: "t-shore" }]
+      })
+    );
+    const after = store.profiles.value!;
+    expect(after[1]!.defaultFilter).toMatchObject({ includedTagIds: ["t-sun"], excludedTagIds: ["t-shore"], categoryLocalMatchModes: { places: 1 } });
+    expect([after[0] === before[0], after[2] === before[2]]).toEqual([true, true]);
+  });
+
+  it("takes a deleted category out of tag spread's, saved and held alike, so the options show no change, keeping the held changes", () => {
+    const { store } = setup();
+    enterProfile(store, [MAIN], MAIN, profileState({ randomization: { spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people", "places"] } }));
+    store.setRandomOptions({ ...store.randomOptionsHeld.value, shuffle: false });
+
+    store.reviseRandomOptions(tagCatalogChange({ categories: [{ id: "people", name: "People", sortOrder: 0 }], tags: [], merges: [] }));
+    expect([store.randomOptions.value.spreadCategoryIds, store.randomOptionsHeld.value.spreadCategoryIds]).toEqual([["people"], ["people"]]);
+    expect(store.randomOptionsHeld.value).toEqual({ ...store.randomOptions.value, shuffle: false });
   });
 
   it("enters a profile with its values, filter, and preset together, says which is the first, and keeps nothing for it but the device's profile", () => {
@@ -537,17 +561,17 @@ describe("profiles", () => {
     store.presets.value = [FAVORITES, BEACH];
     store.presetsLoaded();
     const seen: unknown[] = [];
-    const see = (event: string) => seen.push([event, store.activeProfileId.value, store.advanceAfterSeconds.value, store.appliedFilter.value.selectedTags, store.selectedPresetValue()]);
+    const see = (event: string) => seen.push([event, store.activeProfileId.value, store.advanceAfterSeconds.value, store.appliedFilter.value.includedTagIds, store.selectedPresetValue()]);
     store.on("profileRead", () => see("profileRead"));
     store.on("profileSwitched", () => see("profileSwitched"));
 
     enterProfile(store, [MAIN, KIDS], MAIN, profileState({ settings: { "playback.advanceAfter": 5 } }));
-    const beach = profileState({ settings: { "playback.advanceAfter": 20 }, filter: currentFilter({ selectedTags: ["Beach"] }, BEACH.id, true) });
+    const beach = profileState({ settings: { "playback.advanceAfter": 20 }, filter: currentFilter({ includedTagIds: ["t-beach"] }, BEACH.id, true) });
     store.enterProfile(KIDS.id, beach);
     store.enterProfile(MAIN.id, profileState());
     expect(seen).toEqual([
       ["profileRead", MAIN.id, 5, [], ""],
-      ["profileSwitched", KIDS.id, 20, ["Beach"], BEACH.id],
+      ["profileSwitched", KIDS.id, 20, ["t-beach"], BEACH.id],
       ["profileSwitched", MAIN.id, 10, [], ""]
     ]);
     expect(JSON.parse(storage.values.get(ACTIVE_KEY)!)).toEqual({ id: MAIN.id, name: MAIN.name });
@@ -610,26 +634,26 @@ describe("profiles", () => {
     store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [] }, TRAVEL]);
     expect(changed).toHaveBeenCalledTimes(2);
     expect(store.profileSourceIds.value).toBeNull();
-    store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [], hiddenTags: ["Beach"] }, TRAVEL]);
+    store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [], hiddenTagIds: ["t-beach"] }, TRAVEL]);
     expect(changed).toHaveBeenCalledTimes(3);
-    store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [], hiddenTags: ["BEACH"], hiddenCategoryIds: ["places"] }, TRAVEL]);
+    store.takeProfiles([MAIN, { ...KIDS, followsAllSources: true, sourceIds: [], hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["places"] }, TRAVEL]);
     expect(changed).toHaveBeenCalledTimes(4);
   });
 
   it("keeps what a profile added later would hide from each whole list, through a saved profile's answer", () => {
     const { store } = loaded(MAIN);
     expect(store.newProfiles.value).toBeNull();
-    const hides = { hiddenTags: ["Beach"], hiddenCategoryIds: [], hiddenPresetIds: [BEACH.id] };
+    const hides = { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [BEACH.id] };
     store.takeProfiles([MAIN, KIDS], hides);
     store.takeSavedProfile({ ...KIDS, name: "Children" });
     expect(store.newProfiles.value).toEqual(hides);
   });
 
   it("lists only the presets the active profile shows, and shows a remembered preset it hides as Default*, its filter kept", () => {
-    const { store } = loaded(KIDS, currentFilter({ selectedTags: ["Beach"] }, BEACH.id, true), [MAIN, { ...KIDS, hiddenPresetIds: [BEACH.id] }, TRAVEL]);
+    const { store } = loaded(KIDS, currentFilter({ includedTagIds: ["t-beach"] }, BEACH.id, true), [MAIN, { ...KIDS, hiddenPresetIds: [BEACH.id] }, TRAVEL]);
     expect(store.shownFilterPresets.value.map((preset) => preset.id)).toEqual([FAVORITES.id]);
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default*", "Default", "Favorites"]);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Beach"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-beach"]);
 
     store.enterProfile(MAIN.id, profileState());
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites", "Beach"]);
@@ -640,15 +664,15 @@ describe("profiles", () => {
       id: "preset-sunny",
       kind: "filter" as const,
       name: "Sunny beach",
-      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach", "Sun"], categoryLocalMatchModes: { weather: 1 } })
+      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-beach", "t-sun"], categoryLocalMatchModes: { weather: 1 } })
     };
     const { store } = loaded(KIDS, null, [MAIN, { ...KIDS, hiddenCategoryIds: ["weather"] }, TRAVEL]);
-    store.tagCatalog.value = { categories: [], tags: [{ name: "Beach", categoryId: "places" }, { name: "Sun", categoryId: "weather" }] };
+    store.tagCatalog.value = { categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }, { id: "t-sun", name: "Sun", categoryId: "weather" }] };
     store.presets.value = [FAVORITES, SUNNY];
     store.presetsLoaded();
     store.pickHeaderPreset(SUNNY.id);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Beach", "Sun"]);
-    expect(store.shownApplied.value.selectedTags).toEqual(["Beach"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-beach", "t-sun"]);
+    expect(store.shownApplied.value.includedTagIds).toEqual(["t-beach"]);
     expect(store.shownApplied.value.categoryLocalMatchModes).toBeNull();
 
     // The Filter tab's Apply applies the filter as the profile shows it, which still names the preset.
@@ -662,21 +686,21 @@ describe("profiles", () => {
       id: "preset-sunny",
       kind: "filter" as const,
       name: "Sunny beach",
-      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach", "Sun"] })
+      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-beach", "t-sun"] })
     };
     const { store, filters } = loaded(KIDS, null, [MAIN, { ...KIDS, hiddenCategoryIds: ["weather"] }, TRAVEL]);
     store.presets.value = [FAVORITES, SUNNY];
     store.presetsLoaded();
     // The Filter tab's Apply of Sunny beach as Kids shows it, without Sun.
-    store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
+    store.appliedFilter.value = { ...createDefaultFilterState(), includedTagIds: ["t-beach"] };
     store.activePresetId.value = SUNNY.id;
     store.syncHeaderPresets();
     expect(store.presetMenu.value.selectedValue).toBe(HEADER_PRESET_STARRED_VALUE);
 
-    store.tagCatalog.value = { categories: [], tags: [{ name: "Beach", categoryId: "places" }, { name: "Sun", categoryId: "weather" }] };
+    store.tagCatalog.value = { categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }, { id: "t-sun", name: "Sun", categoryId: "weather" }] };
     expect(store.presetMenu.value.selectedValue).toBe(SUNNY.id);
     store.keepFilter();
-    expect(filters).toEqual([currentFilter({ selectedTags: ["Beach"] }, SUNNY.id, true)]);
+    expect(filters).toEqual([currentFilter({ includedTagIds: ["t-beach"] }, SUNNY.id, true)]);
   });
 
   it("takes the active preset's change to what the active profile hides without following it, so a tag shown again brings the new condition", () => {
@@ -684,14 +708,14 @@ describe("profiles", () => {
       id: "preset-sunny",
       kind: "filter" as const,
       name: "Sunny beach",
-      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach", "Sun"] })
+      filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-beach", "t-sun"] })
     };
-    const hiding = { ...KIDS, hiddenTags: ["Sun"] };
+    const hiding = { ...KIDS, hiddenTagIds: ["t-sun"] };
     const { store } = loaded(KIDS, null, [MAIN, hiding, TRAVEL]);
     store.presets.value = [FAVORITES, SUNNY];
     store.presetsLoaded();
     // The Filter tab's Apply of Sunny beach as Kids shows it, without Sun.
-    store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
+    store.appliedFilter.value = { ...createDefaultFilterState(), includedTagIds: ["t-beach"] };
     store.activePresetId.value = SUNNY.id;
     const followed = vi.fn();
     store.on("appliedFilterFollowed", followed);
@@ -699,22 +723,22 @@ describe("profiles", () => {
     // Renamed on another device, then changed only in its condition on Sun, which Kids hides: the applied filter takes
     // each as the preset has it, without following.
     expect(store.presetsReloaded([FAVORITES, { ...SUNNY, name: "Sunny" }], SUNNY)).toBe(false);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Beach", "Sun"]);
-    const rainy = { ...SUNNY, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Beach"], excludedTags: ["Sun"] }) };
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-beach", "t-sun"]);
+    const rainy = { ...SUNNY, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-beach"], excludedTagIds: ["t-sun"] }) };
     expect(store.presetsReloaded([FAVORITES, rainy], { ...SUNNY, name: "Sunny" })).toBe(false);
-    expect(store.appliedFilter.value).toMatchObject({ selectedTags: ["Beach"], excludedTags: ["Sun"] });
-    expect(store.shownApplied.value).toMatchObject({ selectedTags: ["Beach"], excludedTags: [] });
+    expect(store.appliedFilter.value).toMatchObject({ includedTagIds: ["t-beach"], excludedTagIds: ["t-sun"] });
+    expect(store.shownApplied.value).toMatchObject({ includedTagIds: ["t-beach"], excludedTagIds: [] });
     expect(followed).not.toHaveBeenCalled();
 
     // Kids shows Sun again: the applied filter is the preset's new one, unmodified.
     store.takeProfiles([MAIN, KIDS, TRAVEL]);
-    expect(store.shownApplied.value.excludedTags).toEqual(["Sun"]);
+    expect(store.shownApplied.value.excludedTagIds).toEqual(["t-sun"]);
     expect(store.presetMenu.value.selectedValue).toBe(SUNNY.id);
 
     // A change Kids sees is followed.
-    const shore = { ...SUNNY, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), selectedTags: ["Shore"] }) };
+    const shore = { ...SUNNY, filterState: serializeFilterStateForApi({ ...createDefaultFilterState(), includedTagIds: ["t-shore"] }) };
     expect(store.presetsReloaded([FAVORITES, shore], rainy)).toBe(true);
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
+    expect(store.appliedFilter.value.includedTagIds).toEqual(["t-shore"]);
     expect(followed).toHaveBeenCalledTimes(1);
   });
 

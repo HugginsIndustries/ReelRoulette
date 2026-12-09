@@ -14,7 +14,7 @@ namespace ReelRoulette.Core.Tests;
 /// </summary>
 public sealed class PresetRouteTests : IDisposable
 {
-    private const string AnnFilter = """{"selectedTags":["Ann","Bob"]}""";
+    private const string AnnFilter = """{"includedTagIds":["ann","bob"]}""";
 
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-preset-route-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
@@ -218,6 +218,7 @@ public sealed class PresetRouteTests : IDisposable
     {
         CatalogSeed.Write(
             _tempDir,
+            tags: [new SeedTag("Ann", Id: "ann"), new SeedTag("Bob", Id: "bob")],
             presets:
             [
                 new SeedPreset("Night", """{"favoritesMode":"only"}"""),

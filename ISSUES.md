@@ -16,7 +16,7 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 - **How much it matters**: Low. Each preset applies what it now holds and keeps its name in the Filter tab's preset list, where it can be renamed or deleted (inferred).
 - **Since**: v0.15.0 for a preset that shows as Default, which WebUI Tweaks named None before Profile Settings and Presets renamed it. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
 - **Where**:
-  - `DeleteTag` and `UpdateTag`'s merge in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/rename-tag` reach, remove the tag's id from each preset's included and excluded tags, or put the merged-into tag's id in its place, through `LibraryCatalogStoredValues`.
+  - `DeleteTag` and `UpdateTag`'s merge in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/update-tag` reach, remove the tag's id from each preset's included and excluded tags, or put the merged-into tag's id in its place, through `LibraryCatalogStoredValues`.
   - `resolvePresetAnchor` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts` names the default filter Default, and otherwise the first preset whose filter matches.
   - The server keeps such presets. Per-Preset Preset Writes makes the preset routes refuse a preset holding the default filter or another preset's, which tag deletes and merges don't go through.
 

@@ -7,6 +7,7 @@ import {
   click,
   FakeServer,
   json,
+  keepPresets,
   keepRandomOptions,
   keptState,
   MAIN_PROFILE,
@@ -45,8 +46,8 @@ const CATALOG = {
     { id: "moods", name: "Moods", sortOrder: 2 }
   ],
   tags: [
-    { name: "Beach", categoryId: "places" },
-    { name: "Alice", categoryId: "people" }
+    { id: "t-beach", name: "Beach", categoryId: "places" },
+    { id: "t-alice", name: "Alice", categoryId: "people" }
   ],
   tagCounts: [],
   itemCount: 0
@@ -434,6 +435,10 @@ describe("cycle card", () => {
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "0", "Eligible now": "10", Remaining: "10" }));
     await waitFor(() => expect(categoryLabels()).toEqual(["People", "Places"]));
     expect(cycleReads(server)).toHaveLength(2);
+    // The tab loads the catalog the resync dropped once, and the resync's catalog step, which a missed delete needs and
+    // which waits for the presets to reload, takes that one.
+    await waitFor(() => expect(server.requests("GET", "/api/presets")).toHaveLength(2));
+    await settle();
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(2);
   });
 
@@ -549,12 +554,55 @@ describe("Spread by tags", () => {
     await click(categoryBox("Places"));
     await apply();
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and People");
-    const renamed = { ...CATALOG, categories: CATALOG.categories.map((category) => (category.id === "people" ? { ...category, name: "Friends" } : category)) };
+    const renamed = { reason: "category", tags: CATALOG.tags, merges: [], categories: CATALOG.categories.map((category) => (category.id === "people" ? { ...category, name: "Friends" } : category)) };
     page.stream().emit("tagCatalogChanged", 1, renamed);
     await settle();
     expect(categoryLabels()).toEqual(["Friends", "Places"]);
     expect(categoryBox("Friends").checked).toBe(true);
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and Friends");
+  });
+
+  it("takes a deleted category out of the chosen ones and its presets, as the server does, staying on its preset with no change to apply or load", async () => {
+    const spread = { spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people", "places"] };
+    const server = serverPicking();
+    const presets = keepPresets([{ id: "preset-spread", kind: "randomization", name: "Spread", values: spread }], server);
+    keepRandomOptions(spread);
+    keptState().randomization.presetId = "preset-spread";
+    const page = await mount(server);
+    await openTab();
+    await waitFor(() => expect(categoryLabels()).toEqual(["People", "Places"]));
+    const heading = () => tab().querySelector("h2")!.textContent;
+    /** Whether Discard changes, Apply, and the Presets section's Load, on Spread, can be pressed. */
+    const pending = () =>
+      [
+        within(tab()).getByRole("button", { name: "Discard changes", hidden: true }),
+        applyButton(),
+        within(tab()).getByRole("button", { name: "Load preset", hidden: true })
+      ].map((each) => !(each as HTMLButtonElement).disabled);
+    await click(within(tab()).getByRole("tab", { name: "Presets", hidden: true }));
+    expect(within(tab()).getByRole<HTMLSelectElement>("combobox", { name: "Choose preset", hidden: true }).selectedOptions[0]!.textContent).toBe("Spread");
+    expect([heading(), ...pending()]).toEqual(["Preset: Spread", false, false, false]);
+
+    // People deleted, moving Alice to Uncategorized, which the server takes out of the preset and the options it keeps.
+    const deleted = {
+      reason: "category",
+      categories: [...CATALOG.categories.filter((category) => category.id !== "people"), { id: "uncategorized", name: "Uncategorized", sortOrder: 2147483647 }],
+      tags: CATALOG.tags.map((tag) => (tag.categoryId === "people" ? { ...tag, categoryId: "uncategorized" } : tag)),
+      merges: []
+    };
+    presets.list = [{ ...presets.list[0]!, values: { ...spread, spreadCategoryIds: ["places"] } }];
+    keepRandomOptions({ spreadCategoryIds: ["places"] });
+    server.on("POST", "/api/tag-editor/model", () => json({ ...CATALOG, ...deleted }));
+    page.stream().emit("tagCatalogChanged", 1, deleted);
+    await waitFor(() => expect(categoryLabels()).toEqual(["Places", "Uncategorized"]));
+    expect([categoryBox("Places").checked, categoryBox("Uncategorized").checked]).toEqual([true, false]);
+    expect([heading(), ...pending()]).toEqual(["Preset: Spread", false, false, false]);
+
+    // Another device's preset change loads the presets as the server keeps them, which the tab's options still are.
+    page.stream().emit("presetCatalogChanged", 2, { presetId: null, clientId: "another-client" });
+    await waitFor(() => expect(server.requests("GET", "/api/presets").length).toBeGreaterThan(1));
+    await settle();
+    expect([heading(), ...pending()]).toEqual(["Preset: Spread", false, false, false]);
   });
 
   it("leaves out of the list and the Random line the categories the active profile hides, and those whose tags it hides", async () => {
@@ -570,8 +618,8 @@ describe("Spread by tags", () => {
     expect(categoryBox("Places").checked).toBe(true);
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and Places");
 
-    // A tag hidden in another case takes its category's only tag.
-    page.stream().emit("profilesChanged", 1, { ...profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["BEACH"] }]), clientId: "another-client" });
+    // A hidden tag takes its category's only tag.
+    page.stream().emit("profilesChanged", 1, { ...profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTagIds: ["t-beach"] }]), clientId: "another-client" });
     await settle();
     expect(categoryLabels()).toEqual(["People"]);
     expect(randomLine()).toBe("Random: Shuffle · Spread by folder and People");

@@ -3,9 +3,9 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { compareTagNames } from "../library/tagNameOrder";
 import type { NormalizationAdjustment } from "../playback/loudnessNormalization";
 import { formatPlaybackTime } from "../playback/nowPlaying";
-import { showsTag, tagFold, type ProfileHidden } from "../profiles/profileVisibility";
+import { showsTag, type ProfileHidden } from "../profiles/profileVisibility";
 import { ratingText } from "../rating/rating";
-import type { TagCatalogSnapshot } from "../tags/tagCatalog";
+import { catalogTagsOf, tagsById, type CatalogTagSnapshot, type TagCatalogSnapshot } from "../tags/tagCatalog";
 import { bySortOrderThenName } from "../tags/tagEditorModel";
 import { isUncategorizedCategoryId } from "../tags/uncategorized";
 import { exactTimeText } from "../time/timeText";
@@ -39,7 +39,7 @@ export interface InfoFileView {
   /** Its rating in stars, or null for none, which shows with the rows. */
   rating: number | null;
   /** Its tags in the tag catalog's order, in a row of their own below the rows. */
-  tags: string[];
+  tags: CatalogTagSnapshot[];
   /** Why its info doesn't show, which is why its Edit can't open, or null while it shows. */
   infoReason: string | null;
 }
@@ -63,7 +63,7 @@ export interface InfoSeveralView {
   /** Each row's shared value, "Mixed", or a total, or null until the summary loads. */
   rows: InfoRow[] | null;
   /** The tags every file has, in the tag catalog's order. */
-  tags: string[];
+  tags: CatalogTagSnapshot[];
 }
 
 /** A row's value where the selected files differ. */
@@ -259,20 +259,19 @@ export function libraryCards(stats: LibraryStats): StatsCard[] {
 }
 
 /**
- * A file's tags the active profile shows, leaving out those it hides, `hidden`, in the order the Tags tab shows them: by
- * category, in the categories' saved order, then by name, with tags that have no category, or aren't in the catalog,
- * last. Without a catalog, by name.
+ * The catalog's tags of a file's tag ids, `ids`, that the active profile shows, leaving out those it hides, `hidden`, in
+ * the order the Tags tab shows them: by category, in the categories' saved order, then by name, with tags that have no
+ * category last. An id the catalog lacks, such as a tag another device deleted, has no name to show and is left out, as
+ * is every tag without a catalog.
  */
-export function orderTags(tags: readonly string[], catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): string[] {
+export function orderTags(ids: readonly string[], catalog: TagCatalogSnapshot | null, hidden: ProfileHidden | null): CatalogTagSnapshot[] {
   const categoryRank = new Map<string, number>();
   [...(catalog?.categories ?? [])]
     .filter((category) => !isUncategorizedCategoryId(category.id))
     .sort(bySortOrderThenName)
     .forEach((category, index) => categoryRank.set(category.id, index));
-  const tagRank = new Map<string, number>();
-  for (const tag of catalog?.tags ?? []) {
-    tagRank.set(tagFold(tag.name), categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER);
-  }
-  const rank = (name: string) => tagRank.get(tagFold(name)) ?? Number.MAX_SAFE_INTEGER;
-  return tags.filter((tag) => showsTag(hidden, tag)).sort((a, b) => rank(a) - rank(b) || compareTagNames(a, b));
+  const rank = (tag: CatalogTagSnapshot) => categoryRank.get(tag.categoryId) ?? Number.MAX_SAFE_INTEGER;
+  return catalogTagsOf(ids, tagsById(catalog))
+    .filter((tag) => showsTag(hidden, tag.id))
+    .sort((a, b) => rank(a) - rank(b) || compareTagNames(a.name, b.name));
 }

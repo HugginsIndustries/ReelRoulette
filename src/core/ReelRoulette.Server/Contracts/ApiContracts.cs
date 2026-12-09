@@ -59,8 +59,8 @@ public sealed class ProfileResponse
     /// <summary>The profile's default filter as it was saved, or null for the built-in default filter.</summary>
     public JsonElement? DefaultFilter { get; set; }
 
-    /// <summary>The tags, by name, that the profile hides by their own visibility, none for the default profile.</summary>
-    public List<string> HiddenTags { get; set; } = [];
+    /// <summary>The ids of the tags that the profile hides by their own visibility, none for the default profile.</summary>
+    public List<string> HiddenTagIds { get; set; } = [];
 
     /// <summary>The categories the profile hides, whose tags it hides too, none for the default profile.</summary>
     public List<string> HiddenCategoryIds { get; set; } = [];
@@ -79,8 +79,8 @@ public sealed class ProfileListResponse
 /// <summary>What a profile added later would hide: the tags, categories, and presets new profiles don't show.</summary>
 public sealed class NewProfilesResponse
 {
-    /// <summary>The tags, by name, that new profiles don't show.</summary>
-    public List<string> HiddenTags { get; set; } = [];
+    /// <summary>The ids of the tags that new profiles don't show.</summary>
+    public List<string> HiddenTagIds { get; set; } = [];
 
     public List<string> HiddenCategoryIds { get; set; } = [];
     public List<string> HiddenPresetIds { get; set; } = [];
@@ -565,8 +565,8 @@ public sealed class AddProfileRequest
 
     public List<string>? SourceIds { get; set; }
 
-    /// <summary>The tags, by name, that the profile hides by their own visibility; null for what new profiles hide.</summary>
-    public List<string>? HiddenTags { get; set; }
+    /// <summary>The ids of the tags that the profile hides by their own visibility; null for what new profiles hide.</summary>
+    public List<string>? HiddenTagIds { get; set; }
 
     /// <summary>The categories the profile hides; null for what new profiles hide.</summary>
     public List<string>? HiddenCategoryIds { get; set; }
@@ -592,8 +592,8 @@ public sealed class UpdateProfileRequest
     /// <summary>The profile's new default filter, a filter state object.</summary>
     public JsonElement? DefaultFilter { get; set; }
 
-    /// <summary>The tags, by name, that the profile hides by their own visibility from now on.</summary>
-    public List<string>? HiddenTags { get; set; }
+    /// <summary>The ids of the tags that the profile hides by their own visibility from now on.</summary>
+    public List<string>? HiddenTagIds { get; set; }
 
     /// <summary>The categories the profile hides from now on.</summary>
     public List<string>? HiddenCategoryIds { get; set; }
@@ -621,7 +621,7 @@ public sealed class VisibilityChange
     /// <summary><c>tag</c>, <c>category</c>, or <c>preset</c>.</summary>
     public string? Kind { get; set; }
 
-    /// <summary>The tag's name, or the category's or preset's id.</summary>
+    /// <summary>The tag's, category's, or preset's id.</summary>
     public string? Id { get; set; }
 
     public bool ShowsInNewProfiles { get; set; }
@@ -716,6 +716,9 @@ public sealed class TagCategorySnapshot
 
 public sealed class TagSnapshot
 {
+    /// <summary>The tag's id, which never changes, as items, filters, presets, and profiles hold it.</summary>
+    public string Id { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
     public string CategoryId { get; set; } = string.Empty;
 }
@@ -740,18 +743,18 @@ public sealed class TagEditorModelResponse
 
 public sealed class TagItemCount
 {
-    /// <summary>The tag's name as the items hold it.</summary>
-    public string Name { get; set; } = string.Empty;
+    /// <summary>The tag's id.</summary>
+    public string TagId { get; set; } = string.Empty;
 
-    /// <summary>How many of the requested items hold the tag, compared ignoring case.</summary>
+    /// <summary>How many of the requested items hold the tag.</summary>
     public int ItemCount { get; set; }
 }
 
 public sealed class ApplyItemTagsRequest
 {
     public List<string> ItemIds { get; set; } = [];
-    public List<string> AddTags { get; set; } = [];
-    public List<string> RemoveTags { get; set; } = [];
+    public List<string> AddTagIds { get; set; } = [];
+    public List<string> RemoveTagIds { get; set; } = [];
 }
 
 public sealed class UpsertCategoryRequest
@@ -761,22 +764,25 @@ public sealed class UpsertCategoryRequest
     public int? SortOrder { get; set; }
 }
 
-public sealed class UpsertTagRequest
+/// <summary>A new tag, with the id its client made for it, in a category or, with none, Uncategorized.</summary>
+public sealed class CreateTagRequest
 {
+    public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
-    public string CategoryId { get; set; } = string.Empty;
+    public string? CategoryId { get; set; }
 }
 
-public sealed class RenameTagRequest
+/// <summary>A tag's name and category from now on; a null name or category keeps its own.</summary>
+public sealed class UpdateTagRequest
 {
-    public string OldName { get; set; } = string.Empty;
-    public string NewName { get; set; } = string.Empty;
-    public string? NewCategoryId { get; set; }
+    public string Id { get; set; } = string.Empty;
+    public string? Name { get; set; }
+    public string? CategoryId { get; set; }
 }
 
 public sealed class DeleteTagRequest
 {
-    public string Name { get; set; } = string.Empty;
+    public string Id { get; set; } = string.Empty;
 }
 
 public sealed class DeleteCategoryRequest
@@ -1197,10 +1203,8 @@ public sealed class PlaybackRecordedPayload
 public sealed class ItemTagsChangedPayload
 {
     public List<string> ResolvedItemIds { get; set; } = [];
-    public List<string> AddedTags { get; set; } = [];
-    public List<string> RemovedTags { get; set; } = [];
-    public string? CatalogReplacedTag { get; set; }
-    public string? CatalogReplacementTag { get; set; }
+    public List<string> AddedTagIds { get; set; } = [];
+    public List<string> RemovedTagIds { get; set; } = [];
 }
 
 public sealed class SourceStateChangedPayload
@@ -1227,11 +1231,23 @@ public sealed class SourceRemovedPayload
     public string SourceId { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// The tag catalog after a change, from which each device drops the tag and category ids it lacks, and the tags the
+/// change merged into another, whose ids each device moves to the tag they merged into.
+/// </summary>
 public sealed class TagCatalogChangedPayload
 {
     public string Reason { get; set; } = string.Empty;
     public List<TagCategorySnapshot> Categories { get; set; } = [];
     public List<TagSnapshot> Tags { get; set; } = [];
+    public List<TagMerge> Merges { get; set; } = [];
+}
+
+/// <summary>A tag merged into another, whose id items, filters, presets, and profiles now hold in its place.</summary>
+public sealed class TagMerge
+{
+    public string FromId { get; set; } = string.Empty;
+    public string IntoId { get; set; } = string.Empty;
 }
 
 public sealed class PresetCatalogChangedPayload
@@ -1322,8 +1338,8 @@ public sealed class DuplicateGroupItemResponse
     public bool IsBlacklisted { get; set; }
     public int PlayCount { get; set; }
 
-    /// <summary>The item's tag names, in name order, ignoring case.</summary>
-    public List<string> Tags { get; set; } = [];
+    /// <summary>The ids of the item's tags.</summary>
+    public List<string> TagIds { get; set; } = [];
 
     /// <summary>The rating in stars, left out for an unrated item.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1378,7 +1394,7 @@ public sealed class AutoTagScanResponse
 
 public sealed class AutoTagMatchRowResponse
 {
-    public string TagName { get; set; } = string.Empty;
+    public string TagId { get; set; } = string.Empty;
     public int TotalMatchedCount { get; set; }
     public int WouldChangeCount { get; set; }
     public List<AutoTagMatchedFileResponse> Files { get; set; } = [];
@@ -1399,13 +1415,15 @@ public sealed class AutoTagApplyRequest
 
 public sealed class AutoTagAssignment
 {
-    public string TagName { get; set; } = string.Empty;
-    public List<string> ItemPaths { get; set; } = [];
+    public string TagId { get; set; } = string.Empty;
+
+    /// <summary>The catalog ids of the items to add the tag to.</summary>
+    public List<string> ItemIds { get; set; } = [];
 }
 
 public sealed class AutoTagAppliedAssignment
 {
-    public string TagName { get; set; } = string.Empty;
+    public string TagId { get; set; } = string.Empty;
     public List<string> ChangedItemIds { get; set; } = [];
 }
 
@@ -1509,8 +1527,8 @@ public sealed class LibraryItemSummaryDetails
     public SharedValue<DateOnly> ReleaseDate { get; set; } = new();
     public SharedTextValue Title { get; set; } = new();
 
-    /// <summary>The tags every one of them has, by name.</summary>
-    public List<string> Tags { get; set; } = [];
+    /// <summary>The ids of the tags every one of them has.</summary>
+    public List<string> TagIds { get; set; } = [];
 }
 
 /// <summary>

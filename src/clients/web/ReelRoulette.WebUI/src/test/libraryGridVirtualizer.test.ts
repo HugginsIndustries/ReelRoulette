@@ -34,7 +34,7 @@ function makeItem(index: number): LibraryProjectionItem {
     integratedLoudness: null,
     peakDb: null,
     rating: null,
-    tags: [],
+    tagIds: [],
     metadata: NO_METADATA,
     hasThumbnail: index % 2 === 0,
     thumbnailVersion: null,

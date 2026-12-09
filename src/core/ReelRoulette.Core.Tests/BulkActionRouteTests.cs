@@ -13,7 +13,8 @@ namespace ReelRoulette.Core.Tests;
 
 /// <summary>
 /// The routes that act on many items at once: every matching id for select all, bulk favorite, blacklist, and rating,
-/// deleting files and duplicate apply, which deletes through the same code, tag apply, and the tag counts across many
+/// deleting files and duplicate apply, which deletes through the same code, tag apply and Auto Tag apply, a tag's update
+/// and delete, which publish the tag catalog alone however many items hold the tag, and the tag counts across many
 /// items, each checked against shared/api/openapi.yaml.
 /// </summary>
 public sealed class BulkActionRouteTests : IDisposable
@@ -689,11 +690,11 @@ public sealed class BulkActionRouteTests : IDisposable
                 new SeedItem("two", "/media/two.mp4"),
                 new SeedItem("three", "/media/three.mp4") { Tags = ["Night", "Day"] }
             ],
-            tags: [new SeedTag("Night"), new SeedTag("Day")]);
+            tags: [new SeedTag("Night", Id: "night"), new SeedTag("Day", Id: "day")]);
         var state = new ServerStateService();
 
         var result = ServerHostComposition.ApplyItemTags(
-            new ApplyItemTagsRequest { ItemIds = ["one", "two", "three", "missing", "two"], AddTags = ["Night"], RemoveTags = ["Day"] },
+            new ApplyItemTagsRequest { ItemIds = ["one", "two", "three", "missing", "two"], AddTagIds = ["night"], RemoveTagIds = ["day"] },
             state,
             CreateOperations());
 
@@ -709,17 +710,15 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var line = Assert.Single(LogLines(), line => line.Contains("Apply item tags", StringComparison.Ordinal));
         Assert.Contains("[info] Apply item tags adds=1 removes=1 count=3 changed=2 elapsedMs=", line);
-        Assert.DoesNotContain("Night", line);
-        Assert.DoesNotContain("Day", line);
     }
 
     [Fact]
     public void ApplyItemTags_LogsAnApplyThatChangesNothing()
     {
-        CatalogSeed.Write(_dataDir, items: [new SeedItem("one", "/media/one.mp4") { Tags = ["Night"] }], tags: [new SeedTag("Night")]);
+        CatalogSeed.Write(_dataDir, items: [new SeedItem("one", "/media/one.mp4") { Tags = ["Night"] }], tags: [new SeedTag("Night", Id: "night")]);
 
         var result = ServerHostComposition.ApplyItemTags(
-            new ApplyItemTagsRequest { ItemIds = ["one"], AddTags = ["Night"] },
+            new ApplyItemTagsRequest { ItemIds = ["one"], AddTagIds = ["night"] },
             new ServerStateService(),
             CreateOperations());
 
@@ -733,11 +732,11 @@ public sealed class BulkActionRouteTests : IDisposable
     [InlineData(1001)]
     public void ApplyItemTags_PublishesItemTagsChangedUpToTheCap_AndResyncRequiredInItsPlacePastIt(int named)
     {
-        var ids = SeedItems(named, tags: ["Night"]);
+        var ids = SeedItems(named, tags: ["Night"], otherTags: ["Day"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
         var result = ServerHostComposition.ApplyItemTags(
-            new ApplyItemTagsRequest { ItemIds = ids, AddTags = ["Day"], RemoveTags = ["Night"] },
+            new ApplyItemTagsRequest { ItemIds = ids, AddTagIds = ["day"], RemoveTagIds = ["night"] },
             state,
             CreateOperations());
 
@@ -751,12 +750,11 @@ public sealed class BulkActionRouteTests : IDisposable
     [InlineData(1001)]
     public void AutoTagApply_PublishesItemTagsChangedUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
     {
-        SeedItems(changed, tags: ["Night"]);
+        var ids = SeedItems(changed, tags: ["Night"], otherTags: ["Day"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
-        var paths = Enumerable.Range(0, changed).Select(index => Path.Combine(_mediaDir, $"clip-{index}.mp4")).ToList();
 
         var result = ServerHostComposition.ApplyAutoTags(
-            new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagName = "Day", ItemPaths = paths }] },
+            new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagId = "day", ItemIds = ids }] },
             CreateOperations(),
             state);
 
@@ -770,91 +768,199 @@ public sealed class BulkActionRouteTests : IDisposable
     [Fact]
     public void AutoTagApply_PublishesOneResyncRequired_InPlaceOfEveryTagPastTheCap()
     {
-        SeedItems(1001, tags: ["Night"]);
+        var ids = SeedItems(1001, tags: ["Night"], otherTags: ["Day", "Dawn", "Dusk"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
-        var paths = Enumerable.Range(0, 1001).Select(index => Path.Combine(_mediaDir, $"clip-{index}.mp4")).ToList();
 
         ServerHostComposition.ApplyAutoTags(
             new AutoTagApplyRequest
             {
                 Assignments =
                 [
-                    new AutoTagAssignment { TagName = "Day", ItemPaths = paths },
-                    new AutoTagAssignment { TagName = "Dawn", ItemPaths = paths.Take(2).ToList() },
-                    new AutoTagAssignment { TagName = "Dusk", ItemPaths = paths }
+                    new AutoTagAssignment { TagId = "day", ItemIds = ids },
+                    new AutoTagAssignment { TagId = "dawn", ItemIds = ids.Take(2).ToList() },
+                    new AutoTagAssignment { TagId = "dusk", ItemIds = ids }
                 ]
             },
             CreateOperations(),
             state);
 
-        var events = state.GetReplayAfter(0).Events.Where(envelope => envelope.EventType != "tagCatalogChanged").ToList();
+        var events = state.GetReplayAfter(0).Events;
         Assert.Equal(["itemTagsChanged", "resyncRequired"], events.Select(envelope => envelope.EventType));
         var dawn = Assert.IsType<ItemTagsChangedPayload>(events[0].Payload);
-        Assert.Equal("Dawn", Assert.Single(dawn.AddedTags));
+        Assert.Equal(["dawn"], dawn.AddedTagIds);
         Assert.Equal(2, dawn.ResolvedItemIds.Count);
         Assert.Equal("itemTagsChanged", Assert.IsType<ResyncRequiredPayload>(events[1].Payload).Reason);
         var line = Assert.Single(LogLines(), line => line.Contains("in place of", StringComparison.Ordinal));
         Assert.Contains("[info] Published resyncRequired in place of 2 itemTagsChanged events, which would have listed 2002 items.", line);
     }
 
-    // Other devices retarget their filters from a rename's or delete's itemTagsChanged, so it lists every item.
     [Fact]
-    public void RenameTag_ListsEveryItemThatHeldTheTag_PastTheCap()
+    public void AutoTagApply_AddsTheTagToTheItemsNamed_SkippingAnIdNoItemHas_AndPublishesOnlyItemTagsChanged()
     {
-        var ids = SeedItems(1001, tags: ["Night"]);
+        var ids = SeedItems(3, tags: ["Night"], otherTags: ["Day"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Night", NewName = "Evening" }, state, new LibraryPresetService(state), CreateOperations(), CreateProfiles(state));
+        var result = ServerHostComposition.ApplyAutoTags(
+            new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagId = "day", ItemIds = [ids[0], "gone", ids[2]] }] },
+            CreateOperations(),
+            state);
 
-        var renamed = SingleItemTagsChanged(state);
-        Assert.Equal(ids, renamed.ResolvedItemIds);
-        Assert.Equal(("Night", "Evening"), (renamed.CatalogReplacedTag, renamed.CatalogReplacementTag));
+        var applied = Assert.Single(Assert.IsType<AutoTagApplyResponse>(Value(result)).Applied);
+        Assert.Equal("day", applied.TagId);
+        Assert.Equal([ids[0], ids[2]], applied.ChangedItemIds);
+        Assert.Equal([["night", "day"], ["night"], ["night", "day"]], ItemTagIds(ids));
+        var envelope = Assert.Single(state.GetReplayAfter(0).Events);
+        Assert.Equal("itemTagsChanged", envelope.EventType);
+        var payload = Assert.IsType<ItemTagsChangedPayload>(envelope.Payload);
+        Assert.Equal([ids[0], ids[2]], payload.ResolvedItemIds);
+        Assert.Equal(["day"], payload.AddedTagIds);
+        Assert.Empty(payload.RemovedTagIds);
+    }
+
+    // The scan named the tags, and another device deleted one since, so the apply changes nothing for any of them.
+    [Fact]
+    public void AutoTagApply_WithAnAssignmentWhoseTagIsGone_IsRefused_AndAppliesNoneOfThem()
+    {
+        var ids = SeedItems(2, otherTags: ["Day", "Dawn"]);
+        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var operations = CreateOperations();
+        Assert.True(operations.DeleteTag(new DeleteTagRequest { Id = "dawn" }));
+
+        var result = ServerHostComposition.ApplyAutoTags(
+            new AutoTagApplyRequest
+            {
+                Assignments =
+                [
+                    new AutoTagAssignment { TagId = "day", ItemIds = ids },
+                    new AutoTagAssignment { TagId = "dawn", ItemIds = ids }
+                ]
+            },
+            operations,
+            state);
+
+        Assert.Equal(StatusCodes.Status409Conflict, Status(result));
+        Assert.Equal("One of the tags no longer exists.", OpenApiSpec.ErrorReason(result));
+        Assert.Equal([[], []], ItemTagIds(ids));
+        Assert.Empty(state.GetReplayAfter(0).Events);
+    }
+
+    // Items hold a tag by id, which a rename or a move keeps, so devices need only the catalog, however many items hold it.
+    [Theory]
+    [InlineData("Evening", null)]
+    [InlineData("Night", "mood")]
+    public void UpdateTag_ARenameOrAMove_PublishesOnlyTheTagCatalog_WithNoMerges_HoweverManyItemsHoldTheTag(string name, string? categoryId)
+    {
+        var ids = SeedItems(1001, tags: ["Night"]);
+        Assert.True(CatalogOpen.Host(_dataDir).Session.UpsertCategory("mood", "Mood", 1));
+        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+
+        var result = ServerHostComposition.UpdateTag(
+            new UpdateTagRequest { Id = "night", Name = name, CategoryId = categoryId },
+            state,
+            new LibraryPresetService(state),
+            CreateOperations(),
+            CreateProfiles(state));
+
+        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        var catalog = SingleTagCatalogChanged(state);
+        Assert.Empty(catalog.Merges);
+        var tag = Assert.Single(catalog.Tags);
+        Assert.Equal(("night", name, categoryId ?? "uncategorized"), (tag.Id, tag.Name, tag.CategoryId));
+        Assert.All(ItemTagIds(ids), tagIds => Assert.Equal(["night"], tagIds));
     }
 
     [Fact]
-    public void DeleteTag_ListsEveryItemThatHeldTheTag_PastTheCap()
+    public void UpdateTag_AMerge_PublishesOnlyTheTagCatalog_ListingTheMerge_AndMovesTheMergedIdInItems()
+    {
+        var ids = SeedItems(1001, tags: ["Night"], otherTags: ["Evening"]);
+        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+
+        var result = ServerHostComposition.UpdateTag(
+            new UpdateTagRequest { Id = "night", Name = "evening" },
+            state,
+            new LibraryPresetService(state),
+            CreateOperations(),
+            CreateProfiles(state));
+
+        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        var catalog = SingleTagCatalogChanged(state);
+        Assert.Equal([("night", "evening")], catalog.Merges.Select(merge => (merge.FromId, merge.IntoId)));
+        Assert.Equal(["evening"], catalog.Tags.Select(tag => tag.Id));
+        Assert.All(ItemTagIds(ids), tagIds => Assert.Equal(["evening"], tagIds));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(catalog.Merges[0]), "TagMerge");
+    }
+
+    // A profile that hid the tag hides it no longer, so profiles change too; otherwise devices need only the catalog.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeleteTag_PublishesOnlyTheTagCatalog_WithNoMerges_AndProfilesChangedWhenAProfileHidTheTag_HoweverManyItemsHoldIt(bool hidden)
     {
         var ids = SeedItems(1001, tags: ["Night"]);
         var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        // One catalog for every service, as the server has.
+        var host = CatalogOpen.Host(_dataDir);
+        var profiles = new LibraryProfileService(host, state);
+        if (hidden)
+        {
+            var kids = profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null).Profile!.Id;
+            Assert.Equal(ProfileWriteStatus.Done, profiles.SetVisibility([new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "night", false, [])], null).Status);
+            Assert.Equal(["night"], profiles.GetProfiles().Single(profile => profile.Id == kids).HiddenTagIds);
+        }
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Night" }, state, new LibraryPresetService(state), CreateOperations(), CreateProfiles(state));
+        var revision = state.GetCurrentRevision();
 
-        var deleted = SingleItemTagsChanged(state);
-        Assert.Equal(ids, deleted.ResolvedItemIds);
-        Assert.Equal("Night", deleted.CatalogReplacedTag);
+        var result = ServerHostComposition.DeleteTag(
+            new DeleteTagRequest { Id = "night" },
+            state,
+            new LibraryPresetService(state),
+            new LibraryOperationsService(host, new ServerLogService(_dataDir)),
+            profiles);
+
+        Assert.Equal(StatusCodes.Status200OK, Status(result));
+        var events = state.GetReplayAfter(revision).Events;
+        Assert.Equal(
+            hidden ? ["profilesChanged", "tagCatalogChanged"] : ["tagCatalogChanged"],
+            events.Select(envelope => envelope.EventType));
+        var catalog = Assert.IsType<TagCatalogChangedPayload>(events[^1].Payload);
+        Assert.Empty(catalog.Merges);
+        Assert.Empty(catalog.Tags);
+        Assert.All(ItemTagIds(ids), Assert.Empty);
     }
 
     [Fact]
-    public void TagModel_CountsEachTagAcrossTheItems_IgnoringCase_MatchingItsSchemas()
+    public void TagModel_CountsEachTagAcrossTheItems_ByTagId_MatchingItsSchemas()
     {
         CatalogSeed.Write(
             _dataDir,
             items:
             [
                 new SeedItem("one", "/media/one.mp4") { Tags = ["Night", "Ann"] },
-                new SeedItem("two", "/media/two.mp4") { Tags = ["night"] },
+                new SeedItem("two", "/media/two.mp4") { Tags = ["Night"] },
                 new SeedItem("three", "/media/three.mp4") { Tags = ["Ann"] },
                 new SeedItem("other", "/media/other.mp4") { Tags = ["Other"] }
             ],
-            tags: [new SeedTag("Night"), new SeedTag("Ann"), new SeedTag("Other")]);
+            tags: [new SeedTag("Night", Id: "night"), new SeedTag("Ann", Id: "ann"), new SeedTag("Other", Id: "other")]);
         var operations = CreateOperations();
         var request = new TagEditorModelRequest { ItemIds = ["one", "two", "three", "missing", "one", "ONE"] };
 
         var counts = operations.GetTagEditorModel(request);
 
         Assert.Equal(3, counts.ItemCount);
-        // "Night" and "night" are one tag, named as one of the items holds it.
-        Assert.Equal([("Ann", 2), ("Night", 2)], counts.TagCounts.Select(tag => (tag.Name, tag.ItemCount)));
-        Assert.Equal(3, counts.Tags.Count);
+        Assert.Equal([("ann", 2), ("night", 2)], counts.TagCounts.Select(tag => (tag.TagId, tag.ItemCount)).Order());
+        Assert.Equal(
+            [("ann", "Ann"), ("night", "Night"), ("other", "Other")],
+            counts.Tags.Select(tag => (tag.Id, tag.Name)).Order());
         var json = OpenApiSpec.SerializeAsServer(counts);
         OpenApiSpec.AssertMatchesSchema(json, "TagEditorModelResponse");
         OpenApiSpec.AssertMatchesSchema(json.GetProperty("tagCounts")[0], "TagItemCount");
+        OpenApiSpec.AssertMatchesSchema(json.GetProperty("tags")[0], "TagSnapshot");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "TagEditorModelRequest");
 
         // One item's tags are counts too, each held by the one item.
         var single = operations.GetTagEditorModel(new TagEditorModelRequest { ItemIds = ["one"] });
         Assert.Equal(1, single.ItemCount);
-        Assert.Equal([("Ann", 1), ("Night", 1)], single.TagCounts.Select(tag => (tag.Name, tag.ItemCount)));
+        Assert.Equal([("ann", 1), ("night", 1)], single.TagCounts.Select(tag => (tag.TagId, tag.ItemCount)).Order());
 
         // No item ids, as the Filter tab and the tag catalog send, read the catalog with no counts.
         var catalog = operations.GetTagEditorModel(new TagEditorModelRequest { ItemIds = [] });
@@ -872,9 +978,9 @@ public sealed class BulkActionRouteTests : IDisposable
     public void TagCounts_CountItemsAcrossMoreIdsThanOneChunk()
     {
         var items = Enumerable.Range(0, 1203)
-            .Select(index => new SeedItem($"item-{index}", $"/media/{index}.mp4") { Tags = index % 2 == 0 ? ["Even", "All"] : ["all"] })
+            .Select(index => new SeedItem($"item-{index}", $"/media/{index}.mp4") { Tags = index % 2 == 0 ? ["Even", "All"] : ["All"] })
             .ToList();
-        CatalogSeed.Write(_dataDir, items: items);
+        CatalogSeed.Write(_dataDir, items: items, tags: [new SeedTag("Even", Id: "even"), new SeedTag("All", Id: "all")]);
 
         var counts = CreateOperations().GetTagEditorModel(new TagEditorModelRequest
         {
@@ -882,10 +988,9 @@ public sealed class BulkActionRouteTests : IDisposable
         });
 
         Assert.Equal(1203, counts.ItemCount);
-        Assert.Equal(1203, Assert.Single(counts.TagCounts, tag => tag.Name.Equals("all", StringComparison.OrdinalIgnoreCase)).ItemCount);
-        Assert.Equal(602, Assert.Single(counts.TagCounts, tag => tag.Name == "Even").ItemCount);
+        Assert.Equal(1203, Assert.Single(counts.TagCounts, tag => tag.TagId == "all").ItemCount);
+        Assert.Equal(602, Assert.Single(counts.TagCounts, tag => tag.TagId == "even").ItemCount);
     }
-
     [Fact]
     public void QueryIdsAndRequest_MatchTheirSchemas()
     {
@@ -968,7 +1073,8 @@ public sealed class BulkActionRouteTests : IDisposable
                     Tags = ["Beach", "Sunset"],
                     Metadata = new ItemMetadata { Title = "Encore", ReleaseDate = new DateOnly(1, 1, 1) }
                 }
-            ]);
+            ],
+            tags: [new SeedTag("Beach", Id: "beach"), new SeedTag("Sunset", Id: "sunset")]);
         var operations = CreateOperations();
         var request = new LibraryItemSummaryRequest { ItemIds = ["first", "second"], Details = true };
 
@@ -980,7 +1086,7 @@ public sealed class BulkActionRouteTests : IDisposable
         Assert.Equal((true, (string?)null), (details.Title.Mixed, details.Title.Value));
         Assert.Equal((false, (bool?)true), (details.HasAudio.Mixed, details.HasAudio.Value));
         Assert.Equal((false, (double?)null), (details.Rating.Mixed, details.Rating.Value));
-        Assert.Equal(["Beach"], details.Tags);
+        Assert.Equal(["beach"], details.TagIds);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "LibraryItemSummaryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "LibraryItemSummaryResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details), "LibraryItemSummaryDetails");
@@ -996,9 +1102,10 @@ public sealed class BulkActionRouteTests : IDisposable
 
     /// <summary>
     /// Seeds <paramref name="count"/> items, with files on disk when asked, each holding <paramref name="tags"/>, which
-    /// the tag catalog holds too, and returns their ids.
+    /// the tag catalog holds too with <paramref name="otherTags"/>, each with its name in lower case as its id, and
+    /// returns their ids.
     /// </summary>
-    private List<string> SeedItems(int count, bool withFiles = false, IReadOnlyList<string>? tags = null)
+    private List<string> SeedItems(int count, bool withFiles = false, IReadOnlyList<string>? tags = null, IReadOnlyList<string>? otherTags = null)
     {
         var items = Enumerable.Range(0, count)
             .Select(index =>
@@ -1012,17 +1119,20 @@ public sealed class BulkActionRouteTests : IDisposable
                 return new SeedItem($"item-{index:D4}", path) { Tags = [.. tags ?? []] };
             })
             .ToList();
-        CatalogSeed.Write(_dataDir, items: items, tags: (tags ?? []).Select(tag => new SeedTag(tag)));
+        CatalogSeed.Write(
+            _dataDir,
+            items: items,
+            tags: (tags ?? []).Concat(otherTags ?? []).Select(tag => new SeedTag(tag, Id: tag.ToLowerInvariant())));
         return items.Select(item => item.Id).ToList();
     }
 
     /// <summary>
-    /// The one published event, besides the tag catalog, is <paramref name="eventType"/> for at most 1,000 items, and
-    /// otherwise resyncRequired in its place, with the revision before it and its own, and a last.log line saying so.
+    /// The one published event is <paramref name="eventType"/> for at most 1,000 items, and otherwise resyncRequired in
+    /// its place, with the revision before it and its own, and a last.log line saying so.
     /// </summary>
     private void AssertListedOrReplaced(ServerStateService state, string eventType, int itemCount, Action<object> assertListed)
     {
-        var envelope = Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType != "tagCatalogChanged");
+        var envelope = Assert.Single(state.GetReplayAfter(0).Events);
         var replacedLines = LogLines().Where(line => line.Contains("in place of", StringComparison.Ordinal)).ToList();
         if (itemCount <= 1000)
         {
@@ -1040,13 +1150,28 @@ public sealed class BulkActionRouteTests : IDisposable
         Assert.Contains($"[info] Published resyncRequired in place of {eventType}, which would have listed {itemCount} items.", line);
     }
 
-    /// <summary>The one published event besides the tag catalog, an itemTagsChanged, with no resyncRequired in its place.</summary>
-    private ItemTagsChangedPayload SingleItemTagsChanged(ServerStateService state)
+    /// <summary>The one published event, a tagCatalogChanged matching its schemas, with no resyncRequired in its place.</summary>
+    private TagCatalogChangedPayload SingleTagCatalogChanged(ServerStateService state)
     {
-        var envelope = Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType != "tagCatalogChanged");
-        Assert.Equal("itemTagsChanged", envelope.EventType);
+        var envelope = Assert.Single(state.GetReplayAfter(0).Events);
+        Assert.Equal("tagCatalogChanged", envelope.EventType);
         Assert.DoesNotContain(LogLines(), line => line.Contains("in place of", StringComparison.Ordinal));
-        return Assert.IsType<ItemTagsChangedPayload>(envelope.Payload);
+        var payload = Assert.IsType<TagCatalogChangedPayload>(envelope.Payload);
+        var json = OpenApiSpec.SerializeAsServer(payload);
+        OpenApiSpec.AssertMatchesSchema(json, "TagCatalogChangedPayload");
+        foreach (var tag in json.GetProperty("tags").EnumerateArray())
+        {
+            OpenApiSpec.AssertMatchesSchema(tag, "TagSnapshot");
+        }
+
+        return payload;
+    }
+
+    /// <summary>The ids of each item's tags, in the order of <paramref name="itemIds"/>.</summary>
+    private List<List<string>> ItemTagIds(IEnumerable<string> itemIds)
+    {
+        var session = CatalogOpen.Host(_dataDir).Session;
+        return [.. itemIds.Select(id => session.ReadListedItem(id)!.TagIds.ToList())];
     }
 
     private IResult DeleteFiles(

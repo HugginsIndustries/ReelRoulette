@@ -41,8 +41,10 @@ export interface FilterState {
   /** true = AND across categories, false = OR; null/absent treated as AND on server via Core */
   globalMatchMode: boolean | null;
   categoryLocalMatchModes: Record<string, TagMatchMode> | null;
-  selectedTags: string[];
-  excludedTags: string[];
+  /** The ids of the tags an item must hold, combined by the match modes. */
+  includedTagIds: string[];
+  /** The ids of the tags that leave out any item holding one. */
+  excludedTagIds: string[];
   includedSourceIds: string[];
   minDurationSeconds: number | null;
   maxDurationSeconds: number | null;
@@ -68,8 +70,8 @@ export function createDefaultFilterState(): FilterState {
     mediaTypeFilter: MEDIA_TYPE_FILTER.All,
     globalMatchMode: true,
     categoryLocalMatchModes: null,
-    selectedTags: [],
-    excludedTags: [],
+    includedTagIds: [],
+    excludedTagIds: [],
     includedSourceIds: [],
     minDurationSeconds: null,
     maxDurationSeconds: null,
@@ -265,24 +267,11 @@ export function headerPresetListAfterPick(
   return headerPresetListForFilter(filter, presets, previousBase, defaultFilter, view);
 }
 
-/**
- * A copy of a stored filter whose included and excluded tags `revise` has rewritten in place, or null when it says it
- * changed neither, or without a filter.
- */
-export function withRevisedTags(
-  filter: ApiFilterState | null | undefined,
-  revise: (selected: string[], excluded: string[]) => boolean
-): ApiFilterState | null {
-  const selectedTags = [...(filter?.selectedTags ?? [])];
-  const excludedTags = [...(filter?.excludedTags ?? [])];
-  return filter && revise(selectedTags, excludedTags) ? { ...filter, selectedTags, excludedTags } : null;
-}
-
 export function cloneFilterState(source: FilterState): FilterState {
   return {
     ...source,
-    selectedTags: [...source.selectedTags],
-    excludedTags: [...source.excludedTags],
+    includedTagIds: [...source.includedTagIds],
+    excludedTagIds: [...source.excludedTagIds],
     includedSourceIds: [...source.includedSourceIds],
     categoryLocalMatchModes: source.categoryLocalMatchModes
       ? { ...source.categoryLocalMatchModes }
@@ -402,8 +391,8 @@ export function serializeFilterStateForApi(state: FilterState): ApiFilterState {
     audioFilter: state.audioFilter,
     mediaTypeFilter: state.mediaTypeFilter,
     globalMatchMode: state.globalMatchMode,
-    selectedTags: [...state.selectedTags],
-    excludedTags: [...state.excludedTags],
+    includedTagIds: [...state.includedTagIds],
+    excludedTagIds: [...state.excludedTagIds],
     includedSourceIds: [...state.includedSourceIds]
   };
 
@@ -529,11 +518,11 @@ export function filterStateFromApiObject(raw: ApiFilterState | null | undefined)
     base.globalMatchMode = null;
   }
 
-  if (Array.isArray(o.selectedTags)) {
-    base.selectedTags = o.selectedTags.map((x) => String(x)).filter(Boolean);
+  if (Array.isArray(o.includedTagIds)) {
+    base.includedTagIds = o.includedTagIds.map((x) => String(x)).filter(Boolean);
   }
-  if (Array.isArray(o.excludedTags)) {
-    base.excludedTags = o.excludedTags.map((x) => String(x)).filter(Boolean);
+  if (Array.isArray(o.excludedTagIds)) {
+    base.excludedTagIds = o.excludedTagIds.map((x) => String(x)).filter(Boolean);
   }
   if (Array.isArray(o.includedSourceIds)) {
     base.includedSourceIds = o.includedSourceIds.map((x) => String(x)).filter(Boolean);
@@ -586,9 +575,8 @@ function comparablePresetSnapshot(state: FilterState): string {
     serializeFilterStateForApi({
       ...state,
       globalMatchMode: state.globalMatchMode ?? true,
-      // Tag names compare case-insensitively, as the catalog and filtering treat them.
-      selectedTags: sortedUnique(state.selectedTags.map((tag) => tag.toUpperCase())),
-      excludedTags: sortedUnique(state.excludedTags.map((tag) => tag.toUpperCase())),
+      includedTagIds: sortedUnique(state.includedTagIds),
+      excludedTagIds: sortedUnique(state.excludedTagIds),
       includedSourceIds: sortedUnique(state.includedSourceIds),
       categoryLocalMatchModes: localModes
         ? Object.fromEntries(Object.entries(localModes).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
@@ -599,8 +587,8 @@ function comparablePresetSnapshot(state: FilterState): string {
 
 /**
  * Preset comparison, which no preset may share with another or with the default filter. An unset global match mode
- * means AND, so it equals an explicit AND, and a category's AND mode counts as no entry. Tags compare as
- * case-insensitive sets, source IDs as sets, so a list naming every source differs from all sources, category modes
+ * means AND, so it equals an explicit AND, and a category's AND mode counts as no entry. Tag ids compare as
+ * sets, source IDs as sets, so a list naming every source differs from all sources, category modes
  * by key in any order, durations in whole seconds, and date ranges by the choice, so Last 30 days differs from a custom
  * range of the same days. Core's FilterStateComparison is the C# copy. Locked to
  * shared/fixtures/preset-filter-equality.json.

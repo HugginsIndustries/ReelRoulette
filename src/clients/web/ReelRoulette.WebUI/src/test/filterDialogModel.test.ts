@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  UNCATEGORIZED_COLLAPSE_KEY,
   filterTagCategories,
   DATE_END_PROBLEM,
   DATE_FILTERS,
@@ -119,7 +118,7 @@ describe("generalDraftFromFilter", () => {
 
 describe("filterWithGeneralDraft", () => {
   it("reads the fields into the filter and keeps the rest of it", () => {
-    const working = filter({ selectedTags: ["Beach"], globalMatchMode: false });
+    const working = filter({ includedTagIds: ["t-beach"], globalMatchMode: false });
     const read = filterWithGeneralDraft(
       working,
       draft({ favoritesOn: true, mediaTypeFilter: 2, audioFilter: 1, minText: "1:00:00" }),
@@ -131,7 +130,7 @@ describe("filterWithGeneralDraft", () => {
       audioFilter: 1,
       minDurationSeconds: 3600,
       maxDurationSeconds: null,
-      selectedTags: ["Beach"],
+      includedTagIds: ["t-beach"],
       globalMatchMode: false
     });
     expect(working.favoritesMode).toBe("off");
@@ -558,15 +557,15 @@ describe("filterHeldReason", () => {
 });
 
 describe("toggleFilterTag", () => {
-  it("includes, switches to excluded, and clears, ignoring case, without changing the filter it was given", () => {
-    const start = filter();
-    const included = toggleFilterTag(start, "Beach", "include");
-    expect(included).toMatchObject({ selectedTags: ["Beach"], excludedTags: [] });
-    const excluded = toggleFilterTag(included, "beach", "exclude");
-    expect(excluded).toMatchObject({ selectedTags: [], excludedTags: ["beach"] });
-    expect(toggleFilterTag(excluded, "BEACH", "exclude")).toMatchObject({ selectedTags: [], excludedTags: [] });
-    expect(start.selectedTags).toEqual([]);
-    expect(included.selectedTags).toEqual(["Beach"]);
+  it("includes, switches to excluded, and clears a tag by its id, without changing the filter it was given", () => {
+    const start = filter({ includedTagIds: ["t-bob"] });
+    const included = toggleFilterTag(start, "t-beach", "include");
+    expect(included).toMatchObject({ includedTagIds: ["t-bob", "t-beach"], excludedTagIds: [] });
+    const excluded = toggleFilterTag(included, "t-beach", "exclude");
+    expect(excluded).toMatchObject({ includedTagIds: ["t-bob"], excludedTagIds: ["t-beach"] });
+    expect(toggleFilterTag(excluded, "t-beach", "exclude")).toMatchObject({ includedTagIds: ["t-bob"], excludedTagIds: [] });
+    expect(start.includedTagIds).toEqual(["t-bob"]);
+    expect(included.includedTagIds).toEqual(["t-bob", "t-beach"]);
   });
 });
 
@@ -579,10 +578,10 @@ describe("filterTagCategories", () => {
       { id: "mood", name: "mood", sortOrder: 1 }
     ],
     tags: [
-      { name: "Bob", categoryId: "people" },
-      { name: "alice", categoryId: "people" },
-      { name: "Beach", categoryId: "places" },
-      { name: "Calm", categoryId: "mood" }
+      { id: "t-bob", name: "Bob", categoryId: "people" },
+      { id: "t-alice", name: "alice", categoryId: "people" },
+      { id: "t-beach", name: "Beach", categoryId: "places" },
+      { id: "t-calm", name: "Calm", categoryId: "mood" }
     ]
   };
 
@@ -594,20 +593,20 @@ describe("filterTagCategories", () => {
     expect(blocks[0]).toMatchObject({ id: "places", collapseKey: "places", collapsed: true, localMode: TAG_MATCH_MODE.And });
   });
 
-  it("marks included and excluded tags, expanded categories, and each category's match mode", () => {
+  it("marks included and excluded tags by id, expanded categories, and each category's match mode", () => {
     const blocks = filterTagCategories(
       model,
-      filter({ selectedTags: ["beach"], excludedTags: ["BOB"], categoryLocalMatchModes: { people: TAG_MATCH_MODE.Or } }),
+      filter({ includedTagIds: ["t-beach"], excludedTagIds: ["t-bob"], categoryLocalMatchModes: { people: TAG_MATCH_MODE.Or } }),
       new Set(["people"])
     );
-    expect(blocks[0]!.chips).toEqual([{ name: "Beach", included: true, excluded: false }]);
+    expect(blocks[0]!.chips).toEqual([{ id: "t-beach", name: "Beach", included: true, excluded: false }]);
     expect(blocks[0]!.collapsed).toBe(true);
     expect(blocks[2]).toMatchObject({ collapsed: false, localMode: TAG_MATCH_MODE.Or });
-    expect(blocks[2]!.chips[1]).toEqual({ name: "Bob", included: false, excluded: true });
+    expect(blocks[2]!.chips[1]).toEqual({ id: "t-bob", name: "Bob", included: false, excluded: true });
   });
 
   it("counts each category's tags the filter uses, and marks one whose tags differ from the applied filter", () => {
-    const applied = filter({ selectedTags: ["beach"], excludedTags: ["bob"] });
+    const applied = filter({ includedTagIds: ["t-beach"], excludedTagIds: ["t-bob"] });
     const same = filterTagCategories(model, applied, new Set(), applied);
     expect(same.map((block) => [block.name, block.inUse, block.unsaved])).toEqual([
       ["Places", 1, false],
@@ -615,7 +614,7 @@ describe("filterTagCategories", () => {
       ["People", 1, false]
     ]);
     // Bob moves from excluded to included, and Alice is excluded: People changes, and Places stays as applied.
-    const working = filter({ selectedTags: ["beach", "Bob"], excludedTags: ["alice"] });
+    const working = filter({ includedTagIds: ["t-beach", "t-bob"], excludedTagIds: ["t-alice"] });
     const changed = filterTagCategories(model, working, new Set(), applied);
     expect(changed.map((block) => [block.name, block.inUse, block.unsaved])).toEqual([
       ["Places", 1, false],
@@ -626,56 +625,39 @@ describe("filterTagCategories", () => {
     expect(filterTagCategories(model, working, new Set()).some((block) => block.unsaved)).toBe(false);
   });
 
-  it("shows only the tags that hold a category's searched text, ignoring case and padding, while counting every tag it uses", () => {
-    const working = filter({ selectedTags: ["Bob"], excludedTags: ["alice"] });
+  it("shows only the tags whose name holds a category's searched text, ignoring case and padding, while counting every tag it uses", () => {
+    const working = filter({ includedTagIds: ["t-bob"], excludedTagIds: ["t-alice"] });
     const blocks = filterTagCategories(model, working, new Set(), filter(), null, { people: "  LI ", places: "" });
     expect(blocks[2]).toMatchObject({ search: "  LI ", inUse: 2, unsaved: true });
     expect(blocks[2]!.chips.map((chip) => chip.name)).toEqual(["alice"]);
     expect(blocks[0]!.chips.map((chip) => chip.name)).toEqual(["Beach"]);
     expect(blocks[1]).toMatchObject({ search: "" });
     // Only Bob, which the search hides, differs from the applied filter, and People still holds unsaved changes.
-    const hiddenChange = filterTagCategories(model, filter({ selectedTags: ["Bob"] }), new Set(), filter(), null, { people: "li" });
+    const hiddenChange = filterTagCategories(model, filter({ includedTagIds: ["t-bob"] }), new Set(), filter(), null, { people: "li" });
     expect(hiddenChange[2]).toMatchObject({ inUse: 1, unsaved: true });
     expect(hiddenChange[2]!.chips.map((chip) => chip.name)).toEqual(["alice"]);
+    // The search matches names, not ids.
+    expect(filterTagCategories(model, filter(), new Set(), filter(), null, { people: "t-" })[2]!.chips).toEqual([]);
   });
 
-  it("puts filter tags the catalog does not have last, in an Uncategorized row", () => {
-    const blocks = filterTagCategories(
-      model,
-      filter({ selectedTags: ["Ghost", "beach"], excludedTags: ["Ghost", "Alps"], categoryLocalMatchModes: { "": TAG_MATCH_MODE.Or } }),
-      new Set([UNCATEGORIZED_COLLAPSE_KEY])
-    );
-    expect(blocks.at(-1)).toEqual({
-      id: null,
-      name: "Uncategorized",
-      collapseKey: UNCATEGORIZED_COLLAPSE_KEY,
-      collapsed: false,
-      localMode: TAG_MATCH_MODE.Or,
-      search: "",
-      chips: [
-        { name: "Alps", included: false, excluded: true },
-        { name: "Ghost", included: true, excluded: true }
-      ],
-      inUse: 2,
-      unsaved: false
-    });
-    expect(filterTagCategories(null, filter({ selectedTags: ["Ghost"] }), new Set()).map((block) => block.name)).toEqual([
-      "Uncategorized"
+  it("shows nothing for a filter tag the catalog lacks", () => {
+    const working = filter({ includedTagIds: ["t-ghost", "t-beach"], excludedTagIds: ["t-alps"] });
+    expect(filterTagCategories(model, working, new Set()).map((block) => [block.name, block.inUse])).toEqual([
+      ["Places", 1],
+      ["mood", 0],
+      ["People", 0]
     ]);
-    expect(filterTagCategories(null, filter(), new Set())).toEqual([]);
+    expect(filterTagCategories(null, filter({ includedTagIds: ["t-ghost"] }), new Set())).toEqual([]);
   });
 
-  it("leaves out the categories and tags a profile hides, and a filter's hidden tags aren't ones the catalog doesn't have", () => {
+  it("leaves out the categories and tags a profile hides", () => {
     // The profile hides Beach itself, and mood, so Calm with it.
-    const hidden: ProfileHidden = { ownTags: new Set(["beach"]), tags: new Set(["beach", "calm"]), categories: new Set(["mood"]), presets: new Set() };
-    const working = filter({ selectedTags: ["Beach", "Ghost"], excludedTags: ["calm", "Bob"] });
+    const hidden: ProfileHidden = { ownTags: new Set(["t-beach"]), tags: new Set(["t-beach", "t-calm"]), categories: new Set(["mood"]), presets: new Set() };
+    const working = filter({ includedTagIds: ["t-beach"], excludedTagIds: ["t-calm", "t-bob"] });
     const blocks = filterTagCategories(model, working, new Set(), working, hidden);
-    expect(blocks.map((block) => [block.name, block.chips.map((chip) => chip.name)])).toEqual([
-      ["People", ["alice", "Bob"]],
-      ["Uncategorized", ["Ghost"]]
-    ]);
+    expect(blocks.map((block) => [block.name, block.chips.map((chip) => chip.name)])).toEqual([["People", ["alice", "Bob"]]]);
     // Places has only Beach, so it is left out, as a category without tags is.
-    const onlyHidden = filterTagCategories(model, filter({ selectedTags: ["Beach"] }), new Set(), filter(), hidden);
+    const onlyHidden = filterTagCategories(model, filter({ includedTagIds: ["t-beach"] }), new Set(), filter(), hidden);
     expect(onlyHidden.map((block) => block.name)).toEqual(["People"]);
     expect(filterTagCategories(model, filter(), new Set(), filter(), { ...hidden, categories: new Set(["people", "places", "mood"]) })).toEqual([]);
   });

@@ -126,9 +126,9 @@ public sealed class ServerStateRegressionTests
         var service = new ServerStateService();
         var payload = new TagCatalogChangedPayload
         {
-            Reason = "upsertTag",
+            Reason = "createTag",
             Categories = [new TagCategorySnapshot { Id = "uncategorized", Name = "Uncategorized", SortOrder = int.MaxValue }],
-            Tags = [new TagSnapshot { Name = "TagA", CategoryId = "uncategorized" }]
+            Tags = [new TagSnapshot { Id = "tag-a", Name = "TagA", CategoryId = "uncategorized" }]
         };
         service.PublishExternal("tagCatalogChanged", payload);
 
@@ -136,46 +136,23 @@ public sealed class ServerStateRegressionTests
         var envelope = Assert.Single(replay.Events);
         Assert.Equal("tagCatalogChanged", envelope.EventType);
         var replayPayload = Assert.IsType<TagCatalogChangedPayload>(envelope.Payload);
-        Assert.Equal("upsertTag", replayPayload.Reason);
-        Assert.Contains(replayPayload.Tags, tag => string.Equals(tag.Name, "TagA", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("createTag", replayPayload.Reason);
+        Assert.Contains(replayPayload.Tags, tag => tag.Id == "tag-a");
     }
 
     [Fact]
-    public void ApplyItemTags_EventPublish_ShouldEmitOnlyItemTagsChanged_WhenCatalogUnchanged()
+    public void PublishExternal_ItemTagsChanged_ShouldReplayAsOneEvent()
     {
         var service = new ServerStateService();
         _ = service.PublishExternal("itemTagsChanged", new ItemTagsChangedPayload
         {
             ResolvedItemIds = ["item-1"],
-            AddedTags = ["TagA"],
-            RemovedTags = []
+            AddedTagIds = ["tag-a"],
+            RemovedTagIds = []
         });
 
         var replay = service.GetReplayAfter(0);
         Assert.Single(replay.Events);
         Assert.Equal("itemTagsChanged", replay.Events[0].EventType);
-    }
-
-    [Fact]
-    public void ApplyItemTags_EventPublish_ShouldEmitItemAndCatalogEvents_WhenCatalogChanged()
-    {
-        var service = new ServerStateService();
-        _ = service.PublishExternal("itemTagsChanged", new ItemTagsChangedPayload
-        {
-            ResolvedItemIds = ["item-1"],
-            AddedTags = ["NewTag"],
-            RemovedTags = []
-        });
-        _ = service.PublishExternal("tagCatalogChanged", new TagCatalogChangedPayload
-        {
-            Reason = "applyItemTags",
-            Categories = [new TagCategorySnapshot { Id = "uncategorized", Name = "Uncategorized", SortOrder = int.MaxValue }],
-            Tags = [new TagSnapshot { Name = "NewTag", CategoryId = "uncategorized" }]
-        });
-
-        var replay = service.GetReplayAfter(0);
-        Assert.Equal(2, replay.Events.Count);
-        Assert.Equal("itemTagsChanged", replay.Events[0].EventType);
-        Assert.Equal("tagCatalogChanged", replay.Events[1].EventType);
     }
 }

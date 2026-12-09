@@ -58,7 +58,7 @@ const KIDS = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [] };
 const TRAVEL = { ...KIDS, id: "travel", name: "Travel" };
 const CATALOG = {
   categories: [{ id: "people", name: "People", sortOrder: 0 }],
-  tags: [{ name: "Alice", categoryId: "people" }],
+  tags: [{ id: "t-alice", name: "Alice", categoryId: "people" }],
   tagCounts: [],
   itemCount: 0
 };

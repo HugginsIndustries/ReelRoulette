@@ -224,15 +224,13 @@ public sealed class LibraryPlaybackService
         statusCode = StatusCodes.Status200OK;
 
         int itemCount;
-        TagNameAdapter tags;
         try
         {
             itemCount = _catalog.Session.CountItems();
-            tags = TagNameAdapter.Read(_catalog.Session);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not read the library's items or tags.");
+            _logger.LogWarning(ex, "Could not count the library's items.");
             error = "The server couldn't read the library.";
             statusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -245,7 +243,7 @@ public sealed class LibraryPlaybackService
             return false;
         }
 
-        if (!LibraryListFilterParser.TryParse(tags.FilterToIds(request.FilterState), out var filter, out error))
+        if (!LibraryListFilterParser.TryParse(request.FilterState, out var filter, out error))
         {
             statusCode = StatusCodes.Status400BadRequest;
             return false;

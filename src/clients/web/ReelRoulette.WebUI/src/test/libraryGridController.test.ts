@@ -117,7 +117,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     integratedLoudness: null,
     peakDb: null,
     rating: null,
-    tags: [],
+    tagIds: [],
     metadata: NO_METADATA,
     hasThumbnail: false,
     thumbnailVersion: null,

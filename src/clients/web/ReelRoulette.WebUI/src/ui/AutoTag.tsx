@@ -89,7 +89,7 @@ function Results({ results }: { results: AutoTagResults }) {
     <>
       <div class="autotag-table-head"><span></span><span>Apply</span><span>Tag / File</span><span class="autotag-count">Total matched</span><span class="autotag-count">To be changed</span></div>
       {results.rows.map((entry) => (
-        <ResultRow key={entry.row.rowId} entry={entry} />
+        <ResultRow key={entry.row.tagId} entry={entry} />
       ))}
     </>
   );
@@ -102,8 +102,8 @@ function ResultRow({ entry }: { entry: AutoTagRowView }) {
     <div class="autotag-result">
       <div class="autotag-row-main">
         <button type="button" class="icon-btn" aria-label={row.expanded ? "Collapse" : "Expand"} onClick={() => autoTag.toggleRowExpanded(row.rowId)}><Icon name={row.expanded ? "expand_more" : "chevron_right"} /></button>
-        <input type="checkbox" aria-label={`Apply ${row.tagName}`} checked={entry.checked} indeterminate={entry.indeterminate} disabled={entry.disabled} onChange={(event) => autoTag.checkRow(row.rowId, event.currentTarget.checked)} />
-        <span class="autotag-tag">{row.tagName || ""}</span>
+        <input type="checkbox" aria-label={`Apply ${entry.name}`} checked={entry.checked} indeterminate={entry.indeterminate} disabled={entry.disabled} onChange={(event) => autoTag.checkRow(row.rowId, event.currentTarget.checked)} />
+        <span class="autotag-tag">{entry.name}</span>
         <span class="autotag-count">{row.totalMatchedCount}</span>
         <span class="autotag-count">{row.wouldChangeCount}</span>
       </div>

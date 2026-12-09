@@ -29,7 +29,7 @@ describe("resetPage", () => {
     await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS * 2));
 
     page.stream().emit("presetCatalogChanged", 2, { presetId: "preset-1", clientId: "another-client" });
-    page.stream().emit("tagCatalogChanged", 3, { categories: [], tags: [] });
+    page.stream().emit("tagCatalogChanged", 3, { reason: "deleteTag", categories: [], tags: [], merges: [] });
     page.stream().emit("sourceStateChanged", 4, { sourceId: "source-1", isEnabled: false });
     resetPage();
 

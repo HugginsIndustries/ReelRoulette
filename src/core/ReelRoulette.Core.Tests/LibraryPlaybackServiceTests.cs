@@ -623,10 +623,11 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         Assert.NotNull(operations.SetFavorite("kept", true));
         Assert.True(operations.RecordPlayback("kept").Found);
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "later", Name = "Later" }));
         Assert.True(operations.ApplyItemTags(new ApplyItemTagsRequest
         {
             ItemIds = ["kept"],
-            AddTags = ["Later"]
+            AddTagIds = ["later"]
         }));
         Assert.True(playback.TrySelectRandom(request, out var second, out _, out _));
         Assert.Equal(mediaPath, second!.Item!.Id);

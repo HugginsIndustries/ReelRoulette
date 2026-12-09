@@ -58,9 +58,9 @@ export interface ServerConnectionEvents {
   itemsRemoved: EventListener<"itemsRemoved">;
   /** An item's play was recorded, on this device or another. */
   playbackRecorded: EventListener<"playbackRecorded">;
-  /** Items gained or lost tags, as a tag edit, a tag apply, or a catalog rename or delete of a tag changed them. */
+  /** Items gained or lost tags, as a tag edit, a tag apply, or Auto Tag changed them. */
   itemTagsChanged: EventListener<"itemTagsChanged">;
-  /** The tag catalog changed, with its categories and tags as they now are. */
+  /** The tag catalog changed, with its categories and tags as they now are and the tags it merged into others. */
   tagCatalogChanged: EventListener<"tagCatalogChanged">;
   /** A source was enabled or disabled, which changes the sources the Filter tab lists. */
   sourceStateChanged: EventListener<"sourceStateChanged">;
@@ -83,7 +83,7 @@ export interface ServerConnectionEvents {
   refreshKeptSources: (keptSources: RefreshKeptSource[]) => void;
   /**
    * The server could not replay missed events. The refresh progress has cleared, and the presets reload shortly, as for
-   * a preset event, sending `presetsReloaded` once they have.
+   * a preset event, sending `presetsReloaded` once they have, and `resyncPresetsEnded` once the reload has ended.
    */
   resyncRequired: EventListener<"resyncRequired">;
   /**
@@ -91,6 +91,11 @@ export interface ServerConnectionEvents {
    * filter included when the store followed it.
    */
   presetsReloaded: () => void;
+  /**
+   * The presets reload a resync asked for has ended, whether they loaded or not, and no newer resync waits for its own:
+   * what has to follow the presets a resync brings, such as dropping the ids the tag catalog lacks after it, can go on.
+   */
+  resyncPresetsEnded: () => void;
   /** The connection stopped, as when the app unmounts, so nothing waiting to load again should go on. */
   stopped: () => void;
 }
@@ -170,6 +175,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     refreshKeptSources: [],
     resyncRequired: [],
     presetsReloaded: [],
+    resyncPresetsEnded: [],
     stopped: []
   };
   let eventStream: SseClient | null = null;
@@ -350,7 +356,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
    * meanwhile for the next. The store follows the active preset when another device changed its filter while it applied
    * unchanged; tabs in one browser share a client id, so they follow none of each other's changes. A resync, which can't
    * tell which device changed which preset, follows it the same way, and shows only the active preset's own popup.
-   * Otherwise another device's changes pop up. A load that fails drops what it took.
+   * Otherwise another device's changes pop up. A load that fails drops what it took. A resync's reload ends with
+   * `resyncPresetsEnded`, loaded or not, unless another resync came meanwhile, whose own reload ends it.
    */
   async function reloadPresetsForEvents(): Promise<void> {
     const records = presetEvents;
@@ -368,17 +375,23 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }
     const active = activeId === null ? undefined : records.get(activeId);
     let followed = false;
-    const loaded = await loadPresets((presets) => {
-      followed = store.presetsReloaded(presets, active?.anotherDevice ? active.before : null);
-    });
-    if (!loaded) {
-      return;
+    try {
+      const loaded = await loadPresets((presets) => {
+        followed = store.presetsReloaded(presets, active?.anotherDevice ? active.before : null);
+      });
+      if (!loaded) {
+        return;
+      }
+      const changes = presetChanges(records, store.presets.peek(), store.profileHidden.peek(), store.filterView.peek());
+      for (const popup of presetPopups(changes, activeId, followed, resync)) {
+        notifications.notify(popup);
+      }
+      emit("presetsReloaded");
+    } finally {
+      if (resync && !resyncAsked) {
+        emit("resyncPresetsEnded");
+      }
     }
-    const changes = presetChanges(records, store.presets.peek(), store.profileHidden.peek(), store.filterView.peek());
-    for (const popup of presetPopups(changes, activeId, followed, resync)) {
-      notifications.notify(popup);
-    }
-    emit("presetsReloaded");
   }
 
   /** One version check, which updates the server's version, library state, and readiness it finds. */

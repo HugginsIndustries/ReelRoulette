@@ -31,7 +31,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         CatalogSeed.Write(
             _tempDir,
             categories: [new SeedCategory("people", "People", 0), new SeedCategory("places", "Places", 1)],
-            tags: [new SeedTag("Ann", "people"), new SeedTag("Bob", "people"), new SeedTag("Paris", "places")],
+            tags: [new SeedTag("Ann", "people", "ann"), new SeedTag("Bob", "people", "bob"), new SeedTag("Paris", "places", "paris")],
             presets: [new SeedPreset("Night", """{"favoritesMode":"only"}"""), new SeedPreset("Clips", """{"mediaTypeFilter":1}""")]);
         _host = CatalogOpen.Host(_tempDir);
         _presets = new LibraryPresetService(_state, _host);
@@ -46,7 +46,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void Creating_ShowsItInEveryProfile_ThoseAddedLaterIncluded()
     {
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Cid", CategoryId = "people" }));
+        Assert.True(_operations.CreateTag(new CreateTagRequest { Id = "cid", Name = "Cid", CategoryId = "people" }));
         Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }));
         Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Everyone", Filter("""{"onlyUnrated":true}"""), null).Status);
 
@@ -70,7 +70,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["client-1", null, null], ProfileEvents(revision).Select(payload => payload.ClientId));
 
         // Shown in new profiles, a profile it doesn't name differs, and hides it.
-        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids], null).Status);
         Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
         Assert.Equal(["category places"], NewProfilesHide());
     }
@@ -82,7 +82,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That tag no longer exists."),
-            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Tag, "Zed", false, [], null)));
+            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Tag, "zed", false, [], null)));
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That category no longer exists."),
             Refusal(SetVisibility(LibraryCatalogVisibilityKind.Category, "pets", false, [], null)));
@@ -100,9 +100,9 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
         var result = _profiles.SetVisibility(
             [
-                new(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids]),
-                new(LibraryCatalogVisibilityKind.Tag, "Zed", false, []),
-                new(LibraryCatalogVisibilityKind.Tag, "Bob", false, [_travel]),
+                new(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids]),
+                new(LibraryCatalogVisibilityKind.Tag, "zed", false, []),
+                new(LibraryCatalogVisibilityKind.Tag, "bob", false, [_travel]),
                 new(LibraryCatalogVisibilityKind.Category, "places", true, [_travel]),
                 new(LibraryCatalogVisibilityKind.Preset, _night, false, [_kids])
             ],
@@ -127,7 +127,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
             followsAllSources: true,
             null,
             null,
-            new ProfileHiddenLists { TagNames = ["ann"], CategoryIds = ["Places"] }).Profile!.Id;
+            new ProfileHiddenLists { TagIds = ["ann"], CategoryIds = ["Places"] }).Profile!.Id;
 
         // A kind the new profile's lists leave out follows new profiles, which hide Clips.
         Assert.Equal(["category places", "preset Clips", "tag Ann"], Hides(pets));
@@ -136,14 +136,14 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["category places", "tag Ann"], Hides(pets));
         Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(pets, new ProfileUpdate { Name = "Animals" }, null).Status);
         Assert.Equal(["category places", "tag Ann"], Hides(pets));
-        Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(pets, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagNames = ["Bob", "Gone"] } }, null).Status);
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(pets, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagIds = ["bob", "gone"] } }, null).Status);
         Assert.Equal(["category places", "tag Bob"], Hides(pets));
     }
 
     [Fact]
     public void HidingAnAllProfilesTagInOneProfile_LeavesItShownInProfilesAddedLater()
     {
-        _profiles.UpdateProfile(_kids, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagNames = ["Ann"] } }, null);
+        _profiles.UpdateProfile(_kids, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagIds = ["ann"] } }, null);
 
         var later = _profiles.CreateProfile("Later", "#8e4ec6", followsAllSources: true, null, null).Profile!.Id;
 
@@ -166,25 +166,25 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Empty(ProfileEvents(revision));
         Assert.Equal(
             ProfileWriteStatus.Done,
-            _profiles.UpdateProfile(LibraryCatalogStore.DefaultProfileId, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagNames = [] } }, null).Status);
+            _profiles.UpdateProfile(LibraryCatalogStore.DefaultProfileId, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagIds = [] } }, null).Status);
         Assert.Empty(Hides(LibraryCatalogStore.DefaultProfileId));
     }
 
     [Fact]
     public void RenamingATag_KeepsItsVisibility_AndAMergeKeepsTheVisibilityOfTheTagMergedInto()
     {
-        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", false, [_kids], null);
 
-        Assert.True(_operations.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }));
+        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }));
         Assert.Empty(Hides(_kids));
         Assert.Equal(["tag Anna"], Hides(_travel));
         Assert.Equal(["tag Anna"], NewProfilesHide());
 
-        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "bob", true, [_travel], null);
         Assert.Equal(["tag Bob"], Hides(_kids));
 
         // Anna, which new profiles don't show, merges into Bob, which keeps its own visibility and takes the name typed.
-        Assert.True(_operations.RenameTag(new RenameTagRequest { OldName = "Anna", NewName = "bob" }));
+        Assert.True(_operations.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "bob" }));
         Assert.Equal(["tag bob"], Hides(_kids));
         Assert.Empty(Hides(_travel));
         Assert.Empty(NewProfilesHide());
@@ -194,14 +194,14 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void DeletingATagCategoryPresetOrProfile_RemovesItsVisibility_AndACategorysTagsKeepTheirOwn()
     {
-        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
-        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Paris", true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "paris", true, [_travel], null);
         SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, true, [_travel], null);
 
-        Assert.True(_operations.DeleteTag(new DeleteTagRequest { Name = "Ann" }));
-        Assert.True(_operations.UpsertTag(new UpsertTagRequest { Name = "Ann", CategoryId = "people" }));
+        Assert.True(_operations.DeleteTag(new DeleteTagRequest { Id = "ann" }));
+        Assert.True(_operations.CreateTag(new CreateTagRequest { Id = "ann-again", Name = "Ann", CategoryId = "people" }));
         Assert.Equal(["category places", "preset Night"], Hides(_travel));
 
         Assert.True(_operations.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }));
@@ -220,52 +220,54 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     [Fact]
     public void TagCategoryAndPresetWrites_PublishProfilesChanged_WhenTheyChangeWhatAProfileHides()
     {
-        SetVisibility(LibraryCatalogVisibilityKind.Tag, "Ann", true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
         var revision = _state.GetCurrentRevision();
         int Published() => ProfileEvents(revision).Count;
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _presets, _operations, _profiles);
+        // Profiles hold tags by id, so a rename changes none, even of a tag a profile hides.
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "bob", Name = "Bobby" }, _state, _presets, _operations, _profiles);
         Assert.Equal(0, Published());
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles);
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }, _state, _presets, _operations, _profiles);
+        Assert.Equal(0, Published());
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "bob" }, _state, _presets, _operations, _profiles);
+        Assert.Equal(0, Published());
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "ann" }, _state, _presets, _operations, _profiles);
         Assert.Equal(1, Published());
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Bobby" }, _state, _presets, _operations, _profiles);
-        Assert.Equal(1, Published());
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Anna" }, _state, _presets, _operations, _profiles);
-        Assert.Equal(2, Published());
         ServerHostComposition.DeleteCategory(new DeleteCategoryRequest { CategoryId = "places" }, _state, _presets, _operations, _profiles);
-        Assert.Equal(3, Published());
+        Assert.Equal(2, Published());
         ServerHostComposition.DeletePreset(_clips, null, _presets, _profiles);
-        Assert.Equal(3, Published());
+        Assert.Equal(2, Published());
         ServerHostComposition.DeletePreset(_night, new DeletePresetRequest { ClientId = "client-2" }, _presets, _profiles);
-        Assert.Equal(4, Published());
+        Assert.Equal(3, Published());
         Assert.Equal("client-2", ProfileEvents(revision)[^1].ClientId);
     }
 
     [Fact]
-    public void TagRenamesAndDeletes_RewriteProfilesDefaultFilters_AsTheyRewritePresets_InOneProfilesChanged()
+    public void TagMergesAndDeletes_RewriteProfilesDefaultFilters_AsTheyRewritePresets_InOneProfilesChanged()
     {
-        var filter = Filter("""{"selectedTags":["Paris"],"excludedTags":["bob"]}""");
+        var filter = Filter("""{"includedTagIds":["paris"],"excludedTagIds":["bob"]}""");
         Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(_kids, new ProfileUpdate { DefaultFilter = filter }, null).Status);
-        // Travel hides Bob, so the rename changes a hidden tag and a default filter, which publish once together.
-        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "Bob", true, [_kids], null).Status);
+        // Travel hides Bob, so its merge changes a hidden tag and a default filter, which publish once together.
+        Assert.Equal(ProfileWriteStatus.Done, SetVisibility(LibraryCatalogVisibilityKind.Tag, "bob", true, [_kids], null).Status);
         Assert.Equal(["tag Bob"], Hides(_travel));
         var revision = _state.GetCurrentRevision();
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Bob", NewName = "Bobby" }, _state, _presets, _operations, _profiles);
-        Assert.Equal("""{"selectedTags":["Paris"],"excludedTags":["Bobby"]}""", DefaultFilterOf(_kids));
-        Assert.Equal(["tag Bobby"], Hides(_travel));
-        var renamed = Assert.Single(ProfileEvents(revision));
-        Assert.Equal("Bobby", renamed.Profiles.Single(profile => profile.Id == _kids).DefaultFilter!.Value.GetProperty("excludedTags")[0].GetString());
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "bob", Name = "Ann" }, _state, _presets, _operations, _profiles);
+        Assert.Equal("""{"includedTagIds":["paris"],"excludedTagIds":["ann"]}""", DefaultFilterOf(_kids));
+        Assert.Empty(Hides(_travel));
+        var merged = Assert.Single(ProfileEvents(revision));
+        Assert.Equal("ann", merged.Profiles.Single(profile => profile.Id == _kids).DefaultFilter!.Value.GetProperty("excludedTagIds")[0].GetString());
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Paris" }, _state, _presets, _operations, _profiles);
-        Assert.Equal("""{"selectedTags":[],"excludedTags":["Bobby"]}""", DefaultFilterOf(_kids));
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "paris" }, _state, _presets, _operations, _profiles);
+        Assert.Equal("""{"includedTagIds":[],"excludedTagIds":["ann"]}""", DefaultFilterOf(_kids));
         Assert.Equal(2, ProfileEvents(revision).Count);
 
-        // A tag no default filter names, and no profile hides, changes none and publishes nothing.
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles);
+        // A rename changes no default filter, which holds the tag by id, and publishes nothing.
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }, _state, _presets, _operations, _profiles);
         Assert.Equal(2, ProfileEvents(revision).Count);
+        Assert.Equal("""{"includedTagIds":[],"excludedTagIds":["ann"]}""", DefaultFilterOf(_kids));
         Assert.Null(DefaultFilterOf(_travel));
     }
 
@@ -273,12 +275,11 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     public void ATagsMoveToAnotherCategory_LeavesDefaultFiltersAsStored_AndPublishesNoProfilesChanged()
     {
         // Text the server would write back escaped, so a needless rewrite would change it.
-        const string stored = """{"selectedTags":["Paris"],"note":"café & co"}""";
+        const string stored = """{"includedTagIds":["paris"],"note":"café & co"}""";
         Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(_kids, new ProfileUpdate { DefaultFilter = Filter(stored) }, null).Status);
         var revision = _state.GetCurrentRevision();
 
-        // The WebUI sends a move to another category as a rename to the same name.
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Paris", NewName = "Paris", NewCategoryId = "people" }, _state, _presets, _operations, _profiles);
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "paris", Name = "Paris", CategoryId = "people" }, _state, _presets, _operations, _profiles);
         Assert.Equal("people", _host.Session.ReadTagEditor(null).Tags.Single(tag => tag.Name == "Paris").CategoryId);
         Assert.Equal(stored, DefaultFilterOf(_kids));
         Assert.Empty(ProfileEvents(revision));
@@ -301,7 +302,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         _profiles.SetVisibility([new(kind, id, showsInNewProfiles, profileIds)], clientId);
 
     /// <summary>A profile's default filter as the catalog keeps it, or null for the built-in one.</summary>
-    private string? DefaultFilterOf(string profileId) => _host.Session.FilterByName(_host.Session.ReadProfile(profileId)!.DefaultFilterJson);
+    private string? DefaultFilterOf(string profileId) => _host.Session.ReadProfile(profileId)!.DefaultFilterJson;
 
     /// <summary>What a profile hides, as "kind name" lines in order, presets by name.</summary>
     private List<string> Hides(string profileId) => Describe(_host.Session.ReadProfile(profileId)!.Hidden);

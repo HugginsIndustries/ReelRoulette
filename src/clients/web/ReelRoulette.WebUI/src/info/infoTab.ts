@@ -110,7 +110,7 @@ export interface InfoTabOptions {
   store: AppStore;
   api: Pick<AppApi, "getJson" | "postJson">;
   connection: Pick<ServerConnection, "on">;
-  /** The tag catalog the Tags and Filter tabs share, which orders the file's tags. */
+  /** The tag catalog the Tags and Filter tabs share, which names and orders the files' tags. */
   tagCatalog: TagCatalog;
   /** What loudness normalization applies to the playing file, which the Adjustment row follows. */
   normalization: Pick<LoudnessNormalization, "adjustment">;
@@ -179,7 +179,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       rows: fileRows(item, lastPlayedFor(item.lastPlayedUtcMs), Date.now(), adjustment, exactTimes.value),
       rating: ratings.shown(item.id, item.rating),
       // The item's read isn't scoped to the profile, so the tags it hides are left out here.
-      tags: orderTags(item.tags, tagCatalog.catalog.value, store.profileHidden.value)
+      tags: orderTags(item.tagIds, tagCatalog.catalog.value, store.profileHidden.value)
     };
   }
 
@@ -238,7 +238,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       selectedSeveral = {
         count: summary?.count ?? target.itemIds.length,
         rows: summary && summaryRows(summary, Date.now(), exactTimes.value),
-        tags: summary ? orderTags(summary.details.tags, tagCatalog.catalog.value, store.profileHidden.value) : []
+        tags: summary ? orderTags(summary.details.tagIds, tagCatalog.catalog.value, store.profileHidden.value) : []
       };
     }
     return { file, selected: selectedFile, selectedSeveral, library };
@@ -265,7 +265,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
         // The selection's figures together, which the server works out, since the selection can hold items this device
         // hasn't loaded.
         several ? api.postJson("/api/library/item-summary", { itemIds: [...several], details: true }) : null,
-        // The tags show by name without the catalog, so a catalog that fails to load doesn't fail the tab.
+        // The tags show by their names in the catalog, so none show while it hasn't loaded, but a catalog that fails
+        // to load doesn't fail the rest of the tab.
         tagCatalog.ensureLoaded().catch(() => {})
       ]);
       batch(() => {

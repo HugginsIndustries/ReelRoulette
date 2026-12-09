@@ -276,7 +276,7 @@ describe("the tabs, while the profile's values can't be read", () => {
   it("the Tags tab keeps its unsaved changes once they are read", async () => {
     const server = serverWith((fake) => {
       fake.on("GET", STATE, () => json({ error: NOT_OPEN }, 503));
-      fake.on("POST", "/api/tag-editor/model", () => json({ categories: [{ id: "places", name: "Places", sortOrder: 0 }], tags: [{ name: "Beach", categoryId: "places" }], tagCounts: [], itemCount: 0 }));
+      fake.on("POST", "/api/tag-editor/model", () => json({ categories: [{ id: "places", name: "Places", sortOrder: 0 }], tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }], tagCounts: [], itemCount: 0 }));
     });
     const page = await mount(server);
     await openTab("Tags");
@@ -291,7 +291,7 @@ describe("the tabs, while the profile's values can't be read", () => {
 });
 
 describe("another profile chosen before any values have been read", () => {
-  const CATALOG = { categories: [{ id: "places", name: "Places", sortOrder: 0 }], tags: [{ name: "Beach", categoryId: "places" }], tagCounts: [], itemCount: 0 };
+  const CATALOG = { categories: [{ id: "places", name: "Places", sortOrder: 0 }], tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }], tagCounts: [], itemCount: 0 };
   /** A page whose own profile's values can't be read. */
   const unread = () =>
     serverWith((fake) => {

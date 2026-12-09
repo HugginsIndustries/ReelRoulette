@@ -1409,14 +1409,25 @@ describe("admin duplicate review", () => {
 
   /** A file of a duplicate group, as the scan sends it. */
   function dupFile(overrides: Record<string, unknown>) {
-    return { itemId: "x", fullPath: "/media/x.mp4", sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tags: [], ...overrides };
+    return { itemId: "x", fullPath: "/media/x.mp4", sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tagIds: [], ...overrides };
   }
+
+  /** The tag catalog, which names the files' tags, each tag's id unlike its name. */
+  const CATALOG = {
+    categories: [{ id: "people", name: "People", sortOrder: 0 }],
+    tags: [
+      { id: "t-beach", name: "Beach", categoryId: "" },
+      { id: "t-alice", name: "Alice", categoryId: "people" }
+    ],
+    tagCounts: [],
+    itemCount: 0
+  };
 
   const GROUPS = [
     {
       fingerprint: "f1",
       items: [
-        dupFile({ itemId: "a1", fullPath: "/media/videos/2019/Beach Sunset 2019.mp4", playCount: 12, isFavorite: true, tags: ["Alice", "Beach"], rating: 4, fileSizeBytes: 812 * MB, dateCreatedUtc: "2019-07-01T10:00:00Z" }),
+        dupFile({ itemId: "a1", fullPath: "/media/videos/2019/Beach Sunset 2019.mp4", playCount: 12, isFavorite: true, tagIds: ["t-beach", "t-gone", "t-alice"], rating: 4, fileSizeBytes: 812 * MB, dateCreatedUtc: "2019-07-01T10:00:00Z" }),
         dupFile({ itemId: "a2", fullPath: "/media/phone/2019/Beach Sunset 2019 (2).mp4", sourceId: "s2", playCount: 20, fileSizeBytes: 806 * MB, dateCreatedUtc: "2019-07-02T10:00:00Z" })
       ]
     },
@@ -1433,6 +1444,7 @@ describe("admin duplicate review", () => {
   function serveDuplicates(server: FakeServer, routes: Record<string, Reply> = {}): FakeServer {
     return serveAdmin(server, {
       "POST /api/duplicates/scan": () => json({ groups: GROUPS, excludedPending: 0, excludedFailed: 0, excludedStale: 0 }),
+      "POST /api/tag-editor/model": () => json(CATALOG),
       "POST /api/duplicates/apply": (call) => {
         const files = (call.body.selections as Array<{ itemIds: string[] }>).reduce((sum, selection) => sum + selection.itemIds.length - 1, 0);
         return json({ deletedOnDisk: files, removedFromLibrary: files, failures: [] });

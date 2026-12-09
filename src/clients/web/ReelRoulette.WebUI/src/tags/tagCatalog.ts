@@ -1,6 +1,8 @@
 import { effect, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import type { AppApi } from "../state/appApi";
 import type { ServerConnection } from "../state/serverConnection";
+import { UnauthorizedError } from "../api/serverRequest";
+import { failureLine } from "../logging/relayLogLines";
 import type { TagEditorModel } from "./tagEditorModel";
 
 /**
@@ -9,10 +11,34 @@ import type { TagEditorModel } from "./tagEditorModel";
  */
 export type TagCatalogSnapshot = Pick<TagEditorModel, "categories" | "tags">;
 
+/** A tag of the catalog: its id, its name, and the id of its category. */
+export type CatalogTagSnapshot = TagCatalogSnapshot["tags"][number];
+
+/** The catalog's tags by id, none without a catalog. */
+export function tagsById(catalog: TagCatalogSnapshot | null | undefined): ReadonlyMap<string, CatalogTagSnapshot> {
+  return new Map((catalog?.tags ?? []).map((tag) => [tag.id, tag]));
+}
+
+/**
+ * The catalog's tags of these ids, in their order, each once, leaving out an id the catalog lacks, such as a tag
+ * another device deleted, which has no name to show.
+ */
+export function catalogTagsOf(ids: readonly string[], byId: ReadonlyMap<string, CatalogTagSnapshot>): CatalogTagSnapshot[] {
+  const tags: CatalogTagSnapshot[] = [];
+  for (const id of new Set(ids)) {
+    const tag = byId.get(id);
+    if (tag) {
+      tags.push(tag);
+    }
+  }
+  return tags;
+}
+
 /**
  * The tag catalog as the server last gave it, shared by the tabs that show it: the Tags and Filter tabs give it each
- * catalog they load, and a catalog change from any client brings the new one, so the Info tab orders a file's tags
- * without loading the catalog again. A resync drops it, since a change may have been missed.
+ * catalog they load, and a catalog change from any client brings the new one, so the Info tab, Auto Tag, and duplicate
+ * review name the tags items hold by id without loading it again. A resync drops it, since a change may have been
+ * missed, and the next that needs it loads it again.
  */
 export interface TagCatalog {
   /** The catalog, or null before one has loaded. */
@@ -26,10 +52,17 @@ export interface TagCatalog {
    * the server gave it.
    */
   load(): Promise<TagEditorModel>;
+  /**
+   * Gives `listener` the catalog the server has after each resync, which may have missed a tag's or category's delete
+   * or merge, so what holds their ids can drop those the catalog lacks. It comes once the presets reload the resync
+   * asked for has ended, loaded or not, so the applied preset follows a missed merge first, and it takes a catalog
+   * loaded since the resync, or loads one.
+   */
+  onResynced(listener: (catalog: TagCatalogSnapshot) => void): void;
 }
 
 export interface TagCatalogOptions {
-  api: Pick<AppApi, "postJson">;
+  api: Pick<AppApi, "postJson" | "relayLog">;
   connection: Pick<ServerConnection, "on">;
   /** Where the catalog is kept: the store's, so what the active profile hides can place tags in their categories. */
   catalog?: Signal<TagCatalogSnapshot | null>;
@@ -50,8 +83,23 @@ export function createTagCatalog(options: TagCatalogOptions): TagCatalog {
   }
 
   connection.on("tagCatalogChanged", take);
+  const resyncListeners: ((catalog: TagCatalogSnapshot) => void)[] = [];
   connection.on("resyncRequired", () => {
     catalog.value = null;
+  });
+  // The presets reload after a resync, and the active preset follows its new filter only while the applied filter is
+  // its old one, so what drops a missed delete's or merge's ids waits for that reload to end. A catalog load that fails
+  // sends nothing; a 401 has sent its own line.
+  connection.on("resyncPresetsEnded", () => {
+    const current = catalog.peek();
+    (current ? Promise.resolve(current) : load()).then(
+      (loaded) => resyncListeners.forEach((listener) => listener({ categories: loaded.categories, tags: loaded.tags })),
+      (error: unknown) => {
+        if (!(error instanceof UnauthorizedError)) {
+          void api.relayLog("warn", failureLine("tags=resync-load-failed", error));
+        }
+      }
+    );
   });
 
   function load(): Promise<TagEditorModel> {
@@ -78,5 +126,13 @@ export function createTagCatalog(options: TagCatalogOptions): TagCatalog {
     }
   });
 
-  return { catalog, take, ensureLoaded, load };
+  return {
+    catalog,
+    take,
+    ensureLoaded,
+    load,
+    onResynced(listener) {
+      resyncListeners.push(listener);
+    }
+  };
 }

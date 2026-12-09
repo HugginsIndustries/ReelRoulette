@@ -29,7 +29,7 @@ function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjection
     integratedLoudness: null,
     peakDb: null,
     rating: null,
-    tags: [],
+    tagIds: [],
     metadata: NO_METADATA,
     hasThumbnail: false,
     thumbnailVersion: null,

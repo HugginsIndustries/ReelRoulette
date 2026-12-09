@@ -4,8 +4,8 @@ namespace ReelRoulette.Core.Filtering;
 
 /// <summary>
 /// Whether two filters are the same filter, as presets compare them: no preset may hold the default filter or
-/// another preset's. The WebUI's copy is <c>filterStatesEqualForPresetMatch</c> in filterStateModel.ts, which compares
-/// tags by name, ignoring case, as the server maps names to these ids. Locked to shared/fixtures/preset-filter-equality.json.
+/// another preset's. The WebUI's copy is <c>filterStatesEqualForPresetMatch</c> in filterStateModel.ts, and both compare
+/// tags by id, exactly. Locked to shared/fixtures/preset-filter-equality.json.
 /// </summary>
 public static class FilterStateComparison
 {

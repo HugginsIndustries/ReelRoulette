@@ -1,72 +1,64 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConfirmRequest } from "../dialogs/dialogs";
 import { createDefaultFilterState } from "../filter/filterStateModel";
-import { createRetargetFilters } from "../filter/retargetFilters";
 import { NO_METADATA } from "../library/itemMetadata";
 import { createLibrarySelection } from "../library/librarySelection";
 import type { NotifyRequest } from "../notifications/notifications";
 import { statusLogLine } from "../logging/relayLogLines";
 import { createAppApi } from "../state/appApi";
-import { createAppStore, type ApiPreset, type PlayingItem } from "../state/appStore";
+import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createAutoTag } from "../tags/autoTag";
+import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import type { TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
-import { noTagNamed, REMOTE_CONNECTIONS_OFF } from "./serverReasons";
+import { REMOTE_CONNECTIONS_OFF, TAG_GONE } from "./serverReasons";
 
 /** A landed save's message, Auto Tag's Apply's too. */
 const APPLIED: NotifyRequest = { kind: "actions", text: "Tag editor changes applied", key: "tags" };
 
-/** The tag catalog, as the tag model answers it. */
+/** The tag catalog, as the tag model answers it, each tag's id unlike its name. */
 const CATALOG: Pick<TagEditorModel, "categories" | "tags"> = {
   categories: [
     { id: "places", name: "Places", sortOrder: 0 },
     { id: "people", name: "People", sortOrder: 1 }
   ],
   tags: [
-    { name: "Beach", categoryId: "places" },
-    { name: "Bob", categoryId: "people" }
+    { id: "t-beach", name: "Beach", categoryId: "places" },
+    { id: "t-bob", name: "Bob", categoryId: "people" }
   ]
 };
 
-/** Each item's tags, which the fake tag model counts across the items a load names. */
-const ITEM_TAGS: Array<{ itemId: string; tags: string[] }> = [{ itemId: "item-1", tags: ["Beach"] }];
+/** Each item's tags, by id, which the fake tag model counts across the items a load names. */
+const ITEM_TAGS: Array<{ itemId: string; tagIds: string[] }> = [{ itemId: "item-1", tagIds: ["t-beach"] }];
 
 /** The tag model's answer for the items `ids` names: how many of them hold each tag, and how many there are. */
 function countedModel(catalog: Pick<TagEditorModel, "categories" | "tags">, items: typeof ITEM_TAGS, ids: readonly string[]): TagEditorModel {
   const named = items.filter((item) => ids.includes(item.itemId));
-  const counts = new Map<string, { name: string; itemCount: number }>();
+  const counts = new Map<string, number>();
   for (const item of named) {
-    for (const tag of item.tags) {
-      const row = counts.get(tag.toLowerCase()) ?? { name: tag, itemCount: 0 };
-      row.itemCount += 1;
-      counts.set(tag.toLowerCase(), row);
+    for (const tagId of item.tagIds) {
+      counts.set(tagId, (counts.get(tagId) ?? 0) + 1);
     }
   }
-  return { ...catalog, tagCounts: [...counts.values()], itemCount: named.length };
+  return { ...catalog, tagCounts: [...counts].map(([tagId, itemCount]) => ({ tagId, itemCount })), itemCount: named.length };
 }
 
 const ITEM = { itemId: "item-1", id: "C:\\clip.mp4", fileName: "clip.mp4", mediaType: "video" } as PlayingItem;
 const OTHER = { itemId: "item-2", id: "C:\\other.mp4", fileName: "other.mp4", mediaType: "video" } as PlayingItem;
-
-const BEACH_PRESET: ApiPreset = {
-  id: "preset-beach",
-  kind: "filter",
-  name: "Beach days",
-  filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
-};
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 /**
- * The tag editor, with Auto Tag and the filter retargeting connected to it as the page connects them. `scanFullLibrary`
- * is what this device kept for Scan full library before the page loaded.
+ * The tag editor, with the shared tag catalog and Auto Tag connected to it as the page connects them. `scanFullLibrary`
+ * is what this device kept for Scan full library before the page loaded. New tags and categories take the ids "new-1",
+ * "new-2", and so on, in the order they are made.
  */
 function setup(options: { scanFullLibrary?: boolean } = {}) {
   const steps: string[] = [];
@@ -135,7 +127,11 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     if (failure !== undefined) {
       return refused(failure);
     }
-    return path === "/api/tag-editor/apply-item-tags" ? json({ count: server.applyCount ?? body.itemIds.length }) : json({ applied: [] });
+    if (path === "/api/tag-editor/apply-item-tags") {
+      return json({ count: server.applyCount ?? body.itemIds.length });
+    }
+    // The catalog's routes answer with no body.
+    return path === "/api/autotag/apply" ? json({ applied: [] }) : new Response(null, { status: 200 });
   }) as typeof fetch;
 
   /** The one-off messages, which pop up and which the list keeps. */
@@ -174,21 +170,17 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     }
   };
 
-  const tiles = [{ id: "item-1", fileName: "clip.mp4", tags: ["Beach"], metadata: NO_METADATA }];
-  const storedFilter = { selectedTags: [] as string[], excludedTags: [] as string[] };
+  const tiles = [{ id: "item-1", fileName: "clip.mp4", tagIds: ["t-beach"], metadata: NO_METADATA }];
   const session = {
-    snapshot: () => ({ items: tiles.map((tile) => ({ ...tile, tags: tile.tags.slice() })), inFlight: null }),
-    writeTags: vi.fn((updates: readonly { itemId: string; tags: readonly string[] }[]) => {
-      steps.push(`writeTags ${updates.map((update) => update.tags.join("+")).join(",")}`);
+    snapshot: () => ({ items: tiles.map((tile) => ({ ...tile, tagIds: tile.tagIds.slice() })), inFlight: null }),
+    writeTags: vi.fn((updates: readonly { itemId: string; tagIds: readonly string[] }[]) => {
+      steps.push(`writeTags ${updates.map((update) => update.tagIds.join("+")).join(",")}`);
       for (const update of updates) {
         const tile = tiles.find((candidate) => candidate.id === update.itemId);
         if (tile) {
-          tile.tags = update.tags.slice();
+          tile.tagIds = update.tagIds.slice();
         }
       }
-    }),
-    reviseStoredFilter: vi.fn((revise: (selected: string[], excluded: string[]) => void) => {
-      revise(storedFilter.selectedTags, storedFilter.excludedTags);
     }),
     reloadLoaded: vi.fn(async () => {
       steps.push("reloadLoaded");
@@ -214,18 +206,19 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   };
   const device = createDeviceStore(remembered);
   const library = { session, selection } as never;
-  const autoTag = createAutoTag({ store, api, connection, device, save: (steps, onRefused) => editor.saveAutoTag(steps, onRefused) });
+  const tagCatalog = createTagCatalog({ api, connection, catalog: store.tagCatalog });
+  const autoTag = createAutoTag({ store, api, tagCatalog, device, save: (steps, onRefused) => editor.saveAutoTag(steps, onRefused) });
+  let made = 0;
   const editor = createTagEditor({
     store,
     api,
     connection,
     library,
-    retargetFilters: createRetargetFilters({ store, library, filterDialog: { reviseTags: vi.fn() } }),
-    autoTag,
     device,
     dialogs: { confirm, notice },
     notifications,
-    newId: () => "new-category"
+    newId: () => `new-${++made}`,
+    tagCatalog
   });
   const view = () => editor.view.value!;
   const titles = () => view().categories?.map((category) => category.name) ?? [];
@@ -247,7 +240,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   const modelRequests = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").map((post) => post.body.itemIds);
   /** The requests saves sent, in order. */
   const saveRequests = () => server.posts.filter((post) => post.path !== "/api/tag-editor/model");
-  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, storedFilter, session, selection, remembered, confirm, models, modelRequests, saveRequests };
+  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, session, selection, remembered, confirm, models, modelRequests, saveRequests };
 }
 
 /** Lets fetch replies finish. */
@@ -257,25 +250,43 @@ async function settle(): Promise<void> {
   }
 }
 
-/**
- * Sends the editor server events, as the connection does, each with its payload as the server sends it: a catalog
- * change with the server's catalog, and a resync after a gap. Then lets the load they ask for gather and arrive.
- */
-async function serverEvents(context: ReturnType<typeof setup>, events: Array<"tagCatalogChanged" | "resyncRequired">): Promise<void> {
-  const payloads = {
-    tagCatalogChanged: { reason: "upsertTag", categories: context.server.model.categories, tags: context.server.model.tags },
-    resyncRequired: { reason: "gap", lastEventId: 1, currentRevision: 3 }
-  };
+/** Sends server events with `send`, then lets the load they ask for gather and arrive. */
+async function gathered(send: () => void): Promise<void> {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    for (const event of events) {
-      context.listeners[event]?.(payloads[event]);
-    }
+    send();
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
   } finally {
     vi.useRealTimers();
   }
   await settle();
+}
+
+/** The catalog change the server sends: its catalog, and the tags a rename merged into others. */
+function catalogPayload(context: ReturnType<typeof setup>, merges: Array<{ fromId: string; intoId: string }> = []) {
+  return { reason: "updateTag", categories: context.server.model.categories, tags: context.server.model.tags, merges };
+}
+
+/**
+ * Sends the editor server events, as the connection does, each with its payload as the server sends it: a catalog
+ * change with the server's catalog, and a resync after a gap. Then lets the load they ask for gather and arrive.
+ */
+async function serverEvents(context: ReturnType<typeof setup>, events: Array<"tagCatalogChanged" | "resyncRequired" | "resyncPresetsEnded">): Promise<void> {
+  const payloads = {
+    tagCatalogChanged: catalogPayload(context),
+    resyncRequired: { reason: "gap", lastEventId: 1, currentRevision: 3 },
+    resyncPresetsEnded: undefined
+  };
+  await gathered(() => {
+    for (const event of events) {
+      context.listeners[event]?.(payloads[event]);
+    }
+  });
+}
+
+/** Another device's change to the catalog, now the server's, with the tags it merged into others. */
+async function catalogChanged(context: ReturnType<typeof setup>, merges: Array<{ fromId: string; intoId: string }> = []): Promise<void> {
+  await gathered(() => context.listeners.tagCatalogChanged?.(catalogPayload(context, merges)));
 }
 
 /** The confirmation asked, as the dialogs service gets it. */
@@ -296,9 +307,9 @@ async function openOn(context: ReturnType<typeof setup>, item: PlayingItem | nul
   await settle();
 }
 
-/** Renames a tag in Edit Tag, and moves it to a category when one is given, until Save. */
-function renameTag(editor: TagEditor, name: string, newName: string, categoryId: string | null = null): void {
-  editor.editTag(name);
+/** Renames the tag of `tagId` in Edit Tag, and moves it to a category when one is given, until Save. */
+function renameTag(editor: TagEditor, tagId: string, newName: string, categoryId: string | null = null): void {
+  editor.editTag(tagId);
   editor.typeEditName(newName);
   if (categoryId) {
     editor.chooseEditCategory(categoryId);
@@ -311,6 +322,11 @@ async function addTag(editor: TagEditor, name: string, categoryId: string): Prom
   editor.chooseNewTagCategory(categoryId);
   editor.typeNewTag(name);
   editor.addTag();
+}
+
+/** The chips of a category the editor shows, as their names and held changes. */
+function chipRows(context: ReturnType<typeof setup>, categoryId: string): Array<[string, string | null]> | undefined {
+  return context.view().categories?.find((category) => category.id === categoryId)?.chips.map((chip) => [chip.name, chip.pending]);
 }
 
 describe("opening and closing", () => {
@@ -345,13 +361,13 @@ describe("opening and closing", () => {
     expect(context.titles()).toEqual(["Places", "People"]);
 
     // The server restarted without its library while the tab held changes, and came back with it.
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     context.store.libraryState.value = "newer";
     context.store.libraryState.value = "ready";
     listeners.serverReady!(undefined);
     await settle();
     expect(context.modelRequests()).toEqual([["item-1"], ["item-1"]]);
-    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
+    expect(context.view().itemTagChanges.get("t-bob")).toEqual({ action: "add" });
     expect(context.view().savePending).toBe(true);
 
     // Hidden, it loads as it shows again.
@@ -420,12 +436,12 @@ describe("opening and closing", () => {
     const context = setup();
     const { editor, autoTag, confirm } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     editor.moveCategory("people", 0);
     autoTag.setViewAll(true);
     editor.typeNewTag("Sun");
     editor.chooseNewTagCategory("people");
-    editor.editTag("Beach");
+    editor.editTag("t-beach");
     editor.typeEditName("Shore");
     editor.cancelEdit();
     editor.toggleCategory("places");
@@ -433,7 +449,7 @@ describe("opening and closing", () => {
     expect(confirm).not.toHaveBeenCalled();
 
     await openOn(context);
-    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
+    expect(context.view().itemTagChanges.get("t-bob")).toEqual({ action: "add" });
     expect(context.view().savePending).toBe(true);
     expect(context.titles()).toEqual(["People", "Places"]);
     expect(context.view().categories?.map((category) => [category.id, category.collapsed])).toEqual([
@@ -471,7 +487,7 @@ describe("opening and closing", () => {
     const context = setup();
     const { editor, confirm } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     editor.moveCategory("people", 0);
     editor.addCategory();
     editor.typeNewCategoryName("Food");
@@ -495,7 +511,7 @@ describe("opening and closing", () => {
     const { editor } = context;
     await openOn(context);
     const openDialogs = () => {
-      editor.editTag("Bob");
+      editor.editTag("t-bob");
       editor.editCategory("people");
       editor.addCategory();
       expect(context.view()).toMatchObject({ editing: true, categoryEdit: { categoryId: "people" }, newCategory: { name: "" } });
@@ -516,7 +532,7 @@ describe("following the playing item", () => {
   it("follows the playing item, loading its tags while it shows and when it next shows while hidden", async () => {
     const context = setup();
     const { editor, store } = context;
-    context.server.items.push({ itemId: "item-2", tags: ["Bob"] });
+    context.server.items.push({ itemId: "item-2", tagIds: ["t-bob"] });
     await openOn(context);
     expect(context.view().itemIds).toEqual(["item-1"]);
 
@@ -524,7 +540,7 @@ describe("following the playing item", () => {
     await settle();
     expect(context.modelRequests().at(-1)).toEqual(["item-2"]);
     expect(context.view().itemIds).toEqual(["item-2"]);
-    expect(context.view().model).toMatchObject({ tagCounts: [{ name: "Bob", itemCount: 1 }], itemCount: 1 });
+    expect(context.view().model).toMatchObject({ tagCounts: [{ tagId: "t-bob", itemCount: 1 }], itemCount: 1 });
     expect(context.view().editingFor).toBeNull();
 
     // The same item again, as a replay, loads nothing.
@@ -556,7 +572,7 @@ describe("following the playing item", () => {
     const context = setup();
     const { editor, store } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     store.current.value = OTHER;
     await settle();
     expect(context.view().itemIds).toEqual(["item-1"]);
@@ -581,24 +597,24 @@ describe("following the playing item", () => {
   it("follows the playing item once its last add or remove is undone, or its tag deleted", async () => {
     const context = setup();
     const { editor, store } = context;
-    context.server.items.push({ itemId: "item-2", tags: [] });
+    context.server.items.push({ itemId: "item-2", tagIds: [] });
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     store.current.value = OTHER;
     await settle();
     expect(context.view().editingFor).toBe("clip");
 
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     await settle();
     expect(context.view().itemIds).toEqual(["item-2"]);
     expect(context.view().editingFor).toBeNull();
     expect(context.modelRequests().at(-1)).toEqual(["item-2"]);
 
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     store.current.value = ITEM;
     await settle();
     expect(context.view().editingFor).toBe("other");
-    editor.editTag("Bob");
+    editor.editTag("t-bob");
     await editor.deleteEditedTag();
     await settle();
     expect(context.view().itemIds).toEqual(["item-1"]);
@@ -606,45 +622,65 @@ describe("following the playing item", () => {
     expect(context.modelRequests().at(-1)).toEqual(["item-1"]);
   });
 
-  it("moves its held changes to a tag another client renamed, drops those on a tag it deleted, and loads the tags again", async () => {
+  it("moves its held adds and removes to the tag another device merged theirs into, drops those of a tag it deleted, and loads the tags again", async () => {
     const context = setup();
-    const { editor, server, store, listeners } = context;
+    const { editor, server, store } = context;
+    server.model.tags.push({ id: "t-robert", name: "Robert", categoryId: "people" });
     await openOn(context);
-    editor.toggleTag("Bob", "add");
-    editor.editTag("Bob");
-    editor.chooseEditCategory("places");
-    editor.saveEdit();
-    editor.toggleTag("Beach", "remove");
+    editor.toggleTag("t-bob", "add");
+    editor.toggleTag("t-beach", "remove");
     store.current.value = OTHER;
     await settle();
     const loads = context.modelRequests().length;
-    const places = () => context.view().categories?.find((category) => category.id === "places")?.chips.map((chip) => [chip.name, chip.pending]);
 
-    server.model.tags = [
-      { name: "Beach", categoryId: "places" },
-      { name: "Robert", categoryId: "people" }
-    ];
-    listeners.itemTagsChanged!({ resolvedItemIds: [], addedTags: ["Robert"], removedTags: ["Bob"], catalogReplacedTag: "Bob", catalogReplacementTag: "Robert" });
-    await settle();
+    // Another device renames Bob to Robert, which merges Bob into Robert.
+    server.model.tags = server.model.tags.filter((tag) => tag.id !== "t-bob");
+    await catalogChanged(context, [{ fromId: "t-bob", intoId: "t-robert" }]);
     expect(context.modelRequests()).toHaveLength(loads + 1);
     expect(context.modelRequests().at(-1)).toEqual(["item-1"]);
-    expect(places()).toEqual([
-      ["Beach", "remove"],
-      ["Robert", "add"]
-    ]);
+    expect(context.view().itemTagChanges).toEqual(
+      new Map([
+        ["t-beach", { action: "remove" }],
+        ["t-robert", { action: "add" }]
+      ])
+    );
+    expect([chipRows(context, "places"), chipRows(context, "people")]).toEqual([[["Beach", "remove"]], [["Robert", "add"]]]);
 
-    server.model.tags = [{ name: "Robert", categoryId: "people" }];
-    server.items = [{ itemId: "item-1", tags: [] }];
-    listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: [], removedTags: ["Beach"], catalogReplacedTag: "Beach" });
-    await settle();
-    expect(places()).toEqual([["Robert", "add"]]);
+    // Another device deletes Beach.
+    server.model.tags = server.model.tags.filter((tag) => tag.id !== "t-beach");
+    server.items = [{ itemId: "item-1", tagIds: [] }];
+    await catalogChanged(context);
+    expect([chipRows(context, "places"), chipRows(context, "people")]).toEqual([[], [["Robert", "add"]]]);
     expect(context.view().editingFor).toBe("clip");
 
     editor.save();
     await settle();
     expect(context.saveRequests()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Robert", newName: "Robert", newCategoryId: "places" } },
-      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-1"], addTags: ["Robert"], removeTags: [] } }
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-1"], addTagIds: ["t-robert"], removeTagIds: [] } }
+    ]);
+  });
+
+  it("drops a held add and Show in for a tag no file has once another device deletes it, so Save doesn't send them", async () => {
+    const context = setup();
+    const { editor, server, store } = context;
+    store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
+    await openOn(context);
+    // No file has Bob.
+    editor.toggleTag("t-bob", "add");
+    editor.editTag("t-bob");
+    editor.chooseEditShowIn({ showsInNewProfiles: false, profileIds: [] });
+    editor.saveEdit();
+    editor.toggleTag("t-beach", "remove");
+
+    server.model.tags = server.model.tags.filter((tag) => tag.id !== "t-bob");
+    await catalogChanged(context);
+    expect([...context.view().itemTagChanges.keys()]).toEqual(["t-beach"]);
+    expect(context.view().pending.tagShowIn.size).toBe(0);
+
+    editor.save();
+    await settle();
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-1"], addTagIds: [], removeTagIds: ["t-beach"] } }
     ]);
   });
 
@@ -652,7 +688,7 @@ describe("following the playing item", () => {
     const context = setup();
     const { editor, store, server } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     store.current.value = OTHER;
     await settle();
 
@@ -688,7 +724,7 @@ describe("following the playing item", () => {
   it("takes only the latest tag load, so a slow reply for an earlier item can't land on a later one", async () => {
     const context = setup();
     const { store, models } = context;
-    context.server.items.push({ itemId: "item-2", tags: ["Bob"] });
+    context.server.items.push({ itemId: "item-2", tagIds: ["t-bob"] });
     await openOn(context);
     models.hold();
     store.current.value = OTHER;
@@ -698,7 +734,7 @@ describe("following the playing item", () => {
     // The later load answers first, then the earlier one.
     await models.answer(1, 0);
     expect(context.view().itemIds).toEqual(["item-1"]);
-    expect(context.view().model).toMatchObject({ tagCounts: [{ name: "Beach", itemCount: 1 }], itemCount: 1 });
+    expect(context.view().model).toMatchObject({ tagCounts: [{ tagId: "t-beach", itemCount: 1 }], itemCount: 1 });
   });
 });
 
@@ -708,7 +744,7 @@ describe("Edit tags…", () => {
   /** The editor shown on the playing item, with item-2 holding Beach and Bob and item-3 holding Bob. */
   async function withItems(playing: PlayingItem = ITEM) {
     const context = setup();
-    context.server.items.push({ itemId: "item-2", tags: ["Beach", "Bob"] }, { itemId: "item-3", tags: ["Bob"] });
+    context.server.items.push({ itemId: "item-2", tagIds: ["t-beach", "t-bob"] }, { itemId: "item-3", tagIds: ["t-bob"] });
     await openOn(context, playing);
     return context;
   }
@@ -758,10 +794,10 @@ describe("Edit tags…", () => {
     // A new playing item, a save, and Discard changes leave a selection that lasts.
     context.store.current.value = OTHER;
     await settle();
-    context.editor.toggleTag("Beach", "add");
+    context.editor.toggleTag("t-beach", "add");
     context.editor.save();
     await settle();
-    context.editor.editTag("Beach");
+    context.editor.editTag("t-beach");
     context.editor.typeEditName("Shore");
     context.editor.saveEdit();
     context.editor.discardChanges();
@@ -778,7 +814,7 @@ describe("Edit tags…", () => {
     const context = await withItems();
     select(context, "item-2", "item-3");
     await editTags(context, { kind: "selection" });
-    context.editor.toggleTag("Beach", "add");
+    context.editor.toggleTag("t-beach", "add");
     const loads = context.modelRequests().length;
 
     context.selection.clear();
@@ -823,18 +859,18 @@ describe("Edit tags…", () => {
     expect(chip(context, "Bob")).toMatchObject({ canAdd: true, canRemove: false });
 
     // Undoing the last add leaves the tab on the tile, as it does a catalog change.
-    context.editor.toggleTag("Bob", "add");
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     await settle();
     expect(context.view().itemIds).toEqual(["item-1"]);
 
     // With an add held, another item playing leaves it on the tile.
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.store.current.value = THIRD;
     await settle();
     expect(context.view()).toMatchObject({ itemIds: ["item-1"], editingFor: "clip" });
 
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.store.current.value = OTHER;
     await settle();
     expect(context.view()).toMatchObject({ target: { kind: "playing" }, itemIds: ["item-2"], editingFor: null });
@@ -847,7 +883,7 @@ describe("Edit tags…", () => {
     context.editor.addTag();
     // Catalog changes alone, or adds held for the same tile, ask nothing.
     expect(await editTags(context, { kind: "item", itemId: "item-1" })).toBe(true);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     expect(await editTags(context, { kind: "item", itemId: "item-1" })).toBe(true);
     expect(context.confirm).not.toHaveBeenCalled();
 
@@ -856,7 +892,7 @@ describe("Edit tags…", () => {
     expect(await context.editor.editTags({ kind: "selection" })).toBe(false);
     expect(context.confirm.mock.calls).toEqual([[asked("Discard changes?", "Discard")]]);
     expect(context.view()).toMatchObject({ target: { kind: "item" }, itemIds: ["item-1"] });
-    expect([...context.view().itemTagChanges.keys()]).toEqual(["bob"]);
+    expect([...context.view().itemTagChanges.keys()]).toEqual(["t-bob"]);
 
     expect(await editTags(context, { kind: "selection" })).toBe(true);
     expect(context.confirm).toHaveBeenCalledTimes(2);
@@ -866,25 +902,25 @@ describe("Edit tags…", () => {
     expect(context.view().savePending).toBe(true);
 
     // Adds held for a selection that lasts are for the same items, so Edit tags… on it asks nothing.
-    context.editor.toggleTag("Beach", "add");
+    context.editor.toggleTag("t-beach", "add");
     expect(await editTags(context, { kind: "selection" })).toBe(true);
     expect(context.confirm).toHaveBeenCalledTimes(2);
-    expect([...context.view().itemTagChanges.keys()]).toEqual(["beach"]);
+    expect([...context.view().itemTagChanges.keys()]).toEqual(["t-beach"]);
   });
 
   it("follows the playing item once a save for the chosen tile lands, but not one sent before Edit tags… chose another", async () => {
     const context = await withItems(OTHER);
     await editTags(context, { kind: "item", itemId: "item-1" });
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     await settle();
     expect(context.view()).toMatchObject({ target: { kind: "playing" }, itemIds: ["item-2"] });
 
     // A save of the playing item's tags is on its way when Edit tags… chooses item-3's tile.
-    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"], metadata: NO_METADATA });
+    context.tiles.push({ id: "item-3", fileName: "third.mp4", tagIds: ["t-bob"], metadata: NO_METADATA });
     const replies: Array<() => void> = [];
     context.server.held.set("/api/tag-editor/apply-item-tags", replies);
-    context.editor.toggleTag("Beach", "remove");
+    context.editor.toggleTag("t-beach", "remove");
     context.editor.save();
     await settle();
     await editTags(context, { kind: "item", itemId: "item-3" });
@@ -896,11 +932,11 @@ describe("Edit tags…", () => {
 
   it("shows no tag on the new items' chips, with no Add or Remove, until their counts load after a save on its way", async () => {
     const context = await withItems();
-    context.tiles.push({ id: "item-3", fileName: "third.mp4", tags: ["Bob"], metadata: NO_METADATA });
+    context.tiles.push({ id: "item-3", fileName: "third.mp4", tagIds: ["t-bob"], metadata: NO_METADATA });
     // The playing item-1 has Beach, and a save adding Bob to it is on its way when Edit tags… chooses item-3's tile.
     const replies: Array<() => void> = [];
     context.server.held.set("/api/tag-editor/apply-item-tags", replies);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     await settle();
     await editTags(context, { kind: "item", itemId: "item-3" });
@@ -921,13 +957,13 @@ describe("Edit tags…", () => {
     select(context, "item-2", "item-3");
     await editTags(context, { kind: "selection" });
     context.server.applyCount = 1234;
-    context.editor.toggleTag("Beach", "add");
+    context.editor.toggleTag("t-beach", "add");
     context.editor.save();
     await settle();
     expect(context.notified).toEqual([{ kind: "actions", text: "Updated tags on 1,234 items.", key: "tags" }]);
 
     context.server.applyCount = 1;
-    context.editor.toggleTag("Beach", "remove");
+    context.editor.toggleTag("t-beach", "remove");
     context.editor.save();
     await settle();
     expect(context.notified.at(-1)?.text).toBe("Updated tags on 1 item.");
@@ -941,7 +977,7 @@ describe("Edit tags…", () => {
 
     context.selection.clear();
     await settle();
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     await settle();
     expect(context.notified.at(-1)).toEqual(APPLIED);
@@ -965,20 +1001,20 @@ describe("Edit Tags", () => {
 
   it("adds a category before Uncategorized with the next sort order", async () => {
     const context = setup();
-    context.server.model.tags.push({ name: "Loose", categoryId: "" });
+    context.server.model.tags.push({ id: "t-loose", name: "Loose", categoryId: "" });
     await openOn(context);
     context.editor.addCategory();
     context.editor.typeNewCategoryName(" Food ");
     context.editor.saveNewCategory();
     expect(context.titles()).toEqual(["Places", "People", "Food", "Uncategorized"]);
-    expect(context.view().pending.upsertCategories.get("new-category")).toEqual({ id: "new-category", name: "Food", sortOrder: 3 });
+    expect(context.view().pending.upsertCategories.get("new-1")).toEqual({ id: "new-1", name: "Food", sortOrder: 3 });
   });
 
   it("the Edit Tag dialog disables Save while the name is empty, and keeps its fields after it closes", async () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
-    editor.editTag("Bob");
+    editor.editTag("t-bob");
     expect(context.view()).toMatchObject({ editing: true, edit: { oldName: "Bob", oldCategoryId: "people", name: "Bob", categoryId: "people" } });
     expect(context.view()).toMatchObject({ editNameProblem: null, editNameFlagged: false });
     editor.typeEditName("  ");
@@ -986,7 +1022,7 @@ describe("Edit Tags", () => {
     editor.saveEdit();
     expect(context.notified).toEqual([]);
     expect(context.view().editing).toBe(true);
-    expect(context.view().pending.renameTags).toEqual([]);
+    expect(context.view().pending.tagChanges).toEqual([]);
 
     editor.typeEditName("Robert");
     editor.saveEdit();
@@ -1000,60 +1036,62 @@ describe("Edit Tags", () => {
 
 describe("Edit Tags dialogs", () => {
   const TAKEN_CATEGORY = { message: "Use a name no other category has." };
-  const FREE_ONCE_SAVED = { message: "This name is free once you save the Tags tab's changes." };
-
   it("the Edit Tag dialog takes another tag's name without a problem, merging them with their held add or remove until Discard changes", async () => {
     const context = setup();
     const { editor } = context;
-    const chips = () => context.view().categories?.flatMap((category) => category.chips.map((chip) => [category.id, chip.name, chip.pending]));
+    const chips = () => context.view().categories?.flatMap((category) => category.chips.map((chip) => [category.id, chip.id, chip.name, chip.pending]));
     await openOn(context);
-    editor.toggleTag("Bob", "add");
-    editor.editTag("Bob");
+    editor.toggleTag("t-bob", "add");
+    editor.editTag("t-bob");
     editor.typeEditName("beach");
     expect(context.view()).toMatchObject({ editNameProblem: null, editNameFlagged: false });
     editor.saveEdit();
     expect(context.view().editing).toBe(false);
-    expect(context.view().pending.renameTags).toEqual([{ oldName: "Bob", newName: "beach", newCategoryId: null }]);
-    expect(chips()).toEqual([["people", "beach", "add"]]);
+    expect(context.view().pending.tagChanges).toEqual([{ kind: "update-tag", id: "t-bob", name: "beach", categoryId: null }]);
+    // Beach, merged into, keeps its id, takes the new name, shows in Bob's category, and takes Bob's held add.
+    expect(chips()).toEqual([["people", "t-beach", "beach", "add"]]);
 
     editor.discardChanges();
-    expect(chips()).toEqual([["places", "Beach", null], ["people", "Bob", null]]);
+    expect(chips()).toEqual([
+      ["places", "t-beach", "Beach", null],
+      ["people", "t-bob", "Bob", null]
+    ]);
   });
 
-  it("the Edit Tag dialog can't take a deleted tag's name until Save", async () => {
+  it("the Edit Tag dialog takes a held-deleted tag's name, and Save deletes it before the rename", async () => {
     const context = setup();
-    const { editor, server } = context;
+    const { editor } = context;
     await openOn(context);
-    await editor.deleteTags(["Bob"]);
-    renameTag(editor, "Beach", " BOB ");
-    expect(context.view()).toMatchObject({ editing: true, editNameProblem: FREE_ONCE_SAVED, editNameFlagged: true });
-    expect(context.view().pending.renameTags).toEqual([]);
-    editor.cancelEdit();
+    await editor.deleteTags(["t-bob"]);
+    renameTag(editor, "t-beach", " BOB ");
+    expect(context.view()).toMatchObject({ editing: false, editNameProblem: null, editNameFlagged: false });
+    expect(chipRows(context, "places")).toEqual([["BOB", null]]);
 
-    server.model.tags = [{ name: "Beach", categoryId: "places" }];
     editor.save();
     await settle();
-    renameTag(editor, "Beach", "Bob");
-    expect(context.view()).toMatchObject({ editing: false, editNameProblem: null });
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "BOB", categoryId: null } }
+    ]);
   });
 
   it("Delete in Edit Tag asks about the tag as it opened, and Cancel keeps the dialog and the typed name", async () => {
     const context = setup();
     const { editor, confirm } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
-    editor.editTag("Bob");
+    editor.toggleTag("t-bob", "add");
+    editor.editTag("t-bob");
     editor.typeEditName("Robert");
 
     confirm.mockResolvedValueOnce(false);
     await editor.deleteEditedTag();
     expect(confirm.mock.calls).toEqual([[asked('Delete tag "Bob"?', "Delete")]]);
     expect(context.view()).toMatchObject({ editing: true, edit: { name: "Robert" } });
-    expect(context.view().pending.deleteTags.size).toBe(0);
+    expect(context.view().pending.tagChanges).toEqual([]);
 
     await editor.deleteEditedTag();
     expect(context.view().editing).toBe(false);
-    expect([...context.view().pending.deleteTags.values()]).toEqual([{ name: "Bob" }]);
+    expect(context.view().pending.tagChanges).toEqual([{ kind: "delete-tag", id: "t-bob" }]);
     expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.[1]?.chips).toEqual([]);
   });
@@ -1083,7 +1121,7 @@ describe("Edit Tags dialogs", () => {
   it("Edit Category opens on the trimmed name, and not for Uncategorized", async () => {
     const context = setup();
     context.server.model.categories[1]!.name = " People ";
-    context.server.model.tags.push({ name: "Loose", categoryId: "" });
+    context.server.model.tags.push({ id: "t-loose", name: "Loose", categoryId: "" });
     await openOn(context);
     context.editor.editCategory("uncategorized");
     expect(context.view().categoryEdit).toBeNull();
@@ -1164,21 +1202,30 @@ describe("Edit Tags dialogs", () => {
   });
 
   it.each([
-    { change: "renamed", hold: (editor: TagEditor) => renameTag(editor, "Bob", "Robert") },
-    { change: "deleted", hold: (editor: TagEditor) => editor.deleteTags(["Bob"]) }
-  ])("the new tag name can't take a $change tag's old name until Save", async ({ hold }) => {
+    {
+      change: "renamed",
+      hold: (editor: TagEditor) => renameTag(editor, "t-bob", "Robert"),
+      first: { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "Robert", categoryId: null } }
+    },
+    {
+      change: "deleted",
+      hold: (editor: TagEditor) => editor.deleteTags(["t-bob"]),
+      first: { path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } }
+    }
+  ])("the new tag name can take a $change tag's old name, and Save sends that change before the new tag", async ({ hold, first }) => {
     const context = setup();
-    const { editor, server } = context;
+    const { editor } = context;
     await openOn(context);
     await hold(editor);
-    await addTag(editor, " bob ", "people");
-    expect(context.view()).toMatchObject({ newTagProblem: FREE_ONCE_SAVED, newTagFlagged: true, addTagDisabled: true });
-    expect(context.view().pending.upsertTags.size).toBe(0);
+    editor.chooseNewTagCategory("people");
+    editor.typeNewTag(" bob ");
+    expect(context.view()).toMatchObject({ newTagProblem: null, newTagFlagged: false, addTagDisabled: false });
+    editor.addTag();
+    expect(chipRows(context, "people")).toContainEqual(["bob", null]);
 
-    server.model.tags = server.model.tags.filter((tag) => tag.name !== "Bob");
     editor.save();
     await settle();
-    expect(context.view()).toMatchObject({ newTagProblem: null, addTagDisabled: false });
+    expect(context.saveRequests()).toEqual([first, { path: "/api/tag-editor/create-tag", body: { id: "new-1", name: "bob", categoryId: "people" } }]);
   });
 
   it("Add tag only creates the tag, expanding its category, and a second press with the name field cleared adds nothing", async () => {
@@ -1189,13 +1236,13 @@ describe("Edit Tags dialogs", () => {
     editor.chooseNewTagCategory("people");
     editor.typeNewTag("  Sunset ");
     editor.addTag();
-    expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people" });
+    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
     expect(context.view().itemTagChanges.size).toBe(0);
     expect(context.view().categories?.find((category) => category.id === "people")?.collapsed).toBe(false);
     expect(remembered.values.get("rr_device.tags.expandedCategories")).toBe('["people"]');
     expect(context.view().newTagName).toBe("");
     editor.addTag();
-    expect(context.view().pending.upsertTags.size).toBe(1);
+    expect(context.view().pending.tagChanges).toHaveLength(1);
   });
 });
 
@@ -1214,9 +1261,9 @@ describe("profiles", () => {
     editor.chooseNewTagCategory("people");
     editor.typeNewTag("Sunset");
     editor.addTag();
-    expect(context.view().pending.upsertTags.get("sunset")).toEqual({ name: "Sunset", categoryId: "people" });
+    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "people" }]);
     expect(chipsIn(context, "people")).toContain("Sunset");
-    editor.editTag("Sunset");
+    editor.editTag("new-1");
     expect(context.view().edit?.showIn).toEqual(everywhere);
     editor.cancelEdit();
 
@@ -1224,8 +1271,8 @@ describe("profiles", () => {
     editor.typeNewCategoryName("Food");
     editor.saveNewCategory();
     expect(context.titles()).toEqual(["Places", "People", "Food"]);
-    expect(context.view().pending.upsertCategories.get("new-category")).toEqual({ id: "new-category", name: "Food", sortOrder: 2 });
-    editor.editCategory("new-category");
+    expect(context.view().pending.upsertCategories.get("new-2")).toEqual({ id: "new-2", name: "Food", sortOrder: 2 });
+    editor.editCategory("new-2");
     expect(context.view().categoryEdit?.showIn).toEqual(everywhere);
   });
 
@@ -1239,30 +1286,29 @@ describe("profiles", () => {
     expect(context.view().categoryOptions).toEqual([]);
     editor.typeNewTag("Sunset");
     editor.addTag();
-    expect(context.view().pending.upsertTags.get("sunset")).toMatchObject({ categoryId: "uncategorized" });
+    expect(context.view().pending.tagChanges).toEqual([{ kind: "create-tag", id: "new-1", name: "Sunset", categoryId: "uncategorized" }]);
   });
 
-  it("moves a held Show in with another client's rename, and drops it with the tag's delete", async () => {
+  it("moves a held Show in to the tag another device merged its tag into, and drops it with another device's delete", async () => {
     const context = setup();
-    const { editor, store, server, listeners } = context;
+    const { editor, store, server } = context;
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
     await openOn(context);
     const nowhere = { showsInNewProfiles: false, profileIds: [] };
-    editor.editTag("Beach");
+    editor.editTag("t-beach");
     editor.chooseEditShowIn(nowhere);
     editor.saveEdit();
     expect(context.view().savePending).toBe(true);
 
-    server.model.tags = [
-      { name: "Shore", categoryId: "places" },
-      { name: "Bob", categoryId: "people" }
-    ];
-    listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: ["Shore"], removedTags: ["Beach"], catalogReplacedTag: "Beach", catalogReplacementTag: "Shore" });
-    await settle();
-    expect([...context.view().pending.tagShowIn]).toEqual([["shore", { name: "Shore", choice: nowhere }]]);
+    // Another device renames Beach to Bob, which merges Beach into Bob.
+    server.model.tags = server.model.tags.filter((tag) => tag.id !== "t-beach");
+    await catalogChanged(context, [{ fromId: "t-beach", intoId: "t-bob" }]);
+    expect([...context.view().pending.tagShowIn]).toEqual([["t-bob", nowhere]]);
 
-    await editor.deleteTags(["Shore"]);
+    server.model.tags = [];
+    await catalogChanged(context);
     expect(context.view().pending.tagShowIn.size).toBe(0);
+    expect(context.view().savePending).toBe(false);
   });
 
   it("keeps a tag its sent Show in hides hidden until the save lands", async () => {
@@ -1271,7 +1317,7 @@ describe("profiles", () => {
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
     store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
-    editor.editTag("Beach");
+    editor.editTag("t-beach");
     editor.chooseEditShowIn({ showsInNewProfiles: true, profileIds: [] });
     editor.saveEdit();
     expect(chipsIn(context, "places")).toEqual([]);
@@ -1296,11 +1342,11 @@ describe("saving", () => {
     const context = setup();
     const { editor, steps, server, notified } = context;
     await openOn(context);
-    editor.editTag("Bob");
+    editor.editTag("t-bob");
     await editor.deleteEditedTag();
-    editor.toggleTag("Beach", "remove");
-    editor.toggleTag("Bob", "add");
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-beach", "remove");
+    editor.toggleTag("t-bob", "add");
+    editor.toggleTag("t-bob", "add");
     steps.length = 0;
 
     editor.save();
@@ -1312,6 +1358,7 @@ describe("saving", () => {
     expect(context.view().categories?.map((category) => category.chips)).toEqual([
       [
         {
+          id: "t-beach",
           name: "Beach",
           state: "state-none",
           pending: null,
@@ -1328,37 +1375,65 @@ describe("saving", () => {
       "/api/tag-editor/apply-item-tags",
       "/api/tag-editor/model"
     ]);
-    expect(server.posts[2]!.body).toEqual({ itemIds: ["item-1"], addTags: [], removeTags: ["Beach"] });
+    expect(server.posts[2]!.body).toEqual({ itemIds: ["item-1"], addTagIds: [], removeTagIds: ["t-beach"] });
     expect(notified).toEqual([APPLIED]);
     expect(context.session.reloadLoaded).not.toHaveBeenCalled();
   });
 
-  it("sends a renamed tag's add or remove by its new name, or by its old one once the rename is undone", async () => {
+  it("sends a renamed tag's add or remove by its id, after its renames", async () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
-    editor.toggleTag("Beach", "remove");
-    renameTag(editor, "Bob", "Robert");
-    renameTag(editor, "Beach", "Shore");
-    renameTag(editor, "Shore", "Beach");
+    editor.toggleTag("t-bob", "add");
+    editor.toggleTag("t-beach", "remove");
+    renameTag(editor, "t-bob", "Robert");
+    renameTag(editor, "t-beach", "Shore");
+    renameTag(editor, "t-beach", "Beach");
     editor.save();
     await settle();
-    expect(context.saveRequests().at(-1)?.body).toEqual({ itemIds: ["item-1"], addTags: ["Robert"], removeTags: ["Beach"] });
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "Robert", categoryId: null } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Beach", categoryId: null } },
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-1"], addTagIds: ["t-bob"], removeTagIds: ["t-beach"] } }
+    ]);
   });
 
-  it.each<{ edits: string; renames: [string, string, string | null][] }>([
-    { edits: "a move, then a rename to a freed name", renames: [["Beach", "Beach", "people"], ["Bob", "Robert", null], ["Beach", "Bob", null]] },
-    { edits: "a rename, its undo, and another rename", renames: [["Bob", "Robert", null], ["Robert", "Bob", null], ["Bob", "Rob", null]] }
-  ])("sends $edits in the order they were made", async ({ renames }) => {
+  // A move alone sends no name, so it keeps a rename another device makes before Save.
+  it.each<{ edits: string; renames: [string, string, string | null][]; sent: [string, string | null, string | null][] }>([
+    {
+      edits: "a move, then a rename to a freed name",
+      renames: [["t-beach", "Beach", "people"], ["t-bob", "Robert", null], ["t-beach", "Bob", null]],
+      sent: [["t-beach", null, "people"], ["t-bob", "Robert", null], ["t-beach", "Bob", null]]
+    },
+    {
+      edits: "a rename, its undo, and another rename",
+      renames: [["t-bob", "Robert", null], ["t-bob", "Bob", null], ["t-bob", "Rob", null]],
+      sent: [["t-bob", "Robert", null], ["t-bob", "Bob", null], ["t-bob", "Rob", null]]
+    }
+  ])("sends $edits in the order they were made", async ({ renames, sent }) => {
     const context = setup();
     await openOn(context);
     renames.forEach((rename) => renameTag(context.editor, ...rename));
     context.editor.save();
     await settle();
-    expect(context.saveRequests().map((post) => post.body)).toEqual(
-      renames.map(([oldName, newName, newCategoryId]) => ({ oldName, newName, newCategoryId }))
-    );
+    expect(context.saveRequests().map((post) => post.body)).toEqual(sent.map(([id, name, categoryId]) => ({ id, name, categoryId })));
+  });
+
+  it("sends a new tag before a rename onto its name, which merges the renamed tag into it", async () => {
+    const context = setup();
+    const { editor } = context;
+    await openOn(context);
+    await addTag(editor, "Dawn", "places");
+    renameTag(editor, "t-bob", "dawn");
+    expect(chipRows(context, "people")).toEqual([["dawn", null]]);
+
+    editor.save();
+    await settle();
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/create-tag", body: { id: "new-1", name: "Dawn", categoryId: "places" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "dawn", categoryId: null } }
+    ]);
   });
 
   it("deletes a tag renamed and renamed back after its renames, and sends nothing for a new tag renamed and deleted", async () => {
@@ -1366,16 +1441,16 @@ describe("saving", () => {
     const { editor } = context;
     await openOn(context);
     await addTag(editor, "Dawn", "places");
-    renameTag(editor, "Dawn", "Dusk");
-    renameTag(editor, "Bob", "Robert");
-    renameTag(editor, "Robert", "Bob");
-    await editor.deleteTags(["Dusk", "Bob"]);
+    renameTag(editor, "new-1", "Dusk");
+    renameTag(editor, "t-bob", "Robert");
+    renameTag(editor, "t-bob", "Bob");
+    await editor.deleteTags(["new-1", "t-bob"]);
     editor.save();
     await settle();
-    expect(context.saveRequests().map((post) => post.body)).toEqual([
-      { oldName: "Bob", newName: "Robert", newCategoryId: null },
-      { oldName: "Robert", newName: "Bob", newCategoryId: null },
-      { name: "Bob" }
+    expect(context.saveRequests()).toEqual([
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "Robert", categoryId: null } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "Bob", categoryId: null } },
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } }
     ]);
   });
 
@@ -1384,16 +1459,16 @@ describe("saving", () => {
     const { editor } = context;
     await openOn(context);
     await addTag(editor, "Sunset", "places");
-    await editor.deleteTags(["Sunset"]);
+    await editor.deleteTags(["new-1"]);
     await addTag(editor, "Sunset", "people");
     await addTag(editor, "Dawn", "places");
-    renameTag(editor, "Dawn", "Dusk");
+    renameTag(editor, "new-3", "Dusk");
     editor.save();
     await settle();
     expect(context.saveRequests()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "people" } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Dawn", categoryId: "places" } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Dawn", newName: "Dusk", newCategoryId: null } }
+      { path: "/api/tag-editor/create-tag", body: { id: "new-2", name: "Sunset", categoryId: "people" } },
+      { path: "/api/tag-editor/create-tag", body: { id: "new-3", name: "Dawn", categoryId: "places" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "new-3", name: "Dusk", categoryId: null } }
     ]);
   });
 
@@ -1401,7 +1476,7 @@ describe("saving", () => {
     const context = setup();
     context.server.failures.set("/api/tag-editor/apply-item-tags", 500);
     await openOn(context);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     expect(context.view().categories?.find((category) => category.id === "people")?.chips[0]?.state).toBe("state-all");
     expect(context.modelRequests()).toHaveLength(1);
@@ -1415,7 +1490,7 @@ describe("saving", () => {
     const bob = () => context.view().categories?.find((category) => category.id === "people")?.chips[0]?.state;
     context.server.failures.set("/api/tag-editor/apply-item-tags", 0);
     await openOn(context);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.server.modelStatus = 503;
     context.editor.save();
     expect(bob()).toBe("state-all");
@@ -1429,7 +1504,7 @@ describe("saving", () => {
     const { editor, store, models } = context;
     const places = () => context.view().categories?.find((category) => category.id === "places")?.chips.map((chip) => chip.name);
     await openOn(context);
-    editor.editTag("Beach");
+    editor.editTag("t-beach");
     editor.typeEditName("Shore");
     editor.saveEdit();
     models.hold();
@@ -1446,7 +1521,7 @@ describe("saving", () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
-    editor.editTag("Beach");
+    editor.editTag("t-beach");
     editor.typeEditName("Shore");
     editor.saveEdit();
     const loads = context.modelRequests().length;
@@ -1487,35 +1562,35 @@ describe("saving", () => {
     const context = setup();
     context.server.failures.set("/api/tag-editor/apply-item-tags", 500);
     await openOn(context);
-    context.editor.toggleTag("Beach", "remove");
+    context.editor.toggleTag("t-beach", "remove");
     context.editor.save();
-    expect(context.tiles[0]!.tags).toEqual([]);
+    expect(context.tiles[0]!.tagIds).toEqual([]);
     await settle();
     expect(context.notices).toEqual(["Tag apply failed."]);
     expect(context.noticeLogs).toEqual(["Tag apply failed (HTTP 500)."]);
     expect(context.notified).toEqual([]);
-    expect(context.tiles[0]!.tags).toEqual(["Beach"]);
+    expect(context.tiles[0]!.tagIds).toEqual(["t-beach"]);
   });
 
   it("shows each failed save's own failure, with the server's reason, or that it couldn't reach the server", async () => {
     const context = setup();
-    const save = async (name: string) => {
+    const save = async (tagId: string) => {
       await openOn(context);
-      context.editor.editTag(name);
+      context.editor.editTag(tagId);
       await context.editor.deleteEditedTag();
       context.editor.save();
       await settle();
     };
     context.server.failures.set("/api/tag-editor/delete-tag", 0);
-    await save("Bob");
+    await save("t-bob");
     context.server.failures.set("/api/tag-editor/delete-tag", 409);
-    context.server.failureReason = noTagNamed("Bob");
-    await save("Bob");
+    context.server.failureReason = TAG_GONE;
+    await save("t-bob");
     context.server.failures.set("/api/tag-editor/delete-tag", 0);
-    await save("Beach");
+    await save("t-beach");
     expect(context.notices).toEqual([
       "Tag delete failed: Couldn't reach the server.",
-      `Tag delete failed: ${noTagNamed("Bob")}`,
+      `Tag delete failed: ${TAG_GONE}`,
       "Tag delete failed: Couldn't reach the server."
     ]);
     expect(context.noticeLogs[1]).toBe("Tag delete failed (HTTP 409).");
@@ -1525,10 +1600,10 @@ describe("saving", () => {
   it("says a landed save applied even when the library's reload after it fails", async () => {
     const context = setup();
     const { editor, store, session } = context;
-    store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
+    store.appliedFilter.value = { ...createDefaultFilterState(), includedTagIds: ["t-beach"] };
     await openOn(context);
     session.reloadLoaded.mockRejectedValueOnce(new Error("Library load failed."));
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     editor.save();
     await settle();
     expect(session.reloadLoaded).toHaveBeenCalledTimes(1);
@@ -1536,77 +1611,35 @@ describe("saving", () => {
     expect(context.notices).toEqual([]);
   });
 
-  it("renames a saved tag in the applied filter, the presets, and the library's filter, then reloads once", async () => {
-    const context = setup();
-    const { editor, store, storedFilter, session } = context;
-    store.presets.value = [BEACH_PRESET];
-    store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
-    storedFilter.selectedTags.push("Beach");
-    store.syncHeaderPresets();
-    await openOn(context);
-    editor.editTag("Beach");
-    editor.typeEditName("Shore");
-    editor.saveEdit();
-
-    editor.save();
-    await settle();
-    expect(store.appliedFilter.value.selectedTags).toEqual(["Shore"]);
-    expect((store.presets.value[0]!.filterState as any).selectedTags).toEqual(["Shore"]);
-    expect(storedFilter.selectedTags).toEqual(["Shore"]);
-    expect(store.activePresetId.value).toBe("preset-beach");
-    expect(session.reloadLoaded).toHaveBeenCalledTimes(1);
-
-    context.listeners.itemTagsChanged!({ resolvedItemIds: ["item-1"], addedTags: ["Shore"], removedTags: ["Beach"] });
-    await settle();
-    expect(session.reloadLoaded).toHaveBeenCalledTimes(1);
-  });
-
   it("stops waiting for its own item-tags event once a resync comes, so a later save doesn't put its tags back on a tile another device changed", async () => {
     const context = setup();
     await openOn(context);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     await settle();
-    expect(context.tiles[0]!.tags).toEqual(["Beach", "Bob"]);
+    expect(context.tiles[0]!.tagIds).toEqual(["t-beach", "t-bob"]);
     // The save's event, past 1,000 items, comes as a resync in its place, and another device then takes Bob off.
     context.listeners.resyncRequired!({ reason: "itemTagsChanged" });
-    context.tiles[0]!.tags = ["Beach"];
+    context.tiles[0]!.tagIds = ["t-beach"];
 
-    context.editor.toggleTag("Beach", "remove");
+    context.editor.toggleTag("t-beach", "remove");
     context.editor.save();
     await settle();
-    expect(context.tiles[0]!.tags).toEqual([]);
+    expect(context.tiles[0]!.tagIds).toEqual([]);
   });
 
   it("does not patch tiles again for its own item-tags event, but does for another client's", async () => {
     const context = setup();
     await openOn(context);
-    context.editor.toggleTag("Bob", "add");
+    context.editor.toggleTag("t-bob", "add");
     context.editor.save();
     await settle();
-    const event = { resolvedItemIds: ["item-1"], addedTags: ["Bob"], removedTags: [], catalogReplacedTag: null, catalogReplacementTag: null };
+    const event = { resolvedItemIds: ["item-1"], addedTagIds: ["t-bob"], removedTagIds: [] };
     context.listeners.itemTagsChanged!(event);
     expect(context.session.applyTags).not.toHaveBeenCalled();
 
     context.listeners.itemTagsChanged!(event);
     expect(context.session.applyTags).toHaveBeenCalledWith(event);
-  });
-
-  it("applies another client's tag delete to the applied filter, and reloads once the filter has no tags left", async () => {
-    const context = setup();
-    const { store, session } = context;
-    store.appliedFilter.value = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
-    context.listeners.itemTagsChanged!({
-      resolvedItemIds: ["item-1"],
-      addedTags: [],
-      removedTags: ["Beach"],
-      catalogReplacedTag: "Beach",
-      catalogReplacementTag: null
-    });
-    await settle();
-    expect(store.appliedFilter.value.selectedTags).toEqual([]);
-    expect(session.applyTags).toHaveBeenCalledWith(expect.objectContaining({ catalogReplacedTag: "Beach" }));
-    expect(session.reloadLoaded).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1617,7 +1650,7 @@ describe("Auto Tag", () => {
     server.scan = SCAN;
     enterProfile(store, [MAIN_PROFILE, KIDS_PROFILE]);
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     await autoTag.scan();
     expect([context.view().savePending, autoTag.view.value.hasRun]).toEqual([true, true]);
 
@@ -1645,7 +1678,7 @@ describe("Auto Tag", () => {
     store.takeProfiles([MAIN_PROFILE, KIDS_PROFILE]);
     store.enterProfile(KIDS_PROFILE.id, profileState());
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     await autoTag.scan();
     expect(autoTag.view.value.hasRun).toBe(true);
 
@@ -1654,16 +1687,23 @@ describe("Auto Tag", () => {
     expect(context.view().savePending).toBe(true);
   });
 
+  /** A scan matching Beach, by its id, with one file without the tag. */
   const SCAN = {
     rows: [
       {
-        tagName: "Sunset",
+        tagId: "t-beach",
         totalMatchedCount: 1,
         wouldChangeCount: 1,
-        files: [{ itemId: "s1", fullPath: "C:\\sunset.mp4", displayPath: "sunset.mp4", needsChange: true }]
+        files: [{ itemId: "s1", fullPath: "C:\\beach.mp4", displayPath: "beach.mp4", needsChange: true }]
       }
     ]
   };
+
+  /** The tag names of the rows Auto Tag shows, from the catalog. */
+  function rowNames(autoTag: ReturnType<typeof setup>["autoTag"]): string[] {
+    const results = autoTag.view.value.results;
+    return results.kind === "rows" ? results.rows.map((entry) => entry.name) : [];
+  }
 
   it("loads, saves, scans, and applies Auto Tag's rows nothing while the server runs without a library, with no notice", async () => {
     const context = setup();
@@ -1725,7 +1765,7 @@ describe("Auto Tag", () => {
     expect(autoTag.isOpen.value).toBe(true);
     await settle();
     expect(server.posts.slice(-2)).toEqual([
-      { path: "/api/autotag/apply", body: { assignments: [{ tagName: "Sunset", itemPaths: ["C:\\sunset.mp4"] }] } },
+      { path: "/api/autotag/apply", body: { assignments: [{ tagId: "t-beach", itemIds: ["s1"] }] } },
       // The item playing may have taken the tag, so the editor loads the tags again.
       { path: "/api/tag-editor/model", body: { itemIds: ["item-1"] } }
     ]);
@@ -1764,13 +1804,13 @@ describe("Auto Tag", () => {
     server.held.set("/api/autotag/apply", replies);
     autoTag.apply();
     server.scan = {
-      rows: [{ ...SCAN.rows[0]!, tagName: "Sun", wouldChangeCount: 0, files: [{ ...SCAN.rows[0]!.files[0]!, needsChange: false }] }]
+      rows: [{ ...SCAN.rows[0]!, tagId: "t-bob", wouldChangeCount: 0, files: [{ ...SCAN.rows[0]!.files[0]!, needsChange: false }] }]
     };
     await autoTag.scan();
     replies.forEach((reply) => reply());
     await settle();
     expect(context.notices).toEqual(["Auto-tag apply failed.", "Auto-tag apply failed."]);
-    expect(autoTag.view.value.rows[0]).toMatchObject({ tagName: "Sun", wouldChangeCount: 0 });
+    expect(autoTag.view.value.rows[0]).toMatchObject({ tagId: "t-bob", wouldChangeCount: 0 });
     expect(autoTag.view.value.rows[0]!.files[0]).toMatchObject({ needsChange: false, selected: false });
     expect(autoTag.view.value.applyPending).toBe(false);
   });
@@ -1791,65 +1831,43 @@ describe("Auto Tag", () => {
     expect(autoTag.view.value.applyPending).toBe(true);
   });
 
-  it("clears a kept scan once a tag is renamed or deleted, by a save here or by another client", async () => {
+  it("keeps a kept scan through a save of item tags, a move, or a rename, naming its tag anew, and clears it once a save here deletes its tag", async () => {
     const context = setup();
-    const { editor, autoTag, server, listeners } = context;
+    const { editor, autoTag, server } = context;
     server.scan = SCAN;
     await openOn(context);
     autoTag.open();
     await autoTag.scan();
     autoTag.close();
+    expect(rowNames(autoTag)).toEqual(["Beach"]);
 
-    // A save of item tags alone keeps it.
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     editor.save();
     await settle();
     expect(autoTag.view.value.hasRun).toBe(true);
 
-    editor.editTag("Beach");
-    editor.typeEditName("Shore");
-    editor.saveEdit();
+    // The server's catalog once each save lands, which the tab loads.
+    renameTag(editor, "t-beach", "Beach", "people");
+    server.model.tags = [{ id: "t-beach", name: "Beach", categoryId: "people" }, CATALOG.tags[1]!];
+    editor.save();
+    await settle();
+    expect(server.posts.some((post) => post.path === "/api/tag-editor/update-tag")).toBe(true);
+    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagId: "t-beach" })] });
+
+    renameTag(editor, "t-beach", "Shore");
+    server.model.tags = [{ id: "t-beach", name: "Shore", categoryId: "people" }, CATALOG.tags[1]!];
+    editor.save();
+    await settle();
+    expect(autoTag.view.value.hasRun).toBe(true);
+    expect(rowNames(autoTag)).toEqual(["Shore"]);
+
+    editor.editTag("t-beach");
+    await editor.deleteEditedTag();
+    server.model.tags = [CATALOG.tags[1]!];
     editor.save();
     await settle();
     expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [], status: "" });
     expect(autoTag.view.value.results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
-
-    await autoTag.scan();
-    expect(autoTag.view.value.hasRun).toBe(true);
-    listeners.itemTagsChanged!({ resolvedItemIds: ["s1"], addedTags: [], removedTags: ["Sunset"], catalogReplacedTag: "Sunset" });
-    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
-  });
-
-  it("keeps a kept scan when a save only moves a tag to another category", async () => {
-    const context = setup();
-    const { editor, autoTag, server } = context;
-    server.scan = SCAN;
-    await openOn(context);
-    await autoTag.scan();
-
-    editor.editTag("Beach");
-    editor.chooseEditCategory("people");
-    editor.saveEdit();
-    editor.save();
-    await settle();
-    expect(server.posts.some((post) => post.path === "/api/tag-editor/rename-tag")).toBe(true);
-    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
-  });
-
-  it("clears a kept scan when another client's catalog change drops one of its tags, by name ignoring case", async () => {
-    const context = setup();
-    const { autoTag, server, listeners } = context;
-    server.scan = SCAN;
-    await openOn(context);
-    await autoTag.scan();
-    const tags = (...names: string[]) => names.map((name) => ({ name, categoryId: "" }));
-
-    // A change that keeps its tags, such as a rename of another tag or one that only changes the case, keeps it.
-    listeners.tagCatalogChanged!({ reason: "renameTag", categories: [], tags: tags("Beach", "Bob", "sunset") });
-    expect(autoTag.view.value.hasRun).toBe(true);
-
-    listeners.tagCatalogChanged!({ reason: "deleteTag", categories: [], tags: tags("Beach", "Bob") });
-    expect(autoTag.view.value).toMatchObject({ hasRun: false, rows: [] });
   });
 
   it("X closes and keeps the scan, Cancel clears it and closes, and neither does anything while a scan runs", async () => {
@@ -1862,7 +1880,7 @@ describe("Auto Tag", () => {
     autoTag.close();
     expect(autoTag.isOpen.value).toBe(false);
     autoTag.open();
-    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagName: "Sunset" })] });
+    expect(autoTag.view.value).toMatchObject({ hasRun: true, rows: [expect.objectContaining({ tagId: "t-beach" })] });
 
     const scan = autoTag.scan();
     autoTag.close();
@@ -1956,13 +1974,19 @@ describe("Auto Tag", () => {
 });
 
 describe("server events", () => {
-  it.each(["tagCatalogChanged", "resyncRequired"] as const)("%s loads the tags again while it shows without changes", async (event) => {
+  it.each([
+    { name: "a tag catalog change", sends: [["tagCatalogChanged"]] as const },
+    // The catalog after the resync comes once the presets reload it asked for ends, and the tab's load gave it.
+    { name: "a resync", sends: [["resyncRequired"], ["resyncPresetsEnded"]] as const }
+  ])("$name loads the tags again once while it shows without changes", async ({ sends }) => {
     const context = setup();
     await openOn(context);
-    context.server.model.tags.push({ name: "Alice", categoryId: "people" });
+    context.server.model.tags.push({ id: "t-alice", name: "Alice", categoryId: "people" });
     const loads = context.modelRequests().length;
 
-    await serverEvents(context, [event]);
+    for (const events of sends) {
+      await serverEvents(context, [...events]);
+    }
 
     expect(context.modelRequests()).toHaveLength(loads + 1);
     expect(context.modelRequests().at(-1)).toEqual(["item-1"]);
@@ -1970,22 +1994,52 @@ describe("server events", () => {
     expect(context.notices).toEqual([]);
   });
 
-  it.each(["tagCatalogChanged", "resyncRequired"] as const)("%s keeps the changes and loads nothing while it has some", async (event) => {
+  it("a resync with changes keeps them, loading nothing until the catalog after it comes, then loading once, keeping them", async () => {
     const context = setup();
     const { editor } = context;
     await openOn(context);
-    editor.toggleTag("Bob", "add");
+    editor.toggleTag("t-bob", "add");
     editor.moveCategory("people", 0);
-    context.server.model.tags.push({ name: "Alice", categoryId: "people" });
-    const loads = context.modelRequests().length;
+    context.server.model.tags.push({ id: "t-alice", name: "Alice", categoryId: "people" });
+    // The tab's own loads, which name its item; the catalog after the resync loads alone, with none.
+    const tabLoads = () => context.modelRequests().filter((itemIds) => itemIds.length > 0);
+    const loads = tabLoads().length;
 
-    await serverEvents(context, [event]);
+    await serverEvents(context, ["resyncRequired"]);
+    expect(tabLoads()).toHaveLength(loads);
+    expect(chipRows(context, "people")).toEqual([["Bob", "add"]]);
 
-    expect(context.modelRequests()).toHaveLength(loads);
-    expect(context.view().itemTagChanges.get("bob")).toEqual({ action: "add", name: "Bob" });
+    await serverEvents(context, ["resyncPresetsEnded"]);
+    expect(tabLoads()).toHaveLength(loads + 1);
+    expect(context.view().itemTagChanges.get("t-bob")).toEqual({ action: "add" });
     expect(context.titles()).toEqual(["People", "Places"]);
     expect(context.view().savePending).toBe(true);
-    expect(context.view().categories?.find((category) => category.id === "people")?.chips.map((chip) => chip.name)).toEqual(["Bob"]);
+    expect(chipRows(context, "people")).toEqual([
+      ["Alice", null],
+      ["Bob", "add"]
+    ]);
+  });
+
+  it("another device's catalog change loads the tags again while it has changes, keeping them, so a renamed tag shows its new name", async () => {
+    const context = setup();
+    const { editor, server } = context;
+    await openOn(context);
+    editor.toggleTag("t-bob", "add");
+    editor.moveCategory("people", 0);
+    const loads = context.modelRequests().length;
+
+    // Another device renames Bob to Robert, and adds Alice.
+    server.model.tags = [CATALOG.tags[0]!, { id: "t-bob", name: "Robert", categoryId: "people" }, { id: "t-alice", name: "Alice", categoryId: "people" }];
+    await catalogChanged(context);
+
+    expect(context.modelRequests()).toHaveLength(loads + 1);
+    expect(chipRows(context, "people")).toEqual([
+      ["Alice", null],
+      ["Robert", "add"]
+    ]);
+    expect(context.titles()).toEqual(["People", "Places"]);
+    expect(context.view().savePending).toBe(true);
+    expect(context.notices).toEqual([]);
   });
 
   it("loads nothing while hidden, and loads as it shows again", async () => {

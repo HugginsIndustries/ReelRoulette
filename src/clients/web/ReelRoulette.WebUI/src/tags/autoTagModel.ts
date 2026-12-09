@@ -1,7 +1,7 @@
 import { compareTagNames } from "../library/tagNameOrder";
 import { planTagEditorSave, type AutoTagSaveAssignment, type TagSaveStep } from "../library/tagSave";
-import { tagFold } from "../profiles/profileVisibility";
 import type { components } from "../types/openapi.generated";
+import type { CatalogTagSnapshot } from "./tagCatalog";
 
 export const AUTO_TAG_SCANNING = "Scanning…";
 export const AUTO_TAG_NO_MATCHES = "Scan complete: no matching tags found.";
@@ -20,10 +20,10 @@ export interface AutoTagFile {
   selected: boolean;
 }
 
-/** One tag the scan matched, with the files whose names match it. */
+/** One tag the scan matched, by its id, with the files whose names match it. */
 export interface AutoTagRow {
   rowId: number;
-  tagName: string;
+  tagId: string;
   totalMatchedCount: number;
   wouldChangeCount: number;
   expanded: boolean;
@@ -38,6 +38,8 @@ export type AutoTagResults =
 
 export interface AutoTagRowView {
   row: AutoTagRow;
+  /** The tag's name in the catalog, empty while no catalog has loaded. */
+  name: string;
   files: AutoTagFile[];
   /**
    * The row's box: checked when every file shown is checked, partly when some are. A file that has the tag shows
@@ -84,7 +86,7 @@ export function autoTagRowsFromScan(response: unknown): AutoTagRow[] {
     }
     rows.push({
       rowId: rows.length,
-      tagName: row.tagName,
+      tagId: row.tagId,
       totalMatchedCount: row.totalMatchedCount,
       wouldChangeCount: row.wouldChangeCount,
       expanded: false,
@@ -105,14 +107,18 @@ export function visibleAutoTagFiles(row: AutoTagRow, viewAll: boolean): AutoTagF
   return row.files.filter((file) => viewAll || file.needsChange);
 }
 
-/** The rows shown, by tag name: those with files to change, or all of them with View all matches. */
+/** The rows shown: those with files to change, or all of them with View all matches. */
 export function visibleAutoTagRows(rows: readonly AutoTagRow[], viewAll: boolean): AutoTagRow[] {
-  return rows
-    .filter((row) => viewAll || (row.wouldChangeCount || 0) > 0)
-    .sort((a, b) => compareTagNames(a.tagName, b.tagName));
+  return rows.filter((row) => viewAll || (row.wouldChangeCount || 0) > 0);
 }
 
-export function autoTagResults(rows: readonly AutoTagRow[], viewAll: boolean, hasRun: boolean): AutoTagResults {
+/** What the results area shows, each row's tag named from the catalog's tags by id, `tagsById`, and in name order. */
+export function autoTagResults(
+  rows: readonly AutoTagRow[],
+  viewAll: boolean,
+  hasRun: boolean,
+  tagsById: ReadonlyMap<string, CatalogTagSnapshot>
+): AutoTagResults {
   if (!hasRun) {
     return { kind: "placeholder", text: AUTO_TAG_BEFORE_SCAN };
   }
@@ -125,17 +131,20 @@ export function autoTagResults(rows: readonly AutoTagRow[], viewAll: boolean, ha
   }
   return {
     kind: "rows",
-    rows: visible.map((row) => {
-      const files = visibleAutoTagFiles(row, viewAll);
-      const checked = files.filter(autoTagFileChecked).length;
-      return {
-        row,
-        files,
-        checked: checked > 0 && checked === files.length,
-        indeterminate: checked > 0 && checked < files.length,
-        disabled: !row.files.some((file) => file.needsChange)
-      };
-    })
+    rows: visible
+      .map((row) => {
+        const files = visibleAutoTagFiles(row, viewAll);
+        const checked = files.filter(autoTagFileChecked).length;
+        return {
+          row,
+          name: tagsById.get(row.tagId)?.name ?? "",
+          files,
+          checked: checked > 0 && checked === files.length,
+          indeterminate: checked > 0 && checked < files.length,
+          disabled: !row.files.some((file) => file.needsChange)
+        };
+      })
+      .sort((a, b) => compareTagNames(a.name, b.name))
   };
 }
 
@@ -174,17 +183,13 @@ export function autoTagApplyPending(rows: readonly AutoTagRow[], hasRun: boolean
   return hasRun && rows.some((row) => row.files.some((file) => file.needsChange && file.selected));
 }
 
-/** Each row's selected files, in scan order. A file that already has the tag is never sent. */
+/** Each row's tag and its selected files, by id, in scan order. A file that already has the tag is never sent. */
 export function autoTagAssignments(rows: readonly AutoTagRow[]): AutoTagSaveAssignment[] {
   const assignments: AutoTagSaveAssignment[] = [];
   for (const row of rows) {
-    const chosen = row.files.filter((file) => file.needsChange && file.selected && file.fullPath && file.itemId);
+    const chosen = row.files.filter((file) => file.needsChange && file.selected && file.itemId);
     if (chosen.length > 0) {
-      assignments.push({
-        tagName: String(row.tagName || ""),
-        itemPaths: chosen.map((file) => String(file.fullPath)),
-        itemIds: chosen.map((file) => String(file.itemId))
-      });
+      assignments.push({ tagId: row.tagId, itemIds: chosen.map((file) => file.itemId) });
     }
   }
   return assignments;
@@ -196,12 +201,10 @@ export function planAutoTagApply(assignments: readonly AutoTagSaveAssignment[]):
     baselineCategories: [],
     displayCategories: [],
     deleteCategoryIds: [],
-    upsertTags: [],
-    renameTags: [],
-    deleteTags: [],
+    tagChanges: [],
     itemIds: [],
-    addTags: [],
-    removeTags: [],
+    addTagIds: [],
+    removeTagIds: [],
     autoTagAssignments: assignments
   });
 }
@@ -273,10 +276,10 @@ export function autoTagRowsAfterRefusal(rows: readonly AutoTagRow[], sent: reado
 }
 
 /**
- * Whether a tag of the scan's rows is no longer in the catalog, by name ignoring case, as after another client renames
- * or deletes it, so Apply would create it again.
+ * Whether a tag of the scan's rows, by id, is no longer among the catalog's tags, `catalogTags`, as after a client
+ * deletes it, or merges it into another, whose name the row's files may not hold.
  */
-export function autoTagRowsLeftCatalog(rows: readonly AutoTagRow[], catalogTags: readonly unknown[]): boolean {
-  const catalog = new Set(catalogTags.map(tagFold));
-  return rows.some((row) => !catalog.has(tagFold(row.tagName)));
+export function autoTagRowsLeftCatalog(rows: readonly AutoTagRow[], catalogTags: readonly Pick<CatalogTagSnapshot, "id">[]): boolean {
+  const ids = new Set(catalogTags.map((tag) => tag.id));
+  return rows.some((row) => !ids.has(row.tagId));
 }

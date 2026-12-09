@@ -30,7 +30,7 @@ export interface ProfileFields {
    * What the profile hides by each one's own visibility, as its Tags and Presets tabs leave unchecked, or null to keep
    * what it hides, or for a new profile what new profiles hide, as while the tags or presets couldn't load.
    */
-  hidden: { tags: string[]; categoryIds: string[] } | null;
+  hidden: { tagIds: string[]; categoryIds: string[] } | null;
   hiddenPresetIds: string[] | null;
 }
 
@@ -243,7 +243,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       const sources = { followsAllSources: fields.followsAllSources, sourceIds: fields.followsAllSources ? null : fields.sourceIds };
       // A list left out keeps what the profile hides of that kind, or for a new profile what new profiles hide.
       const hidden = {
-        ...(fields.hidden ? { hiddenTags: fields.hidden.tags, hiddenCategoryIds: fields.hidden.categoryIds } : {}),
+        ...(fields.hidden ? { hiddenTagIds: fields.hidden.tagIds, hiddenCategoryIds: fields.hidden.categoryIds } : {}),
         ...(fields.hiddenPresetIds ? { hiddenPresetIds: fields.hiddenPresetIds } : {})
       };
       saving.value = true;

@@ -88,11 +88,11 @@ export function filterSummaryParts(filter: FilterState, sources: readonly Filter
       parts.push(`${label} ${dateRangeSummary(range)}`);
     }
   }
-  if (filter.selectedTags.length > 0) {
-    parts.push(countText(filter.selectedTags.length, "tag"));
+  if (filter.includedTagIds.length > 0) {
+    parts.push(countText(filter.includedTagIds.length, "tag"));
   }
-  if (filter.excludedTags.length > 0) {
-    parts.push(`${countText(filter.excludedTags.length, "tag")} excluded`);
+  if (filter.excludedTagIds.length > 0) {
+    parts.push(`${countText(filter.excludedTagIds.length, "tag")} excluded`);
   }
   return parts;
 }

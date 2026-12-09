@@ -69,7 +69,7 @@ export function createTagsEdit({ tagEditor, tagSelection }: TagsEditOptions): Ta
     }),
 
     open() {
-      edits.value = tagEditor.startTagEdits(tagSelection.tags().map((tag) => tag.name));
+      edits.value = tagEditor.startTagEdits(tagSelection.tags().map((tag) => tag.id));
     },
 
     chooseCategory: (categoryId) => change((draft) => ({ categoryId: categoryId ?? draft.oldCategoryId })),
@@ -81,6 +81,6 @@ export function createTagsEdit({ tagEditor, tagSelection }: TagsEditOptions): Ta
     },
 
     cancel,
-    deleteTags: () => tagEditor.deleteTags(edits.peek().map((draft) => draft.oldName))
+    deleteTags: () => tagEditor.deleteTags(edits.peek().map((draft) => draft.id))
   };
 }

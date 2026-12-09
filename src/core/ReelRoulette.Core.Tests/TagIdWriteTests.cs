@@ -34,7 +34,7 @@ public sealed class TagIdWriteTests : IDisposable
         CatalogSeed.Write(
             _tempDir,
             categories: [new SeedCategory("people", "People", 0), new SeedCategory("places", "Places", 1)],
-            tags: [new SeedTag("Ann", "people"), new SeedTag("Anna", "people"), new SeedTag("Paris", "places")],
+            tags: [new SeedTag("Ann", "people", "ann"), new SeedTag("Anna", "people", "anna"), new SeedTag("Paris", "places", "paris")],
             items:
             [
                 new SeedItem("x", Path.Combine(_tempDir, "x.mp4")) { Tags = ["Ann"] },
@@ -48,8 +48,8 @@ public sealed class TagIdWriteTests : IDisposable
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", true, null, null).Profile!.Id;
         Assert.Equal(ProfileWriteStatus.Done, _profiles.SetVisibility(
             [
-                new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "Ann", true, []),
-                new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "Anna", false, [_kids])
+                new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "ann", true, []),
+                new VisibilityWrite(LibraryCatalogVisibilityKind.Tag, "anna", false, [_kids])
             ],
             null).Status);
     }
@@ -59,29 +59,41 @@ public sealed class TagIdWriteTests : IDisposable
     [Fact]
     public void RenameAndMove_ChangeOnlyTheTagsOwnRow()
     {
-        var ann = Session.TagId("Ann");
-        SaveFilters("""{"selectedTags":["Ann"]}""");
+        SaveFilters("""{"includedTagIds":["ann"]}""");
         var before = DescribeHolders();
 
-        Assert.True(Session.UpdateTag(ann, "Anne", "places", out var changedItemIds));
+        Assert.True(Session.UpdateTag("ann", "Anne", "places", out var mergedIntoId));
 
-        Assert.Equal(["x", "y"], changedItemIds);
+        Assert.Null(mergedIntoId);
         Assert.Equal(before, DescribeHolders());
-        var tag = Assert.Single(Session.ReadTags(), tag => tag.Id == ann);
+        var tag = Assert.Single(Session.ReadTags(), tag => tag.Id == "ann");
         Assert.Equal(("Anne", "anne", "places"), (tag.Name, tag.NameFold, tag.CategoryId));
+    }
+
+    // A move held on another device sends no name, so it keeps a rename made meanwhile, and merges into nothing.
+    [Fact]
+    public void AMoveWithNoName_KeepsTheTagsNameAsItIsNow()
+    {
+        Assert.True(Session.UpdateTag("ann", "Annie", categoryId: null));
+
+        Assert.True(Session.UpdateTag("ann", name: null, "places", out var mergedIntoId));
+
+        Assert.Null(mergedIntoId);
+        var tag = Assert.Single(Session.ReadTags(), tag => tag.Id == "ann");
+        Assert.Equal(("Annie", "places"), (tag.Name, tag.CategoryId));
     }
 
     [Fact]
     public void Merge_KeepsTheTagMergedIntoWithItsVisibility_AndMovesTheMergedIdInItemsAndStoredFilters()
     {
-        var (ann, anna, paris) = (Session.TagId("Ann"), Session.TagId("Anna"), Session.TagId("Paris"));
-        SaveFilters("""{"selectedTags":["Ann","Paris","Anna"],"excludedTags":["Ann"]}""");
+        var (ann, anna, paris) = ("ann", "anna", "paris");
+        SaveFilters("""{"includedTagIds":["ann","paris","anna"],"excludedTagIds":["ann"]}""");
         Assert.Equal([anna], Session.ReadHiddenInNewProfiles().TagIds);
         Assert.Equal([ann], Session.ReadProfile(_kids)!.Hidden.TagIds);
 
-        Assert.True(Session.UpdateTag(ann, "ANNA", categoryId: null, out var changedItemIds));
+        Assert.True(Session.UpdateTag(ann, "ANNA", categoryId: null, out var mergedIntoId));
 
-        Assert.Equal(["x", "y"], changedItemIds);
+        Assert.Equal(anna, mergedIntoId);
         Assert.Equal([(anna, "ANNA", "people"), (paris, "Paris", "places")], Session.ReadTags().Select(tag => (tag.Id, tag.Name, tag.CategoryId)));
         Assert.Equal(["x anna", "y anna", "z anna"], DescribeItemTags());
         Assert.Equal(0, CountRows("tag_differing_profiles", "tag_id", ann));
@@ -95,12 +107,11 @@ public sealed class TagIdWriteTests : IDisposable
     [Fact]
     public void Delete_RemovesTheTagFromItemsVisibilityAndEveryStoredFilter()
     {
-        var (ann, paris) = (Session.TagId("Ann"), Session.TagId("Paris"));
-        SaveFilters("""{"selectedTags":["Ann","Paris"],"excludedTags":["Ann"]}""");
+        var (ann, paris) = ("ann", "paris");
+        SaveFilters("""{"includedTagIds":["ann","paris"],"excludedTagIds":["ann"]}""");
 
-        Assert.True(Session.DeleteTag(ann, out var changedItemIds));
+        Assert.True(Session.DeleteTag(ann));
 
-        Assert.Equal(["x", "y"], changedItemIds);
         Assert.DoesNotContain(Session.ReadTags(), tag => tag.Id == ann);
         Assert.Equal(["y anna", "z anna"], DescribeItemTags());
         Assert.Equal(0, CountRows("tag_differing_profiles", "tag_id", ann));
@@ -112,34 +123,34 @@ public sealed class TagIdWriteTests : IDisposable
     [Fact]
     public void DeleteRoute_WhoseWriteFails_LeavesTheTagItsItemsVisibilityAndStoredFiltersAsTheyWere()
     {
-        SaveFilters("""{"selectedTags":["Ann"]}""");
+        SaveFilters("""{"includedTagIds":["ann"]}""");
         var (tagCount, itemTags, holders) = (Session.ReadTags().Count, DescribeItemTags(), DescribeHolders());
         Execute("CREATE TRIGGER refuse_filter_rewrite BEFORE UPDATE OF content ON presets BEGIN SELECT RAISE(ABORT, 'refused'); END;");
 
         Assert.Throws<SqliteException>(() =>
-            ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Ann" }, _state, _presets, _operations, _profiles));
+            ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "ann" }, _state, _presets, _operations, _profiles));
 
         Assert.Equal(tagCount, Session.ReadTags().Count);
         Assert.Equal(itemTags, DescribeItemTags());
         Assert.Equal(holders, DescribeHolders());
-        Assert.Equal(["Ann"], PresetTags());
+        Assert.Equal(["ann"], PresetTags());
     }
 
     // The same trigger refuses a merge's rewrite of stored filters, its last write, so its other writes must not land.
     [Fact]
     public void MergeRoute_WhoseWriteFails_LeavesBothTagsTheirItemsVisibilityAndStoredFiltersAsTheyWere()
     {
-        SaveFilters("""{"selectedTags":["Ann","Anna"]}""");
+        SaveFilters("""{"includedTagIds":["ann","anna"]}""");
         var (tags, itemTags, holders) = (DescribeTags(), DescribeItemTags(), DescribeHolders());
         Execute("CREATE TRIGGER refuse_filter_rewrite BEFORE UPDATE OF content ON presets BEGIN SELECT RAISE(ABORT, 'refused'); END;");
 
         Assert.Throws<SqliteException>(() =>
-            ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles));
+            ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }, _state, _presets, _operations, _profiles));
 
         Assert.Equal(tags, DescribeTags());
         Assert.Equal(itemTags, DescribeItemTags());
         Assert.Equal(holders, DescribeHolders());
-        Assert.Equal(["Ann", "Anna"], PresetTags());
+        Assert.Equal(["ann", "anna"], PresetTags());
     }
 
     // A merge or a delete can leave presets with the same filter, or with the default filter. Neither is refused, each
@@ -147,18 +158,18 @@ public sealed class TagIdWriteTests : IDisposable
     [Fact]
     public void MergeAndDeleteRoutes_LeavingPresetsWithOneFilterOrTheDefaultFilter_StillLand()
     {
-        var bob = _presets.CreatePreset(LibraryPresetKind.Filter, "Ann's", Json("""{"selectedTags":["Ann"]}"""), null).PresetId!;
-        var anna = _presets.CreatePreset(LibraryPresetKind.Filter, "Anna's", Json("""{"selectedTags":["Anna"]}"""), null).PresetId!;
+        var anns = _presets.CreatePreset(LibraryPresetKind.Filter, "Ann's", Json("""{"includedTagIds":["ann"]}"""), null).PresetId!;
+        var annas = _presets.CreatePreset(LibraryPresetKind.Filter, "Anna's", Json("""{"includedTagIds":["anna"]}"""), null).PresetId!;
         var revision = _state.GetCurrentRevision();
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anna" }, _state, _presets, _operations, _profiles);
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anna" }, _state, _presets, _operations, _profiles);
 
-        Assert.Equal([(bob, """{"selectedTags":["Anna"]}"""), (anna, """{"selectedTags":["Anna"]}""")], DescribePresets(_presets));
+        Assert.Equal([(anns, """{"includedTagIds":["anna"]}"""), (annas, """{"includedTagIds":["anna"]}""")], DescribePresets(_presets));
         Assert.Equal(DescribePresets(_presets), DescribePresets(new LibraryPresetService(_state, _host)));
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Anna" }, _state, _presets, _operations, _profiles);
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "anna" }, _state, _presets, _operations, _profiles);
 
-        Assert.Equal([(bob, """{"selectedTags":[]}"""), (anna, """{"selectedTags":[]}""")], DescribePresets(_presets));
+        Assert.Equal([(anns, """{"includedTagIds":[]}"""), (annas, """{"includedTagIds":[]}""")], DescribePresets(_presets));
         Assert.Equal(DescribePresets(_presets), DescribePresets(new LibraryPresetService(_state, _host)));
         Assert.DoesNotContain(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "presetCatalogChanged");
     }
@@ -200,7 +211,7 @@ public sealed class TagIdWriteTests : IDisposable
         return document.RootElement.Clone();
     }
 
-    /// <summary>Saves <paramref name="filter"/>, by tag name, as a filter preset, Kids' default filter, and Kids' current filter.</summary>
+    /// <summary>Saves <paramref name="filter"/> as a filter preset, Kids' default filter, and Kids' current filter.</summary>
     private void SaveFilters(string filter)
     {
         Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Saved", Json(filter), null).Status);
@@ -227,7 +238,7 @@ public sealed class TagIdWriteTests : IDisposable
 
     /// <summary>The saved preset's included tags, as the preset service gives them.</summary>
     private List<string> PresetTags() =>
-        [.. Assert.Single(_presets.GetPresets(LibraryPresetKind.Filter), preset => preset.Name == "Saved").Content.GetProperty("selectedTags")
+        [.. Assert.Single(_presets.GetPresets(LibraryPresetKind.Filter), preset => preset.Name == "Saved").Content.GetProperty("includedTagIds")
             .EnumerateArray().Select(tag => tag.GetString()!)];
 
     /// <summary>Everything that holds a tag, as the catalog stores it: item tags, visibility rows, and stored filters.</summary>

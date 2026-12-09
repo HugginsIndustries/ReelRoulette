@@ -373,7 +373,7 @@ describe("ScreenBoundary", () => {
     );
     server.on("GET", "/api/sources", () => json([]));
     server.on("POST", "/api/tag-editor/model", () =>
-      json({ categories: [{ id: "cat-places", name: "Places", sortOrder: 0 }], tags: [{ name: "Beach", categoryId: "cat-places" }], tagCounts: [], itemCount: 0 })
+      json({ categories: [{ id: "cat-places", name: "Places", sortOrder: 0 }], tags: [{ id: "t-beach", name: "Beach", categoryId: "cat-places" }], tagCounts: [], itemCount: 0 })
     );
     const page = mountPage({ server });
     await pageReady(server);

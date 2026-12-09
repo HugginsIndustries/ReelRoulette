@@ -11,8 +11,7 @@ namespace ReelRoulette.Server.Services;
 /// it shows. Each write to a profile or to visibility, and each tag, category, or preset write that changes what a
 /// profile hides, publishes <c>profilesChanged</c> with every profile, within one lock, so events follow the order of
 /// the writes. A write to what a profile keeps, its settings, randomization options, and current filter, publishes
-/// nothing: a page reads those only when it loads and when it switches profile. Profiles hold tags by id, and are
-/// taken and given with them by name (see <see cref="TagNameAdapter"/>).
+/// nothing: a page reads those only when it loads and when it switches profile. Profiles hold tags by id.
 /// </summary>
 public sealed class LibraryProfileService
 {
@@ -35,8 +34,7 @@ public sealed class LibraryProfileService
     /// <summary>Every profile, in the order they were added, so the default profile comes first.</summary>
     public IReadOnlyList<ProfileResponse> GetProfiles()
     {
-        var tags = ReadTags();
-        return _catalog.Session.ReadProfiles().Select(profile => Map(profile, tags)).ToList();
+        return _catalog.Session.ReadProfiles().Select(Map).ToList();
     }
 
     /// <summary>Every profile, as <see cref="GetProfiles"/> gives them, and what a profile added later would hide.</summary>
@@ -48,7 +46,7 @@ public sealed class LibraryProfileService
             Profiles = [.. GetProfiles()],
             NewProfiles = new NewProfilesResponse
             {
-                HiddenTags = ReadTags().Names(hidden.TagIds),
+                HiddenTagIds = [.. hidden.TagIds],
                 HiddenCategoryIds = [.. hidden.CategoryIds],
                 HiddenPresetIds = [.. hidden.PresetIds]
             }
@@ -132,7 +130,7 @@ public sealed class LibraryProfileService
                 FollowsAllSources = followsAllSources,
                 SourceIds = followsAllSources ? [] : ChosenSources(sourceIds),
                 DefaultFilterJson = profiles.FirstOrDefault(IsDefault)?.DefaultFilterJson,
-                Hidden = Hiding(hidden, _catalog.Session.ReadHiddenInNewProfiles(), ReadTags())
+                Hidden = Hiding(hidden, _catalog.Session.ReadHiddenInNewProfiles())
             };
             var unsaved = WriteProfileChange($"create of {profile.Id}", session =>
             {
@@ -186,7 +184,7 @@ public sealed class LibraryProfileService
                     return ProfileRefused(ProfileWriteStatus.FilterNotValid, "The default filter isn't a filter the server can read.");
                 }
 
-                defaultFilter = ReadTags().FilterToIds(filter.GetRawText());
+                defaultFilter = filter.GetRawText();
             }
 
             var followsAll = update.FollowsAllSources ?? stored.FollowsAllSources;
@@ -198,7 +196,7 @@ public sealed class LibraryProfileService
                 FollowsAllSources = followsAll,
                 SourceIds = followsAll ? [] : update.SourceIds == null ? stored.SourceIds : ChosenSources(update.SourceIds),
                 DefaultFilterJson = defaultFilter,
-                Hidden = IsDefault(stored) ? LibraryCatalogHidden.Nothing : Hiding(update.Hidden, stored.Hidden, ReadTags())
+                Hidden = IsDefault(stored) ? LibraryCatalogHidden.Nothing : Hiding(update.Hidden, stored.Hidden)
             };
             var unsaved = WriteProfileChange($"update of {profile.Id}", session => session.UpdateProfile(profile));
             return unsaved ?? Changed(profile, clientId);
@@ -235,7 +233,6 @@ public sealed class LibraryProfileService
         lock (_writeLock)
         {
             var session = _catalog.Session;
-            var tags = ReadTags();
             var anyFound = false;
             try
             {
@@ -243,8 +240,7 @@ public sealed class LibraryProfileService
                 {
                     foreach (var change in changes)
                     {
-                        var id = change.Kind == LibraryCatalogVisibilityKind.Tag ? tags.IdOrName(change.Id) : change.Id;
-                        anyFound |= session.SetVisibility(change.Kind, id, change.ShowsInNewProfiles, change.ProfileIds);
+                        anyFound |= session.SetVisibility(change.Kind, change.Id, change.ShowsInNewProfiles, change.ProfileIds);
                     }
                 });
             }
@@ -266,13 +262,7 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>What a profile keeps for its devices, or null when the library doesn't have the profile.</summary>
-    public LibraryProfileState? ReadState(string? id)
-    {
-        var state = string.IsNullOrWhiteSpace(id) ? null : _catalog.Session.ReadProfileState(id);
-        return state?.Filter is { } filter
-            ? state with { Filter = filter with { FilterJson = ReadTags().FilterToNames(filter.FilterJson) } }
-            : state;
-    }
+    public LibraryProfileState? ReadState(string? id) => string.IsNullOrWhiteSpace(id) ? null : _catalog.Session.ReadProfileState(id);
 
     /// <summary>
     /// Changes the values <paramref name="changes"/> names of a profile's settings or randomization options, keeping the
@@ -308,9 +298,7 @@ public sealed class LibraryProfileService
             return ProfileRefused(ProfileWriteStatus.FilterNotValid, "The filter isn't one the server can read.");
         }
 
-        var kept = filter == null
-            ? null
-            : new LibraryProfileFilter(ReadTags().FilterToIds(filter.FilterState!.Value.GetRawText()), filter.PresetId, filter.Unchanged);
+        var kept = filter == null ? null : new LibraryProfileFilter(filter.FilterState!.Value.GetRawText(), filter.PresetId, filter.Unchanged);
         return WriteState(id, "filter", session => session.SetProfileFilter(id!, kept));
     }
 
@@ -319,14 +307,14 @@ public sealed class LibraryProfileService
     /// have, as after another device deleted it.
     /// </summary>
     private ProfileWriteResult WriteState(string? id, string change, Func<LibraryCatalogSession, bool> write) =>
-        string.IsNullOrWhiteSpace(id) || _catalog.Session.ReadProfileState(id) == null
+        ReadState(id) == null
             ? ProfileNotFound()
             : WriteProfileChange($"{change} in {id}", write) ?? new ProfileWriteResult { Status = ProfileWriteStatus.Done };
 
     /// <summary>
     /// Runs a tag, category, preset, or source write, such as a rename or a delete, and publishes <c>profilesChanged</c>
     /// once when it changed what a profile, or a profile added later, hides, a profile's chosen sources, as removing a
-    /// source does, or a profile's default filter, as a tag's delete or merge does, or any of their tags' names. The
+    /// source does, or a profile's default filter, as a tag's delete or merge does. The
     /// write runs within the profile lock, so the event follows the order of the writes.
     /// </summary>
     public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
@@ -352,14 +340,14 @@ public sealed class LibraryProfileService
     private string DescribeProfiles() => JsonSerializer.Serialize(GetProfileList());
 
     /// <summary>
-    /// What a written profile hides: each kind <paramref name="hidden"/> names, its tags by name, and for each it leaves
-    /// null, <paramref name="kept"/>, which is what the profile hid before or, for a new profile, what new profiles hide.
+    /// What a written profile hides: each kind <paramref name="hidden"/> names, and for each it leaves null,
+    /// <paramref name="kept"/>, which is what the profile hid before or, for a new profile, what new profiles hide.
     /// </summary>
-    private static LibraryCatalogHidden Hiding(ProfileHiddenLists? hidden, LibraryCatalogHidden kept, TagNameAdapter tags)
+    private static LibraryCatalogHidden Hiding(ProfileHiddenLists? hidden, LibraryCatalogHidden kept)
     {
         return new LibraryCatalogHidden
         {
-            TagIds = NamedOnce(hidden?.TagNames is { } names ? tags.Ids(names) : null) ?? kept.TagIds,
+            TagIds = NamedOnce(hidden?.TagIds) ?? kept.TagIds,
             CategoryIds = NamedOnce(hidden?.CategoryIds) ?? kept.CategoryIds,
             PresetIds = NamedOnce(hidden?.PresetIds) ?? kept.PresetIds
         };
@@ -377,10 +365,7 @@ public sealed class LibraryProfileService
     private static bool IsDefault(LibraryCatalogProfile profile) =>
         string.Equals(profile.Id, LibraryCatalogStore.DefaultProfileId, StringComparison.Ordinal);
 
-    /// <summary>The catalog's tags, which profiles are given and taken by name with.</summary>
-    private TagNameAdapter ReadTags() => TagNameAdapter.Read(_catalog.Session);
-
-    private static ProfileResponse Map(LibraryCatalogProfile profile, TagNameAdapter tags)
+    private static ProfileResponse Map(LibraryCatalogProfile profile)
     {
         return new ProfileResponse
         {
@@ -390,8 +375,8 @@ public sealed class LibraryProfileService
             IsDefault = IsDefault(profile),
             FollowsAllSources = profile.FollowsAllSources,
             SourceIds = [.. profile.SourceIds],
-            DefaultFilter = profile.DefaultFilterJson == null ? null : ParseDefaultFilter(tags.FilterToNames(profile.DefaultFilterJson)),
-            HiddenTags = tags.Names(profile.Hidden.TagIds),
+            DefaultFilter = profile.DefaultFilterJson == null ? null : ParseDefaultFilter(profile.DefaultFilterJson),
+            HiddenTagIds = [.. profile.Hidden.TagIds],
             HiddenCategoryIds = [.. profile.Hidden.CategoryIds],
             HiddenPresetIds = [.. profile.Hidden.PresetIds]
         };
@@ -487,7 +472,7 @@ public sealed class LibraryProfileService
     private ProfileWriteResult Changed(LibraryCatalogProfile profile, string? clientId)
     {
         PublishProfiles(clientId);
-        return new ProfileWriteResult { Status = ProfileWriteStatus.Done, Profile = Map(_catalog.Session.ReadProfile(profile.Id) ?? profile, ReadTags()) };
+        return new ProfileWriteResult { Status = ProfileWriteStatus.Done, Profile = Map(_catalog.Session.ReadProfile(profile.Id) ?? profile) };
     }
 
     /// <summary>Publishes every profile and what a profile added later would hide, naming the client whose write changed them.</summary>
@@ -499,8 +484,8 @@ public sealed class LibraryProfileService
 }
 
 /// <summary>
-/// A visibility to set: whether new profiles show the tag named <paramref name="Id"/>, or the category or preset with
-/// that id, and which profiles besides the default show it, <paramref name="ProfileIds"/>; any other profile hides it.
+/// A visibility to set: whether new profiles show the tag, category, or preset with the id <paramref name="Id"/>, and
+/// which profiles besides the default show it, <paramref name="ProfileIds"/>; any other profile hides it.
 /// </summary>
 public sealed record VisibilityWrite(
     LibraryCatalogVisibilityKind Kind,
@@ -528,17 +513,17 @@ public sealed class ProfileUpdate
 }
 
 /// <summary>
-/// The tags (by name), categories, and presets a profile hides, each by its own visibility. A list left null keeps that
+/// The tags, categories, and presets a profile hides, by id, each by its own visibility. A list left null keeps that
 /// kind as it is: for a new profile, as new profiles have it.
 /// </summary>
 public sealed class ProfileHiddenLists
 {
-    public IReadOnlyList<string>? TagNames { get; init; }
+    public IReadOnlyList<string>? TagIds { get; init; }
     public IReadOnlyList<string>? CategoryIds { get; init; }
     public IReadOnlyList<string>? PresetIds { get; init; }
 
     /// <summary>Whether any list names something to hide.</summary>
-    public bool HidesAny => TagNames is { Count: > 0 } || CategoryIds is { Count: > 0 } || PresetIds is { Count: > 0 };
+    public bool HidesAny => TagIds is { Count: > 0 } || CategoryIds is { Count: > 0 } || PresetIds is { Count: > 0 };
 }
 
 public enum ProfileWriteStatus

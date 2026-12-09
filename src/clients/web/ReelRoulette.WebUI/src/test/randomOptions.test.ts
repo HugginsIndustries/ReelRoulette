@@ -20,10 +20,10 @@ const CATALOG = {
     { id: "animals", name: "Animals", sortOrder: 1 }
   ],
   tags: [
-    { name: "Beach", categoryId: "places" },
-    { name: "Alice", categoryId: "people" },
-    { name: "Cat", categoryId: "animals" },
-    { name: "Loose", categoryId: "" }
+    { id: "t-beach", name: "Beach", categoryId: "places" },
+    { id: "t-alice", name: "Alice", categoryId: "people" },
+    { id: "t-cat", name: "Cat", categoryId: "animals" },
+    { id: "t-loose", name: "Loose", categoryId: "" }
   ]
 };
 
@@ -82,7 +82,7 @@ describe("spreadCategories", () => {
   });
 
   it("leaves out the categories the active profile hides, and those whose every tag it hides", () => {
-    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["people"], hiddenTags: ["cat"] }, CATALOG.tags);
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["people"], hiddenTagIds: ["t-cat"] }, CATALOG.tags);
     expect(spreadCategories(CATALOG, hidden)).toEqual([{ id: "places", name: "Places" }]);
   });
 

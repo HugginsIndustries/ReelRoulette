@@ -1,4 +1,4 @@
-import { computed, type ReadonlySignal } from "@preact/signals";
+import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { createAdmin, type Admin } from "../admin/admin";
 import { LOG_HELD_MAX } from "../admin/logViewer";
 import { createControlAccess, type ControlAccess } from "../api/controlAccess";
@@ -7,7 +7,7 @@ import { unauthorizedLogText } from "../api/serverRequest";
 import { createDialogs, DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
-import { createRetargetFilters } from "../filter/retargetFilters";
+import { createCatalogFilters } from "../filter/catalogFilters";
 import { createInfoTab, type InfoTab } from "../info/infoTab";
 import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
@@ -207,7 +207,26 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const saves = createProfileSaves({ api, dialogs, values, store });
   // Before every screen, so the profile list and the profile's values start loading first as the server becomes ready.
   const profileLoader = createProfileLoader({ store, api, connection, notifications, saves });
-  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax: options.logHeldMax ?? LOG_HELD_MAX });
+  // What shows tag names outside the tabs that load the catalog, Auto Tag's rows and duplicate review's cards, each made
+  // after the catalog and set once it is.
+  const showsTagNames = signal<readonly ReadonlySignal<boolean>[]>([]);
+  // The tag catalog the Filter and Tags tabs load, which names the tags items hold by id in the Info tab, Auto Tag, and
+  // duplicate review, whose categories By category lists and the Library tab's Random line names, and which Add Profile
+  // and Edit Profile list. The store keeps it, so what the active profile hides can place tags in their categories.
+  const tagCatalog = createTagCatalog({
+    api,
+    connection,
+    catalog: store.tagCatalog,
+    // It loads whenever none has, as after a resync drops it, while the active profile hides a category, whose tags only
+    // the catalog places, and while Auto Tag or duplicate review shows tag names.
+    needed: computed(() => {
+      const profile = store.activeProfile.value;
+      const hidesCategory = !!profile && !profile.isDefault && profile.hiddenCategoryIds.length > 0;
+      const namesShown = showsTagNames.value.some((shows) => shows.value);
+      return (hidesCategory || namesShown) && !store.noLibrary.value && !store.pairingRequired.value;
+    })
+  });
+  const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection, tagCatalog, logHeldMax: options.logHeldMax ?? LOG_HELD_MAX });
   const panel = createPanelHost({ device });
   const relay = (level: string, message: string) => void api.relayLog(level, message);
   // Automatic's target, the library's baseline, loaded from the library stats.
@@ -247,20 +266,6 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     paused: player.paused,
     openFromControls: computed(() => notifications.listOpen.value || playerRating.popoverOpen.value)
   });
-  // The tag catalog the Filter and Tags tabs load, which the Info tab orders a file's tags by, whose categories By
-  // category lists and the Library tab's Random line names, and which Add Profile and Edit Profile list. The store keeps
-  // it, so what the active profile hides can place tags in their categories.
-  const tagCatalog = createTagCatalog({
-    api,
-    connection,
-    catalog: store.tagCatalog,
-    // Only the catalog places a hidden category's tags, so it loads whenever the active profile hides a category.
-    needed: computed(() => {
-      const profile = store.activeProfile.value;
-      const hidesCategory = !!profile && !profile.isDefault && profile.hiddenCategoryIds.length > 0;
-      return hidesCategory && !store.noLibrary.value && !store.pairingRequired.value;
-    })
-  });
   const contextMenu = createContextMenu();
   // The sources every screen that lists them loads through, sharing a load under way, which a source event loads again.
   const sources = createSourceList({ store, api, connection });
@@ -291,7 +296,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const autoTag = createAutoTag({
     store,
     api,
-    connection,
+    tagCatalog,
     device,
     // The tag editor, created after Auto Tag, sends its Apply with its own saves.
     save: (steps, onRefused) => tagEditor.saveAutoTag(steps, onRefused)
@@ -301,13 +306,14 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     api,
     connection,
     library,
-    retargetFilters: createRetargetFilters({ store, library, filterDialog }),
-    autoTag,
     device,
     dialogs,
     notifications,
     tagCatalog
   });
+  showsTagNames.value = [autoTag.needsTagCatalog, admin.duplicates.needsTagCatalog];
+  // Every catalog change reaches the filters, presets, and loaded tiles this page holds, as it reached the server's.
+  createCatalogFilters({ store, connection, tagCatalog, library, filterDialog });
   const randomization = createRandomizationTab({ store, api, connection, tagCatalog, dialogs, notifications, device });
   const valuesTab = { values, saves, store, api, connection, panel, dialogs, notifications, copyText };
   const valuesTabs = {
@@ -377,7 +383,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
       await infoTab.editPlaying(read);
     }
   });
-  const tagSelection = createTagSelection({ store, tagEditor });
+  const tagSelection = createTagSelection({ store, tagEditor, connection });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
   const tagMenus = createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog, fileLocation, copyText });
   const filterMenus = createFilterMenus({ filterDialog, store, copyText });

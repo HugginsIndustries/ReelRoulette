@@ -1,7 +1,6 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
-import type { RetargetFilters } from "../filter/retargetFilters";
 import type { BulkTarget } from "../library/bulkActions";
 import { shownName } from "../library/itemMetadata";
 import type { Library } from "../library/library";
@@ -9,10 +8,9 @@ import { libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import { playingFileName, playingName } from "../playback/nowPlaying";
-import { sameShowIn, tagFold, type ShowInChoice } from "../profiles/profileVisibility";
+import { sameShowIn, type ShowInChoice } from "../profiles/profileVisibility";
 import {
   createTagSaveSession,
-  handleIncomingItemTags,
   runTagEditorSave,
   type TagSaveHandle,
   type TagSaveStep,
@@ -26,23 +24,22 @@ import type { ServerConnection } from "../state/serverConnection";
 import { countText } from "../text/countText";
 import type { ServerEventPayloads } from "../types/serverContracts";
 import { actionBlock, createFieldReveal, isFlagged, type FieldProblem, type FieldReveal } from "../validation/fieldValidation";
-import type { AutoTag } from "./autoTag";
 import type { TagCatalog } from "./tagCatalog";
+import { tagCatalogChange, type TagCatalogChange } from "./tagCatalogChange";
 import {
   addCategoryToOrder,
   categoryNameProblem,
   categoryOptions,
   categoryShowInBase,
   createPendingTagEdits,
-  editedTags,
   editTagNameProblem,
   hasPendingTagEdits,
   initialCategoryOrder,
+  itemTagChangesAfterMerges,
   moveCategoryInOrder,
-  moveHeld,
   newTagNameProblem,
   planTagEdits,
-  retargetHeldTag,
+  reviseHeldTags,
   savedTagModel,
   tagCategoryRows,
   tagEditorDisplay,
@@ -50,6 +47,7 @@ import {
   tagSaveRequest,
   tagShowInBase,
   toggleItemTagChange,
+  withTagDeletes,
   withTagEdit,
   type CatalogTag,
   type ItemTagChange,
@@ -178,9 +176,9 @@ export interface TagEditor {
    * while a save is on its way, which loads them once it lands. A tab that shows while the server has no library loads
    * once it is ready. Its changes are as it was left with them.
    *
-   * While it shows without changes, a tag catalog change or a resync loads the tags again, once for a burst of them;
-   * with changes it keeps them and loads nothing. Such a load that fails keeps what the tab shows, says nothing, and
-   * sends one line to the log. A hidden tab loads when it next shows.
+   * While it shows, a tag catalog change loads the tags again, keeping its changes, and a resync does while it has none,
+   * or, while it has some, once the catalog after the resync comes, once for a burst of them. Such a load that fails
+   * keeps what the tab shows, says nothing, and sends one line to the log. A hidden tab loads when it next shows.
    */
   open(): void;
   /** The tab hides: closes the editor's dialogs, keeping the changes. */
@@ -240,7 +238,7 @@ export interface TagEditor {
   /** Delete… in a category's menu: asks first, then deletes the category, its tags becoming Uncategorized. Not for Uncategorized. */
   deleteCategory(categoryId: string): Promise<void>;
 
-  toggleTag(tagName: string, action: TagAction): void;
+  toggleTag(tagId: string, action: TagAction): void;
   typeNewTag(text: string): void;
   chooseNewTagCategory(categoryId: string): void;
   /**
@@ -255,7 +253,7 @@ export interface TagEditor {
   addTag(): void;
 
   /** Opens the Edit Tag dialog, whose Save runs `onSaved`. */
-  editTag(tagName: string, onSaved?: () => void): void;
+  editTag(tagId: string, onSaved?: () => void): void;
   typeEditName(text: string): void;
   chooseEditCategory(categoryId: string): void;
   chooseEditShowIn(choice: ShowInChoice): void;
@@ -265,9 +263,9 @@ export interface TagEditor {
   /** Asks first about the tag as it was when the dialog opened, then deletes it and closes the dialog. */
   deleteEditedTag(): Promise<void>;
   /** Delete… in a tag's menu and in Edit {n} Tags: asks once, then deletes the tags. */
-  deleteTags(tagNames: readonly string[]): Promise<void>;
+  deleteTags(tagIds: readonly string[]): Promise<void>;
   /** The tags' edits as their dialog starts them, from what the editor shows and holds. */
-  startTagEdits(tagNames: readonly string[]): TagEditDraft[];
+  startTagEdits(tagIds: readonly string[]): TagEditDraft[];
   /** Holds the edits until Save, as Edit Tag's Save holds its own. */
   holdTagEdits(edits: readonly TagEditDraft[]): void;
 }
@@ -278,10 +276,6 @@ export interface TagEditorOptions {
   connection: Pick<ServerConnection, "on">;
   /** The library's tiles, which a save changes, and its selection, which Edit tags… can point the tab at. */
   library: Pick<Library, "session" | "selection">;
-  /** Rewrites a tag renamed or deleted in the filters the page holds. */
-  retargetFilters: RetargetFilters;
-  /** Auto Tag, whose kept scan a tag renamed or deleted clears. */
-  autoTag: Pick<AutoTag, "clearKeptScan">;
   /** This device's memory, for the categories expanded. */
   device: DeviceStore;
   /** The in-app dialogs, for the confirmations and the notices of what failed. */
@@ -290,8 +284,8 @@ export interface TagEditorOptions {
   notifications: Pick<Notifications, "notify">;
   /** Ids for new categories. */
   newId?: () => string;
-  /** The tag catalog the tabs share, which takes each catalog the editor loads. */
-  tagCatalog?: Pick<TagCatalog, "take">;
+  /** The tag catalog the tabs share, which takes each catalog the editor loads and gives the catalog after a resync. */
+  tagCatalog?: Pick<TagCatalog, "take" | "onResynced">;
 }
 
 function isIdList(value: unknown): value is string[] {
@@ -330,6 +324,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   let savesInFlight = 0;
   /** Counts tag model loads, and saves, so only the latest load's reply is taken. */
   let loads = 0;
+  /** Whether the tag catalog changed since the tags last loaded, which the tab follows even while it holds changes. */
+  let catalogChanged = false;
   /** What Edit Tag's Save runs, as its opener gave it. */
   let onEditSaved: (() => void) | undefined;
 
@@ -377,13 +373,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       next = { ...next, order: next.order.length > 0 ? display.order : next.order, newTagCategoryId };
     }
     state = next;
-    const editNameProblem = next.edit ? editTagNameProblem(next.edit.name, next.pending) : null;
+    const editNameProblem = next.edit ? editTagNameProblem(next.edit.name) : null;
     // New names are checked against the whole catalog, the categories and tags the profile hides included.
     const categoryEditProblem = next.categoryEdit
       ? categoryNameProblem(next.categoryEdit.name, allCategories, next.categoryEdit.categoryId, shown.category)
       : null;
     const newCategoryProblem = next.newCategory ? categoryNameProblem(next.newCategory.name, allCategories, null, shown.category) : null;
-    const newTagProblem = newTagNameProblem(next.newTagName, tags, next.pending, shown.tag);
+    const newTagProblem = newTagNameProblem(next.newTagName, tags, shown.tag);
     const playingId = store.current.peek()?.itemId || "";
     const editsSeveral = next.target.kind === "selection";
     const editingFor = editsSeveral
@@ -506,6 +502,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const load = ++loads;
     // It asks with the items it edits, for how many of them hold each tag, so it can't share the catalog's own load,
     // which asks with none; the catalog takes the categories and tags it answers all the same.
+    catalogChanged = false;
     const model = await api.postJson("/api/tag-editor/model", { itemIds: state.itemIds.slice() });
     options.tagCatalog?.take(model);
     if (load === loads) {
@@ -559,47 +556,20 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   // Tiles the save changes.
 
   function loadedTagItems(): TaggedItem[] {
-    return library.session.snapshot().items.map((item) => ({ id: item.id, tags: item.tags.slice() }));
+    return library.session.snapshot().items.map((item) => ({ id: item.id, tagIds: item.tagIds.slice() }));
   }
 
   function writeLoadedTagItems(items: readonly TaggedItem[]): void {
-    library.session.writeTags(items.map((item) => ({ itemId: item.id, tags: item.tags })));
+    library.session.writeTags(items.map((item) => ({ itemId: item.id, tagIds: item.tagIds })));
   }
 
   function tagFilterCanChangeMembership(): boolean {
     const applied = store.appliedFilter.peek();
-    return (applied?.selectedTags?.length || 0) > 0 || (applied?.excludedTags?.length || 0) > 0;
+    return applied.includedTagIds.length > 0 || applied.excludedTagIds.length > 0;
   }
 
   function reloadOnLand(): boolean {
     return library.session.snapshot().inFlight || libraryQueryTagSaveEffect(store.appliedFilter.peek()) === "reload";
-  }
-
-  /**
-   * A tag renamed or deleted, by this page's save or another client: the filters take the change, and a kept Auto Tag
-   * scan, which may name the old tag, is cleared, so its Apply can't create the tag again. The editor's held changes
-   * take it too, so Save doesn't send the old name back, and while the tab shows the tags load again. Other steps
-   * change nothing.
-   */
-  function retargetTag(step: TagSaveStep): void {
-    if (step.kind !== "rename-tag" && step.kind !== "delete-tag") {
-      return;
-    }
-    // A rename that keeps the name only moves the tag to another category, as the server's event treats it. A rename
-    // that only changes the case still retargets.
-    if (step.kind === "rename-tag" && step.oldName.trim() === step.newName.trim()) {
-      return;
-    }
-    options.retargetFilters(step);
-    options.autoTag.clearKeptScan();
-    const held = retargetHeldTag(state.itemTagChanges, state.pending, step);
-    if (held.itemTagChanges !== state.itemTagChanges || held.pending !== state.pending) {
-      update(held);
-    }
-    // A deleted tag's add or remove may have been the last one holding the item.
-    if (!settleAndLoad(false) && isOpen.peek()) {
-      reload("Tag load failed");
-    }
   }
 
   /** Sends one step. Answers the count Tag apply answered, the named items in the library, and otherwise null. */
@@ -617,7 +587,6 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         throw await refusalError(response);
       }
     }
-    retargetTag(step);
     return count;
   }
 
@@ -694,32 +663,19 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     });
   }
 
-  /** An item-tags event: this page's own save, or another client's change, possibly a catalog rename or delete. */
+  /** An item-tags event: this page's own save's, whose tiles it already shows, or another client's change. */
   function applyItemTagsEvent(payload: ServerEventPayloads["itemTagsChanged"]): void {
-    const echo = { itemIds: payload.resolvedItemIds, addedTags: payload.addedTags, removedTags: payload.removedTags };
-    handleIncomingItemTags(
-      payload,
-      {
-        tagFilterCanChangeMembership,
-        retarget: retargetTag,
-        afterRetarget(handling) {
-          const decision = saves.onEcho(echo, handling.hadTagFilter || reloadOnLand());
-          if (decision.skipPatch) {
-            projectLoadedTagItems();
-            saves.sweep();
-            if (decision.reload) {
-              void library.session.reloadLoaded();
-            }
-            return;
-          }
-          saves.sweep();
-          void library.session.applyTags(payload);
-          if (handling.reloadBecauseFilterCleared) {
-            void library.session.reloadLoaded();
-          }
-        }
+    const echo = { itemIds: payload.resolvedItemIds, addedTagIds: payload.addedTagIds, removedTagIds: payload.removedTagIds };
+    const decision = saves.onEcho(echo, tagFilterCanChangeMembership() || reloadOnLand());
+    saves.sweep();
+    if (decision.skipPatch) {
+      projectLoadedTagItems();
+      if (decision.reload) {
+        void library.session.reloadLoaded();
       }
-    );
+      return;
+    }
+    void library.session.applyTags(payload);
   }
 
   connection.on("itemTagsChanged", applyItemTagsEvent);
@@ -740,11 +696,11 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   });
 
   /**
-   * Whether a load for a server event can go: the tab shows without changes, no save is on its way, which loads once it
-   * lands, and the server has a library.
+   * Whether a load for a server event can go: the tab shows, without changes unless the catalog changed, no save is on
+   * its way, which loads once it lands, and the server has a library.
    */
   function eventLoadCanGo(): boolean {
-    return isOpen.peek() && !hasChanges(state) && savesInFlight === 0 && !store.noLibrary.peek();
+    return isOpen.peek() && (catalogChanged || !hasChanges(state)) && savesInFlight === 0 && !store.noLibrary.peek();
   }
 
   /**
@@ -773,9 +729,27 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
   }
 
-  // A catalog change, this page's own save's or another device's, can leave the tab's tags out of date. While it shows
-  // without changes it loads again; with changes it keeps them, and a hidden tab loads when it next shows.
-  connection.on("tagCatalogChanged", requestEventLoad);
+  // A catalog change, this page's own save's or another device's, can leave the tab's tags out of date. The held changes
+  // follow a merge to the tag merged into and drop a tag the catalog no longer has, so Save sends no tag it lacks, and
+  // while the tab shows it loads again, keeping them; a hidden tab loads when it next shows. The catalog after a
+  // resync, which may have missed a delete or a merge, drops the ids it lacks the same way, and loads only a tab that
+  // held changes, since the resync loaded one that held none.
+  function takeCatalogChange(change: TagCatalogChange, resync: boolean): void {
+    const loads = !resync || hasChanges(state);
+    const held = reviseHeldTags(state.itemTagChanges, state.pending, change);
+    if (held.itemTagChanges !== state.itemTagChanges || held.pending !== state.pending) {
+      note(held);
+      // A dropped add or remove may have been the last one holding the item.
+      settleTarget(false);
+    }
+    if (loads) {
+      catalogChanged = true;
+      requestEventLoad();
+    }
+  }
+
+  connection.on("tagCatalogChanged", (payload) => takeCatalogChange(tagCatalogChange(payload), false));
+  options.tagCatalog?.onResynced((catalog) => takeCatalogChange(tagCatalogChange({ ...catalog, merges: [] }), true));
 
   // Events missed can leave the tab's tags out of date, so it loads again as for a catalog change. The resync may have
   // replaced item-tags events this page's saves wait for, such as one past 1,000 items, so they stop waiting.
@@ -803,6 +777,12 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     return view.peek()?.categories?.find((category) => category.id === categoryId);
   }
 
+  /** The names the editor shows the tags of these ids by, for asking about them. */
+  function shownNames(tagIds: readonly string[]): string[] {
+    const tags = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [];
+    return tagIds.flatMap((id) => tags.find((tag) => tag.id === id)?.name ?? []);
+  }
+
   /** Asks once before deleting one tag or several. */
   function askToDeleteTags(tagNames: readonly string[]): Promise<boolean> {
     const message = tagNames.length === 1 ? `Delete tag "${tagNames[0]}"?` : `Delete ${countText(tagNames.length, "tag")}?`;
@@ -816,49 +796,25 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Deletes tags, each with its held add or remove and Show in, as part of `change`, or only drops one and its renames
-   * while Save hasn't created it. Any other keeps its renames, which another tag's may need, and Save deletes it last.
+   * Deletes tags, each with its held add or remove and Show in, as part of `change`, or only drops one and its held
+   * changes while Save hasn't created it. Any other keeps the changes held before it, which another tag's may need.
    */
-  function holdTagDeletes(tagNames: readonly string[], change: Partial<TagEditorState>): void {
-    const tags = editedTags(state.model, state.pending);
-    const upsertTags = new Map(state.pending.upsertTags);
-    let renameTags = state.pending.renameTags;
-    const tagShowIn = new Map(state.pending.tagShowIn);
-    const itemTagChanges = new Map(state.itemTagChanges);
-    const deleteTags = new Map(state.pending.deleteTags);
-    for (const name of tagNames) {
-      const key = tagFold(name);
-      const tag = tags.find((candidate) => tagFold(candidate.name) === key);
-      if (tag?.newTag) {
-        upsertTags.delete(tagFold(tag.newTag.name));
-        renameTags = renameTags.filter((rename) => !tag.renames.includes(rename));
-      } else {
-        deleteTags.set(key, { name });
-      }
-      tagShowIn.delete(key);
-      itemTagChanges.delete(key);
-    }
-    update({
-      ...change,
-      pending: { ...state.pending, deleteTags, upsertTags, renameTags, tagShowIn },
-      itemTagChanges
-    });
+  function holdTagDeletes(tagIds: readonly string[], change: Partial<TagEditorState>): void {
+    update({ ...change, ...withTagDeletes(state.model, state.pending, state.itemTagChanges, tagIds) });
     // A deleted tag's add or remove may have been the last one holding the item.
     settleAndLoad(false);
   }
 
-  function startTagEdits(tagNames: readonly string[]): TagEditDraft[] {
+  function startTagEdits(tagIds: readonly string[]): TagEditDraft[] {
     const tags = state.model ? tagEditorDisplay(state.model, state.pending, state.order).tags : [];
-    return tagNames.flatMap((tagName) => {
-      const tag = tags.find((candidate) => candidate.name === tagName);
+    return tagIds.flatMap((id) => {
+      const tag = tags.find((candidate) => candidate.id === id);
       if (!tag) {
         return [];
       }
       const { name, categoryId } = tag;
-      const showIn =
-        state.pending.tagShowIn.get(tagFold(name))?.choice ??
-        tagShowInBase(state.model, state.pending, name, profileList(), store.newProfiles.peek());
-      return [{ oldName: name, oldCategoryId: categoryId, name, categoryId, showIn }];
+      const showIn = state.pending.tagShowIn.get(id) ?? tagShowInBase(state.model, id, profileList(), store.newProfiles.peek());
+      return [{ id, oldName: name, oldCategoryId: categoryId, name, categoryId, showIn }];
     });
   }
 
@@ -867,11 +823,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     const profiles = profileList();
     const newProfiles = store.newProfiles.peek();
     const pending = edits.reduce((held, edit) => withTagEdit(state.model, held, edit, profiles, newProfiles), state.pending);
-    // Save sends renames first, so a renamed tag's held add or remove takes its new name.
-    const itemTagChanges = edits.reduce(
-      (held, { oldName, name }) => moveHeld(held, tagFold(oldName), tagFold(name), (entry) => ({ ...entry, name: name.trim() })),
-      state.itemTagChanges
-    );
+    // A tag merged into another passes its held add or remove to that tag.
+    const itemTagChanges = itemTagChangesAfterMerges(state.model, pending, state.itemTagChanges);
     const movedInto = edits.filter((edit) => edit.categoryId !== edit.oldCategoryId).map((edit) => edit.categoryId);
     update({ ...change, pending, itemTagChanges, ...(movedInto.length > 0 ? { expanded: withExpanded(movedInto, true) } : {}) });
   }
@@ -1107,8 +1060,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
     },
 
-    toggleTag(tagName, action) {
-      update({ itemTagChanges: toggleItemTagChange(state.itemTagChanges, tagName, action) });
+    toggleTag(tagId, action) {
+      update({ itemTagChanges: toggleItemTagChange(state.itemTagChanges, tagId, action) });
       // Undoing the last add or remove ends the hold on the playing item; a chosen tile or selection stays.
       settleAndLoad(false);
     },
@@ -1133,14 +1086,14 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       const name = state.newTagName.trim();
       const categoryId = state.newTagCategoryId || UNCATEGORIZED_CATEGORY_ID;
-      const upsertTags = new Map(state.pending.upsertTags).set(tagFold(name), { name, categoryId });
+      const tagChanges = [...state.pending.tagChanges, { kind: "create-tag" as const, id: newId(), name, categoryId }];
       const expanded = state.expanded.has(categoryId) ? state.expanded : withExpanded([categoryId], true);
-      update({ pending: { ...state.pending, upsertTags }, expanded, newTagName: "" });
+      update({ pending: { ...state.pending, tagChanges }, expanded, newTagName: "" });
     },
 
-    editTag(tagName, onSaved) {
+    editTag(tagId, onSaved) {
       // The dialog offers the tag's own category and the ones shown.
-      const [edit] = startTagEdits([tagName]);
+      const [edit] = startTagEdits([tagId]);
       if (edit) {
         onEditSaved = onSaved;
         update({ edit, editing: true });
@@ -1185,13 +1138,13 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       }
       // The dialog may have closed while it asked.
       if (state.editing) {
-        holdTagDeletes([edit.oldName], { editing: false });
+        holdTagDeletes([edit.id], { editing: false });
       }
     },
 
-    async deleteTags(tagNames) {
-      if (await askToDeleteTags(tagNames)) {
-        holdTagDeletes(tagNames, {});
+    async deleteTags(tagIds) {
+      if (await askToDeleteTags(shownNames(tagIds))) {
+        holdTagDeletes(tagIds, {});
       }
     },
 

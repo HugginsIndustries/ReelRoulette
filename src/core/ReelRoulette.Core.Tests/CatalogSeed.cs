@@ -19,8 +19,8 @@ internal sealed record SeedCategory(string Id, string Name, int SortOrder);
 internal sealed record SeedTag(string Name, string CategoryId = "uncategorized", string? Id = null);
 
 /// <summary>
-/// A preset, with its id from schema version 5. Without one, the seed gives it a new id. Its filter names its tags; from
-/// schema version 14 the seed stores them by id, as the API would.
+/// A preset, with its id from schema version 5. Without one, the seed gives it a new id. Its filter is stored as it is
+/// given: from schema version 14 it holds its tags by id, as the API gives them.
 /// </summary>
 internal sealed record SeedPreset(string Name, string FilterStateJson = "{}", string? Id = null);
 
@@ -333,28 +333,18 @@ internal static class CatalogSeed
                 }
             }
 
-            var seededTags = new TagNameAdapter([.. tagRows
-                .DistinctBy(tag => Fold(tag.Name))
-                .Select(tag => new LibraryCatalogTag
-                {
-                    Id = tagIdByFold.GetValueOrDefault(Fold(tag.Name), string.Empty),
-                    Name = tag.Name,
-                    NameFold = Fold(tag.Name),
-                    CategoryId = tag.CategoryId
-                })]);
             foreach (var (preset, position) in (presets ?? []).Select((row, index) => (row, index)))
             {
                 if (schemaVersion >= 5)
                 {
                     var content = schemaVersion >= 12 ? "content" : "filter_state";
-                    var filterState = schemaVersion >= 14 ? seededTags.FilterToIds(preset.FilterStateJson) : preset.FilterStateJson;
                     Execute(
                         connection,
                         $"INSERT INTO presets (position, name, name_fold, {content}, id) VALUES ($position, $name, $fold, $filter, $id);",
                         ("$position", position),
                         ("$name", preset.Name),
                         ("$fold", Fold(preset.Name)),
-                        ("$filter", filterState),
+                        ("$filter", preset.FilterStateJson),
                         ("$id", preset.Id ?? Guid.NewGuid().ToString()));
                     continue;
                 }

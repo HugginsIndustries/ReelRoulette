@@ -72,21 +72,24 @@ const TAG_MODEL = {
     { id: "cat-mood", name: "Mood", sortOrder: 1 }
   ],
   tags: [
-    { name: "Beach", categoryId: "cat-places" },
-    { name: "alps", categoryId: "cat-places" },
-    { name: "Bob", categoryId: "cat-people" },
-    { name: "Alice", categoryId: "cat-people" },
-    { name: "Calm", categoryId: "cat-mood" }
+    { id: "t-beach", name: "Beach", categoryId: "cat-places" },
+    { id: "t-alps", name: "alps", categoryId: "cat-places" },
+    { id: "t-bob", name: "Bob", categoryId: "cat-people" },
+    { id: "t-alice", name: "Alice", categoryId: "cat-people" },
+    { id: "t-calm", name: "Calm", categoryId: "cat-mood" }
   ],
   tagCounts: [],
   itemCount: 0
 };
 
+/** A catalog change that leaves the catalog as the tag model has it, such as a category's new sort order. */
+const CATALOG_UNCHANGED = { reason: "category", categories: TAG_MODEL.categories, tags: TAG_MODEL.tags, merges: [] };
+
 const FAVORITES_PRESET = { id: "preset-favorites", kind: "filter" as const, name: "Favorites", filterState: { favoritesMode: "only" } };
-const BEACH_PRESET = { id: "preset-beach", kind: "filter" as const, name: "Beach days", filterState: { selectedTags: ["Beach"] } };
+const BEACH_PRESET = { id: "preset-beach", kind: "filter" as const, name: "Beach days", filterState: { includedTagIds: ["t-beach"] } };
 const RECENT_PRESET = { id: "preset-recent", kind: "filter" as const, name: "Recent", filterState: { onlyNeverPlayed: true } };
 
-/** A preset that sets something in every part of the dialog, with "Ghost", a tag the catalog does not have. */
+/** A preset that sets something in every part of the dialog. */
 const RICH_PRESET = {
   id: "preset-rich",
   kind: "filter" as const,
@@ -100,8 +103,8 @@ const RICH_PRESET = {
     maxDuration: "01:01:40",
     globalMatchMode: false,
     categoryLocalMatchModes: { "cat-people": 1 },
-    selectedTags: ["Beach", "Ghost"],
-    excludedTags: ["Bob"]
+    includedTagIds: ["t-beach"],
+    excludedTagIds: ["t-bob"]
   }
 };
 
@@ -330,8 +333,9 @@ async function setFlag(name: FlagFilterName, mode: FlagMode): Promise<void> {
 const FAVORITES_DEFAULT = { checked: false, choice: "only", disabled: true };
 const BLACKLISTED_DEFAULT = { checked: true, choice: "excluded", disabled: false };
 
-function chip(name: string): HTMLElement {
-  const found = Array.from(dialog().querySelectorAll<HTMLElement>(".tag-chip")).find(
+/** The Filter tab's tag chip named `name`, in the category titled `title` when given. */
+function chip(name: string, title?: string): HTMLElement {
+  const found = Array.from((title ? category(title) : dialog()).querySelectorAll<HTMLElement>(".tag-chip")).find(
     (candidate) => candidate.querySelector(".tag-chip-label")?.textContent === name
   );
   if (!found) {
@@ -340,8 +344,8 @@ function chip(name: string): HTMLElement {
   return found;
 }
 
-function chipState(name: string): string {
-  const element = chip(name);
+function chipState(name: string, title?: string): string {
+  const element = chip(name, title);
   const include = within(element).getByTitle("Include").classList.contains("is-selected");
   const exclude = within(element).getByTitle("Exclude").classList.contains("is-selected");
   if (element.classList.contains("state-all") && include && !exclude) {
@@ -793,7 +797,7 @@ describe("opening and closing", () => {
 
     await chooseFilterTab();
     expect(isOpen()).toBe(true);
-    page.stream().emit("tagCatalogChanged", 40, { categories: [], tags: [] });
+    page.stream().emit("tagCatalogChanged", 40, CATALOG_UNCHANGED);
     page.stream().emit("sourceStateChanged", 41, { sourceId: "source-1", isEnabled: false });
     await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS + 50));
     await settle();
@@ -837,7 +841,7 @@ describe("opening and closing", () => {
     expect(box("Movies (C:\\media\\movies)").checked).toBe(true);
 
     tagModelStatus = 503;
-    page.stream().emit("tagCatalogChanged", 40, { categories: [], tags: [] });
+    page.stream().emit("tagCatalogChanged", 40, CATALOG_UNCHANGED);
     await waitFor(() => expect(server.logLines()).toContain("filter=event-load-failed status=503"));
     expect(openNotices()).toEqual([]);
     expect(box("Movies (C:\\media\\movies)").checked).toBe(true);
@@ -2037,8 +2041,8 @@ describe("Tags tab", () => {
     await excludeTag("Bob");
     expect(chipState("Calm")).toBe("include");
     const applied = await applyAndWait(server);
-    expect(applied.selectedTags).toEqual(["Alice", "Calm"]);
-    expect(applied.excludedTags).toEqual(["Bob"]);
+    expect(applied.includedTagIds).toEqual(["t-alice", "t-calm"]);
+    expect(applied.excludedTagIds).toEqual(["t-bob"]);
   });
 
   it("applies the category combination and each category's match mode", async () => {
@@ -2064,30 +2068,17 @@ describe("Tags tab", () => {
     expect(matchMode("Places").value).toBe("0");
   });
 
-  it("shows filter tags missing from the catalog under Uncategorized", async () => {
-    const { server } = await mountFilter([RICH_PRESET]);
-    await pickPreset("preset-rich");
+  it("shows nothing for a filter tag the catalog lacks", async () => {
+    const ghost = { id: "preset-ghost", kind: "filter" as const, name: "Ghost", filterState: { includedTagIds: ["t-beach", "t-ghost"] } };
+    await mountFilter([ghost]);
+    await pickPreset(ghost.id);
     await openDialog();
     await showTab("Tags");
 
-    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
-    expect(chipNames("Uncategorized")).toEqual(["Ghost"]);
-    expect(chipState("Ghost")).toBe("include");
-    expect(chipState("Beach")).toBe("include");
-    expect(chipState("Bob")).toBe("exclude");
-
-    fireEvent.change(matchMode("Uncategorized"), { target: { value: "1" } });
-    await settle();
-    await excludeTag("Ghost");
-    expect(chipState("Ghost")).toBe("exclude");
-    const applied = await applyAndWait(server);
-    expect(applied.categoryLocalMatchModes).toEqual({ "cat-people": 1, "": 1 });
-    expect(applied.excludedTags).toEqual(["Bob", "Ghost"]);
-
-    await openDialog();
-    await showTab("Tags");
-    await excludeTag("Ghost");
     expect(categoryTitles()).toEqual(["Places", "Mood", "People"]);
+    expect(chipState("Beach")).toBe("include");
+    expect(dialog().querySelectorAll(".tag-chip.state-all")).toHaveLength(1);
+    expect(applyShowsChanges()).toBe(false);
   });
 
   it("start collapsed, and the header's name or padding expands and collapses one, while its match mode keeps its own action", async () => {
@@ -2120,8 +2111,8 @@ describe("Tags tab", () => {
     await openDialog();
     await showTab("Tags");
     await click(categoryToggle("Places"));
-    await click(categoryToggle("Uncategorized"));
-    expect(JSON.parse(localStorage.getItem("rr_device.filter.expandedTagCategories") ?? "")).toEqual(["cat-places", "__filter_uncategorized__"]);
+    await click(categoryToggle("Mood"));
+    expect(JSON.parse(localStorage.getItem("rr_device.filter.expandedTagCategories") ?? "")).toEqual(["cat-places", "cat-mood"]);
     expect(localStorage.getItem("rr_device.tags.expandedCategories")).toBeNull();
 
     await closePanel();
@@ -2135,8 +2126,8 @@ describe("Tags tab", () => {
     await openDialog();
     await showTab("Tags");
     expect(categoryGrid("Places").hidden).toBe(false);
-    expect(categoryGrid("Uncategorized").hidden).toBe(false);
-    expect(categoryGrid("Mood").hidden).toBe(true);
+    expect(categoryGrid("Mood").hidden).toBe(false);
+    expect(categoryGrid("People").hidden).toBe(true);
   });
 
   /** A category's count of its tags in use, and its unsaved-changes dot. */
@@ -2204,10 +2195,138 @@ describe("Tags tab", () => {
     await pickPreset("preset-rich");
     await openDialog();
     await showTab("Tags");
-    expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
+    expect(categoryTitles()).toEqual(["Places", "Mood", "People"]);
     for (const title of categoryTitles()) {
       expect(matchMode(title).title, title).toBe("Match mode");
     }
+  });
+});
+
+describe("Tags tab and the tag catalog", () => {
+  /** The categories the Filter tab shows expanded. */
+  const expandedTitles = () => categoryTitles().filter((title) => !categoryGrid(title).hidden);
+
+  it("Filter by this tag expands only the category that holds the tag, though another category has a tag of its name", async () => {
+    // A person named Beach, apart from the place.
+    const model = { ...TAG_MODEL, tags: [...TAG_MODEL.tags, { id: "t-beach-person", name: "Beach", categoryId: "cat-people" }] };
+    await mountFilter([], (server) => server.on("POST", "/api/tag-editor/model", () => json(model)));
+    await click(byId("right-panel-btn"));
+    await click(panelTab("Tags"));
+    const people = await waitFor(() => {
+      const found = [...byId("tag-editor-body").querySelectorAll<HTMLElement>(".tag-category")].find(
+        (candidate) => candidate.querySelector(".tag-category-name")?.textContent === "People"
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const beach = [...people.querySelectorAll<HTMLElement>(".tag-chip-label")].find((label) => label.textContent === "Beach")!;
+    rightClick(beach);
+    await settle();
+    await click(menuItemIn(contextMenuShown()!, "Filter by this tag"));
+
+    await waitFor(() => expect(chipState("Beach", "People")).toBe("include"));
+    expect(chipState("Beach", "Places")).toBe("none");
+    expect(expandedTitles()).toEqual(["People"]);
+  });
+
+  it("takes another device's merge and delete into the applied filter, its preset, the library, and the tab's unsaved changes", async () => {
+    let model = TAG_MODEL;
+    const { page, server, presets } = await mountFilter([BEACH_PRESET], (server) => server.on("POST", "/api/tag-editor/model", () => json(model)));
+    await pickPreset(BEACH_PRESET.id);
+    await openDialog();
+    await showTab("Tags");
+    await includeTag("Alice");
+    await excludeTag("Calm");
+    const queries = libraryQueries(server).length;
+
+    // Beach merged into alps, which the server takes into the preset too.
+    model = { ...TAG_MODEL, tags: TAG_MODEL.tags.filter((tag) => tag.id !== "t-beach") };
+    presets.list = presets.list.map((preset) => (preset.id === BEACH_PRESET.id ? { ...preset, filterState: { includedTagIds: ["t-alps"] } } : preset));
+    page.stream().emit("tagCatalogChanged", 40, { reason: "tag", categories: model.categories, tags: model.tags, merges: [{ fromId: "t-beach", intoId: "t-alps" }] });
+    await waitFor(() => expect(chipState("alps")).toBe("include"));
+    expect([chipState("Alice"), chipState("Calm"), applyShowsChanges()]).toEqual(["include", "exclude", true]);
+    expect(selectedPresetLabel()).toBe("Beach days");
+    await waitFor(() => expect(libraryQueries(server).length).toBe(queries + 1));
+    expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-alps"]);
+
+    // Calm deleted, with its category Mood.
+    model = { ...model, categories: model.categories.filter((each) => each.id !== "cat-mood"), tags: model.tags.filter((tag) => tag.id !== "t-calm") };
+    page.stream().emit("tagCatalogChanged", 41, { reason: "category", categories: model.categories, tags: model.tags, merges: [] });
+    await waitFor(() => expect(categoryTitles()).toEqual(["Places", "People"]));
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS + 50));
+    await settle();
+
+    const applied = await applyAndWait(server);
+    expect([applied.includedTagIds, applied.excludedTagIds]).toEqual([["t-alps", "t-alice"], []]);
+    expect(presets.writes).toHaveLength(0);
+  });
+
+  it("follows a merge missed while events were down into the applied preset, though the catalog answers before the presets reload lands", async () => {
+    let model = TAG_MODEL;
+    const { page, server, presets } = await mountFilter([BEACH_PRESET], (server) => server.on("POST", "/api/tag-editor/model", () => json(model)));
+    await pickPreset(BEACH_PRESET.id);
+    await openDialog();
+    await showTab("Tags");
+    expect(chipState("Beach")).toBe("include");
+
+    // Beach was merged into alps while the event stream was down, which the server took into the preset too.
+    model = { ...TAG_MODEL, tags: TAG_MODEL.tags.filter((tag) => tag.id !== "t-beach") };
+    presets.list = presets.list.map((preset) => (preset.id === BEACH_PRESET.id ? { ...preset, filterState: { includedTagIds: ["t-alps"] } } : preset));
+    const releasePresets = server.hold("GET", "/api/presets");
+    const catalogLoads = server.requests("POST", "/api/tag-editor/model").length;
+    page.stream().emit("resyncRequired", 40, { reason: "gap" });
+    // The tab loads the catalog the resync dropped, which answers while the presets are still on their way.
+    await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model").length).toBeGreaterThan(catalogLoads));
+    await settle();
+    expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-beach"]);
+
+    releasePresets();
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-alps"]));
+    expect(selectedPresetLabel()).toBe("Beach days");
+    await waitFor(() => expect(chipState("alps")).toBe("include"));
+  });
+
+  it("drops a tag another device deleted while this one missed the event, once a resync brings the catalog, from the applied filter, the library's query, and the tab's unsaved changes", async () => {
+    let model = TAG_MODEL;
+    const { page, server } = await mountFilter([], (server) => server.on("POST", "/api/tag-editor/model", () => json(model)));
+    await openDialog();
+    await showTab("Tags");
+    await includeTag("Alice");
+    await includeTag("Beach");
+    await applyAndWait(server);
+    await excludeTag("Calm");
+    const queries = libraryQueries(server).length;
+
+    // Beach and Calm were deleted while the event stream was down, and the resync is all the page hears of it.
+    model = { ...TAG_MODEL, tags: TAG_MODEL.tags.filter((tag) => tag.id !== "t-beach" && tag.id !== "t-calm") };
+    page.stream().emit("resyncRequired", 40, { reason: "gap" });
+    // The resync reloads the library at once, and again once the catalog drops Beach from the query's filter.
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-alice"]));
+    expect(libraryQueries(server).length).toBeGreaterThan(queries + 1);
+    // Excluding Calm was the tab's only unsaved change, and it left with Calm.
+    await waitFor(() => expect(applyShowsChanges()).toBe(false));
+    expect(chipState("Alice")).toBe("include");
+  });
+
+  it("drops a tag deleted while this device missed the event, once a resync brings the catalog, though the presets fail to reload", async () => {
+    let model = TAG_MODEL;
+    const { page, server } = await mountFilter([], (server) => server.on("POST", "/api/tag-editor/model", () => json(model)));
+    await openDialog();
+    await showTab("Tags");
+    await includeTag("Alice");
+    await includeTag("Beach");
+    await applyAndWait(server);
+    await excludeTag("Calm");
+
+    // Beach and Calm were deleted while the event stream was down, and the presets reload the resync asks for fails.
+    model = { ...TAG_MODEL, tags: TAG_MODEL.tags.filter((tag) => tag.id !== "t-beach" && tag.id !== "t-calm") };
+    server.on("GET", "/api/presets", () => status(500));
+    const presetLoads = server.requests("GET", "/api/presets").length;
+    page.stream().emit("resyncRequired", 40, { reason: "gap" });
+    await waitFor(() => expect(server.requests("GET", "/api/presets").length).toBe(presetLoads + 1));
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-alice"]));
+    await waitFor(() => expect(applyShowsChanges()).toBe(false));
+    expect(chipState("Alice")).toBe("include");
   });
 });
 
@@ -2265,9 +2384,9 @@ describe("Presets tab", () => {
 
     await loadInDialog("Beach days");
     const applied = await applyAndWait(server);
-    expect(applied.selectedTags).toEqual(["Beach"]);
+    expect(applied.includedTagIds).toEqual(["t-beach"]);
     expect(selectedPresetLabel()).toBe("Beach days");
-    expect((await nextPick(server)).filterState.selectedTags).toEqual(["Beach"]);
+    expect((await nextPick(server)).filterState.includedTagIds).toEqual(["t-beach"]);
   });
 
   it("Add Preset needs a new name, adds the working filter, and Apply creates it", async () => {
@@ -2386,7 +2505,7 @@ describe("Presets tab", () => {
     expect(presets.summaries()).toEqual(["update preset-favorites"]);
     expect(presets.list[0]).toMatchObject({
       name: "Favorites",
-      filterState: { favoritesMode: "off", selectedTags: ["Beach"], onlyNeverPlayed: true }
+      filterState: { favoritesMode: "off", includedTagIds: ["t-beach"], onlyNeverPlayed: true }
     });
     expect(presets.list[1]).toEqual(BEACH_PRESET);
   });
@@ -2808,7 +2927,7 @@ describe("preset dropdown, server events, and clear all", () => {
     await click(box("Only never played"));
 
     sources = [...SOURCES, { id: "source-4", displayName: "Phone", rootPath: "E:\\phone", isEnabled: true }];
-    tagModel = { ...TAG_MODEL, tags: [...TAG_MODEL.tags, { name: "Snow", categoryId: "cat-places" }] };
+    tagModel = { ...TAG_MODEL, tags: [...TAG_MODEL.tags, { id: "t-snow", name: "Snow", categoryId: "cat-places" }] };
     presets.list = [...presets.list, RECENT_PRESET];
     page.stream().emit("sourceStateChanged", 40, { sourceId: "source-4", isEnabled: true });
 
@@ -2863,7 +2982,7 @@ describe("preset dropdown, server events, and clear all", () => {
     expect(presetRows()).toEqual(["Beach days", "Favorites"]);
 
     presets.list = [...presets.list, RECENT_PRESET];
-    page.stream().emit("tagCatalogChanged", 40, { categories: [], tags: [] });
+    page.stream().emit("tagCatalogChanged", 40, CATALOG_UNCHANGED);
     await waitFor(() => expect(presetRows()).toEqual(["Beach days", "Favorites", "Recent"]));
     expect(applyShowsChanges()).toBe(true);
 
@@ -2921,7 +3040,7 @@ describe("preset dropdown, server events, and clear all", () => {
     expect(byId<HTMLSelectElement>("filter-global-match").value).toBe("and");
 
     const applied = await applyAndWait(server);
-    expect(applied).toMatchObject({ favoritesMode: "off", mediaTypeFilter: 0, selectedTags: [], includedSourceIds: [] });
+    expect(applied).toMatchObject({ favoritesMode: "off", mediaTypeFilter: 0, includedTagIds: [], includedSourceIds: [] });
     expect(applied.minDuration).toBeUndefined();
     expect(presets.writes).toHaveLength(0);
     await waitFor(() => expect(selectedPresetLabel()).toBe("Default"));
@@ -2947,7 +3066,7 @@ describe("preset dropdown, server events, and clear all", () => {
     expect(byId<HTMLInputElement>("filter-min-dur-text").value).toBe("");
 
     const applied = await applyAndWait(server);
-    expect(applied).toMatchObject({ favoritesMode: "off", selectedTags: [] });
+    expect(applied).toMatchObject({ favoritesMode: "off", includedTagIds: [] });
     expect(panelTab("Filter").getAttribute("aria-label")).toBe("Filter");
   });
 });
@@ -2958,7 +3077,7 @@ describe("unsaved state", () => {
     id: "preset-beach",
     kind: "filter" as const,
     name: "Beach days",
-    filterState: { selectedTags: ["Beach"], categoryLocalMatchModes: { "cat-places": 0 } }
+    filterState: { includedTagIds: ["t-beach"], categoryLocalMatchModes: { "cat-places": 0 } }
   };
   const EVERY_SOURCE_PRESET = {
     id: "preset-every",
@@ -3425,7 +3544,7 @@ describe("menus on presets and sources", () => {
     await openPresetMenu("Beach days");
     await pickInMenu("Apply");
     await waitFor(() => expect(libraryQueries(server).length).toBe(before + 1));
-    expect(libraryQueries(server)[before].filterState.selectedTags).toEqual(["Beach"]);
+    expect(libraryQueries(server)[before].filterState.includedTagIds).toEqual(["t-beach"]);
     expect(selectedPresetLabel()).toBe("Beach days");
     expect(heading()).toBe("Preset: Beach days");
     expect(applyShowsChanges()).toBe(false);
@@ -3454,7 +3573,7 @@ describe("menus on presets and sources", () => {
     expect(heading()).toBe("Preset: Beach days");
     expect(chosenInDialog()).toBe("Favorites");
     expect(applyShowsChanges()).toBe(true);
-    expect((await applyAndWait(server)).selectedTags).toEqual(["Beach"]);
+    expect((await applyAndWait(server)).includedTagIds).toEqual(["t-beach"]);
   });
 
   it("Update from filter saves the tab's filter into the preset until Apply, saying so, and is disabled with Update preset's reasons", async () => {
@@ -3640,18 +3759,15 @@ describe("in a profile", () => {
     return ["Kids", "Travel", "Profiles added later"].filter((label) => showInBox(edit, label).checked).map((label) => (label === "Profiles added later" ? "later" : label));
   }
 
-  it("leaves out the tags, categories, and presets it hides, a filter's conditions on hidden tags staying out of Uncategorized, while the default profile shows everything", async () => {
+  it("leaves out the tags, categories, and presets it hides, while the default profile shows everything", async () => {
     // Kids hides the tag Beach, the category People, which hides Alice and Bob, and the preset Recent.
-    const kids = { ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["cat-people"], hiddenPresetIds: [RECENT_PRESET.id] };
+    const kids = { ...KIDS, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["cat-people"], hiddenPresetIds: [RECENT_PRESET.id] };
     await mountInProfile(kids, [FAVORITES_PRESET, RICH_PRESET, RECENT_PRESET]);
     await pickPreset(RICH_PRESET.id);
     await openDialog();
     await showTab("Tags");
-    expect(categoryTitles()).toEqual(["Places", "Mood", "Uncategorized"]);
+    expect(categoryTitles()).toEqual(["Places", "Mood"]);
     expect(chipNames("Places")).toEqual(["alps"]);
-    // Rich includes Beach and excludes Bob, which the catalog has, so only Ghost is a tag it doesn't have.
-    expect(chipNames("Uncategorized")).toEqual(["Ghost"]);
-    expect(chipState("Ghost")).toBe("include");
     await showTab("Presets");
     expect(presetRows()).toEqual(["Favorites", "Rich"]);
     expect([...presetSelectInDialog().options].map((option) => option.textContent)).toEqual(["Default", "Favorites", "Rich"]);
@@ -3677,8 +3793,8 @@ describe("in a profile", () => {
 
   it("loads a preset without its conditions on hidden tags, naming it unmodified with its hidden sources too, and Apply applies it so", async () => {
     // Kids shows only Movies and hides Beach, so the preset's Photos and Beach don't count.
-    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTags: ["Beach"] };
-    const sunny = { id: "preset-sunny", kind: "filter" as const, name: "Sunny", filterState: { selectedTags: ["alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
+    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTagIds: ["t-beach"] };
+    const sunny = { id: "preset-sunny", kind: "filter" as const, name: "Sunny", filterState: { includedTagIds: ["t-alps", "t-beach"], includedSourceIds: ["source-1", "source-2"] } };
     const { server } = await mountInProfile(kids, [FAVORITES_PRESET, sunny]);
     await openDialog();
     await showTab("Presets");
@@ -3690,7 +3806,7 @@ describe("in a profile", () => {
     expect(chipState("alps")).toBe("include");
 
     const applied = await applyAndWait(server);
-    expect(applied.selectedTags).toEqual(["alps"]);
+    expect(applied.includedTagIds).toEqual(["t-alps"]);
     expect(selectedPresetLabel()).toBe("Sunny");
     expect(heading()).toBe("Preset: Sunny");
     expect(applyShowsChanges()).toBe(false);
@@ -3754,7 +3870,7 @@ describe("in a profile", () => {
 
     it("leaves Update to the server's check when the chosen preset holds a condition on what the profile hides", async () => {
       // Kids hides Beach, so Beach days loads with no tag, and the server keeps its condition on Beach in an Update.
-      await mountInProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
+      await mountInProfile({ ...KIDS, hiddenTagIds: ["t-beach"], hiddenPresetIds: [RECENT_PRESET.id] }, [FAVORITES_PRESET, BEACH_PRESET, RECENT_PRESET]);
       await openDialog();
       await showTab("Presets");
       fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Mine" } });

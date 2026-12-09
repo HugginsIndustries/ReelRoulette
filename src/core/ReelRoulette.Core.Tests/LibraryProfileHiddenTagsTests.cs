@@ -17,7 +17,7 @@ namespace ReelRoulette.Core.Tests;
 public sealed class LibraryProfileHiddenTagsTests : IDisposable
 {
     private const string MixFilter =
-        """{"selectedTags":["Ann","Bob","Paris"],"excludedTags":["Rome"],"categoryLocalMatchModes":{"people":1,"places":1}}""";
+        """{"includedTagIds":["tag-ann","tag-bob","tag-paris"],"excludedTagIds":["tag-rome"],"categoryLocalMatchModes":{"people":1,"places":1}}""";
 
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-profile-hidden-tags-tests", Guid.NewGuid().ToString("N"));
     private readonly LibraryCatalogHost _host;
@@ -40,7 +40,13 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
             _tempDir,
             sources: [new SeedSource("src-a", "/media/a"), new SeedSource("src-b", "/media/b"), new SeedSource("src-c", "/media/c")],
             categories: [new SeedCategory("people", "People", 0), new SeedCategory("places", "Places", 1)],
-            tags: [new SeedTag("Ann", "people"), new SeedTag("Bob", "people"), new SeedTag("Paris", "places"), new SeedTag("Rome", "places")],
+            tags:
+            [
+                new SeedTag("Ann", "people", "tag-ann"),
+                new SeedTag("Bob", "people", "tag-bob"),
+                new SeedTag("Paris", "places", "tag-paris"),
+                new SeedTag("Rome", "places", "tag-rome")
+            ],
             items:
             [
                 new SeedItem("ann", "/media/a/ann.mp4") { SourceId = "src-a", RelativePath = "ann.mp4", Tags = ["Ann"] },
@@ -54,7 +60,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         _profiles = new LibraryProfileService(_host, _state);
         _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
         _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, _host, random: new Random(1));
-        var hidden = new ProfileHiddenLists { TagNames = ["Bob"], CategoryIds = ["places"] };
+        var hidden = new ProfileHiddenLists { TagIds = ["tag-bob"], CategoryIds = ["places"] };
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null, hidden).Profile!.Id;
         _trip = _profiles.CreateProfile("Trip", "#f5c518", followsAllSources: false, ["src-a", "src-c"], null, hidden).Profile!.Id;
     }
@@ -65,12 +71,12 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var kids = _profiles.ResolveView(_kids);
         const string everything = "ann,bob,paris,plain";
 
-        Assert.Equal((everything, 4, 4), Query(kids, """{"selectedTags":["Bob"]}"""));
-        Assert.Equal((everything, 4, 4), Query(kids, """{"excludedTags":["bob"]}"""));
+        Assert.Equal((everything, 4, 4), Query(kids, """{"includedTagIds":["tag-bob"]}"""));
+        Assert.Equal((everything, 4, 4), Query(kids, """{"excludedTagIds":["tag-bob"]}"""));
         // Paris is hidden through its category.
-        Assert.Equal((everything, 4, 4), Query(kids, """{"selectedTags":["Paris"]}"""));
-        Assert.Equal(("ann", 1, 4), Query(kids, """{"selectedTags":["Ann","Bob"]}"""));
-        Assert.Equal(("bob,paris,plain", 3, 4), Query(kids, """{"excludedTags":["Ann","Paris"]}"""));
+        Assert.Equal((everything, 4, 4), Query(kids, """{"includedTagIds":["tag-paris"]}"""));
+        Assert.Equal(("ann", 1, 4), Query(kids, """{"includedTagIds":["tag-ann","tag-bob"]}"""));
+        Assert.Equal(("bob,paris,plain", 3, 4), Query(kids, """{"excludedTagIds":["tag-ann","tag-paris"]}"""));
     }
 
     [Fact]
@@ -79,16 +85,16 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         foreach (var profileId in new[] { null, LibraryCatalogStore.DefaultProfileId, "gone" })
         {
             var view = _profiles.ResolveView(profileId);
-            Assert.Equal(("bob", 1, 4), Query(view, """{"selectedTags":["Bob"]}"""));
-            Assert.Equal(("ann,plain", 2, 4), Query(view, """{"excludedTags":["Bob","Paris"]}"""));
-            Assert.Equal(("", 0, 4), Query(view, """{"selectedTags":["Ann","Bob"]}"""));
+            Assert.Equal(("bob", 1, 4), Query(view, """{"includedTagIds":["tag-bob"]}"""));
+            Assert.Equal(("ann,plain", 2, 4), Query(view, """{"excludedTagIds":["tag-bob","tag-paris"]}"""));
+            Assert.Equal(("", 0, 4), Query(view, """{"includedTagIds":["tag-ann","tag-bob"]}"""));
         }
     }
 
     [Fact]
     public void IdsQuery_IgnoresConditionsOnHiddenTags()
     {
-        var request = new LibraryIdsQueryRequest { FilterState = Filter("""{"selectedTags":["Bob"]}""") };
+        var request = new LibraryIdsQueryRequest { FilterState = Filter("""{"includedTagIds":["tag-bob"]}""") };
 
         Assert.Equal(["ann", "bob", "paris", "plain"], _operations.QueryLibraryIds(request, out _, _profiles.ResolveView(_kids))!.Ids.Order(StringComparer.Ordinal));
         Assert.Equal(["bob"], _operations.QueryLibraryIds(request, out _, LibraryProfileView.Everything)!.Ids);
@@ -98,7 +104,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     public void RandomPicksAndTheirCycle_IgnoreConditionsOnHiddenTags()
     {
         var kids = _profiles.ResolveView(_kids);
-        var request = new RandomRequest { FilterState = Filter("""{"selectedTags":["Paris"]}""") };
+        var request = new RandomRequest { FilterState = Filter("""{"includedTagIds":["tag-paris"]}""") };
 
         Assert.True(_playback.TrySelectRandom(request, out var picked, out var statusCode, out var error, kids), $"{statusCode} {error}");
         Assert.Equal(4, picked!.Cycle.Eligible);
@@ -127,11 +133,11 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     [Fact]
     public void AutoTagScan_MatchesOnlyTheTagsTheProfileShows()
     {
-        static List<string> Matched(AutoTagScanResponse scan) => scan.Rows.Select(row => row.TagName).ToList();
+        static List<string> Matched(AutoTagScanResponse scan) => scan.Rows.Select(row => row.TagId).Order(StringComparer.Ordinal).ToList();
         var request = new AutoTagScanRequest { ScanFullLibrary = true };
 
-        Assert.Equal(["Ann"], Matched(_operations.ScanAutoTags(request, _profiles.ResolveView(_kids))));
-        Assert.Equal(["Ann", "Bob", "Paris"], Matched(_operations.ScanAutoTags(request, LibraryProfileView.Everything)));
+        Assert.Equal(["tag-ann"], Matched(_operations.ScanAutoTags(request, _profiles.ResolveView(_kids))));
+        Assert.Equal(["tag-ann", "tag-bob", "tag-paris"], Matched(_operations.ScanAutoTags(request, LibraryProfileView.Everything)));
     }
 
     [Fact]
@@ -141,7 +147,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
 
         var updated = _presets.UpdatePreset(
             mix,
-            Filter("""{"selectedTags":["Ann"],"categoryLocalMatchModes":{"people":0},"includedSourceIds":["src-a"],"favoritesMode":"only"}"""),
+            Filter("""{"includedTagIds":["tag-ann"],"categoryLocalMatchModes":{"people":0},"includedSourceIds":["src-a"],"favoritesMode":"only"}"""),
             null,
             _profiles.ResolveView(_trip));
 
@@ -149,7 +155,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         // Bob is hidden itself, and Paris, Rome, and Places' match mode through Places. B is hidden and the stored list
         // had every source, so B stays in; C shows, and the posted list leaves it out.
         Assert.Equal(
-            """{"selectedTags":["Ann","Bob","Paris"],"categoryLocalMatchModes":{"people":0,"places":1},"includedSourceIds":["src-a","src-b"],"favoritesMode":"only","excludedTags":["Rome"]}""",
+            """{"includedTagIds":["tag-ann","tag-bob","tag-paris"],"categoryLocalMatchModes":{"people":0,"places":1},"includedSourceIds":["src-a","src-b"],"favoritesMode":"only","excludedTagIds":["tag-rome"]}""",
             Stored(mix));
     }
 
@@ -160,12 +166,12 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var trip = _profiles.ResolveView(_trip);
 
         // Every source, B as the stored list had it, written as an empty list.
-        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"]}"""), null, trip).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"includedTagIds":["tag-ann"]}"""), null, trip).Status);
         Assert.Equal([], Sources(mix));
 
-        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":["src-a"]}"""), null, LibraryProfileView.Everything).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"includedTagIds":["tag-ann"],"includedSourceIds":["src-a"]}"""), null, LibraryProfileView.Everything).Status);
         // B, left out by the stored list, stays out; A and C show, and the posted empty list means every source.
-        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Ann"],"includedSourceIds":[]}"""), null, trip).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"includedTagIds":["tag-ann"],"includedSourceIds":[]}"""), null, trip).Status);
         Assert.Equal(["src-a", "src-c"], Sources(mix));
     }
 
@@ -173,13 +179,13 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
     public void PresetUpdate_WithoutAProfile_OrInOneThatHidesNothing_StoresTheFilterAsPosted()
     {
         var mix = MixId();
-        const string posted = """{"selectedTags":["Ann"],"includedSourceIds":["src-a","src-b","src-c"]}""";
+        const string posted = """{"includedTagIds":["tag-ann"],"includedSourceIds":["src-a","src-b","src-c"]}""";
 
         Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter(posted), null).Status);
         Assert.Equal(posted, Stored(mix));
         var all = _profiles.CreateProfile("All", "#30a46c", followsAllSources: true, null, null).Profile!.Id;
-        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"selectedTags":["Bob"]}"""), null, _profiles.ResolveView(all)).Status);
-        Assert.Equal("""{"selectedTags":["Bob"]}""", Stored(mix));
+        Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("""{"includedTagIds":["tag-bob"]}"""), null, _profiles.ResolveView(all)).Status);
+        Assert.Equal("""{"includedTagIds":["tag-bob"]}""", Stored(mix));
     }
 
     // The checks a preset's filter must pass apply to the filter as it is stored.
@@ -189,7 +195,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         var mix = MixId();
 
         Assert.Equal(PresetWriteStatus.Done, _presets.UpdatePreset(mix, Filter("{}"), null, _profiles.ResolveView(_kids)).Status);
-        Assert.Equal("""{"selectedTags":["Bob","Paris"],"excludedTags":["Rome"],"categoryLocalMatchModes":{"places":1}}""", Stored(mix));
+        Assert.Equal("""{"includedTagIds":["tag-bob","tag-paris"],"excludedTagIds":["tag-rome"],"categoryLocalMatchModes":{"places":1}}""", Stored(mix));
         Assert.Equal(PresetWriteStatus.DefaultFilter, _presets.UpdatePreset(mix, Filter("{}"), null).Status);
     }
 
@@ -217,7 +223,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
 
     /// <summary>The preset's filter state as the catalog stores it, compact.</summary>
     private string Stored(string presetId) =>
-        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.FilterByName(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson)!).RootElement);
+        JsonSerializer.Serialize(JsonDocument.Parse(_host.Session.ReadPresets().Single(preset => preset.Id == presetId).ContentJson).RootElement);
 
     private List<string> Sources(string presetId)
     {

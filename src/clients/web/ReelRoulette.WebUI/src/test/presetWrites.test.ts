@@ -120,9 +120,9 @@ describe("planPresetWrites", () => {
 
 describe("planPresetWrites in a profile", () => {
   /** A profile that hides the tag Beach, as it compares filters. */
-  const withoutBeach: FilterView = (state) => ({ ...state, selectedTags: state.selectedTags.filter((tag) => tag !== "Beach") });
-  const BEACH_ALPS = filter({ selectedTags: ["Alps", "Beach"] });
-  const ALPS = filter({ selectedTags: ["Alps"] });
+  const withoutBeach: FilterView = (state) => ({ ...state, includedTagIds: state.includedTagIds.filter((id) => id !== "t-beach") });
+  const BEACH_ALPS = filter({ includedTagIds: ["t-alps", "t-beach"] });
+  const ALPS = filter({ includedTagIds: ["t-alps"] });
 
   it("sends no update for a filter that differs only in the conditions the profile hides, and one that differs otherwise", () => {
     const saved = [row("a", "Trips", BEACH_ALPS), row("b", "Dogs", UNPLAYED)];
@@ -168,9 +168,9 @@ describe("mergePresetLists", () => {
   });
 
   it("takes the server's filter for a preset whose filter the tab changed only in the conditions the profile hides", () => {
-    const withoutBeach: FilterView = (state) => ({ ...state, selectedTags: state.selectedTags.filter((tag) => tag !== "Beach") });
-    const saved = [row("a", "Trips", filter({ selectedTags: ["Alps", "Beach"] }))];
-    const tab = [row("a", "Trips", filter({ selectedTags: ["Alps"] }))];
+    const withoutBeach: FilterView = (state) => ({ ...state, includedTagIds: state.includedTagIds.filter((id) => id !== "t-beach") });
+    const saved = [row("a", "Trips", filter({ includedTagIds: ["t-alps", "t-beach"] }))];
+    const tab = [row("a", "Trips", filter({ includedTagIds: ["t-alps"] }))];
     const server = [row("a", "Trips", PHOTOS)];
     expect(mergePresetLists(tab, saved, server, withoutBeach)).toEqual(server);
     expect(mergePresetLists(tab, saved, server)).toEqual(tab);

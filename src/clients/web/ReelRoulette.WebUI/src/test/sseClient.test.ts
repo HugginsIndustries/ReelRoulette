@@ -115,10 +115,10 @@ describe("sseClient", () => {
     expect(sources).toHaveLength(2);
     expect(new URL(latest().url).searchParams.get("lastEventId")).toBe("42");
 
-    latest().emit("itemTagsChanged", 43, { resolvedItemIds: ["item-c"], addedTags: ["Beach"], removedTags: [] });
+    latest().emit("itemTagsChanged", 43, { resolvedItemIds: ["item-c"], addedTagIds: ["t-beach"], removedTagIds: [] });
     latest().emit("itemStateChanged", 44, { path: "a.mp4", isFavorite: false });
     expect(received.slice(2)).toEqual([
-      { eventType: "itemTagsChanged", payload: { resolvedItemIds: ["item-c"], addedTags: ["Beach"], removedTags: [] } },
+      { eventType: "itemTagsChanged", payload: { resolvedItemIds: ["item-c"], addedTagIds: ["t-beach"], removedTagIds: [] } },
       { eventType: "itemStateChanged", payload: { path: "a.mp4", isFavorite: false } }
     ]);
     expect(onRevision).toHaveBeenLastCalledWith(44);

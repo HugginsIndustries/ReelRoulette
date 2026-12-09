@@ -1,7 +1,6 @@
 import { requestFailure, UnauthorizedError, type RequestFailure } from "../api/serverRequest";
-import { tagFold, type SetVisibilityRequest } from "../profiles/profileVisibility";
+import type { SetVisibilityRequest } from "../profiles/profileVisibility";
 import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "../tags/uncategorized";
-import type { ServerEventPayloads } from "../types/serverContracts";
 import { mergeLibraryItemTags } from "./libraryQuerySession";
 
 export type TagSaveCategory = {
@@ -10,48 +9,56 @@ export type TagSaveCategory = {
   sortOrder: number;
 };
 
+/**
+ * A change to a tag, by its id: a new tag, with the id the app made for it; a rename, a move to another category, or
+ * both, which merges it into another tag that has the new name, a null name or category keeping the tag's own, so a
+ * move keeps a rename another device made meanwhile; or a delete.
+ */
+export type TagChangeStep =
+  | { kind: "create-tag"; id: string; name: string; categoryId: string }
+  | { kind: "update-tag"; id: string; name: string | null; categoryId: string | null }
+  | { kind: "delete-tag"; id: string };
+
 /** One request of a save. */
 export type TagSaveStep =
   | { kind: "upsert-category"; id: string; name: string; sortOrder: number }
   | { kind: "delete-category"; categoryId: string }
-  | { kind: "upsert-tag"; name: string; categoryId: string }
-  | { kind: "rename-tag"; oldName: string; newName: string; newCategoryId: string | null }
-  | { kind: "delete-tag"; name: string }
+  | TagChangeStep
   | { kind: "set-visibility"; request: SetVisibilityRequest }
-  | { kind: "apply-item-tags"; itemIds: string[]; addTags: string[]; removeTags: string[] }
+  | { kind: "apply-item-tags"; itemIds: string[]; addTagIds: string[]; removeTagIds: string[] }
   | { kind: "apply-auto-tag"; assignments: AutoTagSaveAssignment[] };
 
-/** The request names the files by path. Their item ids match tiles and the save's own events. */
-export type AutoTagSaveAssignment = { tagName: string; itemPaths: string[]; itemIds: string[] };
+/** A tag to add to items, both by id, as their tiles and the save's own events name them. */
+export type AutoTagSaveAssignment = { tagId: string; itemIds: string[] };
 
 export type TagSavePlanInput = {
   baselineCategories: readonly TagSaveCategory[];
   /** The categories in the order shown. */
   displayCategories: readonly TagSaveCategory[];
   deleteCategoryIds: readonly string[];
-  /** The tags to create or move. */
-  upsertTags: readonly { name: string; categoryId: string }[];
-  renameTags: readonly { oldName: string; newName: string; newCategoryId: string | null }[];
-  deleteTags: readonly { name: string }[];
-  /** The Show in choices to save, sent once the catalog's tags and categories have their final names, or none. */
+  /**
+   * The tags to create, update, and delete, in the order the changes were made, which Save keeps, since each lands as
+   * it is sent: a new tag can take the name a rename before it freed, and a rename onto a new tag's name merges into it.
+   */
+  tagChanges: readonly TagChangeStep[];
+  /** The Show in choices to save, sent once the catalog's tags and categories are as the save leaves them, or none. */
   visibility?: SetVisibilityRequest | null;
   itemIds: readonly string[];
-  addTags: readonly string[];
-  removeTags: readonly string[];
-  autoTagAssignments: readonly { tagName: string; itemPaths: readonly string[]; itemIds: readonly string[] }[];
+  addTagIds: readonly string[];
+  removeTagIds: readonly string[];
+  autoTagAssignments: readonly { tagId: string; itemIds: readonly string[] }[];
 };
 
 export type TaggedItem = {
   id: string;
-  tags: string[];
+  tagIds: string[];
 };
 
 export type TagEcho = {
   itemIds: readonly string[];
-  addedTags: readonly string[];
-  removedTags: readonly string[];
+  addedTagIds: readonly string[];
+  removedTagIds: readonly string[];
   subsetIds?: boolean;
-  supersetIds?: boolean;
 };
 
 export type TagEchoDecision = {
@@ -119,34 +126,25 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
     steps.push({ kind: "delete-category", categoryId: id });
   }
 
-  for (const tag of input.upsertTags) {
-    const name = tag.name.trim();
-    if (!name) {
+  for (const change of input.tagChanges) {
+    const id = change.id.trim();
+    if (!id) {
       continue;
     }
-    steps.push({ kind: "upsert-tag", name, categoryId: tag.categoryId || UNCATEGORIZED_CATEGORY_ID });
-  }
-
-  for (const rename of input.renameTags) {
-    const oldName = rename.oldName.trim();
-    const newName = rename.newName.trim();
-    if (!oldName || !newName) {
+    if (change.kind === "delete-tag") {
+      steps.push({ kind: "delete-tag", id });
       continue;
     }
-    steps.push({
-      kind: "rename-tag",
-      oldName,
-      newName,
-      newCategoryId: rename.newCategoryId
-    });
-  }
-
-  for (const tag of input.deleteTags) {
-    const name = tag.name.trim();
-    if (!name) {
+    const name = change.name?.trim() ?? null;
+    if (change.kind === "create-tag") {
+      if (name) {
+        steps.push({ kind: "create-tag", id, name, categoryId: change.categoryId || UNCATEGORIZED_CATEGORY_ID });
+      }
       continue;
     }
-    steps.push({ kind: "delete-tag", name });
+    if (name !== "" && (name !== null || change.categoryId !== null)) {
+      steps.push({ kind: "update-tag", id, name, categoryId: change.categoryId });
+    }
   }
 
   if (input.visibility) {
@@ -154,19 +152,18 @@ export function planTagEditorSave(input: TagSavePlanInput): TagSaveStep[] {
   }
 
   const itemIds = input.itemIds.map((id) => id.trim()).filter(Boolean);
-  const addTags = input.addTags.map((tag) => tag.trim()).filter(Boolean);
-  const removeTags = input.removeTags.map((tag) => tag.trim()).filter(Boolean);
-  if (itemIds.length > 0 && (addTags.length > 0 || removeTags.length > 0)) {
-    steps.push({ kind: "apply-item-tags", itemIds, addTags, removeTags });
+  const addTagIds = input.addTagIds.map((id) => id.trim()).filter(Boolean);
+  const removeTagIds = input.removeTagIds.map((id) => id.trim()).filter(Boolean);
+  if (itemIds.length > 0 && (addTagIds.length > 0 || removeTagIds.length > 0)) {
+    steps.push({ kind: "apply-item-tags", itemIds, addTagIds, removeTagIds });
   }
 
   const assignments = input.autoTagAssignments
     .map((assignment) => ({
-      tagName: assignment.tagName.trim(),
-      itemPaths: assignment.itemPaths.map((path) => path.trim()).filter(Boolean),
+      tagId: assignment.tagId.trim(),
       itemIds: assignment.itemIds.map((id) => id.trim()).filter(Boolean)
     }))
-    .filter((assignment) => assignment.tagName && assignment.itemPaths.length > 0);
+    .filter((assignment) => assignment.tagId && assignment.itemIds.length > 0);
   if (assignments.length > 0) {
     steps.push({ kind: "apply-auto-tag", assignments });
   }
@@ -194,11 +191,6 @@ function idSet(ids: readonly string[]): Set<string> {
   return new Set(ids.map((id) => id.trim()).filter(Boolean));
 }
 
-function hasTag(tags: readonly string[], name: string): boolean {
-  const key = tagFold(name);
-  return tags.some((tag) => tagFold(tag) === key);
-}
-
 export type TagUndo = {
   itemId: string;
   remove: string[];
@@ -213,42 +205,20 @@ export function recordTagSave(items: TaggedItem[], steps: readonly TagSaveStep[]
   return steps.map((step) => recordTagStep(items, step));
 }
 
+/**
+ * A step's change to the loaded items, with how to undo it. Only adds and removes change an item: a tag's rename or move
+ * leaves the id items hold, a merge reaches them with the catalog's event, and a deleted tag's id stays, unnamed.
+ */
 function recordTagStep(items: TaggedItem[], step: TagSaveStep): TagUndo[] {
   const undos: TagUndo[] = [];
-  if (step.kind === "rename-tag") {
-    for (const item of items) {
-      if (!hasTag(item.tags, step.oldName)) {
-        continue;
-      }
-      const before = item.tags.slice();
-      item.tags = mergeLibraryItemTags(
-        mergeLibraryItemTags(item.tags, [], [step.oldName]),
-        [step.newName],
-        []
-      );
-      recordChange(undos, item, before);
-    }
-    return undos;
-  }
-  if (step.kind === "delete-tag") {
-    for (const item of items) {
-      if (!hasTag(item.tags, step.name)) {
-        continue;
-      }
-      const before = item.tags.slice();
-      item.tags = mergeLibraryItemTags(item.tags, [], [step.name]);
-      recordChange(undos, item, before);
-    }
-    return undos;
-  }
   if (step.kind === "apply-item-tags") {
     const ids = idSet(step.itemIds);
     for (const item of items) {
       if (!ids.has(item.id.trim())) {
         continue;
       }
-      const before = item.tags.slice();
-      item.tags = mergeLibraryItemTags(item.tags, step.addTags, step.removeTags);
+      const before = item.tagIds.slice();
+      item.tagIds = mergeLibraryItemTags(item.tagIds, step.addTagIds, step.removeTagIds);
       recordChange(undos, item, before);
     }
     return undos;
@@ -260,8 +230,8 @@ function recordTagStep(items: TaggedItem[], step: TagSaveStep): TagUndo[] {
         if (!ids.has(item.id.trim())) {
           continue;
         }
-        const before = item.tags.slice();
-        item.tags = mergeLibraryItemTags(item.tags, [assignment.tagName], []);
+        const before = item.tagIds.slice();
+        item.tagIds = mergeLibraryItemTags(item.tagIds, [assignment.tagId], []);
         recordChange(undos, item, before);
       }
     }
@@ -270,8 +240,8 @@ function recordTagStep(items: TaggedItem[], step: TagSaveStep): TagUndo[] {
 }
 
 function recordChange(undos: TagUndo[], item: TaggedItem, before: readonly string[]): void {
-  const removed = before.filter((tag) => !hasTag(item.tags, tag));
-  const added = item.tags.filter((tag) => !hasTag(before, tag));
+  const removed = before.filter((id) => !item.tagIds.includes(id));
+  const added = item.tagIds.filter((id) => !before.includes(id));
   if (removed.length === 0 && added.length === 0) {
     return;
   }
@@ -284,98 +254,13 @@ export function undoTagChanges(items: TaggedItem[], undos: readonly TagUndo[]): 
       if (item.id.trim() !== undo.itemId.trim()) {
         continue;
       }
-      item.tags = mergeLibraryItemTags(item.tags, undo.add, undo.remove);
+      item.tagIds = mergeLibraryItemTags(item.tagIds, undo.add, undo.remove);
     }
   }
 }
 
-/** What a tag event says about a catalog rename or delete of a tag. */
-export type IncomingItemTags = Pick<ServerEventPayloads["itemTagsChanged"], "catalogReplacedTag" | "catalogReplacementTag">;
-
-export type IncomingTagHandling = {
-  hadTagFilter: boolean;
-  reloadBecauseFilterCleared: boolean;
-};
-
-export function handleIncomingItemTags(
-  payload: IncomingItemTags,
-  actions: {
-    tagFilterCanChangeMembership(): boolean;
-    retarget(step: TagSaveStep): void;
-    afterRetarget(handling: IncomingTagHandling): void;
-  }
-): void {
-  const hadTagFilter = actions.tagFilterCanChangeMembership();
-  const step = catalogRetargetStep(payload);
-  if (step) {
-    actions.retarget(step);
-  }
-  const stillHasTagFilter = actions.tagFilterCanChangeMembership();
-  actions.afterRetarget({
-    hadTagFilter,
-    reloadBecauseFilterCleared: hadTagFilter && !stillHasTagFilter
-  });
-}
-
-function catalogRetargetStep(payload: IncomingItemTags): TagSaveStep | null {
-  const oldName = payload.catalogReplacedTag?.trim();
-  if (!oldName) {
-    return null;
-  }
-  const newName = payload.catalogReplacementTag?.trim();
-  if (!newName) {
-    return { kind: "delete-tag", name: oldName };
-  }
-  return { kind: "rename-tag", oldName, newName, newCategoryId: null };
-}
-
-/**
- * Renames or removes a renamed or deleted tag in a filter's included and excluded tags, in place, and says whether it
- * changed either. Names compare trimmed and folded, as the catalog does. Each list that held a renamed tag keeps one
- * entry for the new name, where the first entry with either name was. A rename to the same name, as a move to another
- * category sends, changes nothing, while one that only changes the case rewrites the entry. Its counterpart is the
- * server's merge and delete of a tag in the filters it stores (ReplacingTag and RemovingTag in
- * LibraryCatalogStoredValues), and both are locked to shared/fixtures/filter-tag-retarget.json.
- */
-export function retargetTagFilter(selected: string[], excluded: string[], step: TagSaveStep): boolean {
-  if (step.kind === "rename-tag") {
-    const selectedChanged = replaceFilterTag(selected, step.oldName, step.newName);
-    const excludedChanged = replaceFilterTag(excluded, step.oldName, step.newName);
-    return selectedChanged || excludedChanged;
-  }
-  if (step.kind === "delete-tag") {
-    const selectedChanged = removeFilterTag(selected, step.name);
-    const excludedChanged = removeFilterTag(excluded, step.name);
-    return selectedChanged || excludedChanged;
-  }
-  return false;
-}
-
-function replaceFilterTag(tags: string[], oldName: string, newName: string): boolean {
-  const next = newName.trim();
-  const oldKey = tagFold(oldName);
-  const newKey = tagFold(newName);
-  if (oldName.trim() === next || !tags.some((tag) => tagFold(tag) === oldKey && tag !== next)) {
-    return false;
-  }
-  const hasEitherName = (tag: string) => [oldKey, newKey].includes(tagFold(tag));
-  const first = tags.findIndex(hasEitherName);
-  const kept = tags.filter((tag) => !hasEitherName(tag));
-  kept.splice(first, 0, next);
-  tags.splice(0, tags.length, ...kept);
-  return true;
-}
-
-function removeFilterTag(tags: string[], name: string): boolean {
-  const key = tagFold(name);
-  const kept = tags.filter((tag) => tagFold(tag) !== key);
-  const changed = kept.length < tags.length;
-  tags.splice(0, tags.length, ...kept);
-  return changed;
-}
-
 export type TagSaveAppliedTag = {
-  tagName: string;
+  tagId: string;
   changedItemIds: readonly string[];
 };
 
@@ -389,26 +274,6 @@ function idKeys(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))].sort();
 }
 
-/** The tag names, trimmed, in lower case and each once, sorted, for comparing two lists of tags. */
-function tagKeys(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const value of values) {
-    const trimmed = String(value ?? "").trim();
-    if (!trimmed) {
-      continue;
-    }
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(key);
-  }
-  result.sort();
-  return result;
-}
-
 function sameList(left: readonly string[], right: readonly string[], keys: (values: readonly string[]) => string[]): boolean {
   const a = keys(left);
   const b = keys(right);
@@ -416,16 +281,8 @@ function sameList(left: readonly string[], right: readonly string[], keys: (valu
 }
 
 function matchesEcho(expected: TagEcho, incoming: TagEcho): boolean {
-  if (!sameList(expected.addedTags, incoming.addedTags, tagKeys) || !sameList(expected.removedTags, incoming.removedTags, tagKeys)) {
+  if (!sameList(expected.addedTagIds, incoming.addedTagIds, idKeys) || !sameList(expected.removedTagIds, incoming.removedTagIds, idKeys)) {
     return false;
-  }
-  if (expected.supersetIds) {
-    const expectedIds = idKeys(expected.itemIds);
-    if (expectedIds.length === 0) {
-      return false;
-    }
-    const incomingIds = new Set(idKeys(incoming.itemIds));
-    return expectedIds.every((id) => incomingIds.has(id));
   }
   if (!expected.subsetIds) {
     return sameList(expected.itemIds, incoming.itemIds, idKeys);
@@ -461,7 +318,7 @@ export function createTagSaveSession() {
   function copyItems(items: readonly TaggedItem[]): TaggedItem[] {
     return items.map((item) => ({
       id: item.id,
-      tags: item.tags.slice()
+      tagIds: item.tagIds.slice()
     }));
   }
 
@@ -477,12 +334,12 @@ export function createTagSaveSession() {
     return saves.find((save) => save.handle.id === handle.id);
   }
 
-  function findEcho(echo: TagEcho, superset: boolean): { save: PendingSave; slot: PendingEcho } | null {
+  function findEcho(echo: TagEcho): { save: PendingSave; slot: PendingEcho } | null {
     let best: { save: PendingSave; slot: PendingEcho } | null = null;
     let bestCount = Number.POSITIVE_INFINITY;
     for (const save of saves) {
       for (const slot of save.echoes) {
-        if (slot.seen || Boolean(slot.echo.supersetIds) !== superset || !matchesEcho(slot.echo, echo)) {
+        if (slot.seen || !matchesEcho(slot.echo, echo)) {
           continue;
         }
         const count = idKeys(slot.echo.itemIds).length;
@@ -609,11 +466,10 @@ export function createTagSaveSession() {
       }
       const changedByTag = new Map<string, Set<string>>();
       for (const row of applied) {
-        const tags = tagKeys([row.tagName]);
-        if (tags.length !== 1) {
+        const key = row.tagId.trim();
+        if (!key) {
           continue;
         }
-        const key = tags[0] ?? "";
         let ids = changedByTag.get(key);
         if (!ids) {
           ids = new Set<string>();
@@ -627,7 +483,7 @@ export function createTagSaveSession() {
         if (slot.seen || !slot.echo.subsetIds) {
           continue;
         }
-        const tags = tagKeys(slot.echo.addedTags);
+        const tags = idKeys(slot.echo.addedTagIds);
         const ids = tags.length === 1 ? changedByTag.get(tags[0] ?? "") : undefined;
         if (!ids || !idKeys(slot.echo.itemIds).some((id) => ids.has(id))) {
           slot.seen = true;
@@ -650,15 +506,12 @@ export function createTagSaveSession() {
       return { skipPatch: true, reload };
     },
     onEcho(echo: TagEcho, reloadOnLand: boolean): TagEchoDecision {
-      const match = findEcho(echo, false) ?? findEcho(echo, true);
+      const match = findEcho(echo);
       if (!match) {
         return { skipPatch: false, reload: false };
       }
       match.slot.seen = true;
       match.slot.confirmed = true;
-      if (match.slot.echo.supersetIds) {
-        return { skipPatch: false, reload: false };
-      }
       const reload = (match.save.forceReload || reloadOnLand || match.save.tagFilterCanChangeMembership) && !match.save.reloadDone;
       if (reload) {
         match.save.reloadDone = true;
@@ -674,7 +527,7 @@ function buildPendingEchoes(steps: readonly TagSaveStep[], undos: TagUndo[][]): 
     const stepUndos = undos[stepIndex] ?? [];
     if (step.kind === "apply-item-tags") {
       echoes.push({
-        echo: { itemIds: step.itemIds, addedTags: step.addTags, removedTags: step.removeTags },
+        echo: { itemIds: step.itemIds, addedTagIds: step.addTagIds, removedTagIds: step.removeTagIds },
         seen: false,
         confirmed: false,
         stepIndex,
@@ -685,8 +538,8 @@ function buildPendingEchoes(steps: readonly TagSaveStep[], undos: TagUndo[][]): 
     if (step.kind === "apply-auto-tag") {
       const pool = stepUndos.slice();
       for (const assignment of step.assignments) {
-        const tagName = assignment.tagName.trim();
-        if (!tagName) {
+        const tagId = assignment.tagId.trim();
+        if (!tagId) {
           continue;
         }
         const itemIds = distinctIds(assignment.itemIds);
@@ -696,14 +549,14 @@ function buildPendingEchoes(steps: readonly TagSaveStep[], undos: TagUndo[][]): 
         const mine: TagUndo[] = [];
         for (let index = pool.length - 1; index >= 0; index -= 1) {
           const undo = pool[index];
-          if (undo && hasTag(undo.remove, tagName)) {
+          if (undo && undo.remove.includes(tagId)) {
             mine.push(undo);
             pool.splice(index, 1);
           }
         }
         mine.reverse();
         echoes.push({
-          echo: { itemIds, addedTags: [tagName], removedTags: [], subsetIds: true },
+          echo: { itemIds, addedTagIds: [tagId], removedTagIds: [], subsetIds: true },
           seen: false,
           confirmed: false,
           stepIndex,
@@ -712,22 +565,6 @@ function buildPendingEchoes(steps: readonly TagSaveStep[], undos: TagUndo[][]): 
       }
       return;
     }
-    if (step.kind !== "rename-tag" && step.kind !== "delete-tag") {
-      return;
-    }
-    const ids = [...new Set(stepUndos.map((undo) => undo.itemId.trim()).filter(Boolean))];
-    if (ids.length === 0) {
-      return;
-    }
-    const added = step.kind === "rename-tag" ? [step.newName.trim()].filter(Boolean) : [];
-    const removed = step.kind === "rename-tag" ? [step.oldName.trim()].filter(Boolean) : [step.name.trim()].filter(Boolean);
-    echoes.push({
-      echo: { itemIds: ids, addedTags: added, removedTags: removed, supersetIds: true },
-      seen: false,
-      confirmed: false,
-      stepIndex,
-      undos: stepUndos.slice()
-    });
   });
   return echoes;
 }

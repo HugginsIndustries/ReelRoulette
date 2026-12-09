@@ -119,7 +119,7 @@ function Category({ category, reorder, several }: { category: TagCategoryRow; re
       sectionRef={fixed ? undefined : reorder.row(category.id)}
     >
       {category.chips.map((chip) => (
-        <Chip key={chip.name} chip={chip} several={several} />
+        <Chip key={chip.id} chip={chip} several={several} />
       ))}
     </TagCategory>
   );
@@ -139,7 +139,7 @@ function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
   const showsCheck = tagSelection.active.value || (!chip.canAdd && !chip.canRemove);
   // Renders again with each change to what is selected.
   tagSelection.version.value;
-  const selected = tagSelection.has(chip.name);
+  const selected = tagSelection.has(chip.id);
   return (
     <div
       class={["tag-chip", chip.state, "menu-surface", showsCheck ? "shows-check" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
@@ -147,17 +147,17 @@ function Chip({ chip, several }: { chip: TagChipRow; several: boolean }) {
       onClick={(event) => {
         // Add and Remove keep their own click.
         if (!(event.target as Element).closest("button")) {
-          tagSelection.click(chip.name, event, showsCheck);
+          tagSelection.click(chip.id, event, showsCheck);
         }
       }}
     >
       <span class="tag-chip-label">{chip.name}</span>
       {showsCheck ? <Icon name="check_circle" class="is-filled tag-chip-check" /> : null}
       {!showsCheck && chip.canAdd ? (
-        <button class={chip.pending === "add" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "add")}><Icon name="add" /></button>
+        <button class={chip.pending === "add" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Add to ${noun}`} aria-label={`Add to ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.id, "add")}><Icon name="add" /></button>
       ) : null}
       {!showsCheck && chip.canRemove ? (
-        <button class={chip.pending === "remove" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.name, "remove")}><Icon name="remove" /></button>
+        <button class={chip.pending === "remove" ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} type="button" title={`Remove from ${noun}`} aria-label={`Remove from ${noun} ${chip.name}`} onClick={() => tagEditor.toggleTag(chip.id, "remove")}><Icon name="remove" /></button>
       ) : null}
     </div>
   );

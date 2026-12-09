@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### M14d: Carry tag ids through the API, its events, and the app
+
+- Every tag in the API is an id, through the tag catalog, items, filters, presets, profiles, visibility, and Auto Tag, and the interim name adapter is gone; tags are created, updated, and deleted by id, with the app making a new tag's id.
+- A rename or move publishes only `tagCatalogChanged`, which lists a merge's ids, and each device moves a merged tag's id and drops deleted tags' and categories' ids everywhere it holds them, re-querying the Library when its filter is touched; after a resync it drops ids the catalog lacks once that resync's presets reload has ended.
+- The Tags tab holds its creates, renames, and deletes in one order that Save keeps, so a new tag can take a name a rename or delete freed without saving first.
+- It landed on its tests and three review rounds, which fixed a merge not re-querying another device's Library and a resync's timing, with no spot check, since nothing in it shows in normal use (the developer's: "yes, i only spot check when there's something i'd notice during normal usage").
+
 ### Docs: Point branch testing at the standard's rule
 
 - Testing a branch cites the standard's rule that the developer tests only a branch whose change they'd notice in normal use, rather than saying every branch is tested (the developer's: "yes, i only spot check when there's something i'd notice during normal usage", then "record it, but don't duplicate it, just reference the one rule where needed").

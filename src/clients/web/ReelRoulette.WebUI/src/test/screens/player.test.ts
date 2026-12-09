@@ -662,7 +662,7 @@ describe("a file that can't play", () => {
     const server = serverPicking(VIDEO_ITEM);
     server.on("POST", "/api/library/query", () =>
       json({
-        items: [{ id: "item-mkv", fullPath: MKV_ITEM.id, fileName: "Holiday.MKV", mediaType: 0, tags: [], hasThumbnail: false }],
+        items: [{ id: "item-mkv", fullPath: MKV_ITEM.id, fileName: "Holiday.MKV", mediaType: 0, tagIds: [], hasThumbnail: false }],
         totalCount: 1,
         searchBaselineCount: 1
       })
@@ -3237,7 +3237,7 @@ describe("other screens", () => {
             fileName: "holiday clip.mp4",
             mediaType: 1,
             durationSeconds: 65,
-            tags: [],
+            tagIds: [],
             hasThumbnail: false,
             width: 1920,
             height: 1080
@@ -3294,7 +3294,7 @@ describe("other screens", () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     server.on("POST", "/api/library/query", () =>
       json({
-        items: [{ id: "item-photo", fullPath: PHOTO_ITEM.id, fileName: "beach.jpg", mediaType: 1, tags: [], hasThumbnail: false, width: 1600, height: 1200 }],
+        items: [{ id: "item-photo", fullPath: PHOTO_ITEM.id, fileName: "beach.jpg", mediaType: 1, tagIds: [], hasThumbnail: false, width: 1600, height: 1200 }],
         totalCount: 1,
         searchBaselineCount: 1
       })
@@ -3388,7 +3388,7 @@ describe("Don't record plays in this profile", () => {
               fileName: "holiday clip.mp4",
               mediaType: 1,
               durationSeconds: 65,
-              tags: [],
+              tagIds: [],
               hasThumbnail: false,
               width: 1920,
               height: 1080
@@ -3836,7 +3836,7 @@ describe("the player's indicator", () => {
     const reloadPage = vi.fn<() => void>();
     const server = serverPicking(VIDEO_ITEM);
     server.on("POST", "/api/tag-editor/model", () =>
-      json({ categories: [{ id: "cat-people", name: "People", sortOrder: 0 }], tags: [{ name: "Alice", categoryId: "cat-people" }], tagCounts: [], itemCount: 1 })
+      json({ categories: [{ id: "cat-people", name: "People", sortOrder: 0 }], tags: [{ id: "t-alice", name: "Alice", categoryId: "cat-people" }], tagCounts: [], itemCount: 1 })
     );
     const { store } = await mountWithServices(server, { reloadPage, connect: true });
     await pageReady(server);
@@ -4244,7 +4244,7 @@ describe("the player's menu", () => {
       lastPlayedUtc: "2026-10-07T00:00:00Z",
       isFavorite: item.isFavorite,
       isBlacklisted: item.isBlacklisted,
-      tags: [] as string[],
+      tagIds: [] as string[],
       hasThumbnail: false,
       ...overrides
     };

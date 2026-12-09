@@ -179,7 +179,7 @@ describe("createServerConnection", () => {
     stream.emit("itemStateChanged", 1, { itemId: "a" });
     stream.emit("playbackRecorded", 2, { itemId: "b" });
     stream.emit("itemTagsChanged", 3, { resolvedItemIds: ["c"] });
-    stream.emit("tagCatalogChanged", 4, { reason: "deleteTag", categories: [], tags: [] });
+    stream.emit("tagCatalogChanged", 4, { reason: "deleteTag", categories: [], tags: [], merges: [] });
     stream.emit("sourceStateChanged", 5, { sourceId: "source-1", isEnabled: false });
     const finished = { snapshot: refreshStatus({ runId: "run-1", completedUtc: "2026-10-07T00:00:00Z" }) };
     stream.emit("refreshStatusChanged", 6, finished);
@@ -201,7 +201,7 @@ describe("createServerConnection", () => {
       ["itemStateChanged", { itemId: "a" }],
       ["playbackRecorded", { itemId: "b" }],
       ["itemTagsChanged", { resolvedItemIds: ["c"] }],
-      ["tagCatalogChanged", { reason: "deleteTag", categories: [], tags: [] }],
+      ["tagCatalogChanged", { reason: "deleteTag", categories: [], tags: [], merges: [] }],
       ["sourceStateChanged", { sourceId: "source-1", isEnabled: false }],
       ["refreshCompleted", null],
       ["bulkItemStateChanged", bulkState],
@@ -264,6 +264,48 @@ describe("createServerConnection", () => {
     await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
     expect(count("GET /api/presets")).toBe(2);
     expect(steps).toEqual(["resyncRequired gap presets=1", "presetsReloaded presets=2"]);
+  });
+
+  it("says a resync's presets reload has ended, loaded or failed, once for a resync during it, and not for a preset event's", async () => {
+    vi.useFakeTimers();
+    let presetsReply: Route = () => json([]);
+    const { connection, sources } = setup({ "GET /api/presets": (init) => presetsReply(init) });
+    const steps: string[] = [];
+    connection.on("presetsReloaded", () => steps.push("presetsReloaded"));
+    connection.on("resyncPresetsEnded", () => steps.push("resyncPresetsEnded"));
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    sources[0]!.emit("presetCatalogChanged", 8, { presetId: null, clientId: "client-2" });
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    expect(steps).toEqual(["presetsReloaded"]);
+
+    steps.length = 0;
+    sources[0]!.emit("resyncRequired", 9, { reason: "gap" });
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    expect(steps).toEqual(["presetsReloaded", "resyncPresetsEnded"]);
+
+    steps.length = 0;
+    presetsReply = () => json({ error: "The server is busy." }, 500);
+    sources[0]!.emit("resyncRequired", 10, { reason: "gap" });
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    expect(steps).toEqual(["resyncPresetsEnded"]);
+
+    // A resync while a resync's reload is on its way: the reload it asks for ends both.
+    steps.length = 0;
+    const held = deferredReply();
+    presetsReply = held.reply;
+    sources[0]!.emit("resyncRequired", 11, { reason: "gap" });
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    expect(held.pending()).toBe(1);
+    sources[0]!.emit("resyncRequired", 12, { reason: "gap" });
+    held.answer(json([]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(["presetsReloaded"]);
+    await vi.advanceTimersByTimeAsync(REFRESH_GATHER_MS);
+    held.answer(json([]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(["presetsReloaded", "presetsReloaded", "resyncPresetsEnded"]);
   });
 
   it("keeps saying the server has no library when presets arrive after a check that found none", async () => {
@@ -1159,9 +1201,9 @@ describe("build check", () => {
 });
 
 describe("preset events", () => {
-  const CATS = { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { selectedTags: ["Cats"] } };
-  const DOGS = { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { selectedTags: ["Dogs"] } };
-  const BIRDS = { id: "preset-birds", kind: "filter" as const, name: "Birds", filterState: { selectedTags: ["Birds"] } };
+  const CATS = { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { includedTagIds: ["t-cats"] } };
+  const DOGS = { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { includedTagIds: ["t-dogs"] } };
+  const BIRDS = { id: "preset-birds", kind: "filter" as const, name: "Birds", filterState: { includedTagIds: ["t-birds"] } };
 
   /** A started connection whose server's presets the test changes, as another device does, with fake timers. */
   async function started(initial: object[] = [CATS, DOGS]) {
@@ -1169,7 +1211,7 @@ describe("preset events", () => {
     const server = { presets: initial.slice() };
     const t = setup({ "GET /api/presets": () => json(server.presets) });
     const steps: string[] = [];
-    t.store.on("appliedFilterFollowed", () => steps.push(`followed ${t.store.appliedFilter.peek().selectedTags.join()}`));
+    t.store.on("appliedFilterFollowed", () => steps.push(`followed ${t.store.appliedFilter.peek().includedTagIds.join()}`));
     t.connection.on("presetsReloaded", () => steps.push("presetsReloaded"));
     t.connection.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -1288,13 +1330,13 @@ describe("preset events", () => {
 
   it("takes another device's change to only what the active profile hides in the applied preset without following or popping up", async () => {
     const t = await started();
-    t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["Kittens"] }]);
+    t.store.takeProfiles([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTagIds: ["t-kittens"] }]);
     t.store.enterProfile(TRAVEL_PROFILE.id, profileState());
     t.store.pickHeaderPreset(CATS.id);
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Cats"], excludedTags: ["Kittens"] } }, DOGS];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-cats"], excludedTagIds: ["t-kittens"] } }, DOGS];
     t.changed(CATS.id);
     await t.gather();
-    expect(t.store.appliedFilter.peek().excludedTags).toEqual(["Kittens"]);
+    expect(t.store.appliedFilter.peek().excludedTagIds).toEqual(["t-kittens"]);
     expect(t.steps).toEqual(["presetsReloaded"]);
     expect(t.devicePopups()).toEqual([]);
   });
@@ -1302,14 +1344,14 @@ describe("preset events", () => {
   it("follows another device's new filter for the preset this device applied unchanged, and not once it shows as modified", async () => {
     const t = await started();
     t.store.pickHeaderPreset(CATS.id);
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Kittens"] } }, DOGS];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-kittens"] } }, DOGS];
     t.changed(CATS.id);
     await t.gather();
-    expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Kittens"]);
+    expect(t.store.appliedFilter.peek().includedTagIds).toEqual(["t-kittens"]);
     expect(t.store.activePresetId.peek()).toBe(CATS.id);
     expect(t.shown()).toBe("Cats");
     // The library and the Filter tab hear of the follow before the reload's end.
-    expect(t.steps).toEqual(["followed Kittens", "presetsReloaded"]);
+    expect(t.steps).toEqual(["followed t-kittens", "presetsReloaded"]);
     expect(t.devicePopups()).toEqual([
       {
         kind: "devices",
@@ -1322,12 +1364,12 @@ describe("preset events", () => {
     t.store.appliedFilter.value = { ...t.store.appliedFilter.peek(), onlyNeverPlayed: true };
     t.store.syncHeaderPresets();
     expect(t.shown()).toBe("Cats*");
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Lions"] } }, DOGS];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-lions"] } }, DOGS];
     t.changed(CATS.id);
     await t.gather();
-    expect(t.store.appliedFilter.peek()).toMatchObject({ selectedTags: ["Kittens"], onlyNeverPlayed: true });
+    expect(t.store.appliedFilter.peek()).toMatchObject({ includedTagIds: ["t-kittens"], onlyNeverPlayed: true });
     expect(t.shown()).toBe("Cats*");
-    expect(t.steps).toEqual(["followed Kittens", "presetsReloaded", "presetsReloaded"]);
+    expect(t.steps).toEqual(["followed t-kittens", "presetsReloaded", "presetsReloaded"]);
     expect(t.devicePopups().at(-1)).toEqual({
       kind: "devices",
       text: 'Preset "Cats" updated on another device',
@@ -1339,10 +1381,10 @@ describe("preset events", () => {
   it("follows none of the changes of tabs in one browser, which share its client id", async () => {
     const t = await started();
     t.store.pickHeaderPreset(CATS.id);
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Kittens"] } }, DOGS];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-kittens"] } }, DOGS];
     t.changed(CATS.id, "client-1");
     await t.gather();
-    expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Cats"]);
+    expect(t.store.appliedFilter.peek().includedTagIds).toEqual(["t-cats"]);
     expect(t.shown()).toBe("Cats*");
     expect(t.steps).toEqual(["presetsReloaded"]);
     expect(t.devicePopups()).toEqual([]);
@@ -1354,7 +1396,7 @@ describe("preset events", () => {
     t.server.presets = [DOGS];
     t.changed(CATS.id);
     await t.gather();
-    expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Cats"]);
+    expect(t.store.appliedFilter.peek().includedTagIds).toEqual(["t-cats"]);
     expect(t.store.activePresetId.peek()).toBe(CATS.id);
     expect(t.shown()).toBe("Default*");
     expect(t.steps).toEqual(["presetsReloaded"]);
@@ -1371,23 +1413,23 @@ describe("preset events", () => {
   it("follows the applied preset's new filter on a resync, with only its own popup", async () => {
     const t = await started();
     t.store.pickHeaderPreset(CATS.id);
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Kittens"] } }, { ...DOGS, name: "Puppies" }, BIRDS];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-kittens"] } }, { ...DOGS, name: "Puppies" }, BIRDS];
     t.resync();
     await t.gather();
-    expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Kittens"]);
+    expect(t.store.appliedFilter.peek().includedTagIds).toEqual(["t-kittens"]);
     expect(t.shown()).toBe("Cats");
-    expect(t.steps).toEqual(["followed Kittens", "presetsReloaded"]);
+    expect(t.steps).toEqual(["followed t-kittens", "presetsReloaded"]);
     expect(t.devicePopups().map((popup) => popup.text)).toEqual([
       'Your preset "Cats" was updated on another device. The library has been updated.'
     ]);
 
     // A preset event in the burst, even this device's own, keeps the preset as it was when the event arrived.
-    t.server.presets = [{ ...CATS, filterState: { selectedTags: ["Lions"] } }];
+    t.server.presets = [{ ...CATS, filterState: { includedTagIds: ["t-lions"] } }];
     t.changed(CATS.id, "client-1");
     await t.connection.loadPresets();
     t.resync();
     await t.gather();
-    expect(t.store.appliedFilter.peek().selectedTags).toEqual(["Lions"]);
+    expect(t.store.appliedFilter.peek().includedTagIds).toEqual(["t-lions"]);
     expect(t.devicePopups()).toHaveLength(2);
   });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { TagChangeStep } from "../library/tagSave";
 import { hiddenInProfile } from "../profiles/profileVisibility";
+import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 import {
@@ -10,12 +12,14 @@ import {
   categoryShowInBase,
   chipState,
   createPendingTagEdits,
+  editTagNameProblem,
   hasPendingTagEdits,
   initialCategoryOrder,
+  itemTagChangesAfterMerges,
   moveCategoryInOrder,
   newTagNameProblem,
   planTagEdits,
-  retargetHeldTag,
+  reviseHeldTags,
   savedTagModel,
   tagCategoryRows,
   tagEditorDisplay,
@@ -23,6 +27,9 @@ import {
   tagSaveRequest,
   tagShowInBase,
   toggleItemTagChange,
+  withTagDeletes,
+  withTagEdit,
+  type ItemTagChange,
   type PendingTagEdits,
   type TagEditorModel
 } from "../tags/tagEditorModel";
@@ -34,15 +41,15 @@ const MODEL: TagEditorModel = {
     { id: "people", name: "People", sortOrder: 2 }
   ],
   tags: [
-    { name: "Beach", categoryId: "places" },
-    { name: "alps", categoryId: "places" },
-    { name: "Calm", categoryId: "mood" },
-    { name: "Bob", categoryId: "people" },
-    { name: "Loose", categoryId: "" }
+    { id: "t-beach", name: "Beach", categoryId: "places" },
+    { id: "t-alps", name: "alps", categoryId: "places" },
+    { id: "t-calm", name: "Calm", categoryId: "mood" },
+    { id: "t-bob", name: "Bob", categoryId: "people" },
+    { id: "t-loose", name: "Loose", categoryId: "" }
   ],
   tagCounts: [
-    { name: "Beach", itemCount: 1 },
-    { name: "Bob", itemCount: 1 }
+    { tagId: "t-beach", itemCount: 1 },
+    { tagId: "t-bob", itemCount: 1 }
   ],
   itemCount: 1
 };
@@ -51,8 +58,8 @@ const MODEL: TagEditorModel = {
 const THREE: TagEditorModel = {
   ...MODEL,
   tagCounts: [
-    { name: "beach", itemCount: 2 },
-    { name: "Bob", itemCount: 3 }
+    { tagId: "t-beach", itemCount: 2 },
+    { tagId: "t-bob", itemCount: 3 }
   ],
   itemCount: 3
 };
@@ -63,13 +70,29 @@ const ORDER = ["places", "mood", "people", "uncategorized"];
 const NO_PROFILES = { profiles: [], newProfiles: null, clientId: "client-1" };
 
 /** Kids hides Mood, and Bob and Loose by their own visibility; Travel hides nothing. */
-const KIDS = { ...KIDS_PROFILE, hiddenCategoryIds: ["mood"], hiddenTags: ["Bob", "Loose"] };
+const KIDS = { ...KIDS_PROFILE, hiddenCategoryIds: ["mood"], hiddenTagIds: ["t-bob", "t-loose"] };
 const PROFILES = [MAIN_PROFILE, KIDS, TRAVEL_PROFILE];
-const NEW_PROFILES = { hiddenTags: ["Bob"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+const NEW_PROFILES = { hiddenTagIds: ["t-bob"], hiddenCategoryIds: [], hiddenPresetIds: [] };
 const NOTHING_HELD = createPendingTagEdits();
 
 function pending(change: Partial<PendingTagEdits>): PendingTagEdits {
   return { ...createPendingTagEdits(), ...change };
+}
+
+function create(id: string, name: string, categoryId: string): TagChangeStep {
+  return { kind: "create-tag", id, name, categoryId };
+}
+
+function update(id: string, name: string | null, categoryId: string | null = null): TagChangeStep {
+  return { kind: "update-tag", id, name, categoryId };
+}
+
+function remove(id: string): TagChangeStep {
+  return { kind: "delete-tag", id };
+}
+
+function held(...changes: [string, ItemTagChange["action"]][]): Map<string, ItemTagChange> {
+  return new Map(changes.map(([id, action]) => [id, { action }]));
 }
 
 function titles(model: TagEditorModel | null, edits: PendingTagEdits, order: readonly string[] = ORDER): string[] {
@@ -111,49 +134,52 @@ describe("tagEditorDisplay", () => {
     expect(display.order).toEqual(["places", "mood", "food", "uncategorized"]);
   });
 
-  it("applies new, moved, renamed, and deleted tags, and moves a renamed tag's count to its new name", () => {
+  it("applies new, moved, renamed, and deleted tags, in the order they were made, keeping each tag's id and count", () => {
     const edits = pending({
-      upsertTags: new Map([
-        ["sunset", { name: "Sunset", categoryId: "mood" }],
-        ["calm", { name: "Calm", categoryId: "people" }]
-      ]),
-      renameTags: [{ oldName: "Beach", newName: "Shore", newCategoryId: "mood" }],
-      deleteTags: new Map([["bob", { name: "Bob" }]])
+      tagChanges: [create("t-sunset", "Sunset", "mood"), update("t-calm", "Calm", "people"), update("t-beach", "Shore", "mood"), remove("t-bob")]
     });
     const display = tagEditorDisplay(MODEL, edits, ORDER);
     expect(display.tags).toEqual([
-      { name: "alps", categoryId: "places" },
-      { name: "Calm", categoryId: "people" },
-      { name: "Loose", categoryId: "uncategorized" },
-      { name: "Shore", categoryId: "mood" },
-      { name: "Sunset", categoryId: "mood" }
+      { id: "t-alps", name: "alps", categoryId: "places" },
+      { id: "t-calm", name: "Calm", categoryId: "people" },
+      { id: "t-loose", name: "Loose", categoryId: "uncategorized" },
+      { id: "t-beach", name: "Shore", categoryId: "mood" },
+      { id: "t-sunset", name: "Sunset", categoryId: "mood" }
     ]);
-    expect([...display.counts]).toEqual([
-      ["bob", 1],
-      ["shore", 1]
-    ]);
+    expect([...display.counts]).toEqual([["t-beach", 1]]);
     expect(display.itemCount).toBe(1);
     expect(MODEL.tagCounts).toEqual([
-      { name: "Beach", itemCount: 1 },
-      { name: "Bob", itemCount: 1 }
+      { tagId: "t-beach", itemCount: 1 },
+      { tagId: "t-bob", itemCount: 1 }
     ]);
   });
 
-  it("shows only the renamed tag of a merge, renamed back too, with the larger count, as many items as surely hold it", () => {
-    const merge = { oldName: "Beach", newName: "BOB", newCategoryId: null };
-    const merged = tagEditorDisplay(THREE, pending({ renameTags: [merge] }), ORDER);
-    expect(merged.tags.map((tag) => `${tag.categoryId}/${tag.name}`)).toEqual(["places/alps", "places/BOB", "mood/Calm", "uncategorized/Loose"]);
-    expect([...merged.counts]).toEqual([["bob", 3]]);
-    const back = tagEditorDisplay(THREE, pending({ renameTags: [merge, { oldName: "BOB", newName: "Beach", newCategoryId: null }] }), ORDER);
-    expect(back.tags.map((tag) => tag.name)).toEqual(["alps", "Beach", "Calm", "Loose"]);
+  it("frees a name for the changes held after the rename or delete that freed it, as Save sends them in that order", () => {
+    const edits = pending({ tagChanges: [update("t-calm", "Quiet"), create("t-new", "Calm", "people"), remove("t-bob"), update("t-beach", "Bob")] });
+    const display = tagEditorDisplay(MODEL, edits, ORDER);
+    expect(display.tags.map((tag) => [tag.id, tag.name])).toEqual([
+      ["t-alps", "alps"],
+      ["t-beach", "Bob"],
+      ["t-new", "Calm"],
+      ["t-loose", "Loose"],
+      ["t-calm", "Quiet"]
+    ]);
+  });
+
+  it("shows only the tag merged into, with its id, renamed back too, with the larger count, as many items as surely hold it", () => {
+    const merged = tagEditorDisplay(THREE, pending({ tagChanges: [update("t-beach", "BOB")] }), ORDER);
+    expect(merged.tags.map((tag) => `${tag.id}/${tag.categoryId}/${tag.name}`)).toEqual(["t-alps/places/alps", "t-bob/places/BOB", "t-calm/mood/Calm", "t-loose/uncategorized/Loose"]);
+    expect([...merged.counts]).toEqual([["t-bob", 3]]);
+    const back = tagEditorDisplay(THREE, pending({ tagChanges: [update("t-beach", "BOB"), update("t-bob", "Beach")] }), ORDER);
+    expect(back.tags.map((tag) => [tag.id, tag.name])).toEqual([["t-alps", "alps"], ["t-bob", "Beach"], ["t-calm", "Calm"], ["t-loose", "Loose"]]);
     // The larger count is a lower bound: two items with Beach and one with Calm may be all three, but needn't be, so
     // the merged chip shows orange, not green.
     const lower = tagEditorDisplay(
-      { ...THREE, tagCounts: [{ name: "Beach", itemCount: 2 }, { name: "Calm", itemCount: 1 }] },
-      pending({ renameTags: [{ oldName: "Calm", newName: "Beach", newCategoryId: null }] }),
+      { ...THREE, tagCounts: [{ tagId: "t-beach", itemCount: 2 }, { tagId: "t-calm", itemCount: 1 }] },
+      pending({ tagChanges: [update("t-calm", "Beach")] }),
       ORDER
     );
-    expect(lower.counts.get("beach")).toBe(2);
+    expect(lower.counts.get("t-beach")).toBe(2);
     const chips = tagCategoryRows(lower, new Set(), new Map(), THREE).flatMap((row) => row.chips);
     expect(chips.find((chip) => chip.name === "Beach")?.state).toBe("state-some");
   });
@@ -228,7 +254,7 @@ describe("category order and options", () => {
 describe("rows and chips", () => {
   it("gives each category its tags with what the items have and what is held", () => {
     const display = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER);
-    const rows = tagCategoryRows(display, new Set(["mood"]), new Map([["calm", { action: "add" as const, name: "Calm" }]]), MODEL);
+    const rows = tagCategoryRows(display, new Set(["mood"]), held(["t-calm", "add"]), MODEL);
     // Only the categories expanded show their tags.
     expect(rows.map((row) => [row.name, row.collapsed, row.uncategorized])).toEqual([
       ["Places", true, false],
@@ -237,15 +263,15 @@ describe("rows and chips", () => {
       ["Uncategorized", true, true]
     ]);
     expect(rows[0]!.chips).toEqual([
-      { name: "alps", state: "state-none", pending: null, canAdd: true, canRemove: false, saved: true },
-      { name: "Beach", state: "state-all", pending: null, canAdd: false, canRemove: true, saved: true }
+      { id: "t-alps", name: "alps", state: "state-none", pending: null, canAdd: true, canRemove: false, saved: true },
+      { id: "t-beach", name: "Beach", state: "state-all", pending: null, canAdd: false, canRemove: true, saved: true }
     ]);
     expect(rows[1]!.chips[0]!.pending).toBe("add");
     expect(rows[3]!.chips.map((chip) => chip.name)).toEqual(["Loose"]);
   });
 
   it("shows neither Add nor Remove while no item being edited is in the library", () => {
-    const alone = tagEditorDisplay({ ...MODEL, tagCounts: [{ name: "Beach", itemCount: 1 }], itemCount: 0 }, createPendingTagEdits(), ["places"]);
+    const alone = tagEditorDisplay({ ...MODEL, tagCounts: [{ tagId: "t-beach", itemCount: 1 }], itemCount: 0 }, createPendingTagEdits(), ["places"]);
     expect(tagCategoryRows(alone, new Set(), new Map(), MODEL)[0]!.chips.map((chip) => [chip.name, chip.canAdd, chip.canRemove])).toEqual([
       ["alps", false, false],
       ["Beach", false, false]
@@ -265,33 +291,27 @@ describe("rows and chips", () => {
   });
 
   it("keeps a held change's button, so it can be undone", () => {
-    const chip = (itemTagChanges: Map<string, { action: "add" | "remove"; name: string }>, name: string) =>
+    const chip = (itemTagChanges: Map<string, ItemTagChange>, name: string) =>
       tagCategoryRows(tagEditorDisplay(THREE, createPendingTagEdits(), ORDER), new Set(), itemTagChanges, THREE)
         .flatMap((row) => row.chips)
         .find((candidate) => candidate.name === name)!;
-    expect(chip(new Map([["bob", { action: "add", name: "Bob" }]]), "Bob")).toMatchObject({ canAdd: true, canRemove: true });
-    expect(chip(new Map([["calm", { action: "remove", name: "Calm" }]]), "Calm")).toMatchObject({ canAdd: true, canRemove: true });
+    expect(chip(held(["t-bob", "add"]), "Bob")).toMatchObject({ canAdd: true, canRemove: true });
+    expect(chip(held(["t-calm", "remove"]), "Calm")).toMatchObject({ canAdd: true, canRemove: true });
   });
 
-  it("marks a tag Save hasn't created or renamed yet as not saved, but not one only moved to another category", () => {
-    const edits = pending({
-      upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "places" }]]),
-      renameTags: [
-        { oldName: "Calm", newName: "Quiet", newCategoryId: null },
-        { oldName: "Bob", newName: "Bob", newCategoryId: "places" }
-      ]
-    });
+  it("marks a tag Save hasn't created yet as not saved, but not one renamed or moved, which keeps its id", () => {
+    const edits = pending({ tagChanges: [create("t-sunset", "Sunset", "places"), update("t-calm", "Quiet"), update("t-bob", "Bob", "places")] });
     const chips = tagCategoryRows(tagEditorDisplay(MODEL, edits, ORDER), new Set(), new Map(), MODEL).flatMap((row) => row.chips);
     expect(["Sunset", "Quiet", "Bob", "Beach"].map((name) => [name, chips.find((chip) => chip.name === name)?.saved])).toEqual([
       ["Sunset", false],
-      ["Quiet", false],
+      ["Quiet", true],
       ["Bob", true],
       ["Beach", true]
     ]);
   });
 
   it("counts each category's tags the items have, and marks one with a held change or a name or tags unlike the saved ones", () => {
-    const rows = (edits: PendingTagEdits, itemTagChanges = new Map<string, { action: "add" | "remove"; name: string }>()) =>
+    const rows = (edits: PendingTagEdits, itemTagChanges = new Map<string, ItemTagChange>()) =>
       tagCategoryRows(tagEditorDisplay(MODEL, edits, ORDER), new Set(), itemTagChanges, MODEL).map((row) => [row.name, row.inUse, row.unsaved]);
     expect(rows(createPendingTagEdits())).toEqual([
       ["Places", 1, false],
@@ -300,13 +320,13 @@ describe("rows and chips", () => {
       ["Uncategorized", 0, false]
     ]);
     // A held add marks its category; it counts what the items have now.
-    expect(rows(createPendingTagEdits(), new Map([["calm", { action: "add", name: "Calm" }]]))[1]).toEqual(["Mood", 0, true]);
+    expect(rows(createPendingTagEdits(), held(["t-calm", "add"]))[1]).toEqual(["Mood", 0, true]);
     // A renamed category, and a tag moved from Places to People, mark those categories.
     expect(
       rows(
         pending({
           upsertCategories: new Map([["mood", { id: "mood", name: "Feel", sortOrder: 1 }]]),
-          renameTags: [{ oldName: "Beach", newName: "Beach", newCategoryId: "people" }]
+          tagChanges: [update("t-beach", "Beach", "people")]
         })
       )
     ).toEqual([
@@ -335,7 +355,7 @@ describe("rows and chips", () => {
     expect(chipState(2, 2)).toBe("state-all");
     expect(chipState(0, 2)).toBe("state-none");
     expect(chipState(0, 0)).toBe("state-none");
-    // Counts by tag name ignore case, as the server counts them.
+    // Counts are by tag id.
     const rows = tagCategoryRows(tagEditorDisplay(THREE, createPendingTagEdits(), ORDER), new Set(), new Map(), THREE);
     expect(rows.flatMap((row) => row.chips).map((chip) => [chip.name, chip.state])).toEqual([
       ["alps", "state-none"],
@@ -347,59 +367,94 @@ describe("rows and chips", () => {
   });
 
   it("toggles a held change off when chosen again, and replaces the other", () => {
-    let itemTagChanges = toggleItemTagChange(new Map(), "Calm", "add");
-    expect([...itemTagChanges.values()]).toEqual([{ action: "add", name: "Calm" }]);
-    itemTagChanges = toggleItemTagChange(itemTagChanges, "calm", "remove");
-    expect([...itemTagChanges.values()]).toEqual([{ action: "remove", name: "calm" }]);
-    expect(toggleItemTagChange(itemTagChanges, "CALM", "remove").size).toBe(0);
+    let itemTagChanges = toggleItemTagChange(new Map(), "t-calm", "add");
+    expect([...itemTagChanges]).toEqual([["t-calm", { action: "add" }]]);
+    itemTagChanges = toggleItemTagChange(itemTagChanges, "t-calm", "remove");
+    expect([...itemTagChanges]).toEqual([["t-calm", { action: "remove" }]]);
+    expect(toggleItemTagChange(itemTagChanges, "t-calm", "remove").size).toBe(0);
     expect(hasPendingTagEdits(createPendingTagEdits())).toBe(false);
-    expect(hasPendingTagEdits(pending({ deleteTags: new Map([["bob", { name: "Bob" }]]) }))).toBe(true);
+    expect(hasPendingTagEdits(pending({ tagChanges: [remove("t-bob")] }))).toBe(true);
   });
 
-  it("moves held changes to a tag renamed elsewhere, keeps one already held for the new name, and drops them for a deleted tag", () => {
-    const itemTagChanges = new Map([
-      ["bob", { action: "add" as const, name: "Bob" }],
-      ["robert", { action: "remove" as const, name: "Robert" }],
-      ["beach", { action: "remove" as const, name: "Beach" }]
-    ]);
-    const held = pending({
-      upsertTags: new Map([["beach", { name: "Beach", categoryId: "people" }]]),
-      renameTags: [
-        { oldName: "Bob", newName: "Bob", newCategoryId: "places" },
-        { oldName: "Bob", newName: "Bobby", newCategoryId: null },
-        { oldName: "Sunset", newName: "sunset", newCategoryId: "places" }
-      ],
-      deleteTags: new Map([["calm", { name: "Calm" }]])
+  it("moves held changes to the tag another device merged their tag into, keeps one already held there, and drops them for a deleted tag", () => {
+    const choice = { showsInNewProfiles: false, profileIds: [] };
+    const itemTagChanges = held(["t-bob", "add"], ["t-rob", "remove"], ["t-beach", "remove"], ["t-new", "add"]);
+    const edits = pending({
+      tagChanges: [create("t-new", "New", "places"), update("t-bob", "Bobby"), remove("t-calm"), update("t-beach", "Shore")],
+      tagShowIn: new Map([
+        ["t-bob", choice],
+        ["t-beach", choice]
+      ])
     });
+    // Another device merged Bob into Robert and deleted Beach.
+    const tags = [...MODEL.tags.filter((tag) => tag.id !== "t-bob" && tag.id !== "t-beach"), { id: "t-rob", name: "Robert", categoryId: "people" }];
+    const change = tagCatalogChange({ categories: MODEL.categories, tags, merges: [{ fromId: "t-bob", intoId: "t-rob" }] });
 
-    const renamed = retargetHeldTag(itemTagChanges, held, { kind: "rename-tag", oldName: "Bob", newName: "Robert", newCategoryId: null });
-    expect([...renamed.itemTagChanges]).toEqual([
-      ["robert", { action: "remove", name: "Robert" }],
-      ["beach", { action: "remove", name: "Beach" }]
+    const revised = reviseHeldTags(itemTagChanges, edits, change);
+
+    expect([...revised.itemTagChanges]).toEqual([
+      ["t-rob", { action: "remove" }],
+      ["t-new", { action: "add" }]
     ]);
-    expect(renamed.pending.renameTags).toEqual([
-      { oldName: "Robert", newName: "Robert", newCategoryId: "places" },
-      { oldName: "Robert", newName: "Bobby", newCategoryId: null },
-      { oldName: "Sunset", newName: "sunset", newCategoryId: "places" }
+    // A new tag Save hasn't created yet keeps its changes, though the catalog doesn't have it yet.
+    expect(revised.pending.tagChanges).toEqual([create("t-new", "New", "places"), update("t-rob", "Bobby"), remove("t-calm")]);
+    expect([...revised.pending.tagShowIn]).toEqual([["t-rob", choice]]);
+
+    const unchanged = reviseHeldTags(itemTagChanges, edits, tagCatalogChange({ ...MODEL, tags: [...MODEL.tags, ...tags], merges: [] }));
+    expect(unchanged.itemTagChanges).toBe(itemTagChanges);
+    expect(unchanged.pending).toBe(edits);
+  });
+
+  it("holds a move alone without a name, so the tag keeps a rename another device makes before Save", () => {
+    const moveOnly = { id: "t-bob", oldName: "Bob", oldCategoryId: "people", name: "Bob", categoryId: "places", showIn: tagShowInBase(MODEL, "t-bob", PROFILES, NEW_PROFILES) };
+    const edits = withTagEdit(MODEL, createPendingTagEdits(), moveOnly, PROFILES, NEW_PROFILES);
+    expect(edits.tagChanges).toEqual([update("t-bob", null, "places")]);
+    // Another device renamed Bob to Robert, and the tab loaded the catalog again.
+    const renamed = { ...MODEL, tags: MODEL.tags.map((tag) => (tag.id === "t-bob" ? { ...tag, name: "Robert" } : tag)) };
+    expect(tagEditorDisplay(renamed, edits, ORDER).tags.find((tag) => tag.id === "t-bob")).toEqual({ id: "t-bob", name: "Robert", categoryId: "places" });
+    // A rename that changes only the capitals sends its name.
+    expect(withTagEdit(MODEL, createPendingTagEdits(), { ...moveOnly, name: "BOB", categoryId: "people" }, PROFILES, NEW_PROFILES).tagChanges).toEqual([
+      update("t-bob", "BOB")
     ]);
+  });
 
-    // A held rename that only moved the tag's category takes the new name.
-    const moved = retargetHeldTag(itemTagChanges, held, { kind: "rename-tag", oldName: "sunset", newName: "Dusk", newCategoryId: null });
-    expect(moved.pending.renameTags.at(-1)).toEqual({ oldName: "Dusk", newName: "Dusk", newCategoryId: "places" });
+  it("drops a new tag's held changes, deletes a saved one after the changes held before it, and drops each one's add, remove, and Show in", () => {
+    const choice = { showsInNewProfiles: false, profileIds: [] };
+    const edits = pending({
+      tagChanges: [update("t-calm", "Quiet"), create("t-new", "Calm", "places"), update("t-new", "Calmer")],
+      tagShowIn: new Map([
+        ["t-new", choice],
+        ["t-calm", choice]
+      ])
+    });
+    const deleted = withTagDeletes(MODEL, edits, held(["t-new", "add"], ["t-calm", "remove"], ["t-bob", "add"]), ["t-new", "t-calm"]);
+    expect(deleted.pending.tagChanges).toEqual([update("t-calm", "Quiet"), remove("t-calm")]);
+    expect(deleted.pending.tagShowIn.size).toBe(0);
+    expect([...deleted.itemTagChanges]).toEqual([["t-bob", { action: "add" }]]);
+  });
 
-    const deleted = retargetHeldTag(renamed.itemTagChanges, held, { kind: "delete-tag", name: "BEACH" });
-    expect([...deleted.itemTagChanges.keys()]).toEqual(["robert"]);
-    expect(deleted.pending.upsertTags.size).toBe(0);
-    expect(retargetHeldTag(itemTagChanges, held, { kind: "delete-tag", name: "Calm" }).pending.deleteTags.size).toBe(0);
+  it("deletes a saved tag merged into a new tag along with it, rather than leaving it under the new tag's name", () => {
+    // New tag Night, then Bob renamed onto it, which shows them as one tag, then that tag deleted.
+    const merged = pending({ tagChanges: [create("t-night", "Night", "people"), update("t-bob", "night")] });
+    expect(tagEditorDisplay(MODEL, merged, ORDER).tags.map((tag) => tag.id)).toEqual(["t-alps", "t-beach", "t-calm", "t-loose", "t-night"]);
 
-    // A held rename moved its tag's add to the name it gave.
-    const bobby = new Map([["bobby", { action: "add" as const, name: "Bobby" }]]);
-    const gone = retargetHeldTag(bobby, held, { kind: "delete-tag", name: "Bob" });
-    expect([gone.pending.renameTags, gone.itemTagChanges.size]).toEqual([held.renameTags.slice(2), 0]);
+    const deleted = withTagDeletes(MODEL, merged, new Map(), ["t-night"]);
 
-    const untouched = retargetHeldTag(itemTagChanges, held, { kind: "rename-tag", oldName: "Nobody", newName: "Someone", newCategoryId: null });
-    expect(untouched.itemTagChanges).toBe(itemTagChanges);
-    expect(untouched.pending).toBe(held);
+    expect(deleted.pending.tagChanges).toEqual([update("t-bob", "night"), remove("t-bob")]);
+    expect(tagEditorDisplay(MODEL, deleted.pending, ORDER).tags.map((tag) => tag.id)).toEqual(["t-alps", "t-beach", "t-calm", "t-loose"]);
+    // A saved tag merged into a saved one goes with it at Save, so it gets no delete of its own, which would be refused.
+    const intoSaved = withTagDeletes(MODEL, pending({ tagChanges: [update("t-bob", "Beach")] }), new Map(), ["t-beach"]);
+    expect(intoSaved.pending.tagChanges).toEqual([update("t-bob", "Beach"), remove("t-beach")]);
+  });
+
+  it("passes a merged tag's held add or remove to the tag it merged into, unless one is held there already", () => {
+    const merges = pending({ tagChanges: [update("t-beach", "Bob"), update("t-calm", "alps")] });
+    expect([...itemTagChangesAfterMerges(MODEL, merges, held(["t-beach", "add"], ["t-calm", "add"], ["t-alps", "remove"]))]).toEqual([
+      ["t-bob", { action: "add" }],
+      ["t-alps", { action: "remove" }]
+    ]);
+    const changes = held(["t-loose", "add"]);
+    expect(itemTagChangesAfterMerges(MODEL, merges, changes)).toBe(changes);
   });
 });
 
@@ -415,36 +470,36 @@ describe("rows in a profile", () => {
   });
 
   it("follow a Show in held for Save over what the profile hides, a category's hiding its tags", () => {
-    const held = {
+    const showIn = {
       tagShowIn: new Map([
-        ["bob", { name: "Bob", choice: { showsInNewProfiles: false, profileIds: [KIDS.id] } }],
-        ["alps", { name: "alps", choice: { showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] } }]
+        ["t-bob", { showsInNewProfiles: false, profileIds: [KIDS.id] }],
+        ["t-alps", { showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] }]
       ]),
       categoryShowIn: new Map([
         ["mood", { showsInNewProfiles: false, profileIds: [KIDS.id] }],
         ["people", { showsInNewProfiles: true, profileIds: [] }]
       ])
     };
-    const shown = shownIn(held);
+    const shown = shownIn(showIn);
     expect(shown.category("mood")).toBe(true);
-    expect(shown.tag("Calm", "mood")).toBe(true);
-    expect(shown.tag("alps", "places")).toBe(false);
+    expect(shown.tag({ id: "t-calm", categoryId: "mood" })).toBe(true);
+    expect(shown.tag({ id: "t-alps", categoryId: "places" })).toBe(false);
     // Bob's own Show in shows it, but its category's hides it.
-    expect(shown.tag("Bob", "people")).toBe(false);
+    expect(shown.tag({ id: "t-bob", categoryId: "people" })).toBe(false);
     expect(shown.category("people")).toBe(false);
     // The default profile shows everything, whatever is held.
-    const everywhere = tagRowsShown(null, MAIN_PROFILE, held);
-    expect([everywhere.category("people"), everywhere.tag("alps", "places")]).toEqual([true, true]);
+    const everywhere = tagRowsShown(null, MAIN_PROFILE, showIn);
+    expect([everywhere.category("people"), everywhere.tag({ id: "t-alps", categoryId: "places" })]).toEqual([true, true]);
   });
 
   it("mark a category whose Show in, or one of whose tags' Show in, is held, even with that tag hidden", () => {
-    const held = {
-      tagShowIn: new Map([["beach", { name: "Beach", choice: { showsInNewProfiles: true, profileIds: [] } }]]),
+    const showIn = {
+      tagShowIn: new Map([["t-beach", { showsInNewProfiles: true, profileIds: [] }]]),
       categoryShowIn: new Map([["people", { showsInNewProfiles: true, profileIds: [KIDS.id] }]])
     };
     const rows = tagCategoryRows(tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER), new Set(), new Map(), MODEL, {
-      shown: shownIn(held),
-      held
+      shown: shownIn(showIn),
+      held: showIn
     });
     expect(rows.map((row) => [row.name, row.chips.map((chip) => chip.name), row.unsaved])).toEqual([
       ["Places", ["alps"], true],
@@ -454,56 +509,26 @@ describe("rows in a profile", () => {
 });
 
 describe("Show in", () => {
-  it("starts a saved tag or category from the profile list, following a held rename back to the saved name", () => {
-    const edits = pending({ renameTags: [{ oldName: "Bob", newName: "Robert", newCategoryId: null }] });
-    expect(tagShowInBase(MODEL, edits, "Robert", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] });
-    expect(tagShowInBase(MODEL, edits, "Beach", PROFILES, NEW_PROFILES)).toEqual({
+  it("starts a saved tag or category from the profile list, a renamed tag keeping its own", () => {
+    const edits = pending({ tagChanges: [update("t-bob", "Robert")] });
+    expect(tagShowInBase(MODEL, "t-bob", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] });
+    expect(tagShowInBase(MODEL, "t-beach", PROFILES, NEW_PROFILES)).toEqual({
       showsInNewProfiles: true,
       profileIds: [KIDS.id, TRAVEL_PROFILE.id]
     });
     expect(categoryShowInBase(MODEL, edits, "mood", PROFILES, NEW_PROFILES)).toEqual({ showsInNewProfiles: true, profileIds: [TRAVEL_PROFILE.id] });
   });
 
-  it("starts a merged tag shown in every profile, as the server leaves it", () => {
-    const edits = pending({ renameTags: [{ oldName: "Loose", newName: "Bob", newCategoryId: null }] });
-    const everywhere = { showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] };
-    expect(tagShowInBase(MODEL, edits, "Bob", PROFILES, NEW_PROFILES)).toEqual(everywhere);
-  });
-
   it("starts a tag or category Save hasn't created yet in every profile, those added later included", () => {
-    const edits = pending({
-      upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "places" }]]),
-      renameTags: [{ oldName: "Sunset", newName: "Dusk", newCategoryId: null }],
-      upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3 }]])
-    });
+    const edits = pending({ upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3 }]]) });
     const everywhere = { showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] };
-    expect(tagShowInBase(MODEL, edits, "Dusk", PROFILES, NEW_PROFILES)).toEqual(everywhere);
+    expect(tagShowInBase(MODEL, "t-sunset", PROFILES, NEW_PROFILES)).toEqual(everywhere);
     expect(categoryShowInBase(MODEL, edits, "food", PROFILES, NEW_PROFILES)).toEqual(everywhere);
   });
 
   it("counts a held Show in as an unsaved change", () => {
     expect(hasPendingTagEdits(pending({ categoryShowIn: new Map([["mood", { showsInNewProfiles: true, profileIds: [] }]]) }))).toBe(true);
-    expect(
-      hasPendingTagEdits(pending({ tagShowIn: new Map([["bob", { name: "Bob", choice: { showsInNewProfiles: true, profileIds: [] } }]]) }))
-    ).toBe(true);
-  });
-
-  it("moves a held Show in to a tag renamed elsewhere, and drops it for a deleted tag, under the name a held rename gave it too", () => {
-    const choice = { showsInNewProfiles: false, profileIds: [] };
-    const held = pending({
-      renameTags: [{ oldName: "Calm", newName: "Quiet", newCategoryId: null }],
-      tagShowIn: new Map([
-        ["bob", { name: "Bob", choice }],
-        ["quiet", { name: "Quiet", choice }]
-      ])
-    });
-    const renamed = retargetHeldTag(new Map(), held, { kind: "rename-tag", oldName: "Bob", newName: "Robert", newCategoryId: null });
-    expect([...renamed.pending.tagShowIn]).toEqual([
-      ["quiet", { name: "Quiet", choice }],
-      ["robert", { name: "Robert", choice }]
-    ]);
-    expect([...retargetHeldTag(new Map(), held, { kind: "delete-tag", name: "Calm" }).pending.tagShowIn.keys()]).toEqual(["bob"]);
-    expect([...retargetHeldTag(new Map(), held, { kind: "delete-tag", name: "bob" }).pending.tagShowIn.keys()]).toEqual(["quiet"]);
+    expect(hasPendingTagEdits(pending({ tagShowIn: new Map([["t-bob", { showsInNewProfiles: true, profileIds: [] }]]) }))).toBe(true);
   });
 });
 
@@ -536,20 +561,20 @@ describe("name problems", () => {
 
   it("a new tag name is empty, or taken when a tag shown in any category has it, ignoring case and spaces", () => {
     const tags = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER).tags;
-    expect(newTagNameProblem("", tags, NOTHING_HELD)).toBe(EMPTY_FIELD);
-    expect(newTagNameProblem("  ", tags, NOTHING_HELD)).toBe(EMPTY_FIELD);
-    expect(newTagNameProblem(" ALPS ", tags, NOTHING_HELD)).toEqual({ message: "Use a name no other tag has." });
-    expect(newTagNameProblem("loose", tags, NOTHING_HELD)).toEqual({ message: "Use a name no other tag has." });
-    expect(newTagNameProblem("Sunset", tags, NOTHING_HELD)).toBeNull();
+    expect(newTagNameProblem("", tags)).toBe(EMPTY_FIELD);
+    expect(newTagNameProblem("  ", tags)).toBe(EMPTY_FIELD);
+    expect(newTagNameProblem(" ALPS ", tags)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("loose", tags)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("Sunset", tags)).toBeNull();
   });
 
   it("a name only a hidden tag or category has says the profile hides it", () => {
     const tags = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER).tags;
     const shown = tagRowsShown(hiddenInProfile(KIDS, MODEL.tags), KIDS, NOTHING_HELD);
-    expect(newTagNameProblem("calm", tags, NOTHING_HELD, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
-    expect(newTagNameProblem(" BOB ", tags, NOTHING_HELD, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
-    expect(newTagNameProblem("beach", tags, NOTHING_HELD, shown.tag)).toEqual({ message: "Use a name no other tag has." });
-    expect(newTagNameProblem("Sunset", tags, NOTHING_HELD, shown.tag)).toBeNull();
+    expect(newTagNameProblem("calm", tags, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
+    expect(newTagNameProblem(" BOB ", tags, shown.tag)).toEqual({ message: "Use a name no other tag has. A tag this profile hides has it." });
+    expect(newTagNameProblem("beach", tags, shown.tag)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("Sunset", tags, shown.tag)).toBeNull();
     const categories = tagEditorDisplay(MODEL, createPendingTagEdits(), ORDER).categories;
     expect(categoryNameProblem("MOOD", categories, null, shown.category)).toEqual({
       message: "Use a name no other category has. A category this profile hides has it."
@@ -562,15 +587,22 @@ describe("name problems", () => {
   });
 
   it("a new tag may not take a renamed tag's new name, or the name of one only moved to another category", () => {
-    const edits = pending({
-      renameTags: [
-        { oldName: "Calm", newName: "Shore", newCategoryId: null },
-        { oldName: "Bob", newName: "Bob", newCategoryId: "places" }
-      ]
-    });
+    const edits = pending({ tagChanges: [update("t-calm", "Shore"), update("t-bob", "Bob", "places")] });
     const tags = tagEditorDisplay(MODEL, edits, ORDER).tags;
-    expect(newTagNameProblem("shore", tags, edits)).toEqual({ message: "Use a name no other tag has." });
-    expect(newTagNameProblem("bob", tags, edits)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("shore", tags)).toEqual({ message: "Use a name no other tag has." });
+    expect(newTagNameProblem("bob", tags)).toEqual({ message: "Use a name no other tag has." });
+  });
+
+  it("a new tag may take a name a held rename or delete freed, since Save sends the changes in the order they were made", () => {
+    const edits = pending({ tagChanges: [update("t-calm", "Quiet"), remove("t-bob")] });
+    const tags = tagEditorDisplay(MODEL, edits, ORDER).tags;
+    expect(newTagNameProblem("calm", tags)).toBeNull();
+    expect(newTagNameProblem("Bob", tags)).toBeNull();
+  });
+
+  it("an edited tag's name is only refused empty, since another tag's merges the two", () => {
+    expect(editTagNameProblem("  ")).toBe(EMPTY_FIELD);
+    expect(editTagNameProblem("Bob")).toBeNull();
   });
 });
 
@@ -581,23 +613,19 @@ describe("saving", () => {
       pending({
         upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 9 }]]),
         deleteCategoryIds: new Set(["mood"]),
-        renameTags: [{ oldName: "Beach", newName: "Shore", newCategoryId: null }],
-        deleteTags: new Map([["bob", { name: "Bob" }]])
+        tagChanges: [update("t-beach", "Shore"), remove("t-bob")]
       }),
       ["people", "places", "food", "uncategorized"],
-      new Map([
-        ["calm", { action: "add" as const, name: "Calm" }],
-        ["shore", { action: "remove" as const, name: "Shore" }]
-      ])
+      held(["t-calm", "add"], ["t-beach", "remove"])
     );
     expect(saved.categories.map((category) => [category.id, category.name, category.sortOrder])).toEqual([
       ["people", "People", 0],
       ["places", "Places", 1],
       ["food", "Food", 2]
     ]);
-    expect(saved.tags.find((tag) => tag.name === "Calm")).toEqual({ name: "Calm", categoryId: "" });
+    expect(saved.tags.find((tag) => tag.name === "Calm")).toEqual({ id: "t-calm", name: "Calm", categoryId: "" });
     expect(saved.tags.some((tag) => tag.name === "Bob" || tag.name === "Beach")).toBe(false);
-    expect(saved.tagCounts).toEqual([{ name: "Calm", itemCount: 1 }]);
+    expect(saved.tagCounts).toEqual([{ tagId: "t-calm", itemCount: 1 }]);
     expect(saved.itemCount).toBe(1);
     // Shown again with nothing pending, it reads as the save leaves it.
     expect(tagEditorDisplay(saved, createPendingTagEdits(), []).categories.map((category) => category.id)).toEqual([
@@ -613,42 +641,35 @@ describe("saving", () => {
       THREE,
       createPendingTagEdits(),
       ORDER,
-      new Map([
-        ["beach", { action: "add" as const, name: "Beach" }],
-        ["bob", { action: "remove" as const, name: "Bob" }],
-        ["calm", { action: "add" as const, name: "Calm" }]
-      ])
+      held(["t-beach", "add"], ["t-bob", "remove"], ["t-calm", "add"])
     );
     expect(saved.tagCounts).toEqual([
-      { name: "Beach", itemCount: 3 },
-      { name: "Calm", itemCount: 3 }
+      { tagId: "t-beach", itemCount: 3 },
+      { tagId: "t-calm", itemCount: 3 }
     ]);
     expect(saved.itemCount).toBe(3);
-    const kept = savedTagModel(THREE, createPendingTagEdits(), ORDER, new Map([["calm", { action: "add" as const, name: "Calm" }]]));
+    const kept = savedTagModel(THREE, createPendingTagEdits(), ORDER, held(["t-calm", "add"]));
     expect(kept.tagCounts).toEqual([
-      { name: "Beach", itemCount: 2 },
-      { name: "Bob", itemCount: 3 },
-      { name: "Calm", itemCount: 3 }
+      { tagId: "t-beach", itemCount: 2 },
+      { tagId: "t-bob", itemCount: 3 },
+      { tagId: "t-calm", itemCount: 3 }
     ]);
   });
 
-  it("plans only changed categories, then deletes, tags, renames, and item tags", () => {
+  it("plans only changed categories, then the tags' changes, and item tags by id", () => {
     const steps = planTagEdits({
       model: MODEL,
-      pending: pending({ deleteCategoryIds: new Set(["mood"]), deleteTags: new Map([["bob", { name: "Bob" }]]) }),
+      pending: pending({ deleteCategoryIds: new Set(["mood"]), tagChanges: [remove("t-bob")] }),
       order: ["places", "people", "mood", "uncategorized"],
-      itemTagChanges: new Map([
-        ["calm", { action: "add" as const, name: "Calm" }],
-        ["beach", { action: "remove" as const, name: "Beach" }]
-      ]),
+      itemTagChanges: held(["t-calm", "add"], ["t-beach", "remove"]),
       itemIds: ["item-1"],
       ...NO_PROFILES
     });
     expect(steps).toEqual([
       { kind: "upsert-category", id: "people", name: "People", sortOrder: 1 },
       { kind: "delete-category", categoryId: "mood" },
-      { kind: "delete-tag", name: "Bob" },
-      { kind: "apply-item-tags", itemIds: ["item-1"], addTags: ["Calm"], removeTags: ["Beach"] }
+      { kind: "delete-tag", id: "t-bob" },
+      { kind: "apply-item-tags", itemIds: ["item-1"], addTagIds: ["t-calm"], removeTagIds: ["t-beach"] }
     ]);
   });
 
@@ -657,11 +678,7 @@ describe("saving", () => {
       model: MODEL,
       pending: pending({
         deleteCategoryIds: new Set(["people"]),
-        upsertTags: new Map([
-          ["alice", { name: "Alice", categoryId: "people" }],
-          ["pizza", { name: "Pizza", categoryId: "food" }]
-        ]),
-        renameTags: [{ oldName: "Beach", newName: "Shore", newCategoryId: "people" }]
+        tagChanges: [create("t-alice", "Alice", "people"), create("t-pizza", "Pizza", "food"), update("t-beach", "Shore", "people")]
       }),
       order: ["places", "mood", "uncategorized"],
       itemTagChanges: new Map(),
@@ -670,35 +687,38 @@ describe("saving", () => {
     });
     expect(steps).toEqual([
       { kind: "delete-category", categoryId: "people" },
-      { kind: "upsert-tag", name: "Alice", categoryId: "uncategorized" },
-      { kind: "upsert-tag", name: "Pizza", categoryId: "uncategorized" },
-      { kind: "rename-tag", oldName: "Beach", newName: "Shore", newCategoryId: "uncategorized" }
+      { kind: "create-tag", id: "t-alice", name: "Alice", categoryId: "uncategorized" },
+      { kind: "create-tag", id: "t-pizza", name: "Pizza", categoryId: "uncategorized" },
+      { kind: "update-tag", id: "t-beach", name: "Shore", categoryId: "uncategorized" }
     ]);
   });
 
-  it("sends a held Show in after the catalog's changes and before the item tags, naming a tag by its final name", () => {
+  it("sends a held Show in after the catalog's changes and before the item tags, by id, leaving out a deleted or merged tag's", () => {
     const toKids = { showsInNewProfiles: false, profileIds: [KIDS.id] };
     const steps = planTagEdits({
       model: MODEL,
       pending: pending({
-        renameTags: [{ oldName: "Beach", newName: "Shore", newCategoryId: null }],
-        deleteTags: new Map([["calm", { name: "Calm" }]]),
-        tagShowIn: new Map([["shore", { name: "shore", choice: toKids }]]),
+        tagChanges: [update("t-beach", "Shore"), remove("t-calm"), update("t-loose", "alps")],
+        tagShowIn: new Map([
+          ["t-beach", toKids],
+          ["t-calm", toKids],
+          ["t-loose", toKids]
+        ]),
         categoryShowIn: new Map([["people", toKids]])
       }),
       order: ORDER,
-      itemTagChanges: new Map([["bob", { action: "remove" as const, name: "Bob" }]]),
+      itemTagChanges: held(["t-bob", "remove"]),
       itemIds: ["item-1"],
       profiles: PROFILES,
       newProfiles: NEW_PROFILES,
       clientId: "client-1"
     });
-    expect(steps.map((step) => step.kind)).toEqual(["rename-tag", "delete-tag", "set-visibility", "apply-item-tags"]);
+    expect(steps.map((step) => step.kind)).toEqual(["update-tag", "delete-tag", "update-tag", "set-visibility", "apply-item-tags"]);
     expect(steps.flatMap((step) => (step.kind === "set-visibility" ? [step.request] : []))).toEqual([
       {
         changes: [
           { kind: "category", id: "people", showsInNewProfiles: false, profileIds: [KIDS.id] },
-          { kind: "tag", id: "Shore", showsInNewProfiles: false, profileIds: [KIDS.id] }
+          { kind: "tag", id: "t-beach", showsInNewProfiles: false, profileIds: [KIDS.id] }
         ],
         clientId: "client-1"
       }
@@ -711,8 +731,8 @@ describe("saving", () => {
         model: MODEL,
         pending: pending({
           upsertCategories: new Map([["food", { id: "food", name: "Food", sortOrder: 3 }]]),
-          upsertTags: new Map([["sunset", { name: "Sunset", categoryId: "food" }]]),
-          tagShowIn: new Map([["sunset", { name: "Sunset", choice }]]),
+          tagChanges: [create("t-sunset", "Sunset", "food")],
+          tagShowIn: new Map([["t-sunset", choice]]),
           categoryShowIn: new Map([["food", choice]])
         }),
         order: ["places", "mood", "people", "food", "uncategorized"],
@@ -722,55 +742,64 @@ describe("saving", () => {
         newProfiles: NEW_PROFILES,
         clientId: "client-1"
       });
-    expect(plan({ showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] }).map((step) => step.kind)).toEqual(["upsert-category", "upsert-tag"]);
+    expect(plan({ showsInNewProfiles: true, profileIds: [KIDS.id, TRAVEL_PROFILE.id] }).map((step) => step.kind)).toEqual(["upsert-category", "create-tag"]);
     const toTravel = { showsInNewProfiles: false, profileIds: [TRAVEL_PROFILE.id] };
     const steps = plan(toTravel);
-    expect(steps.map((step) => step.kind)).toEqual(["upsert-category", "upsert-tag", "set-visibility"]);
+    expect(steps.map((step) => step.kind)).toEqual(["upsert-category", "create-tag", "set-visibility"]);
     expect(steps.at(-1)).toMatchObject({
-      request: { changes: [{ kind: "category", id: "food", ...toTravel }, { kind: "tag", id: "Sunset", ...toTravel }] }
+      request: { changes: [{ kind: "category", id: "food", ...toTravel }, { kind: "tag", id: "t-sunset", ...toTravel }] }
     });
   });
 
-  it("sends each step to its route, and Auto Tag files by path", () => {
+  it("sends each step to its route, tags and Auto Tag's files by id", () => {
     expect(tagSaveRequest({ kind: "upsert-category", id: "c", name: "C", sortOrder: 2 })).toEqual({
       route: "/api/tag-editor/upsert-category",
       body: { id: "c", name: "C", sortOrder: 2 },
       label: "Category update"
     });
     expect(tagSaveRequest({ kind: "delete-category", categoryId: "c" }).body).toEqual({ categoryId: "c", newCategoryId: null });
-    expect(tagSaveRequest({ kind: "upsert-tag", name: "T", categoryId: "" }).body).toEqual({ name: "T", categoryId: "" });
+    expect(tagSaveRequest({ kind: "create-tag", id: "t", name: "T", categoryId: "" })).toMatchObject({
+      route: "/api/tag-editor/create-tag",
+      body: { id: "t", name: "T", categoryId: "" }
+    });
     const request = { changes: [{ kind: "category" as const, id: "c", showsInNewProfiles: true, profileIds: [] }], clientId: "client-1" };
     expect(tagSaveRequest({ kind: "set-visibility", request })).toEqual({
       route: "/api/profiles/visibility",
       body: request,
       label: "Visibility update"
     });
-    expect(tagSaveRequest({ kind: "rename-tag", oldName: "A", newName: "B", newCategoryId: null })).toMatchObject({
-      route: "/api/tag-editor/rename-tag",
+    expect(tagSaveRequest({ kind: "update-tag", id: "a", name: "B", categoryId: null })).toMatchObject({
+      route: "/api/tag-editor/update-tag",
+      body: { id: "a", name: "B", categoryId: null },
       label: "Tag rename"
     });
-    expect(tagSaveRequest({ kind: "delete-tag", name: "T" })).toMatchObject({ body: { name: "T" }, label: "Tag delete" });
-    expect(tagSaveRequest({ kind: "apply-item-tags", itemIds: ["i"], addTags: ["A"], removeTags: [] }).label).toBe("Tag apply");
-    expect(
-      tagSaveRequest({ kind: "apply-auto-tag", assignments: [{ tagName: "S", itemPaths: ["C:\\s.mp4"], itemIds: ["i"] }] })
-    ).toEqual({ route: "/api/autotag/apply", body: { assignments: [{ tagName: "S", itemPaths: ["C:\\s.mp4"] }] }, label: "Auto-tag apply" });
+    expect(tagSaveRequest({ kind: "delete-tag", id: "t" })).toMatchObject({ body: { id: "t" }, label: "Tag delete" });
+    expect(tagSaveRequest({ kind: "apply-item-tags", itemIds: ["i"], addTagIds: ["a"], removeTagIds: [] })).toMatchObject({
+      body: { itemIds: ["i"], addTagIds: ["a"], removeTagIds: [] },
+      label: "Tag apply"
+    });
+    expect(tagSaveRequest({ kind: "apply-auto-tag", assignments: [{ tagId: "s", itemIds: ["i"] }] })).toEqual({
+      route: "/api/autotag/apply",
+      body: { assignments: [{ tagId: "s", itemIds: ["i"] }] },
+      label: "Auto-tag apply"
+    });
   });
 
 });
 
 describe("tagsByCategory", () => {
-  it("lists every category with its tags by name, matching a tag's category id ignoring case and no id as Uncategorized", () => {
+  it("lists every category with its tags in name order, matching a tag's category id ignoring case and no id as Uncategorized", () => {
     const categories = [
       { id: "places", name: "Places", sortOrder: 0 },
       { id: "empty", name: "Empty", sortOrder: 1 },
       { id: "uncategorized", name: "Uncategorized", sortOrder: Number.MAX_SAFE_INTEGER }
     ];
     const tags = [
-      { name: "Paris", categoryId: "PLACES" },
-      { name: "Alps", categoryId: "places" },
-      { name: "Loose", categoryId: "" }
+      { id: "t-paris", name: "Paris", categoryId: "PLACES" },
+      { id: "t-alps", name: "Alps", categoryId: "places" },
+      { id: "t-loose", name: "Loose", categoryId: "" }
     ];
-    expect(tagsByCategory(categories, tags).map(({ category, names }) => [category.id, names])).toEqual([
+    expect(tagsByCategory(categories, tags).map(({ category, tags: held }) => [category.id, held.map((tag) => tag.name)])).toEqual([
       ["places", ["Alps", "Paris"]],
       ["empty", []],
       ["uncategorized", ["Loose"]]

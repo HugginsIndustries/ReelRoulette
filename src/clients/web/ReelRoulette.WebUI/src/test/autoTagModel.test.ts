@@ -23,11 +23,12 @@ import {
   visibleAutoTagRows,
   type AutoTagRow
 } from "../tags/autoTagModel";
+import { tagsById } from "../tags/tagCatalog";
 
 const SCAN = {
   rows: [
     {
-      tagName: "Sunset",
+      tagId: "t-sunset",
       totalMatchedCount: 2,
       wouldChangeCount: 1,
       files: [
@@ -35,9 +36,9 @@ const SCAN = {
         { itemId: "s2", fullPath: "C:\\sunset 2.mp4", displayPath: "sunset 2.mp4", needsChange: false }
       ]
     },
-    { tagName: "Empty", totalMatchedCount: 0, wouldChangeCount: 0, files: [] },
+    { tagId: "t-empty", totalMatchedCount: 0, wouldChangeCount: 0, files: [] },
     {
-      tagName: "beach",
+      tagId: "t-beach",
       totalMatchedCount: 2,
       wouldChangeCount: 2,
       files: [
@@ -46,7 +47,7 @@ const SCAN = {
       ]
     },
     {
-      tagName: "Alps",
+      tagId: "t-alps",
       totalMatchedCount: 1,
       wouldChangeCount: 0,
       files: [{ itemId: "a1", fullPath: "C:\\alps.mp4", displayPath: "alps.mp4", needsChange: false }]
@@ -54,74 +55,97 @@ const SCAN = {
   ]
 };
 
+/** The catalog's tags the scan's rows name, each id unlike its name. */
+const CATALOG_TAGS = [
+  { id: "t-sunset", name: "Sunset", categoryId: "" },
+  { id: "t-empty", name: "Empty", categoryId: "" },
+  { id: "t-beach", name: "beach", categoryId: "" },
+  { id: "t-alps", name: "Alps", categoryId: "" },
+  { id: "t-bob", name: "Bob", categoryId: "" }
+];
+const BY_ID = tagsById({ categories: [], tags: CATALOG_TAGS });
+
 function rows(): AutoTagRow[] {
   return autoTagRowsFromScan(SCAN);
 }
 
-function byName(list: readonly AutoTagRow[], name: string): AutoTagRow {
-  return list.find((row) => row.tagName === name)!;
+function byTag(list: readonly AutoTagRow[], tagId: string): AutoTagRow {
+  return list.find((row) => row.tagId === tagId)!;
 }
 
-function select(list: AutoTagRow[], name: string, itemId: string): AutoTagRow[] {
-  return list.map((row) => (row.tagName === name ? selectFile(row, itemId, true) : row));
+function select(list: AutoTagRow[], tagId: string, itemId: string): AutoTagRow[] {
+  return list.map((row) => (row.tagId === tagId ? selectFile(row, itemId, true) : row));
+}
+
+/** The rows the results area shows, or none for a placeholder or a hint. */
+function shownRows(list: readonly AutoTagRow[], viewAll: boolean) {
+  const shown = autoTagResults(list, viewAll, true, BY_ID);
+  if (shown.kind !== "rows") {
+    throw new Error("Expected rows.");
+  }
+  return shown.rows;
 }
 
 describe("scan rows", () => {
   it("keeps tags with files, unselected and collapsed, numbered in scan order", () => {
     const list = rows();
-    expect(list.map((row) => [row.rowId, row.tagName, row.expanded])).toEqual([
-      [0, "Sunset", false],
-      [1, "beach", false],
-      [2, "Alps", false]
+    expect(list.map((row) => [row.rowId, row.tagId, row.expanded])).toEqual([
+      [0, "t-sunset", false],
+      [1, "t-beach", false],
+      [2, "t-alps", false]
     ]);
     expect(list.flatMap((row) => row.files).every((file) => !file.selected)).toBe(true);
     expect(autoTagRowsFromScan(null)).toEqual([]);
   });
 
-  it("shows the tags with files to change by name, or all of them with View all matches", () => {
-    expect(visibleAutoTagRows(rows(), false).map((row) => row.tagName)).toEqual(["beach", "Sunset"]);
-    expect(visibleAutoTagRows(rows(), true).map((row) => row.tagName)).toEqual(["Alps", "beach", "Sunset"]);
+  it("shows the tags with files to change, or all of them with View all matches", () => {
+    expect(visibleAutoTagRows(rows(), false).map((row) => row.tagId)).toEqual(["t-sunset", "t-beach"]);
+    expect(visibleAutoTagRows(rows(), true).map((row) => row.tagId)).toEqual(["t-sunset", "t-beach", "t-alps"]);
+  });
+
+  it("names each row's tag from the catalog by its id, in name order, and leaves the name empty without a catalog", () => {
+    expect(shownRows(rows(), true).map((entry) => [entry.row.tagId, entry.name])).toEqual([
+      ["t-alps", "Alps"],
+      ["t-beach", "beach"],
+      ["t-sunset", "Sunset"]
+    ]);
+    const renamed = tagsById({ categories: [], tags: CATALOG_TAGS.map((tag) => (tag.id === "t-sunset" ? { ...tag, name: "Dusk" } : tag)) });
+    const shown = autoTagResults(rows(), false, true, renamed);
+    expect(shown.kind === "rows" && shown.rows.map((entry) => entry.name)).toEqual(["beach", "Dusk"]);
+    const unnamed = autoTagResults(rows(), false, true, tagsById(null));
+    expect(unnamed.kind === "rows" && unnamed.rows.map((entry) => entry.name)).toEqual(["", ""]);
   });
 });
 
 describe("results and status", () => {
   it("shows a placeholder before a scan and another after one that found nothing, a hint for no rows, and otherwise each row with its box", () => {
-    expect(autoTagResults(rows(), false, false)).toEqual({ kind: "placeholder", text: AUTO_TAG_BEFORE_SCAN });
+    expect(autoTagResults(rows(), false, false, BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_BEFORE_SCAN });
     expect(AUTO_TAG_BEFORE_SCAN).toBe("Scan to find files whose names contain a tag's name.");
-    expect(autoTagResults([], false, true)).toEqual({ kind: "placeholder", text: AUTO_TAG_NOTHING_FOUND });
+    expect(autoTagResults([], false, true, BY_ID)).toEqual({ kind: "placeholder", text: AUTO_TAG_NOTHING_FOUND });
     expect(AUTO_TAG_NOTHING_FOUND).toBe("No file names contain any tag's name.");
-    expect(autoTagResults([byName(rows(), "Alps")], false, true)).toEqual({ kind: "hint", text: AUTO_TAG_NO_ROWS });
+    expect(autoTagResults([byTag(rows(), "t-alps")], false, true, BY_ID)).toEqual({ kind: "hint", text: AUTO_TAG_NO_ROWS });
 
-    const list = select(rows(), "beach", "b1");
-    const shown = autoTagResults(list, false, true);
-    if (shown.kind !== "rows") {
-      throw new Error("Expected rows.");
-    }
-    expect(shown.rows.map((entry) => [entry.row.tagName, entry.files.length, entry.checked, entry.indeterminate, entry.disabled])).toEqual([
+    const list = select(rows(), "t-beach", "b1");
+    expect(shownRows(list, false).map((entry) => [entry.name, entry.files.length, entry.checked, entry.indeterminate, entry.disabled])).toEqual([
       ["beach", 2, false, true, false],
       ["Sunset", 1, false, false, false]
     ]);
-    const all = autoTagResults(select(list, "beach", "b2"), false, true);
-    expect(all.kind === "rows" && all.rows[0]!.checked).toBe(true);
+    expect(shownRows(select(list, "t-beach", "b2"), false)[0]!.checked).toBe(true);
   });
 
   it("with View all matches, counts a file that has the tag as checked, and turns off a row with nothing to change", () => {
-    const shown = autoTagResults(rows(), true, true);
-    if (shown.kind !== "rows") {
-      throw new Error("Expected rows.");
-    }
-    expect(shown.rows.map((entry) => [entry.row.tagName, entry.checked, entry.indeterminate, entry.disabled])).toEqual([
+    expect(shownRows(rows(), true).map((entry) => [entry.name, entry.checked, entry.indeterminate, entry.disabled])).toEqual([
       ["Alps", true, false, true],
       ["beach", false, false, false],
       ["Sunset", false, true, false]
     ]);
-    const sunset = byName(rows(), "Sunset");
+    const sunset = byTag(rows(), "t-sunset");
     expect(sunset.files.map(autoTagFileChecked)).toEqual([false, true]);
   });
 
   it("counts only selected files that would change, among the files shown", () => {
-    let list = select(rows(), "Sunset", "s1");
-    list = select(list, "Sunset", "s2");
+    let list = select(rows(), "t-sunset", "s1");
+    list = select(list, "t-sunset", "s2");
     expect(autoTagSummary(list, false)).toBe("Scan complete: 3 matching tags, 5 matches, 1/3 selected changes.");
     expect(autoTagSummary(list, true)).toBe("Scan complete: 3 matching tags, 5 matches, 1/3 selected changes.");
     expect(autoTagSummary([], false)).toBe(AUTO_TAG_NO_MATCHES);
@@ -132,86 +156,88 @@ describe("results and status", () => {
     expect(autoTagStatusAfterChange(rows(), false, false, "")).toBe("");
     expect(autoTagStatusAfterChange([], false, false, "Scan failed.")).toBe("Scan failed.");
     expect(autoTagStatusAfterChange([], false, true, summary)).toBe(AUTO_TAG_NO_MATCHES);
-    expect(autoTagStatusAfterChange([byName(rows(), "Alps")], false, true, summary)).toBe(summary);
-    expect(autoTagStatusAfterChange([byName(rows(), "Alps")], true, true, "")).toBe(summary);
+    expect(autoTagStatusAfterChange([byTag(rows(), "t-alps")], false, true, summary)).toBe(summary);
+    expect(autoTagStatusAfterChange([byTag(rows(), "t-alps")], true, true, "")).toBe(summary);
   });
 });
 
 describe("selection and save", () => {
   it("has work to apply only while a file is selected, which only a file without the tag can be", () => {
-    expect(autoTagApplyPending(select(rows(), "Alps", "a1"), true)).toBe(false);
-    expect(autoTagApplyPending(select(rows(), "beach", "b1"), true)).toBe(true);
-    expect(autoTagApplyPending(select(rows(), "beach", "b1"), false)).toBe(false);
-    expect(autoTagApplyPending(select(rows(), "Sunset", "s2"), true)).toBe(false);
+    expect(autoTagApplyPending(select(rows(), "t-alps", "a1"), true)).toBe(false);
+    expect(autoTagApplyPending(select(rows(), "t-beach", "b1"), true)).toBe(true);
+    expect(autoTagApplyPending(select(rows(), "t-beach", "b1"), false)).toBe(false);
+    expect(autoTagApplyPending(select(rows(), "t-sunset", "s2"), true)).toBe(false);
   });
 
-  it("assigns each row's selected files in scan order, and never a file that has the tag", () => {
-    let list = select(rows(), "beach", "b2");
-    list = select(list, "Sunset", "s2");
-    list = select(list, "Sunset", "s1");
+  it("assigns each row's selected files to its tag by id, in scan order, and never a file that has the tag", () => {
+    let list = select(rows(), "t-beach", "b2");
+    list = select(list, "t-sunset", "s2");
+    list = select(list, "t-sunset", "s1");
     expect(autoTagAssignments(list)).toEqual([
-      { tagName: "Sunset", itemPaths: ["C:\\sunset 1.mp4"], itemIds: ["s1"] },
-      { tagName: "beach", itemPaths: ["C:\\beach 2.mp4"], itemIds: ["b2"] }
+      { tagId: "t-sunset", itemIds: ["s1"] },
+      { tagId: "t-beach", itemIds: ["b2"] }
     ]);
   });
 
   it("selects and clears every file without its tag, in every row, and leaves a file that has it", () => {
     const all = selectAllAutoTagFiles(rows(), true);
-    expect(byName(all, "Sunset").files.map((file) => file.selected)).toEqual([true, false]);
-    expect(byName(all, "beach").files.map((file) => file.selected)).toEqual([true, true]);
-    expect(byName(all, "Alps").files[0]!.selected).toBe(false);
-    expect(byName(selectAllAutoTagFiles(all, false), "beach").files.some((file) => file.selected)).toBe(false);
+    expect(byTag(all, "t-sunset").files.map((file) => file.selected)).toEqual([true, false]);
+    expect(byTag(all, "t-beach").files.map((file) => file.selected)).toEqual([true, true]);
+    expect(byTag(all, "t-alps").files[0]!.selected).toBe(false);
+    expect(byTag(selectAllAutoTagFiles(all, false), "t-beach").files.some((file) => file.selected)).toBe(false);
 
-    const row = selectRowFiles(byName(rows(), "Sunset"), true);
+    const row = selectRowFiles(byTag(rows(), "t-sunset"), true);
     expect(row.files.map((file) => file.selected)).toEqual([true, false]);
     expect(selectFile(row, "s2", true)).toBe(row);
     expect(selectFile(row, "missing", false)).toBe(row);
   });
 
   it("after Apply, shows the selected files as having their tag, unselected, with fewer to change", () => {
-    let list = select(rows(), "beach", "b1");
-    list = select(list, "Sunset", "s1").map((row) => ({ ...row, expanded: true }));
+    let list = select(rows(), "t-beach", "b1");
+    list = select(list, "t-sunset", "s1").map((row) => ({ ...row, expanded: true }));
     const applied = autoTagRowsAfterApply(list, false);
-    expect(byName(applied, "beach").files.map((file) => [file.needsChange, file.selected])).toEqual([
+    expect(byTag(applied, "t-beach").files.map((file) => [file.needsChange, file.selected])).toEqual([
       [false, false],
       [true, false]
     ]);
-    expect(byName(applied, "beach").wouldChangeCount).toBe(1);
-    expect(byName(applied, "beach").expanded).toBe(true);
+    expect(byTag(applied, "t-beach").wouldChangeCount).toBe(1);
+    expect(byTag(applied, "t-beach").expanded).toBe(true);
     // Sunset has nothing left to change, so it shows nothing without View all and collapses.
-    expect(byName(applied, "Sunset")).toMatchObject({ wouldChangeCount: 0, expanded: false });
+    expect(byTag(applied, "t-sunset")).toMatchObject({ wouldChangeCount: 0, expanded: false });
     expect(autoTagApplyPending(applied, true)).toBe(false);
-    expect(byName(autoTagRowsAfterApply(list, true), "Sunset").expanded).toBe(true);
+    expect(byTag(autoTagRowsAfterApply(list, true), "t-sunset").expanded).toBe(true);
   });
 
   it("after a refused Apply, shows the files it sent as needing their tag again, selected, keeping later changes", () => {
-    let list = select(rows(), "beach", "b1");
-    list = select(list, "Sunset", "s1");
+    let list = select(rows(), "t-beach", "b1");
+    list = select(list, "t-sunset", "s1");
     // Sunset collapsed after Apply, and the user expanded it again before the server refused.
-    const changed = autoTagRowsAfterApply(list, false).map((row) => (row.tagName === "Sunset" ? { ...row, expanded: true } : row));
+    const changed = autoTagRowsAfterApply(list, false).map((row) => (row.tagId === "t-sunset" ? { ...row, expanded: true } : row));
     const refused = autoTagRowsAfterRefusal(changed, list);
-    expect(byName(refused, "beach").files.map((file) => [file.needsChange, file.selected])).toEqual([
+    expect(byTag(refused, "t-beach").files.map((file) => [file.needsChange, file.selected])).toEqual([
       [true, true],
       [true, false]
     ]);
-    expect(byName(refused, "beach").wouldChangeCount).toBe(2);
-    expect(byName(refused, "Sunset")).toMatchObject({ wouldChangeCount: 1, expanded: true });
+    expect(byTag(refused, "t-beach").wouldChangeCount).toBe(2);
+    expect(byTag(refused, "t-sunset")).toMatchObject({ wouldChangeCount: 1, expanded: true });
     expect(autoTagApplyPending(refused, true)).toBe(true);
     expect(autoTagRowsAfterRefusal(list, list)).toEqual(list);
   });
 
-  it("finds a scan's tag no longer in the catalog, by name ignoring case", () => {
-    expect(autoTagRowsLeftCatalog(rows(), ["sunset", "Beach", "alps", "Bob"])).toBe(false);
-    expect(autoTagRowsLeftCatalog(rows(), ["Sunset", "beach"])).toBe(true);
+  it("finds a scan's tag no longer among the catalog's tags, by its id", () => {
+    expect(autoTagRowsLeftCatalog(rows(), CATALOG_TAGS)).toBe(false);
+    expect(autoTagRowsLeftCatalog(rows(), CATALOG_TAGS.filter((tag) => tag.id !== "t-alps"))).toBe(true);
+    // A tag whose id the catalog lacks has left it, though another tag has its name.
+    expect(autoTagRowsLeftCatalog(rows(), [...CATALOG_TAGS.filter((tag) => tag.id !== "t-alps"), { id: "t-alps-2", name: "Alps", categoryId: "" }])).toBe(true);
     expect(autoTagRowsLeftCatalog([], [])).toBe(false);
   });
 
   it("collapses rows that show no files", () => {
     const expanded = rows().map((row) => ({ ...row, expanded: true }));
-    expect(collapseEmptyAutoTagRows(expanded, false).map((row) => [row.tagName, row.expanded])).toEqual([
-      ["Sunset", true],
-      ["beach", true],
-      ["Alps", false]
+    expect(collapseEmptyAutoTagRows(expanded, false).map((row) => [row.tagId, row.expanded])).toEqual([
+      ["t-sunset", true],
+      ["t-beach", true],
+      ["t-alps", false]
     ]);
   });
 });
@@ -224,9 +250,9 @@ describe("requests", () => {
   });
 
   it("plans Auto Tag's Apply as one step of its trimmed assignments, and none without files", () => {
-    expect(planAutoTagApply([{ tagName: " Sunset ", itemPaths: ["C:\\sunset.mp4 "], itemIds: ["item-2"] }])).toEqual([
-      { kind: "apply-auto-tag", assignments: [{ tagName: "Sunset", itemPaths: ["C:\\sunset.mp4"], itemIds: ["item-2"] }] }
+    expect(planAutoTagApply([{ tagId: " t-sunset ", itemIds: ["item-2 "] }])).toEqual([
+      { kind: "apply-auto-tag", assignments: [{ tagId: "t-sunset", itemIds: ["item-2"] }] }
     ]);
-    expect(planAutoTagApply([{ tagName: "Sunset", itemPaths: [], itemIds: [] }])).toEqual([]);
+    expect(planAutoTagApply([{ tagId: "t-sunset", itemIds: [] }])).toEqual([]);
   });
 });

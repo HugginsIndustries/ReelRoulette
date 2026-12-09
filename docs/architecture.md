@@ -62,7 +62,9 @@ flowchart LR
 - Own domain mutation rules, projection inputs, and persistence semantics.
 - Execute library operations, refresh pipeline behavior, and randomization/filter logic. Random eligibility is the library list filter, and each profile's random picks are kept in the catalog, which every device on the profile shares. Direct play reads one item and its source.
 - Each item's metadata is kept in its catalog row and never written to its file. The stored name sort key is the title's, or else the file name's, so name order reads one index whether or not an item has a title, and a file rename keeps a titled item's key.
-- The catalog holds a tag by its id in items, visibility, presets, and profiles' filters, so a rename or a move changes only the tag's row, and a delete or a merge changes what holds the tag in one write. The API still names tags: `TagNameAdapter` (`ReelRoulette.Server/Services`) translates names and ids at every route and event that carries a tag, exactly while names are unique across the library.
+- A tag is known by its id in the catalog, the API, its events, and the WebUI, in items, visibility, presets, and profiles' filters, so a rename or a move changes only the tag's row, and a delete or a merge changes what holds the tag in one write. A name is used only to show a tag and to find a name already taken.
+  - The server tells devices of a catalog change only by `tagCatalogChanged`, the catalog with the ids of the tags a merge moved, and each device applies it to what it holds, as the server applied it to what it stores: a merge moves the merged id to the tag merged into, and an id the catalog lacks, a deleted tag's or category's, goes (`src/tags/tagCatalogChange.ts`, shared by each handler). So a rename publishes no item list, and a delete reaches every device, whether or not a file held the tag.
+  - The WebUI names the tags items hold from the tag catalog it keeps (`src/tags/tagCatalog.ts`), which loads whenever something showing tag names needs it.
 - Expose deterministic APIs for every client flow.
 
 ### Client Layers
@@ -147,7 +149,6 @@ Reconnect and recovery:
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
 - The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
-  - A tag rename's or delete's `itemTagsChanged` still lists every item that held the tag, since other devices take the rename from it to retarget their filters.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 
 ## Auth and Access Model

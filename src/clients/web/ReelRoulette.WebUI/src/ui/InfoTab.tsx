@@ -2,6 +2,7 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 import type { InfoFileView, InfoLibraryView, InfoRow, InfoSeveralView } from "../info/infoModel";
 import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
+import type { CatalogTagSnapshot } from "../tags/tagCatalog";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
@@ -206,7 +207,7 @@ function SeveralInfo({ several }: { several: InfoSeveralView }) {
  * A file's rows, or several files' together, every other one shaded, then the tags in a row of their own, each with
  * its menu, none without tags.
  */
-function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly string[] }) {
+function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly CatalogTagSnapshot[] }) {
   return (
     <>
       <dl class="info-table shaded-rows">
@@ -220,7 +221,7 @@ function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly 
       {tags.length > 0 ? (
         <div class="info-tags">
           {tags.map((tag) => (
-            <InfoTag key={tag} name={tag} />
+            <InfoTag key={tag.id} tag={tag} />
           ))}
         </div>
       ) : null}
@@ -229,11 +230,11 @@ function InfoDetails({ rows, tags }: { rows: readonly InfoRow[]; tags: readonly 
 }
 
 /** One of the file's tags, whose menu filters by it while the Filter tab's filter doesn't include it, or copies its name. */
-function InfoTag({ name }: { name: string }) {
+function InfoTag({ tag }: { tag: CatalogTagSnapshot }) {
   const { tagMenus } = useApp();
   const element = useRef<HTMLSpanElement>(null);
-  useMenuSurface(element, () => tagMenus.infoTagGroups(name));
-  return <span class="info-tag menu-surface" ref={element}>{name}</span>;
+  useMenuSurface(element, () => tagMenus.infoTagGroups({ id: tag.id, name: tag.name }));
+  return <span class="info-tag menu-surface" ref={element}>{tag.name}</span>;
 }
 
 /** The library's cards, or a message in their place, such as why they couldn't load. */

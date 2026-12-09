@@ -100,10 +100,10 @@ describe("filterSummaryParts", () => {
   });
 
   it("counts the included and excluded tags", () => {
-    expect(filterSummaryParts(filter({ selectedTags: ["Beach"] }), null)).toEqual(["1 tag"]);
-    expect(filterSummaryParts(filter({ selectedTags: ["Beach", "Sunset", "Dogs"] }), null)).toEqual(["3 tags"]);
-    expect(filterSummaryParts(filter({ excludedTags: ["Rain"] }), null)).toEqual(["1 tag excluded"]);
-    expect(filterSummaryParts(filter({ excludedTags: ["Rain", "Night"] }), null)).toEqual(["2 tags excluded"]);
+    expect(filterSummaryParts(filter({ includedTagIds: ["t-beach"] }), null)).toEqual(["1 tag"]);
+    expect(filterSummaryParts(filter({ includedTagIds: ["t-beach", "t-sunset", "t-dogs"] }), null)).toEqual(["3 tags"]);
+    expect(filterSummaryParts(filter({ excludedTagIds: ["t-rain"] }), null)).toEqual(["1 tag excluded"]);
+    expect(filterSummaryParts(filter({ excludedTagIds: ["t-rain", "t-night"] }), null)).toEqual(["2 tags excluded"]);
   });
 
   it("lists the applied filters in the Filter tab's order", () => {
@@ -121,8 +121,8 @@ describe("filterSummaryParts", () => {
       addedRange: "thisYear",
       createdRange: "last7Days",
       releasedRange: "lastYear",
-      selectedTags: ["Beach", "Sunset"],
-      excludedTags: ["Rain"]
+      includedTagIds: ["t-beach", "t-sunset"],
+      excludedTagIds: ["t-rain"]
     });
     expect(filterSummaryParts(everything, SOURCES)).toEqual([
       "Favorites excluded",

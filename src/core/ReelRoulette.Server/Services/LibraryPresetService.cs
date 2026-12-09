@@ -11,8 +11,7 @@ namespace ReelRoulette.Server.Services;
 /// one kind's order, and publishes <c>presetCatalogChanged</c> within one lock, so events follow the order of the
 /// writes. Names are unique and presets ordered within their kind. No filter preset can hold the default filter or
 /// another's, while the server never reads what a settings or randomization preset holds. Default, which every kind
-/// has, is not a preset and has no id here. A filter preset's filter is held and stored with its tags by id, and taken
-/// and given with them by name (see <see cref="TagNameAdapter"/>).
+/// has, is not a preset and has no id here. A filter preset's filter holds its tags by id.
 /// </summary>
 public sealed class LibraryPresetService
 {
@@ -56,8 +55,7 @@ public sealed class LibraryPresetService
     {
         lock (_lock)
         {
-            var tags = ReadTags();
-            return _presets.Select(preset => Given(preset, tags)).ToList();
+            return _presets.Select(Clone).ToList();
         }
     }
 
@@ -75,7 +73,6 @@ public sealed class LibraryPresetService
         var trimmed = name?.Trim() ?? string.Empty;
         lock (_lock)
         {
-            content = Taken(kind, content);
             var refused = RefuseName(kind, trimmed, exceptId: null) ?? RefuseContent(kind, content, exceptId: null);
             if (refused != null)
             {
@@ -121,7 +118,6 @@ public sealed class LibraryPresetService
                 return PresetNotFound();
             }
 
-            content = Taken(preset.Kind, content);
             if (preset.Kind == LibraryPresetKind.Filter &&
                 profile is { HidesTags: true } or { SourceIds: not null } &&
                 content is { ValueKind: JsonValueKind.Object } posted &&
@@ -283,26 +279,6 @@ public sealed class LibraryPresetService
         }
     }
 
-    /// <summary>The catalog's tags, or none without a library, as in tests, where filters keep their tags as they are.</summary>
-    private TagNameAdapter ReadTags() =>
-        _catalog is { HasLibrary: true } ? TagNameAdapter.Read(_catalog.Session) : new TagNameAdapter([]);
-
-    /// <summary>What a request posts for a preset of this kind, a filter's tags by id, as the preset holds it.</summary>
-    private JsonElement? Taken(LibraryPresetKind kind, JsonElement? content) =>
-        kind == LibraryPresetKind.Filter ? ReadTags().FilterToIds(content) : content;
-
-    /// <summary>A copy of the preset as requests get it, a filter's tags by name.</summary>
-    private static StoredPreset Given(StoredPreset preset, TagNameAdapter tags)
-    {
-        var given = Clone(preset);
-        if (preset.Kind == LibraryPresetKind.Filter && tags.FilterToNames(preset.Content) is { } content)
-        {
-            given.Content = content;
-        }
-
-        return given;
-    }
-
     private static JsonElement ParseContent(string json)
     {
         try
@@ -397,7 +373,7 @@ public sealed class LibraryPresetService
         {
             Status = PresetWriteStatus.Done,
             PresetId = preset?.Id,
-            Preset = preset == null ? null : Given(preset, ReadTags())
+            Preset = preset == null ? null : Clone(preset)
         };
     }
 

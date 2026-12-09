@@ -119,7 +119,7 @@ describe("info model", () => {
     expect([exact["Last played"], exact.Added, exact.Created]).toEqual(["2026-10-12 07:08:09", "2024-01-02 23:59:58", "2019-06-30 00:00:01"]);
   });
 
-  it("orders tags by their categories' saved order, then by name, with tags without a category last", () => {
+  it("names the file's tags from the catalog by id, ordered by their categories' saved order, then by name, with tags without a category last", () => {
     const catalog = {
       categories: [
         { id: "people", name: "People", sortOrder: 2 },
@@ -127,20 +127,22 @@ describe("info model", () => {
         { id: "mood", name: "Mood", sortOrder: 1 }
       ],
       tags: [
-        { name: "Bob", categoryId: "people" },
-        { name: "alice", categoryId: "people" },
-        { name: "Beach", categoryId: "places" },
-        { name: "Calm", categoryId: "mood" },
-        { name: "Loose", categoryId: "" }
+        { id: "t-bob", name: "Bob", categoryId: "people" },
+        { id: "t-alice", name: "alice", categoryId: "people" },
+        { id: "t-beach", name: "Beach", categoryId: "places" },
+        { id: "t-calm", name: "Calm", categoryId: "mood" },
+        { id: "t-loose", name: "Loose", categoryId: "" }
       ]
     };
+    const names = (tags: readonly { name: string }[]) => tags.map((tag) => tag.name);
 
-    expect(orderTags(["Loose", "Bob", "calm", "Gone", "alice", "Beach"], catalog, null)).toEqual(["Beach", "calm", "alice", "Bob", "Gone", "Loose"]);
-    expect(orderTags(["Loose", "Bob", "alice"], null, null)).toEqual(["alice", "Bob", "Loose"]);
+    // An id the catalog lacks, as a tag another device deleted, has no name to show.
+    expect(names(orderTags(["t-loose", "t-bob", "t-calm", "t-gone", "t-alice", "t-beach"], catalog, null))).toEqual(["Beach", "Calm", "alice", "Bob", "Loose"]);
+    expect(orderTags(["t-loose", "t-bob"], null, null)).toEqual([]);
 
-    // A profile's hidden tags are left out, those of a category it hides too, ignoring case.
-    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["people"] }, catalog.tags);
-    expect(orderTags(["Loose", "Bob", "calm", "alice", "Beach"], catalog, hidden)).toEqual(["calm", "Loose"]);
+    // A profile's hidden tags are left out, those of a category it hides too.
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["people"] }, catalog.tags);
+    expect(names(orderTags(["t-loose", "t-bob", "t-calm", "t-alice", "t-beach"], catalog, hidden))).toEqual(["Calm", "Loose"]);
   });
 });
 
@@ -167,7 +169,7 @@ describe("several files together", () => {
         hasAudio: NONE,
         releaseDate: { mixed: false, value: "1977-05-25" },
         title: MIXED_VALUE,
-        tags: [],
+        tagIds: [],
         ...details
       }
     };

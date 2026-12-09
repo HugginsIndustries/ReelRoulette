@@ -965,7 +965,7 @@ public sealed class LibraryListQueryTests
         var item = operations.ReadLibraryItem("keep");
         Assert.NotNull(item);
         Assert.Equal("keep", item!["id"]!.GetValue<string>());
-        Assert.Equal("Ann", item["tags"]!.AsArray()[0]!.GetValue<string>());
+        Assert.Equal(byId.TagIds, item["tagIds"]!.AsArray().Select(id => id!.GetValue<string>()));
         Assert.True(item["isFavorite"]!.GetValue<bool>());
         Assert.Equal(4, item["playCount"]!.GetValue<int>());
         Assert.Null(operations.ReadLibraryItem("missing"));

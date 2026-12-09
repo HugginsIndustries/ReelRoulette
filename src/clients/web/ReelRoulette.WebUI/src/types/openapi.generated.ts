@@ -1341,11 +1341,11 @@ export interface paths {
         put?: never;
         /**
          * Apply batch add/remove tag deltas to items
-         * @description Adds `addTags` to and removes `removeTags` from every named item in one write, adding a new added tag to the
-         *     catalog. An id no item has is skipped. It publishes one `itemTagsChanged` listing every named item in the
-         *     library, or, when that event would list more than 1,000 items, `resyncRequired` with the reason
-         *     `itemTagsChanged` in its place, and writes a `last.log` line saying so. An added tag new to the catalog also
-         *     publishes `tagCatalogChanged`. Each apply writes a `last.log` line with its counts and elapsed time.
+         * @description Adds the tags of `addTagIds` to and removes those of `removeTagIds` from every named item in one write. It
+         *     creates no tag, so a new tag is created first. An item id no item has is skipped. It publishes one
+         *     `itemTagsChanged` listing every named item in the library, or, when that event would list more than 1,000
+         *     items, `resyncRequired` with the reason `itemTagsChanged` in its place, and writes a `last.log` line saying so.
+         *     Each apply writes a `last.log` line with its counts and elapsed time.
          */
         post: operations["postTagEditorApplyItemTags"];
         delete?: never;
@@ -1365,7 +1365,7 @@ export interface paths {
         put?: never;
         /**
          * Create or update category metadata
-         * @description A new category shows in every profile.
+         * @description A new category shows in every profile. Publishes `tagCatalogChanged`.
          */
         post: operations["postTagEditorUpsertCategory"];
         delete?: never;
@@ -1374,7 +1374,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tag-editor/upsert-tag": {
+    "/api/tag-editor/create-tag": {
         parameters: {
             query?: never;
             header?: never;
@@ -1384,17 +1384,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create or update tag metadata
-         * @description A new tag shows in every profile.
+         * Create a tag
+         * @description Creates a tag with the id the request gives it, in the category it names, or Uncategorized, shown in every
+         *     profile, and publishes `tagCatalogChanged`.
          */
-        post: operations["postTagEditorUpsertTag"];
+        post: operations["postTagEditorCreateTag"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/tag-editor/rename-tag": {
+    "/api/tag-editor/update-tag": {
         parameters: {
             query?: never;
             header?: never;
@@ -1404,15 +1405,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Rename tag and optionally move category
-         * @description Renames the tag, changing only the tag, or merges it into a tag with the new name, so every item, preset, and
-         *     profile filter that held it holds that tag instead, in one write. It publishes one `itemTagsChanged` listing
-         *     every item that held it, however many, since other devices retarget their filters from it. A rename to the same
-         *     name, as for a move to another category, publishes no `itemTagsChanged`. The tag keeps its visibility, a merge
-         *     keeps the visibility of the tag it merges into, and the route publishes `profilesChanged` too when a profile hid
-         *     either tag or a default filter named the old one.
+         * Rename a tag, move it to another category, or both
+         * @description Renames the tag, moves it to the category named, or both, changing only the tag, and publishes only
+         *     `tagCatalogChanged`. When another tag has the new name, ignoring case, the tag merges into that one, which
+         *     keeps its id and its own visibility, takes the new name, and moves to the category of the two that isn't
+         *     Uncategorized, the older tag's when neither is: every item, preset, and profile filter that held the merged tag
+         *     holds that one instead, in one write, and `tagCatalogChanged` lists the merge in `merges`. A merge publishes
+         *     `profilesChanged` too when a profile hid the merged tag or a default filter named it.
          */
-        post: operations["postTagEditorRenameTag"];
+        post: operations["postTagEditorUpdateTag"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1430,9 +1431,9 @@ export interface paths {
         put?: never;
         /**
          * Delete a tag
-         * @description Deletes the tag from the catalog, every item, presets, and profile filters, in one write, and publishes one
-         *     `itemTagsChanged` listing every item that held it, however many, since other devices retarget their filters
-         *     from it, and `profilesChanged` too when a profile hid the tag or a default filter named it.
+         * @description Deletes the tag from the catalog, every item, presets, and profile filters, in one write, and publishes only
+         *     `tagCatalogChanged`, from which each device drops the id, and `profilesChanged` too when a profile hid the tag
+         *     or a default filter named it.
          */
         post: operations["postTagEditorDeleteTag"];
         delete?: never;
@@ -1453,8 +1454,9 @@ export interface paths {
         /**
          * Delete a category and optionally reassign tags
          * @description Its tags keep their own visibility, and its id leaves the match modes of presets' and profiles' filters and the
-         *     tag spread of their randomization settings, in one write. Publishes `profilesChanged` too when a profile hid the
-         *     category or a default filter had its match mode.
+         *     tag spread of their randomization settings, in one write, from which each device drops the id when
+         *     `tagCatalogChanged` arrives. Publishes `profilesChanged` too when a profile hid the category or a default filter
+         *     had its match mode.
          */
         post: operations["postTagEditorDeleteCategory"];
         delete?: never;
@@ -1620,10 +1622,10 @@ export interface paths {
         put?: never;
         /**
          * Apply auto-tag assignments
-         * @description Adds each assignment's tag to the files it names. For each tag that gained a file, it publishes one
-         *     `itemTagsChanged` listing the files that gained it, except that one `resyncRequired` with the reason
-         *     `itemTagsChanged`, published after the others, stands in for every tag's event that would list more than
-         *     1,000 items, with a `last.log` line saying so.
+         * @description Adds each assignment's tag to the items it names, by item id, skipping an id no item has. For each tag that
+         *     gained an item, it publishes one `itemTagsChanged` listing the items that gained it, except that one
+         *     `resyncRequired` with the reason `itemTagsChanged`, published after the others, stands in for every tag's event
+         *     that would list more than 1,000 items, with a `last.log` line saying so.
          */
         post: operations["postAutoTagApply"];
         delete?: never;
@@ -1999,12 +2001,12 @@ export interface components {
                 [key: string]: number | string;
             } | null;
             /**
-             * @description Tag names an item must match, ignoring case, combined by `globalMatchMode` and
-             *     `categoryLocalMatchModes`. Defaults to none.
+             * @description The ids of the tags an item must hold, combined by `globalMatchMode` and `categoryLocalMatchModes`. An id
+             *     no tag has matches no item. Defaults to none.
              */
-            selectedTags?: string[] | null;
-            /** @description Tag names, ignoring case, that leave out any item holding one. Defaults to none. */
-            excludedTags?: string[] | null;
+            includedTagIds?: string[] | null;
+            /** @description The ids of the tags that leave out any item holding one. Defaults to none. */
+            excludedTagIds?: string[] | null;
             /** @description Source ids to limit the filter to. Empty or missing means every enabled source. */
             includedSourceIds?: string[] | null;
             /**
@@ -2062,7 +2064,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["PresetKind"];
             name: string;
-            /** @description The filter a filter preset was saved with, as it was posted, with later tag renames and deletions applied. Null for another kind's preset. */
+            /** @description The filter a filter preset was saved with, as it was posted, with later tag merges and deletions applied. Null for another kind's preset. */
             filterState?: components["schemas"]["FilterState"] | null;
             /** @description The values of a settings or randomization preset, as they were posted. Null for a filter preset. */
             values?: components["schemas"]["ProfileValues"] | null;
@@ -2221,8 +2223,8 @@ export interface components {
             hasAudio: components["schemas"]["SharedBooleanValue"];
             releaseDate: components["schemas"]["SharedDateValue"];
             title: components["schemas"]["SharedTextValue"];
-            /** @description The tags every one of them has, by name. */
-            tags: string[];
+            /** @description The ids of the tags every one of them has. */
+            tagIds: string[];
         };
         /** @description A time every item shares, as `LibraryItemSummaryDetails` describes a shared field. */
         SharedDateTimeValue: {
@@ -2323,8 +2325,8 @@ export interface components {
             fingerprintAlgorithm: string;
             /** Format: int32 */
             fingerprintVersion: number;
-            /** @description The item's tag names. */
-            tags: string[];
+            /** @description The ids of the item's tags, in the order the item holds them. */
+            tagIds: string[];
             /**
              * Format: double
              * @description The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
@@ -2831,8 +2833,7 @@ export interface components {
          *     for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
          *     library (reason `libraryReplaced`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
          *     `itemMetadataChanged`, `itemsRemoved`, or tag apply's or Auto Tag apply's `itemTagsChanged` that would list
-         *     more than 1,000 items. A
-         *     tag rename's or delete's `itemTagsChanged` is never replaced.
+         *     more than 1,000 items.
          */
         ResyncRequiredPayload: {
             /**
@@ -2931,8 +2932,8 @@ export interface components {
             sourceIds: string[];
             /** @description The profile's default filter, which Default and Clear all load, as it was saved, or null for the built-in default filter. A new profile starts with the default profile's. */
             defaultFilter: components["schemas"]["FilterState"] | null;
-            /** @description The tags, by name, that the profile hides by their own visibility, none for the default profile. A tag in a hidden category is hidden too, without being listed. */
-            hiddenTags: string[];
+            /** @description The ids of the tags that the profile hides by their own visibility, none for the default profile. A tag in a hidden category is hidden too, without being listed. */
+            hiddenTagIds: string[];
             /** @description The categories the profile hides, with their tags, none for the default profile. */
             hiddenCategoryIds: string[];
             /** @description The presets the profile hides, none for the default profile. */
@@ -2945,8 +2946,8 @@ export interface components {
         };
         /** @description What a profile added later would hide: the tags, categories, and presets new profiles don't show, which Show in's "Profiles added later" leaves unchecked. A new profile shows the rest. */
         NewProfilesResponse: {
-            /** @description The tags, by name, that new profiles don't show. */
-            hiddenTags: string[];
+            /** @description The ids of the tags that new profiles don't show. */
+            hiddenTagIds: string[];
             hiddenCategoryIds: string[];
             hiddenPresetIds: string[];
         };
@@ -2962,8 +2963,8 @@ export interface components {
             followsAllSources: boolean;
             /** @description The chosen sources, read only when `followsAllSources` is false. */
             sourceIds?: string[] | null;
-            /** @description The tags, by name, that the profile hides by their own visibility. Omitted or null hides what new profiles hide. */
-            hiddenTags?: string[] | null;
+            /** @description The ids of the tags that the profile hides by their own visibility. Omitted or null hides what new profiles hide. */
+            hiddenTagIds?: string[] | null;
             /** @description The categories the profile hides. Omitted or null hides what new profiles hide. */
             hiddenCategoryIds?: string[] | null;
             /** @description The presets the profile hides. Omitted or null hides what new profiles hide. */
@@ -2983,8 +2984,8 @@ export interface components {
             sourceIds?: string[] | null;
             /** @description The profile's new default filter. */
             defaultFilter?: components["schemas"]["FilterState"] | null;
-            /** @description The tags, by name, that the profile hides by their own visibility from now on. */
-            hiddenTags?: string[] | null;
+            /** @description The ids of the tags that the profile hides by their own visibility from now on. */
+            hiddenTagIds?: string[] | null;
             /** @description The categories the profile hides from now on. */
             hiddenCategoryIds?: string[] | null;
             /** @description The presets the profile hides from now on. */
@@ -3053,7 +3054,7 @@ export interface components {
         VisibilityChange: {
             /** @enum {string} */
             kind: "tag" | "category" | "preset";
-            /** @description The tag's name, or the category's or preset's id. */
+            /** @description The tag's, category's, or preset's id. */
             id: string;
             /** @description Whether profiles added later show it, "Profiles added later" in Show in. */
             showsInNewProfiles: boolean;
@@ -3067,6 +3068,8 @@ export interface components {
             sortOrder: number;
         };
         TagSnapshot: {
+            /** @description The tag's id, which never changes, as items, filters, presets, and profiles hold it. */
+            id: string;
             name: string;
             categoryId: string;
         };
@@ -3086,8 +3089,8 @@ export interface components {
             itemCount: number;
         };
         TagItemCount: {
-            /** @description The tag's name. */
-            name: string;
+            /** @description The tag's id. */
+            tagId: string;
             /**
              * Format: int32
              * @description How many of the requested items hold the tag.
@@ -3096,8 +3099,8 @@ export interface components {
         };
         ApplyItemTagsRequest: {
             itemIds: string[];
-            addTags?: string[];
-            removeTags?: string[];
+            addTagIds?: string[];
+            removeTagIds?: string[];
         };
         UpsertCategoryRequest: {
             id: string;
@@ -3105,17 +3108,22 @@ export interface components {
             /** Format: int32 */
             sortOrder?: number | null;
         };
-        UpsertTagRequest: {
+        CreateTagRequest: {
+            /** @description The new tag's id, made by the client, as a category's is. */
+            id: string;
             name: string;
-            categoryId?: string;
+            /** @description The tag's category. Omitted, null, or empty is Uncategorized. */
+            categoryId?: string | null;
         };
-        RenameTagRequest: {
-            oldName: string;
-            newName: string;
-            newCategoryId?: string | null;
+        UpdateTagRequest: {
+            id: string;
+            /** @description The tag's name from now on, its own in another case included. Omitted or null keeps its own, as a move to another category sends, so it keeps a rename another device made meanwhile. */
+            name?: string | null;
+            /** @description The tag's category from now on. Omitted or null keeps its own. */
+            categoryId?: string | null;
         };
         DeleteTagRequest: {
-            name: string;
+            id: string;
         };
         DeleteCategoryRequest: {
             categoryId: string;
@@ -3302,8 +3310,8 @@ export interface components {
             isBlacklisted: boolean;
             /** Format: int32 */
             playCount: number;
-            /** @description The item's tag names, in name order, ignoring case. */
-            tags: string[];
+            /** @description The ids of the item's tags. */
+            tagIds: string[];
             /**
              * Format: double
              * @description The rating in stars, from 0.5 to 5 in half-star steps, present only for a rated item.
@@ -3350,7 +3358,7 @@ export interface components {
             rows: components["schemas"]["AutoTagMatchRowResponse"][];
         };
         AutoTagMatchRowResponse: {
-            tagName: string;
+            tagId: string;
             /** Format: int32 */
             totalMatchedCount: number;
             /** Format: int32 */
@@ -3367,11 +3375,12 @@ export interface components {
             assignments: components["schemas"]["AutoTagAssignment"][];
         };
         AutoTagAssignment: {
-            tagName: string;
-            itemPaths: string[];
+            tagId: string;
+            /** @description The catalog ids of the items to add the tag to. */
+            itemIds: string[];
         };
         AutoTagAppliedAssignment: {
-            tagName: string;
+            tagId: string;
             /** @description Catalog item ids of the files that gained this tag. */
             changedItemIds: string[];
         };
@@ -3602,19 +3611,27 @@ export interface components {
         ItemTagsChangedPayload: {
             /** @description Catalog item ids of the files the change applies to. */
             resolvedItemIds: string[];
-            addedTags: string[];
-            removedTags: string[];
-            /** @description Set when this event renames or deletes the tag in the catalog. Null for a per-item edit. */
-            catalogReplacedTag: string | null;
-            /** @description The new name when catalogReplacedTag is a rename. Null when that tag was deleted, and for a per-item edit. */
-            catalogReplacementTag: string | null;
+            /** @description The ids of the tags each of the files gained or already had. */
+            addedTagIds: string[];
+            /** @description The ids of the tags none of the files holds any longer. */
+            removedTagIds: string[];
         };
+        /** @description The tag catalog after a change. Each device drops the tag ids and category ids the catalog lacks from what it holds, and moves each merge's `fromId` to its `intoId`. */
         TagCatalogChangedPayload: {
             reason: string;
             categories: components["schemas"]["TagCategorySnapshot"][];
             tags: components["schemas"]["TagSnapshot"][];
+            /** @description The tags the change merged into another, none for any other change. */
+            merges: components["schemas"]["TagMerge"][];
         };
-        /** @description Published by each preset create, update, rename, reorder, and delete. Tag rename and delete publish none, so clients see the presets they change through `tagCatalogChanged`. */
+        /** @description A tag merged into another, whose id items, filters, presets, and profiles now hold in its place. */
+        TagMerge: {
+            /** @description The id of the tag merged, which the catalog no longer has. */
+            fromId: string;
+            /** @description The id of the tag it merged into. */
+            intoId: string;
+        };
+        /** @description Published by each preset create, update, rename, reorder, and delete. A tag's merge and delete publish none: each device applies `tagCatalogChanged`'s merges and drops the ids it no longer lists in the presets it holds, as the server did in the ones it stores. */
         PresetCatalogChangedPayload: {
             /** @description The preset created, updated, renamed, or deleted, or null when the presets were reordered. */
             presetId: string | null;
@@ -6791,7 +6808,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Every named item already has each added tag and lacks each removed one, so nothing changes. */
+            /** @description A tag id the catalog doesn't have, as after another device deleted the tag, or every named item already has each added tag and lacks each removed one, so nothing changes. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6835,7 +6852,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postTagEditorUpsertTag: {
+    postTagEditorCreateTag: {
         parameters: {
             query?: never;
             header?: never;
@@ -6844,11 +6861,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpsertTagRequest"];
+                "application/json": components["schemas"]["CreateTagRequest"];
             };
         };
         responses: {
-            /** @description Tag upserted */
+            /** @description Tag created */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6864,7 +6881,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description A tag with that name is already in the category the request names, or exists and no category is named. */
+            /** @description Another tag has the name, ignoring case, in any category, or the id is already a tag's. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6876,7 +6893,7 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
-    postTagEditorRenameTag: {
+    postTagEditorUpdateTag: {
         parameters: {
             query?: never;
             header?: never;
@@ -6885,11 +6902,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameTagRequest"];
+                "application/json": components["schemas"]["UpdateTagRequest"];
             };
         };
         responses: {
-            /** @description Tag renamed */
+            /** @description Tag updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6905,7 +6922,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description No tag has the old name. */
+            /** @description The catalog has no tag of that id, as after another device deleted it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6946,7 +6963,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The library has no tag of that name. */
+            /** @description The catalog has no tag of that id, as after another device deleted it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7286,6 +7303,15 @@ export interface operations {
             };
             /** @description Invalid auto-tag apply request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An assignment names a tag id the catalog doesn't have, as after another device deleted the tag, so nothing is applied. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

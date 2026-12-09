@@ -317,9 +317,9 @@ public static class ServerHostComposition
 
         app.MapPost("/api/tag-editor/upsert-category", UpsertCategory);
 
-        app.MapPost("/api/tag-editor/upsert-tag", UpsertTag);
+        app.MapPost("/api/tag-editor/create-tag", CreateTag);
 
-        app.MapPost("/api/tag-editor/rename-tag", RenameTag);
+        app.MapPost("/api/tag-editor/update-tag", UpdateTag);
 
         app.MapPost("/api/tag-editor/delete-tag", DeleteTag);
 
@@ -639,7 +639,7 @@ public static class ServerHostComposition
             request.FollowsAllSources,
             request.SourceIds,
             NormalizeOptionalIdentity(request.ClientId),
-            HiddenLists(request.HiddenTags, request.HiddenCategoryIds, request.HiddenPresetIds));
+            HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds));
         return ProfileWritten(result, answersWithProfile: true);
     }
 
@@ -652,7 +652,7 @@ public static class ServerHostComposition
             FollowsAllSources = request.FollowsAllSources,
             SourceIds = request.SourceIds,
             DefaultFilter = request.DefaultFilter,
-            Hidden = HiddenLists(request.HiddenTags, request.HiddenCategoryIds, request.HiddenPresetIds)
+            Hidden = HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds)
         };
         return ProfileWritten(profiles.UpdateProfile(profileId, update, NormalizeOptionalIdentity(request.ClientId)), answersWithProfile: true);
     }
@@ -727,10 +727,10 @@ public static class ServerHostComposition
     }
 
     /// <summary>A profile write's hidden lists, or null when the request names none, which keeps every kind.</summary>
-    private static ProfileHiddenLists? HiddenLists(List<string>? tags, List<string>? categoryIds, List<string>? presetIds) =>
-        tags == null && categoryIds == null && presetIds == null
+    private static ProfileHiddenLists? HiddenLists(List<string>? tagIds, List<string>? categoryIds, List<string>? presetIds) =>
+        tagIds == null && categoryIds == null && presetIds == null
             ? null
-            : new ProfileHiddenLists { TagNames = tags, CategoryIds = categoryIds, PresetIds = presetIds };
+            : new ProfileHiddenLists { TagIds = tagIds, CategoryIds = categoryIds, PresetIds = presetIds };
 
     /// <summary>
     /// Answers a profile write with the profile as written, or an empty 200 for a delete. A refusal or a write the
@@ -1612,73 +1612,68 @@ public static class ServerHostComposition
         }
 
         _ = operations.UpsertCategory(request);
-        return ReplyWithTagCatalog(state, operations, "upsertCategory");
+        PublishTagCatalog(state, operations, "upsertCategory");
+        return Results.Ok();
     }
 
     /// <summary>
-    /// Creates a tag, shown in every profile, or moves one to another category, and refuses one already in the category
-    /// it names.
+    /// Creates a tag, shown in every profile, with the id the request gives it, and refuses one whose name another tag
+    /// has, ignoring case, in any category, or whose id is already a tag's.
     /// </summary>
-    internal static IResult UpsertTag(UpsertTagRequest request, ServerStateService state, LibraryOperationsService operations)
+    internal static IResult CreateTag(CreateTagRequest request, ServerStateService state, LibraryOperationsService operations)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
+        if (string.IsNullOrWhiteSpace(request.Id) || string.IsNullOrWhiteSpace(request.Name))
         {
-            return Results.BadRequest(new { error = "name is required" });
+            return Results.BadRequest(new { error = "id and name are required" });
         }
 
-        return operations.UpsertTag(request)
-            ? ReplyWithTagCatalog(state, operations, "upsertTag")
-            : TagChangeRefused($"A tag named \"{request.Name.Trim()}\" already exists.");
+        if (!operations.CreateTag(request))
+        {
+            return TagChangeRefused($"A tag named \"{request.Name.Trim()}\" already exists.");
+        }
+
+        PublishTagCatalog(state, operations, "createTag");
+        return Results.Ok();
     }
 
     /// <summary>
-    /// Renames a tag, merging it into one that has the new name, in presets and profiles' filters too, in one write, and
-    /// refuses a tag the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid either tag or a
-    /// default filter named the old one.
+    /// Renames a tag, moves it, or both, merging it into another tag that has the new name, in presets and profiles'
+    /// filters too, in one write, and refuses a tag the catalog doesn't have. It publishes <c>tagCatalogChanged</c>, which
+    /// lists a merge, and <c>profilesChanged</c> too when a merge changed what a profile hides or a default filter.
     /// </summary>
-    internal static IResult RenameTag(
-        RenameTagRequest request,
+    internal static IResult UpdateTag(
+        UpdateTagRequest request,
         ServerStateService state,
         LibraryPresetService presets,
         LibraryOperationsService operations,
         LibraryProfileService profiles)
     {
-        if (string.IsNullOrWhiteSpace(request.OldName) || string.IsNullOrWhiteSpace(request.NewName))
+        if (string.IsNullOrWhiteSpace(request.Id) || (request.Name != null && string.IsNullOrWhiteSpace(request.Name)))
         {
-            return Results.BadRequest(new { error = "oldName and newName are required" });
+            return Results.BadRequest(new { error = "id is required, and a name, when given, can't be blank" });
         }
 
-        var oldName = request.OldName.Trim();
-        var newName = request.NewName.Trim();
-        List<string> changedItemIds = [];
-        var renamed = profiles.WriteTrackingVisibility(
-            () => presets.WriteChangingFilters(() => operations.RenameTag(request, out changedItemIds)),
+        string? mergedIntoId = null;
+        var updated = profiles.WriteTrackingVisibility(
+            () => presets.WriteChangingFilters(() => operations.UpdateTag(request, out mergedIntoId)),
             clientId: null);
-        if (!renamed)
+        if (!updated)
         {
-            return TagChangeRefused($"There's no tag named \"{oldName}\".");
+            return TagChangeRefused(TagGone);
         }
 
-        if (changedItemIds.Count > 0 && !string.Equals(oldName, newName, StringComparison.Ordinal))
-        {
-            // Every item, past the event cap too, since other devices retarget their filters from this event.
-            state.PublishExternal("itemTagsChanged", new ItemTagsChangedPayload
-            {
-                ResolvedItemIds = changedItemIds,
-                AddedTags = [newName],
-                RemovedTags = [oldName],
-                CatalogReplacedTag = oldName,
-                CatalogReplacementTag = newName
-            });
-        }
-
-        return ReplyWithTagCatalog(state, operations, "renameTag");
+        PublishTagCatalog(
+            state,
+            operations,
+            "updateTag",
+            mergedIntoId == null ? [] : [new TagMerge { FromId = request.Id.Trim(), IntoId = mergedIntoId }]);
+        return Results.Ok();
     }
 
     /// <summary>
     /// Deletes a tag from the catalog, every item, presets, and profiles' filters, in one write, and refuses one the
-    /// catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid the tag or a default filter named
-    /// it.
+    /// catalog doesn't have. It publishes <c>tagCatalogChanged</c>, from which devices drop the id, and
+    /// <c>profilesChanged</c> too when a profile hid the tag or a default filter named it.
     /// </summary>
     internal static IResult DeleteTag(
         DeleteTagRequest request,
@@ -1687,40 +1682,24 @@ public static class ServerHostComposition
         LibraryOperationsService operations,
         LibraryProfileService profiles)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
+        if (string.IsNullOrWhiteSpace(request.Id))
         {
-            return Results.BadRequest(new { error = "name is required" });
+            return Results.BadRequest(new { error = "id is required" });
         }
 
-        var name = request.Name.Trim();
-        List<string> changedItemIds = [];
-        var deleted = profiles.WriteTrackingVisibility(
-            () => presets.WriteChangingFilters(() => operations.DeleteTag(request, out changedItemIds)),
-            clientId: null);
-        if (!deleted)
+        if (!profiles.WriteTrackingVisibility(() => presets.WriteChangingFilters(() => operations.DeleteTag(request)), clientId: null))
         {
-            return TagChangeRefused($"There's no tag named \"{name}\".");
+            return TagChangeRefused(TagGone);
         }
 
-        if (changedItemIds.Count > 0)
-        {
-            // Every item, past the event cap too, since other devices retarget their filters from this event.
-            state.PublishExternal("itemTagsChanged", new ItemTagsChangedPayload
-            {
-                ResolvedItemIds = changedItemIds,
-                AddedTags = [],
-                RemovedTags = [name],
-                CatalogReplacedTag = name
-            });
-        }
-
-        return ReplyWithTagCatalog(state, operations, "deleteTag");
+        PublishTagCatalog(state, operations, "deleteTag");
+        return Results.Ok();
     }
 
     /// <summary>
     /// Deletes a category, moving its tags to Uncategorized and removing its id from stored filters and randomization
-    /// settings, and refuses one the catalog doesn't have. It publishes <c>profilesChanged</c> too when a profile hid the
-    /// category or a default filter had its match mode.
+    /// settings, and refuses one the catalog doesn't have. It publishes <c>tagCatalogChanged</c>, from which devices drop
+    /// the id, and <c>profilesChanged</c> too when a profile hid the category or a default filter had its match mode.
     /// </summary>
     internal static IResult DeleteCategory(
         DeleteCategoryRequest request,
@@ -1734,42 +1713,48 @@ public static class ServerHostComposition
             return Results.BadRequest(new { error = "categoryId is required" });
         }
 
-        return profiles.WriteTrackingVisibility(() => presets.WriteChangingFilters(() => operations.DeleteCategory(request)), clientId: null)
-            ? ReplyWithTagCatalog(state, operations, "deleteCategory")
-            : TagChangeRefused("That category doesn't exist.");
+        if (!profiles.WriteTrackingVisibility(() => presets.WriteChangingFilters(() => operations.DeleteCategory(request)), clientId: null))
+        {
+            return TagChangeRefused("That category doesn't exist.");
+        }
+
+        PublishTagCatalog(state, operations, "deleteCategory");
+        return Results.Ok();
     }
+
+    /// <summary>The reason for a 409 about a tag the catalog no longer has, as after another device deleted it.</summary>
+    private const string TagGone = "That tag no longer exists.";
+
+    /// <summary>The reason for a 409 about tags of which one the catalog no longer has.</summary>
+    private const string OneTagGone = "One of the tags no longer exists.";
 
     /// <summary>The 409 for a tag editor change the catalog didn't take, with its reason for the user.</summary>
     private static IResult TagChangeRefused(string reason) =>
         Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict);
 
-    /// <summary>Publishes the tag catalog after a change, named by <paramref name="reason"/>, and answers with it.</summary>
-    private static IResult ReplyWithTagCatalog(ServerStateService state, LibraryOperationsService operations, string reason)
+    /// <summary>
+    /// Publishes the tag catalog after a change named by <paramref name="reason"/>, with the tags it merged into another.
+    /// </summary>
+    private static void PublishTagCatalog(
+        ServerStateService state,
+        LibraryOperationsService operations,
+        string reason,
+        List<TagMerge>? merges = null)
     {
         var model = operations.GetTagEditorModel(new TagEditorModelRequest());
-        var envelope = PublishTagCatalog(state, model, reason);
-        return Results.Ok(new
-        {
-            accepted = true,
-            revision = envelope.Revision,
-            categories = model.Categories,
-            tags = model.Tags
-        });
-    }
-
-    /// <summary>Publishes <paramref name="model"/> as the tag catalog after a change named by <paramref name="reason"/>.</summary>
-    private static ServerEventEnvelope PublishTagCatalog(ServerStateService state, TagEditorModelResponse model, string reason) =>
         state.PublishExternal("tagCatalogChanged", new TagCatalogChangedPayload
         {
             Reason = reason,
             Categories = model.Categories,
-            Tags = model.Tags
+            Tags = model.Tags,
+            Merges = merges ?? []
         });
+    }
 
     /// <summary>
     /// Adds and removes tags on every named item in one write, answers how many of them are in the library, and
     /// publishes <c>itemTagsChanged</c> listing them, or <c>resyncRequired</c> in its place past
-    /// <see cref="ServerStateService.MaxEventItems"/> of them, and <c>tagCatalogChanged</c> when an added tag is new.
+    /// <see cref="ServerStateService.MaxEventItems"/> of them. It refuses a tag id the catalog doesn't have.
     /// </summary>
     internal static IResult ApplyItemTags(ApplyItemTagsRequest request, ServerStateService state, LibraryOperationsService operations)
     {
@@ -1778,8 +1763,13 @@ public static class ServerHostComposition
             return Results.BadRequest(new { error = "itemIds must contain at least one id" });
         }
 
-        var accepted = operations.ApplyItemTags(request, out var catalogChanged, out var resolvedItemIds);
-        if (!accepted)
+        var outcome = operations.ApplyItemTags(request, out var resolvedItemIds);
+        if (outcome == ItemTagApplyOutcome.TagGone)
+        {
+            return TagChangeRefused(OneTagGone);
+        }
+
+        if (outcome != ItemTagApplyOutcome.Applied)
         {
             // No named file is in the catalog, as after a refresh removed the playing file, or each already had the tags.
             return resolvedItemIds.Count == 0
@@ -1790,25 +1780,25 @@ public static class ServerHostComposition
         state.PublishListingItems("itemTagsChanged", resolvedItemIds.Count, () => new ItemTagsChangedPayload
         {
             ResolvedItemIds = resolvedItemIds,
-            AddedTags = request.AddTags,
-            RemovedTags = request.RemoveTags
+            AddedTagIds = request.AddTagIds,
+            RemovedTagIds = request.RemoveTagIds
         });
-        if (catalogChanged)
-        {
-            PublishTagCatalog(state, operations.GetTagEditorModel(new TagEditorModelRequest()), "applyItemTags");
-        }
-
         return Results.Ok(new BulkChangeResponse { Count = resolvedItemIds.Count });
     }
 
     /// <summary>
     /// Applies Auto Tag's assignments and publishes, for each tag that gained a file, <c>itemTagsChanged</c> listing the
     /// files that gained it, with one <c>resyncRequired</c> in place of every tag's past
-    /// <see cref="ServerStateService.MaxEventItems"/> files, then the tag catalog.
+    /// <see cref="ServerStateService.MaxEventItems"/> files. It refuses, applying nothing, an assignment whose tag the
+    /// catalog no longer has.
     /// </summary>
     internal static IResult ApplyAutoTags(AutoTagApplyRequest request, LibraryOperationsService operations, ServerStateService state)
     {
-        var response = operations.ApplyAutoTags(request);
+        if (operations.ApplyAutoTags(request) is not { } response)
+        {
+            return TagChangeRefused(OneTagGone);
+        }
+
         var applied = response.Applied;
         // Each applied entry is a tag that gained at least one file.
         if (applied.Count > 0)
@@ -1819,11 +1809,10 @@ public static class ServerHostComposition
                     .Select(assignment => (assignment.ChangedItemIds.Count, (Func<object>)(() => new ItemTagsChangedPayload
                     {
                         ResolvedItemIds = assignment.ChangedItemIds,
-                        AddedTags = [assignment.TagName],
-                        RemovedTags = []
+                        AddedTagIds = [assignment.TagId],
+                        RemovedTagIds = []
                     })))
                     .ToList());
-            PublishTagCatalog(state, operations.GetTagEditorModel(new TagEditorModelRequest()), "autotagApply");
         }
 
         return Results.Ok(response);

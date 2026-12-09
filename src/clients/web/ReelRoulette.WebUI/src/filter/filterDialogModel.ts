@@ -1,4 +1,3 @@
-import { compareTagNames } from "../library/tagNameOrder";
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
 import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
 import type { TagCatalogSnapshot } from "../tags/tagCatalog";
@@ -29,9 +28,6 @@ import {
   type PresetRow,
   type TagMatchMode
 } from "./filterStateModel";
-
-/** The key the Uncategorized row's collapsed state is stored under. */
-export const UNCATEGORIZED_COLLAPSE_KEY = "__filter_uncategorized__";
 
 /** The General tab's Basic Filters, each a checkbox, in the order they show. */
 export const BASIC_FILTERS: readonly {
@@ -161,7 +157,9 @@ export interface GeneralDraft {
 
 export type TagChipAction = "include" | "exclude";
 
+/** A tag on the Tags tab, by its id, with its name as its label. */
 export interface FilterTagChip {
+  id: string;
   name: string;
   included: boolean;
   excluded: boolean;
@@ -169,8 +167,8 @@ export interface FilterTagChip {
 
 /** One category on the Tags tab. */
 export interface FilterTagCategory {
-  /** The category id, or null for the Uncategorized row of filter tags the catalog does not have. */
-  id: string | null;
+  /** The category id. */
+  id: string;
   name: string;
   /** The key this device remembers it expanded under. */
   collapseKey: string;
@@ -178,7 +176,7 @@ export interface FilterTagCategory {
   localMode: TagMatchMode;
   /** What its Search field holds. */
   search: string;
-  /** Its tags that hold the searched text, ignoring case, by name. */
+  /** Its tags whose name holds the searched text, ignoring case, by name. */
   chips: FilterTagChip[];
   /** How many of its tags the filter includes or excludes, whether or not the search shows them, which its header shows while above 0. */
   inUse: number;
@@ -197,13 +195,6 @@ function searched(chips: FilterTagChip[], search: string): FilterTagChip[] {
 
 export function containsIgnoringCase(list: readonly string[], value: string): boolean {
   return list.some((entry) => namesEqualIgnoringCase(entry, value));
-}
-
-function removeIgnoringCase(list: string[], value: string): void {
-  const index = list.findIndex((entry) => namesEqualIgnoringCase(entry, value));
-  if (index >= 0) {
-    list.splice(index, 1);
-  }
 }
 
 /** A source turned off on the server's tooltip, on its row and its Only this source, since its check can't change. */
@@ -588,25 +579,27 @@ export function filterHeldReason(action: FilterAction, field: GeneralField): str
   return `Correct the ${field === "minDuration" ? "minimum" : "maximum"} duration ${ending}.`;
 }
 
-/** Includes or excludes a tag, or clears it when it already is. Including takes it out of the excluded tags, and the other way round. */
-export function toggleFilterTag(filter: FilterState, tag: string, action: TagChipAction): FilterState {
+/**
+ * Includes or excludes the tag of `tagId`, or clears it when it already is. Including takes it out of the excluded
+ * tags, and the other way round.
+ */
+export function toggleFilterTag(filter: FilterState, tagId: string, action: TagChipAction): FilterState {
   const next = cloneFilterState(filter);
-  const [own, other] = action === "include" ? [next.selectedTags, next.excludedTags] : [next.excludedTags, next.selectedTags];
-  if (containsIgnoringCase(own, tag)) {
-    removeIgnoringCase(own, tag);
+  const [own, other] = action === "include" ? ["includedTagIds", "excludedTagIds"] as const : ["excludedTagIds", "includedTagIds"] as const;
+  if (next[own].includes(tagId)) {
+    next[own] = next[own].filter((id) => id !== tagId);
   } else {
-    removeIgnoringCase(other, tag);
-    own.push(tag);
+    next[other] = next[other].filter((id) => id !== tagId);
+    next[own].push(tagId);
   }
   return next;
 }
 
 /**
- * The Tags tab's categories by sort order and then name, each with its tags by name; categories without tags
- * are left out. Filter tags the catalog does not have come last, in an Uncategorized row. In a profile, the categories
- * and tags it hides, `hidden`, are left out, and a filter's tag the catalog has but the profile hides isn't one the
- * catalog doesn't have. Each shows only the tags that hold its searched text, `searches`, ignoring case, while its counts
- * cover all of them.
+ * The Tags tab's categories by sort order and then name, each with its tags by name; categories without tags are left
+ * out. A filter's tag the catalog lacks, which the next catalog change drops from it, shows nowhere. In a profile, the
+ * categories and tags it hides, `hidden`, are left out. Each shows only the tags whose name holds its searched text,
+ * `searches`, ignoring case, while its counts cover all of them.
  */
 export function filterTagCategories(
   model: TagCatalogSnapshot | null,
@@ -616,56 +609,30 @@ export function filterTagCategories(
   hidden: ProfileHidden | null = null,
   searches: FilterSearches = {}
 ): FilterTagCategory[] {
-  const chip = (name: string): FilterTagChip => ({
+  const chip = ({ id, name }: { id: string; name: string }): FilterTagChip => ({
+    id,
     name,
-    included: containsIgnoringCase(filter.selectedTags, name),
-    excluded: containsIgnoringCase(filter.excludedTags, name)
+    included: filter.includedTagIds.includes(id),
+    excluded: filter.excludedTagIds.includes(id)
   });
-  const changed = (name: string): boolean => {
-    const now = chip(name);
-    return now.included !== containsIgnoringCase(applied.selectedTags, name) || now.excluded !== containsIgnoringCase(applied.excludedTags, name);
-  };
-  const counts = (collapseKey: string, names: readonly string[]) => {
-    const chips = names.map(chip);
+  const changed = (tag: FilterTagChip): boolean =>
+    tag.included !== applied.includedTagIds.includes(tag.id) || tag.excluded !== applied.excludedTagIds.includes(tag.id);
+
+  const shown = shownCatalog(model ?? { categories: [], tags: [] }, hidden);
+  return categoriesWithTags(shown.categories, shown.tags).map(({ category, tags }) => {
+    const collapseKey = category.id;
+    const chips = tags.map(chip);
     const search = searches[collapseKey] ?? "";
     return {
-      search,
-      chips: searched(chips, search),
-      inUse: chips.filter((entry) => entry.included || entry.excluded).length,
-      unsaved: names.some(changed)
-    };
-  };
-
-  const catalog: TagCatalogSnapshot = model ?? { categories: [], tags: [] };
-  const catalogNames = new Set(
-    categoriesWithTags(catalog.categories, catalog.tags).flatMap(({ names }) => names.map((name) => name.toLowerCase()))
-  );
-  const shown = shownCatalog(catalog, hidden);
-  const blocks: FilterTagCategory[] = [];
-  for (const { category, names } of categoriesWithTags(shown.categories, shown.tags)) {
-    const collapseKey = category.id;
-    blocks.push({
       id: category.id,
       name: category.name,
       collapseKey,
       collapsed: !expanded.has(collapseKey),
       localMode: filter.categoryLocalMatchModes?.[category.id] ?? TAG_MATCH_MODE.And,
-      ...counts(collapseKey, names)
-    });
-  }
-
-  const missing = [...new Set([...filter.selectedTags, ...filter.excludedTags])]
-    .filter((name) => !catalogNames.has(name.toLowerCase()))
-    .sort(compareTagNames);
-  if (missing.length > 0) {
-    blocks.push({
-      id: null,
-      name: "Uncategorized",
-      collapseKey: UNCATEGORIZED_COLLAPSE_KEY,
-      collapsed: !expanded.has(UNCATEGORIZED_COLLAPSE_KEY),
-      localMode: filter.categoryLocalMatchModes?.[""] ?? TAG_MATCH_MODE.And,
-      ...counts(UNCATEGORIZED_COLLAPSE_KEY, missing)
-    });
-  }
-  return blocks;
+      search,
+      chips: searched(chips, search),
+      inUse: chips.filter((entry) => entry.included || entry.excluded).length,
+      unsaved: chips.some(changed)
+    };
+  });
 }

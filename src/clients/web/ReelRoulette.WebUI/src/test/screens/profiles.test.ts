@@ -92,7 +92,7 @@ function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewP
       followsAllSources: follows,
       sourceIds: follows ? [] : call.body.sourceIds,
       defaultFilter: profiles.list[0]!.defaultFilter,
-      hiddenTags: call.body.hiddenTags ?? profiles.newProfiles.hiddenTags,
+      hiddenTagIds: call.body.hiddenTagIds ?? profiles.newProfiles.hiddenTagIds,
       hiddenCategoryIds: call.body.hiddenCategoryIds ?? profiles.newProfiles.hiddenCategoryIds,
       hiddenPresetIds: call.body.hiddenPresetIds ?? profiles.newProfiles.hiddenPresetIds
     };
@@ -124,7 +124,7 @@ function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewP
       followsAllSources: follows,
       sourceIds: follows ? [] : (call.body.sourceIds ?? own.sourceIds),
       defaultFilter: call.body.defaultFilter ?? own.defaultFilter,
-      hiddenTags: call.body.hiddenTags ?? own.hiddenTags,
+      hiddenTagIds: call.body.hiddenTagIds ?? own.hiddenTagIds,
       hiddenCategoryIds: call.body.hiddenCategoryIds ?? own.hiddenCategoryIds,
       hiddenPresetIds: call.body.hiddenPresetIds ?? own.hiddenPresetIds
     };
@@ -646,19 +646,19 @@ const TAG_CATALOG = {
     { id: "places", name: "Places", sortOrder: 0 }
   ],
   tags: [
-    { name: "Mountains", categoryId: "places" },
-    { name: "Beach", categoryId: "places" },
-    { name: "Bob", categoryId: "people" },
-    { name: "Alice", categoryId: "people" },
-    { name: "Loose", categoryId: "uncategorized" }
+    { id: "t-mountains", name: "Mountains", categoryId: "places" },
+    { id: "t-beach", name: "Beach", categoryId: "places" },
+    { id: "t-bob", name: "Bob", categoryId: "people" },
+    { id: "t-alice", name: "Alice", categoryId: "people" },
+    { id: "t-loose", name: "Loose", categoryId: "uncategorized" }
   ],
   tagCounts: [],
   itemCount: 0
 };
 
 const PRESETS = [
-  { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { selectedTags: ["Dogs"] } },
-  { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { selectedTags: ["Cats"] } }
+  { id: "preset-dogs", kind: "filter" as const, name: "Dogs", filterState: { includedTagIds: ["t-dogs"] } },
+  { id: "preset-cats", kind: "filter" as const, name: "Cats", filterState: { includedTagIds: ["t-cats"] } }
 ];
 
 /** Serves the tag catalog and the presets above. */
@@ -701,8 +701,8 @@ function presetCheck(name: string): HTMLInputElement {
 }
 
 describe("Add Profile and Edit Profile's Tags and Presets", () => {
-  it("check what the profile shows, a tag it hides in another case unchecked, and save what is left unchecked as what it hides", async () => {
-    const kids = { ...KIDS_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["people"], hiddenPresetIds: ["preset-cats"] };
+  it("check what the profile shows, a tag it hides unchecked, and save what is left unchecked as what it hides", async () => {
+    const kids = { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["people"], hiddenPresetIds: ["preset-cats"] };
     const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
     await openPicker();
     await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
@@ -741,7 +741,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
 
     await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
     const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
-    expect([...body.hiddenTags].sort()).toEqual(["Alice", "Mountains"]);
+    expect([...body.hiddenTagIds].sort()).toEqual(["t-alice", "t-mountains"]);
     expect(body.hiddenCategoryIds).toEqual(["uncategorized"]);
     expect(body.hiddenPresetIds).toEqual(["preset-dogs"]);
   });
@@ -791,7 +791,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
   });
 
   it("check or uncheck every category, tag, and preset with Select all and Select none, each disabled while it would change nothing", async () => {
-    const kids = { ...KIDS_PROFILE, hiddenTags: ["Beach"] };
+    const kids = { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"] };
     const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
     await openPicker();
     await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
@@ -816,11 +816,11 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
 
     await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
     const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
-    expect([body.hiddenTags, body.hiddenCategoryIds, [...body.hiddenPresetIds].sort()]).toEqual([[], [], ["preset-cats", "preset-dogs"]]);
+    expect([body.hiddenTagIds, body.hiddenCategoryIds, [...body.hiddenPresetIds].sort()]).toEqual([[], [], ["preset-cats", "preset-dogs"]]);
   });
 
   it("check or uncheck one category's tags with its own Select all and Select none, each disabled while it would change nothing or the category is unchecked", async () => {
-    const kids = { ...KIDS_PROFILE, hiddenTags: ["Beach"] };
+    const kids = { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"] };
     const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
     await openPicker();
     await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
@@ -861,8 +861,8 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
 
     await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
     const body = server.requests("POST", "/api/profiles/kids/update")[0]!.body;
-    expect([[...body.hiddenTags].sort(), body.hiddenCategoryIds]).toEqual([
-      ["Beach", "Loose", "Mountains"],
+    expect([[...body.hiddenTagIds].sort(), body.hiddenCategoryIds]).toEqual([
+      ["t-beach", "t-loose", "t-mountains"],
       ["places", "weather", "uncategorized"]
     ]);
   });
@@ -881,7 +881,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
 
   it("start Add Profile with what a profile added later shows checked, and what it would hide unchecked", async () => {
     const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serveTagsAndPresets, {
-      hiddenTags: ["bob"],
+      hiddenTagIds: ["t-bob"],
       hiddenCategoryIds: ["Places"],
       hiddenPresetIds: ["preset-cats"]
     });
@@ -906,7 +906,7 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
 
     await waitFor(() => expect(findDialog("Add Profile")).toBeNull());
     expect(server.requests("POST", "/api/profiles/add")[0]!.body).toMatchObject({
-      hiddenTags: ["Bob"],
+      hiddenTagIds: ["t-bob"],
       hiddenCategoryIds: ["places"],
       hiddenPresetIds: ["preset-cats"]
     });

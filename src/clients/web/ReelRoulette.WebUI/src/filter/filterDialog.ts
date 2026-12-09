@@ -24,6 +24,7 @@ import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection } from "../state/serverConnection";
 import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
+import { reviseFilter, type TagCatalogChange } from "../tags/tagCatalogChange";
 import type { TagEditorModel } from "../tags/tagEditorModel";
 import { localDayText } from "../time/timeText";
 import type { components } from "../types/openapi.generated";
@@ -42,7 +43,6 @@ import {
   generalDraftAfterApply,
   generalDraftFromFilter,
   sourceChecksForLoaded,
-  containsIgnoringCase,
   filterTagCategories,
   sharedFilterReason,
   toggleFilterTag,
@@ -213,26 +213,27 @@ export interface FilterDialog extends PresetActions {
   chooseDateRange(range: DateFilterName, choice: DateRangeChoice): void;
   /** Takes a custom range's From or To, YYYY-MM-DD or empty. */
   changeDate(range: DateFilterName, end: "from" | "to", text: string): void;
-  toggleTag(name: string, action: TagChipAction): void;
+  /** Includes or excludes the tag of `tagId` in the working filter, or clears it when it already is. */
+  toggleTag(tagId: string, action: TagChipAction): void;
   /** Takes what a tag category's Search field holds, by its collapse key. */
   search(collapseKey: string, text: string): void;
   /** True combines categories with AND, false with OR. */
   setGlobalMatch(and: boolean): void;
-  /** Sets a category's match mode. The Uncategorized row's category id is empty. */
+  /** Sets the match mode of the category of `categoryId`. */
   setLocalMatch(categoryId: string, mode: TagMatchMode): void;
   /** Expands or collapses a tag category, which this device remembers. */
   toggleCategory(collapseKey: string): void;
   /**
-   * Whether the filter the tab shows includes every one of the tags, ignoring case: its working copy while it holds
+   * Whether the filter the tab shows includes every one of the tags of `tagIds`: its working copy while it holds
    * unsaved changes, and otherwise the applied filter, which it starts over from when it next shows.
    */
-  includesTags(names: readonly string[]): boolean;
+  includesTags(tagIds: readonly string[]): boolean;
   /**
    * Filter by this tag, or these tags, in a tag's menu: shows the tab on its Tags section, once the load it starts as it
-   * shows has landed, with the tags included in the working filter, until Apply, and the categories that list them
-   * expanded, their searches cleared so the tags show.
+   * shows has landed, with the tags of `tagIds` included in the working filter, until Apply, and only the categories
+   * that hold them expanded too, their searches cleared so the tags show.
    */
-  filterByTags(names: readonly string[]): Promise<void>;
+  filterByTags(tagIds: readonly string[]): Promise<void>;
   /**
    * Load into filter, in a preset row's menu: loads the filter of the preset with this id into the tab, as Load does for
    * the chosen preset, keeping Choose Preset's choice. Nothing while the working filter is already that preset's.
@@ -244,11 +245,12 @@ export interface FilterDialog extends PresetActions {
    */
   updateFromFilter(id: string): void;
   /**
-   * A tag was renamed or deleted: `revise` changes the tag lists of the working copy, the preset list, which may hold
-   * changes Apply hasn't made, so Apply doesn't put the old name back, and its saved copy, and the default filter and
-   * its saved copy, so Default stays Default and Update on Default stays disabled.
+   * The tag catalog changed: the working copy, the preset list, which may hold changes Apply hasn't made, so Apply
+   * doesn't put a merged or deleted tag back, and its saved copy, and the default filter and its saved copy, so Default
+   * stays Default and Update on Default stays disabled, each take each merged tag's id to the tag it merged into and
+   * drop the ids of tags and the match modes of categories the catalog lacks, as the server does in what it stores.
    */
-  reviseTags(revise: (selected: string[], excluded: string[]) => void): void;
+  reviseFilters(change: TagCatalogChange): void;
 }
 
 export interface FilterDialogOptions {
@@ -875,10 +877,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       }
     },
 
-    toggleTag(name, action) {
+    toggleTag(tagId, action) {
       const current = view.peek();
       if (current) {
-        update({ working: toggleFilterTag(current.working, name, action) });
+        update({ working: toggleFilterTag(current.working, tagId, action) });
       }
     },
 
@@ -920,13 +922,13 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       setExpanded(expanded);
     },
 
-    includesTags(names) {
+    includesTags(tagIds) {
       const current = view.peek();
       const shown = current?.unsaved ? current.working : store.shownApplied.peek();
-      return names.every((name) => containsIgnoringCase(shown.selectedTags, name));
+      return tagIds.every((id) => shown.includedTagIds.includes(id));
     },
 
-    async filterByTags(names) {
+    async filterByTags(tagIds) {
       dialog.showTab("tags");
       // Showing the tab starts it over from the applied filter while it holds no changes, and loads it, so the tags'
       // categories come from the catalog as it is now, which a tag saved since it last showed has changed.
@@ -936,31 +938,32 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       if (!current) {
         return;
       }
-      const working = names
-        .filter((name) => !containsIgnoringCase(current.working.selectedTags, name))
-        .reduce((filter, name) => toggleFilterTag(filter, name, "include"), current.working);
+      const working = tagIds
+        .filter((id) => !current.working.includedTagIds.includes(id))
+        .reduce((filter, id) => toggleFilterTag(filter, id, "include"), current.working);
       const holders = filterTagCategories(current.tagModel, working, current.expanded, working, store.profileHidden.peek())
-        .filter((category) => category.chips.some((chip) => containsIgnoringCase(names, chip.name)))
+        .filter((category) => category.chips.some((chip) => tagIds.includes(chip.id)))
         .map((category) => category.collapseKey);
       // A search kept from before could hide the tags it includes, so each category it expands shows all its tags.
       const searches = { ...current.searches, ...Object.fromEntries(holders.map((key) => [key, ""])) };
       setExpanded(new Set([...current.expanded, ...holders]), { working, searches });
     },
 
-    reviseTags(revise) {
+    reviseFilters(change) {
       const current = view.peek();
       if (!current) {
         return;
       }
-      const revised = (filter: FilterState): FilterState => {
-        const next = cloneFilterState(filter);
-        revise(next.selectedTags, next.excludedTags);
-        return next;
-      };
+      const revised = (filter: FilterState): FilterState => reviseFilter(filter, change);
+      const presetsRevised = (rows: readonly PresetRow[]): PresetRow[] =>
+        rows.map((preset) => {
+          const filterState = revised(preset.filterState);
+          return filterState === preset.filterState ? preset : { ...preset, filterState };
+        });
       update({
         working: revised(current.working),
-        presets: current.presets.map((preset) => ({ ...preset, filterState: revised(preset.filterState) })),
-        savedPresets: current.savedPresets.map((preset) => ({ ...preset, filterState: revised(preset.filterState) })),
+        presets: presetsRevised(current.presets),
+        savedPresets: presetsRevised(current.savedPresets),
         defaultFilter: revised(current.defaultFilter),
         savedDefaultFilter: revised(current.savedDefaultFilter)
       });

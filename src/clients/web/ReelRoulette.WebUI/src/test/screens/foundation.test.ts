@@ -39,8 +39,8 @@ const FAVORITES_PRESET = {
     audioFilter: 0,
     mediaTypeFilter: 0,
     globalMatchMode: true,
-    selectedTags: [],
-    excludedTags: [],
+    includedTagIds: [],
+    excludedTagIds: [],
     includedSourceIds: []
   }
 };

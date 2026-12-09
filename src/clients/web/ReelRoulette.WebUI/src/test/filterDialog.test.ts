@@ -20,6 +20,7 @@ import { createAppStore, type ApiPreset } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { createSourceList } from "../state/sourceList";
 import { createTagCatalog } from "../tags/tagCatalog";
+import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
@@ -54,8 +55,8 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     /** The tag catalog `POST /api/tag-editor/model` answers. */
     tagModel: {
       categories: [{ id: "places", name: "Places", sortOrder: 0 }],
-      tags: [{ name: "Beach", categoryId: "places" }]
-    } as { categories: Array<{ id: string; name: string; sortOrder: number }>; tags: Array<{ name: string; categoryId: string }> },
+      tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }]
+    } as { categories: Array<{ id: string; name: string; sortOrder: number }>; tags: Array<{ id: string; name: string; categoryId: string }> },
     modelStatus: 200,
     modelReason: null as string | null,
     modelType: "application/json",
@@ -257,6 +258,18 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
 }
 
 /** The id of the preset at `index` in the tab's list, or one no preset has past its end. */
+/**
+ * A catalog change whose catalog has the tags of `tagIds` and the categories of `categoryIds`, Places alone unless
+ * given, with `merges` as [from, into] pairs.
+ */
+function catalogChange(tagIds: string[], merges: [string, string][] = [], categoryIds: string[] = ["places"]) {
+  return tagCatalogChange({
+    categories: categoryIds.map((id, sortOrder) => ({ id, name: id, sortOrder })),
+    tags: tagIds.map((id) => ({ id, name: id, categoryId: categoryIds[0] ?? "" })),
+    merges: merges.map(([fromId, intoId]) => ({ fromId, intoId }))
+  });
+}
+
 function presetIdAt(dialog: FilterDialog, index: number): string {
   return dialog.view.value?.presets[index]?.id ?? "no-such-preset";
 }
@@ -700,10 +713,10 @@ describe("Tags tab", () => {
     const { dialog, view } = setup();
     await dialog.open();
 
-    dialog.toggleTag("Beach", "include");
+    dialog.toggleTag("t-beach", "include");
     dialog.setGlobalMatch(false);
     dialog.setLocalMatch("places", 1);
-    expect(view().working).toMatchObject({ selectedTags: ["Beach"], globalMatchMode: false, categoryLocalMatchModes: { places: 1 } });
+    expect(view().working).toMatchObject({ includedTagIds: ["t-beach"], globalMatchMode: false, categoryLocalMatchModes: { places: 1 } });
     expect(view().heading).toBe("Preset: Default*");
   });
 
@@ -725,7 +738,7 @@ describe("Tags tab", () => {
     const { dialog, view, store, server } = setup();
     server.tagModel = {
       categories: [{ id: "places", name: "Places", sortOrder: 0 }, { id: "people", name: "People", sortOrder: 1 }],
-      tags: [{ name: "Beach", categoryId: "places" }, { name: "Dana", categoryId: "people" }]
+      tags: [{ id: "t-beach", name: "Beach", categoryId: "places" }, { id: "t-dana", name: "Dana", categoryId: "people" }]
     };
     await dialog.open();
     dialog.search("places", "zzz");
@@ -735,8 +748,8 @@ describe("Tags tab", () => {
     store.pickHeaderPreset("preset-favorites");
     expect(view().searches).toEqual({ places: "zzz", people: "dan" });
 
-    await dialog.filterByTags(["Beach"]);
-    expect(view().working.selectedTags).toEqual(["Beach"]);
+    await dialog.filterByTags(["t-beach"]);
+    expect(view().working.includedTagIds).toEqual(["t-beach"]);
     expect([...view().expanded]).toEqual(["places"]);
     expect(view().searches).toEqual({ places: "", people: "dan" });
   });
@@ -1536,7 +1549,7 @@ describe("applying", () => {
     // A change to the preset list alone leaves it the default filter.
     dialog.movePreset(0, 1);
     expect(view()).toMatchObject({ filterIsDefault: true, presetsChanged: true });
-    dialog.toggleTag("Beach", "include");
+    dialog.toggleTag("t-beach", "include");
     expect(view().filterIsDefault).toBe(false);
   });
 });
@@ -1570,7 +1583,7 @@ describe("unsaved state", () => {
     id: "preset-beach",
     kind: "filter",
     name: "Beach",
-    filterState: { selectedTags: ["Beach"], categoryLocalMatchModes: { places: 0 } }
+    filterState: { includedTagIds: ["t-beach"], categoryLocalMatchModes: { places: 0 } }
   };
   const EVERY_SOURCE: ApiPreset = { id: "preset-every", kind: "filter", name: "Every source", filterState: { includedSourceIds: ["source-1", "source-2"] } };
 
@@ -1689,28 +1702,35 @@ describe("unsaved state", () => {
     expect(view()).toMatchObject({ presetsChanged: false, unsaved: false });
   });
 
-  it("a tag renamed or deleted in a saved preset changes the saved copy too, so the list has no changes and Apply saves none", async () => {
-    const beach: ApiPreset = { id: "preset-beach", kind: "filter", name: "Beach", filterState: { selectedTags: ["Beach", "Sunset"] } };
+  it("a tag merged or deleted in a saved preset changes the saved copy too, so the list has no changes and Apply saves none", async () => {
+    const beach: ApiPreset = { id: "preset-beach", kind: "filter", name: "Beach", filterState: { includedTagIds: ["t-beach", "t-sunset"] } };
     const { dialog, view, server } = setup([FAVORITES, beach]);
     await dialog.open();
     const unchanged = { presetsChanged: false, unsaved: false };
-    /** Renames a tag, or deletes it without a new name, as the tag editor's revision does. */
-    const revision = (name: string, renamed?: string) => (selected: string[]) => {
-      const at = selected.indexOf(name);
-      if (at >= 0) {
-        selected.splice(at, 1, ...(renamed ? [renamed] : []));
-      }
-    };
 
-    dialog.reviseTags(revision("Beach", "Shore"));
-    expect(view().presets[1]!.filterState.selectedTags).toEqual(["Shore", "Sunset"]);
+    // Beach merged into Shore.
+    dialog.reviseFilters(catalogChange(["t-shore", "t-sunset"], [["t-beach", "t-shore"]]));
+    expect(view().presets[1]!.filterState.includedTagIds).toEqual(["t-shore", "t-sunset"]);
     expect(view()).toMatchObject(unchanged);
-    dialog.reviseTags(revision("Sunset"));
-    expect(view().presets[1]!.filterState.selectedTags).toEqual(["Shore"]);
+    // Sunset deleted.
+    dialog.reviseFilters(catalogChange(["t-shore"]));
+    expect(view().presets[1]!.filterState.includedTagIds).toEqual(["t-shore"]);
     expect(view()).toMatchObject(unchanged);
 
     await dialog.apply();
     expect(presetSaves(server)).toHaveLength(0);
+  });
+
+  it("a tag merged or deleted in the working filter's unsaved changes takes them along, keeping them unsaved", async () => {
+    const { dialog, view } = setup([FAVORITES]);
+    await dialog.open();
+    dialog.toggleTag("t-beach", "include");
+    dialog.toggleTag("t-sunset", "exclude");
+    dialog.setLocalMatch("places", 1);
+
+    dialog.reviseFilters(catalogChange(["t-shore"], [["t-beach", "t-shore"]], []));
+    expect(view().working).toMatchObject({ includedTagIds: ["t-shore"], excludedTagIds: [], categoryLocalMatchModes: null });
+    expect(view().unsaved).toBe(true);
   });
 
   it("Clear all puts the preset list back to the saved copy, not to a list loaded since", async () => {
@@ -2138,7 +2158,7 @@ describe("server events", () => {
 describe("presets in a profile", () => {
   /** Kids, showing every source, those added later included, and hiding nothing until a test says. */
   const KIDS: Profile = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [] };
-  const NOTHING_HIDDEN = { hiddenTags: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
+  const NOTHING_HIDDEN = { hiddenTagIds: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
   /** Places has Alps and Beach, and Mood has Calm. */
   const TAG_MODEL = {
     categories: [
@@ -2146,9 +2166,9 @@ describe("presets in a profile", () => {
       { id: "mood", name: "Mood", sortOrder: 1 }
     ],
     tags: [
-      { name: "Alps", categoryId: "places" },
-      { name: "Beach", categoryId: "places" },
-      { name: "Calm", categoryId: "mood" }
+      { id: "t-alps", name: "Alps", categoryId: "places" },
+      { id: "t-beach", name: "Beach", categoryId: "places" },
+      { id: "t-calm", name: "Calm", categoryId: "mood" }
     ]
   };
   /** A preset with conditions on Alps, Beach, and Calm, and Mood matched with ANY. */
@@ -2156,7 +2176,7 @@ describe("presets in a profile", () => {
     id: "preset-sunny",
     kind: "filter",
     name: "Sunny",
-    filterState: { selectedTags: ["Alps", "Beach"], excludedTags: ["Calm"], categoryLocalMatchModes: { mood: 1 } }
+    filterState: { includedTagIds: ["t-alps", "t-beach"], excludedTagIds: ["t-calm"], categoryLocalMatchModes: { mood: 1 } }
   };
 
   /** A device on `active`, with `profiles` listed, the default profile first, and the tag model above. */
@@ -2184,14 +2204,14 @@ describe("presets in a profile", () => {
   });
 
   it("follows the applied preset when the profile shows a hidden tag again, while the tab has no changes of its own", async () => {
-    const hiding = { ...KIDS, hiddenTags: ["Beach"] };
+    const hiding = { ...KIDS, hiddenTagIds: ["t-beach"] };
     const { dialog, view, store } = inProfile(hiding, [FAVORITES, SUNNY]);
     store.pickHeaderPreset(SUNNY.id);
     await dialog.open();
-    expect(view().working.selectedTags).toEqual(["Alps"]);
+    expect(view().working.includedTagIds).toEqual(["t-alps"]);
 
     store.takeProfiles([MAIN_PROFILE, KIDS], NOTHING_HIDDEN);
-    expect(view().working.selectedTags).toEqual(["Alps", "Beach"]);
+    expect(view().working.includedTagIds).toEqual(["t-alps", "t-beach"]);
     expect(view().unsaved).toBe(false);
     expect(view().heading).toBe("Preset: Sunny");
 
@@ -2199,16 +2219,16 @@ describe("presets in a profile", () => {
     store.takeProfiles([MAIN_PROFILE, hiding], NOTHING_HIDDEN);
     dialog.changeGeneral({ onlyKnownLoudness: true });
     store.takeProfiles([MAIN_PROFILE, KIDS], NOTHING_HIDDEN);
-    expect(view().working.selectedTags).toEqual(["Alps"]);
+    expect(view().working.includedTagIds).toEqual(["t-alps"]);
     expect(view().working.onlyKnownLoudness).toBe(true);
   });
 
   it("starts from the applied filter, loads a preset, and clears all without the conditions on hidden tags, naming the preset unmodified", async () => {
     // Kids hides Beach and Mood, so Calm too.
-    const { dialog, view, store } = inProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["mood"] }, [FAVORITES, SUNNY]);
+    const { dialog, view, store } = inProfile({ ...KIDS, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["mood"] }, [FAVORITES, SUNNY]);
     store.pickHeaderPreset(SUNNY.id);
     await dialog.open();
-    expect(view().working).toMatchObject({ selectedTags: ["Alps"], excludedTags: [], categoryLocalMatchModes: null });
+    expect(view().working).toMatchObject({ includedTagIds: ["t-alps"], excludedTagIds: [], categoryLocalMatchModes: null });
     expect(view().heading).toBe("Preset: Sunny");
     expect(view().unsaved).toBe(false);
 
@@ -2217,21 +2237,21 @@ describe("presets in a profile", () => {
     expect(view().heading).toBe("Preset: Default");
     dialog.choosePreset(SUNNY.id);
     dialog.loadPreset();
-    expect(view().working).toMatchObject({ selectedTags: ["Alps"], excludedTags: [], categoryLocalMatchModes: null });
+    expect(view().working).toMatchObject({ includedTagIds: ["t-alps"], excludedTagIds: [], categoryLocalMatchModes: null });
     expect([view().heading, view().loadDisabled, view().unsaved]).toEqual(["Preset: Sunny", true, false]);
 
-    store.takeProfiles([MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"], hiddenCategoryIds: ["mood"], defaultFilter: { selectedTags: ["Beach", "Alps"] } }]);
+    store.takeProfiles([MAIN_PROFILE, { ...KIDS, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["mood"], defaultFilter: { includedTagIds: ["t-beach", "t-alps"] } }]);
     dialog.clearAll();
-    expect(view().working.selectedTags).toEqual(["Alps"]);
+    expect(view().working.includedTagIds).toEqual(["t-alps"]);
     expect(view().heading).toBe("Preset: Default");
   });
 
   it("compares filters without the conditions on the tags and sources the profile hides, for the heading, Load, the dots, and the presets that hold a filter", async () => {
     // Kids shows only the first source and hides Beach, so the preset's second source and Beach don't count.
-    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTags: ["Beach"] };
-    const sourced: ApiPreset = { id: "preset-sourced", kind: "filter", name: "Sourced", filterState: { selectedTags: ["Alps", "Beach"], includedSourceIds: ["source-1", "source-2"] } };
+    const kids = { ...KIDS_PROFILE, sourceIds: ["source-1"], hiddenTagIds: ["t-beach"] };
+    const sourced: ApiPreset = { id: "preset-sourced", kind: "filter", name: "Sourced", filterState: { includedTagIds: ["t-alps", "t-beach"], includedSourceIds: ["source-1", "source-2"] } };
     // The same filter as the profile sees it.
-    const alpsHere: ApiPreset = { id: "preset-alps", kind: "filter", name: "Alps here", filterState: { selectedTags: ["Alps"], includedSourceIds: ["source-1"] } };
+    const alpsHere: ApiPreset = { id: "preset-alps", kind: "filter", name: "Alps here", filterState: { includedTagIds: ["t-alps"], includedSourceIds: ["source-1"] } };
     const { dialog, view, store } = inProfile(kids, [FAVORITES, sourced, alpsHere]);
     store.pickHeaderPreset(sourced.id);
     await dialog.open();
@@ -2251,7 +2271,7 @@ describe("presets in a profile", () => {
   });
 
   it("sends a preset's update only when its filter differs as the profile sees it", async () => {
-    const { dialog, view, store, server } = inProfile({ ...KIDS, hiddenTags: ["Beach"] }, [FAVORITES, SUNNY]);
+    const { dialog, view, store, server } = inProfile({ ...KIDS, hiddenTagIds: ["t-beach"] }, [FAVORITES, SUNNY]);
     store.pickHeaderPreset(SUNNY.id);
     await dialog.open();
     dialog.choosePreset(SUNNY.id);
@@ -2260,7 +2280,7 @@ describe("presets in a profile", () => {
     dialog.updatePreset();
     dialog.changeGeneral({ onlyKnownLoudness: false });
     dialog.updatePreset();
-    expect(view().presets.find((row) => row.id === SUNNY.id)!.filterState.selectedTags).toEqual(["Alps"]);
+    expect(view().presets.find((row) => row.id === SUNNY.id)!.filterState.includedTagIds).toEqual(["t-alps"]);
     expect([view().presetsChanged, view().unsaved]).toEqual([false, false]);
     // Another change saves the list, without that update.
     dialog.editPreset(FAVORITES.id);
@@ -2304,7 +2324,7 @@ describe("presets in a profile", () => {
   it("tells for each preset whether Update from filter can save into it, checking a hidden preset's filter only where the server stores the tab's", async () => {
     // Kids hides Beach and Recent. Favorites has no condition on Beach, so updating it would store Recent's filter, while
     // Sunny has one, which the server keeps, so it is left to the server.
-    const { dialog, view } = inProfile({ ...KIDS, hiddenTags: ["Beach"], hiddenPresetIds: [RECENT.id] }, [FAVORITES, SUNNY, RECENT]);
+    const { dialog, view } = inProfile({ ...KIDS, hiddenTagIds: ["t-beach"], hiddenPresetIds: [RECENT.id] }, [FAVORITES, SUNNY, RECENT]);
     await dialog.open();
     dialog.changeGeneral({ onlyNeverPlayed: true });
     expect(view().updateFromFilterReasons[FAVORITES.id]).toBe(HIDDEN_PRESET_FILTER_REASON);
@@ -2564,18 +2584,16 @@ describe("the profile's default filter", () => {
     expect([server.requests.length - before, view().unsaved, store.appliedFilter.value.onlyKnownLoudness]).toEqual([0, true, false]);
   });
 
-  it("takes a renamed tag into the tab's default filter and its saved copy, so Default stays Default", async () => {
+  it("takes a merged tag into the tab's default filter and its saved copy, so Default stays Default", async () => {
     const { dialog, view, store } = setup([FAVORITES]);
-    store.takeProfiles([{ ...MAIN_PROFILE, defaultFilter: { excludedTags: ["Beach"] } }]);
+    store.takeProfiles([{ ...MAIN_PROFILE, defaultFilter: { excludedTagIds: ["t-beach"] } }]);
     await dialog.open();
     dialog.loadPreset();
     expect(view().filterIsDefault).toBe(true);
 
-    dialog.reviseTags((selected, excluded) => {
-      excluded.splice(0, excluded.length, ...excluded.map((tag) => (tag === "Beach" ? "Shore" : tag)));
-    });
-    expect(view().defaultFilter.excludedTags).toEqual(["Shore"]);
-    expect(view().savedDefaultFilter.excludedTags).toEqual(["Shore"]);
+    dialog.reviseFilters(catalogChange(["t-shore"], [["t-beach", "t-shore"]]));
+    expect(view().defaultFilter.excludedTagIds).toEqual(["t-shore"]);
+    expect(view().savedDefaultFilter.excludedTagIds).toEqual(["t-shore"]);
     expect(view().filterIsDefault).toBe(true);
     expect(view().actions.updatePreset).toEqual({ ...DISABLED, reason: DEFAULT_FILTER_ALREADY_REASON });
   });

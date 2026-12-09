@@ -294,7 +294,7 @@ describe("keyboard shortcuts", () => {
 
   it("after a pick from a dropdown, focus has left it, so → after a preset pick plays the next item", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
-    server.on("GET", "/api/presets", () => json([{ id: "preset-favorites", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] } }]));
+    server.on("GET", "/api/presets", () => json([{ id: "preset-favorites", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only", includedTagIds: [], excludedTagIds: [], includedSourceIds: [] } }]));
     await mount(server);
     await press("k");
     await loadVideo(65);

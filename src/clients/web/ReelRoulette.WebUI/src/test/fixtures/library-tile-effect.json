@@ -5,7 +5,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -15,7 +15,7 @@
     "loaded": true,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "LastPlayed",
     "expected": "patch"
   },
@@ -25,7 +25,7 @@
     "loaded": true,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -35,7 +35,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "off", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "off", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -45,7 +45,7 @@
     "loaded": true,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -55,7 +55,7 @@
     "loaded": true,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -64,7 +64,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "off", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "off", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -73,7 +73,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -82,7 +82,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -91,7 +91,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "off", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "off", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -100,7 +100,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -110,7 +110,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -120,7 +120,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -130,7 +130,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -140,7 +140,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -150,7 +150,7 @@
     "loaded": false,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -160,7 +160,7 @@
     "loaded": false,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -168,7 +168,7 @@
     "name": "playback on a loaded tile under name sort patches",
     "event": "playback",
     "loaded": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -176,7 +176,7 @@
     "name": "playback on a loaded tile under duration sort patches",
     "event": "playback",
     "loaded": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Duration",
     "expected": "patch"
   },
@@ -184,7 +184,7 @@
     "name": "playback on a loaded tile under last played sort reloads",
     "event": "playback",
     "loaded": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "LastPlayed",
     "expected": "reload"
   },
@@ -192,7 +192,7 @@
     "name": "playback on a loaded tile under play count sort reloads",
     "event": "playback",
     "loaded": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "PlayCount",
     "expected": "reload"
   },
@@ -200,7 +200,7 @@
     "name": "playback on a loaded tile under onlyNeverPlayed reloads",
     "event": "playback",
     "loaded": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -208,7 +208,7 @@
     "name": "playback on an unloaded item under name sort patches",
     "event": "playback",
     "loaded": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -217,7 +217,7 @@
     "event": "playback",
     "loaded": false,
     "playCount": 1,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -226,7 +226,7 @@
     "event": "playback",
     "loaded": false,
     "playCount": 3,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": true, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -234,7 +234,7 @@
     "name": "playback on an unloaded item under last played sort reloads because it can move into the window",
     "event": "playback",
     "loaded": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "LastPlayed",
     "expected": "reload"
   },
@@ -242,9 +242,9 @@
     "name": "tag change on a loaded tile without tag filters patches",
     "event": "tags",
     "loaded": true,
-    "addedTags": ["Beach"],
-    "removedTags": ["City"],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "addedTagIds": ["t-beach"],
+    "removedTagIds": ["t-city"],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -252,29 +252,29 @@
     "name": "adding an unrelated tag to a loaded tile under a tag filter patches",
     "event": "tags",
     "loaded": true,
-    "addedTags": ["Night"],
-    "removedTags": [],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": ["Skip"] },
+    "addedTagIds": ["t-night"],
+    "removedTagIds": [],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": ["t-skip"] },
     "sortMode": "Name",
     "expected": "patch"
   },
   {
-    "name": "adding a selected tag to a loaded tile patches because it still matches",
+    "name": "adding an included tag to a loaded tile patches because it still matches",
     "event": "tags",
     "loaded": true,
-    "addedTags": ["beach"],
-    "removedTags": [],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": [] },
+    "addedTagIds": ["t-beach"],
+    "removedTagIds": [],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
   {
-    "name": "removing a selected tag from a loaded tile reloads, ignoring case",
+    "name": "removing an included tag from a loaded tile reloads",
     "event": "tags",
     "loaded": true,
-    "addedTags": [],
-    "removedTags": ["BEACH"],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": [] },
+    "addedTagIds": [],
+    "removedTagIds": ["t-beach"],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -282,19 +282,19 @@
     "name": "adding an excluded tag to a loaded tile reloads",
     "event": "tags",
     "loaded": true,
-    "addedTags": ["Skip"],
-    "removedTags": [],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": ["Skip"] },
+    "addedTagIds": ["t-skip"],
+    "removedTagIds": [],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": ["t-skip"] },
     "sortMode": "Name",
     "expected": "reload"
   },
   {
-    "name": "adding a selected tag to an unloaded item reloads",
+    "name": "adding an included tag to an unloaded item reloads",
     "event": "tags",
     "loaded": false,
-    "addedTags": ["Beach"],
-    "removedTags": [],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": [] },
+    "addedTagIds": ["t-beach"],
+    "removedTagIds": [],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -302,19 +302,19 @@
     "name": "removing an excluded tag from an unloaded item reloads",
     "event": "tags",
     "loaded": false,
-    "addedTags": [],
-    "removedTags": ["skip"],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": ["Skip"] },
+    "addedTagIds": [],
+    "removedTagIds": ["t-skip"],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": ["t-skip"] },
     "sortMode": "Name",
     "expected": "reload"
   },
   {
-    "name": "removing a selected tag from an unloaded item reloads because it may leave",
+    "name": "removing an included tag from an unloaded item reloads because it may leave",
     "event": "tags",
     "loaded": false,
-    "addedTags": [],
-    "removedTags": ["Beach"],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": [] },
+    "addedTagIds": [],
+    "removedTagIds": ["t-beach"],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -322,9 +322,9 @@
     "name": "adding an excluded tag to an unloaded item reloads because it may leave",
     "event": "tags",
     "loaded": false,
-    "addedTags": ["Skip"],
-    "removedTags": [],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": ["Skip"] },
+    "addedTagIds": ["t-skip"],
+    "removedTagIds": [],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": ["t-skip"] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -334,7 +334,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -344,7 +344,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -354,7 +354,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "off", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "off", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -364,7 +364,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "off", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "off", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -374,7 +374,7 @@
     "loaded": false,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -384,7 +384,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -393,7 +393,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -402,7 +402,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -412,7 +412,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -422,7 +422,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -432,7 +432,7 @@
     "loaded": true,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -442,7 +442,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -452,7 +452,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": false },
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -461,7 +461,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -470,7 +470,7 @@
     "event": "favorite",
     "loaded": false,
     "after": { "isFavorite": true, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -480,7 +480,7 @@
     "loaded": true,
     "rating": 3.5,
     "previousRating": null,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -490,7 +490,7 @@
     "loaded": true,
     "rating": null,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "DateAdded",
     "expected": "patch"
   },
@@ -500,7 +500,7 @@
     "loaded": true,
     "rating": 2,
     "previousRating": 1,
-    "filter": {"favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -510,7 +510,7 @@
     "loaded": true,
     "rating": 3,
     "previousRating": null,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -520,7 +520,7 @@
     "loaded": false,
     "rating": 3,
     "previousRating": null,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -530,7 +530,7 @@
     "loaded": false,
     "rating": null,
     "previousRating": 2.5,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -540,7 +540,7 @@
     "loaded": true,
     "rating": 3.5,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -550,7 +550,7 @@
     "loaded": true,
     "rating": 2.5,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -560,7 +560,7 @@
     "loaded": true,
     "rating": null,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -570,7 +570,7 @@
     "loaded": false,
     "rating": 3,
     "previousRating": 2,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -580,7 +580,7 @@
     "loaded": false,
     "rating": 5,
     "previousRating": null,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -590,7 +590,7 @@
     "loaded": false,
     "rating": 2,
     "previousRating": 1,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -600,7 +600,7 @@
     "loaded": false,
     "rating": 4.5,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -610,7 +610,7 @@
     "loaded": false,
     "rating": 2,
     "previousRating": 4,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -620,7 +620,7 @@
     "loaded": true,
     "rating": 3,
     "previousRating": 2,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Rating",
     "expected": "reload"
   },
@@ -630,7 +630,7 @@
     "loaded": false,
     "rating": null,
     "previousRating": 1,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Rating",
     "expected": "reload"
   },
@@ -640,7 +640,7 @@
     "loaded": true,
     "rating": 4,
     "previousRating": 3.5,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Rating",
     "expected": "reload"
   },
@@ -648,7 +648,7 @@
     "name": "playback on a loaded tile under a minimum rating patches",
     "event": "playback",
     "loaded": true,
-    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "selectedTags": [], "excludedTags": []},
+    "filter": {"favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "minRating": 3, "includedTagIds": [], "excludedTagIds": []},
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -658,7 +658,7 @@
     "loaded": false,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "only", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -668,7 +668,7 @@
     "loaded": false,
     "before": { "isFavorite": false, "isBlacklisted": true },
     "after": { "isFavorite": false, "isBlacklisted": false },
-    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "only", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -678,7 +678,7 @@
     "loaded": false,
     "before": { "isFavorite": true, "isBlacklisted": false },
     "after": { "isFavorite": false, "isBlacklisted": true },
-    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "excluded", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -686,9 +686,9 @@
     "name": "adding an unrelated tag to an unloaded item under a tag filter patches",
     "event": "tags",
     "loaded": false,
-    "addedTags": ["Sunset"],
-    "removedTags": ["Night"],
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": ["Beach"], "excludedTags": ["Indoor"] },
+    "addedTagIds": ["t-sunset"],
+    "removedTagIds": ["t-night"],
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": ["t-beach"], "excludedTagIds": ["t-indoor"] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -698,7 +698,7 @@
     "loaded": false,
     "rating": 4,
     "previousRating": 3,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "onlyUnrated": true, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -708,7 +708,7 @@
     "loaded": true,
     "titleChanged": true,
     "releaseDateChanged": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -718,7 +718,7 @@
     "loaded": true,
     "titleChanged": false,
     "releaseDateChanged": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "patch"
   },
@@ -728,7 +728,7 @@
     "loaded": false,
     "titleChanged": true,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "Name",
     "expected": "reload"
   },
@@ -738,7 +738,7 @@
     "loaded": false,
     "titleChanged": true,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "DateAdded",
     "expected": "reload"
   },
@@ -748,7 +748,7 @@
     "loaded": true,
     "titleChanged": true,
     "releaseDateChanged": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "DateAdded",
     "search": "rome",
     "expected": "reload"
@@ -759,7 +759,7 @@
     "loaded": true,
     "titleChanged": false,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "DateAdded",
     "search": "rome",
     "expected": "patch"
@@ -770,7 +770,7 @@
     "loaded": true,
     "titleChanged": false,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "ReleaseDate",
     "expected": "reload"
   },
@@ -780,7 +780,7 @@
     "loaded": true,
     "titleChanged": true,
     "releaseDateChanged": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "ReleaseDate",
     "expected": "reload"
   },
@@ -790,7 +790,7 @@
     "loaded": true,
     "titleChanged": false,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [], "releasedRange": { "from": "1990-01-01", "to": "1999-12-31" } },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [], "releasedRange": { "from": "1990-01-01", "to": "1999-12-31" } },
     "sortMode": "DateAdded",
     "expected": "reload"
   },
@@ -800,7 +800,7 @@
     "loaded": false,
     "titleChanged": true,
     "releaseDateChanged": true,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [], "releasedRange": "last10Years" },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [], "releasedRange": "last10Years" },
     "sortMode": "DateAdded",
     "expected": "reload"
   },
@@ -810,7 +810,7 @@
     "loaded": true,
     "titleChanged": true,
     "releaseDateChanged": false,
-    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "selectedTags": [], "excludedTags": [] },
+    "filter": { "favoritesMode": "off", "blacklistedMode": "excluded", "onlyNeverPlayed": false, "includedTagIds": [], "excludedTagIds": [] },
     "sortMode": "DateAdded",
     "expected": "reload"
   }

@@ -2641,31 +2641,29 @@ public sealed class LibraryCatalogSession
         });
     }
 
-    public bool UpdateTag(string id, string name, string? categoryId)
+    public bool UpdateTag(string id, string? name, string? categoryId)
     {
         return UpdateTag(id, name, categoryId, out _);
     }
 
     /// <summary>
-    /// Renames a tag, moves it to the category named, or both, changing only its own row; with no category named it
-    /// stays where it is. When another tag has the new name, ignoring case, the tag merges into that one, which keeps its
+    /// Renames a tag, moves it to the category named, or both, changing only its own row; with no name it keeps its
+    /// own, and with no category named it stays where it is. When another tag has the new name, ignoring case, the tag merges into that one, which keeps its
     /// id and its own visibility, takes the new name, and moves to the category of the two that isn't Uncategorized, the
     /// older one's when neither is: every item and stored filter that held the merged tag holds that one instead, an
     /// item holding both keeping one, all in one transaction. False when the catalog doesn't have the tag.
-    /// <paramref name="changedItemIds"/> are the items that held it.
+    /// <paramref name="mergedIntoId"/> is the id of the tag it merged into, or null when it didn't merge.
     /// </summary>
-    public bool UpdateTag(string id, string name, string? categoryId, out List<string> changedItemIds)
+    public bool UpdateTag(string id, string? name, string? categoryId, out string? mergedIntoId)
     {
-        changedItemIds = [];
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+        mergedIntoId = null;
+        if (string.IsNullOrWhiteSpace(id) || (name != null && string.IsNullOrWhiteSpace(name)))
         {
             return false;
         }
 
         var tagId = id.Trim();
-        var trimmed = name.Trim();
-        var fold = LibraryCatalogStore.Fold(trimmed);
-        var affected = new List<string>();
+        string? intoId = null;
         var changed = Commit((connection, transaction) =>
         {
             var tags = ReadCatalogTags(connection, transaction);
@@ -2675,7 +2673,9 @@ public sealed class LibraryCatalogSession
                 return false;
             }
 
-            affected.AddRange(ReadItemIdsForTag(connection, transaction, tagId));
+            var trimmed = name?.Trim() ?? tag.Name;
+            var fold = LibraryCatalogStore.Fold(trimmed);
+
             var category = categoryId != null ? LibraryCatalogStore.NormalizeCategoryId(categoryId) : tag.CategoryId;
             var into = tags.FirstOrDefault(row => row.NameFold == fold && row.Id != tagId);
             if (into == null)
@@ -2710,54 +2710,41 @@ public sealed class LibraryCatalogSession
                 ("$category", merged));
             DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, tagId);
             LibraryCatalogStoredValues.Revise(connection, transaction, LibraryCatalogStoredValues.ReplacingTag(tagId, into.Id), reviseRandomization: null);
+            intoId = into.Id;
             return true;
         });
         if (changed)
         {
-            changedItemIds = affected;
+            mergedIntoId = intoId;
         }
 
         return changed;
     }
 
-    public bool DeleteTag(string id)
-    {
-        return DeleteTag(id, out _);
-    }
-
     /// <summary>
     /// Deletes a tag from the catalog, every item, visibility, and every stored filter, in one transaction. False when
-    /// the catalog doesn't have it. <paramref name="changedItemIds"/> are the items that held it.
+    /// the catalog doesn't have it.
     /// </summary>
-    public bool DeleteTag(string id, out List<string> changedItemIds)
+    public bool DeleteTag(string id)
     {
-        changedItemIds = [];
         if (string.IsNullOrWhiteSpace(id))
         {
             return false;
         }
 
         var tagId = id.Trim();
-        var affected = new List<string>();
-        var removed = Commit((connection, transaction) =>
+        return Commit((connection, transaction) =>
         {
             if (LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM tags WHERE id = $id;", ("$id", tagId)) == 0)
             {
                 return false;
             }
 
-            affected.AddRange(ReadItemIdsForTag(connection, transaction, tagId));
             LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM item_tags WHERE tag_id = $id;", ("$id", tagId));
             DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Tag, tagId);
             LibraryCatalogStoredValues.Revise(connection, transaction, LibraryCatalogStoredValues.RemovingTag(tagId), reviseRandomization: null);
             return true;
         });
-        if (removed)
-        {
-            changedItemIds = affected;
-        }
-
-        return removed;
     }
 
     /// <summary>
@@ -2935,8 +2922,8 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Adds each assignment's tag to the items at its paths that don't have it, in one write, leaving out a tag the
-    /// catalog doesn't have, and answers, for each tag that gained an item, the items that gained it.
+    /// Adds each assignment's tag to its items that don't have it, in one write, leaving out a tag the catalog doesn't
+    /// have and an item id no item has, and answers, for each tag that gained an item, the items that gained it.
     /// </summary>
     public CatalogAutoTagApplyResult ApplyAutoTagAssignments(IReadOnlyList<CatalogAutoTagAssignment> assignments)
     {
@@ -2953,16 +2940,9 @@ public sealed class LibraryCatalogSession
                 }
 
                 var changedIds = new List<string>();
-                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var itemPath in assignment.ItemPaths)
+                foreach (var itemId in DistinctIds(assignment.ItemIds))
                 {
-                    if (string.IsNullOrWhiteSpace(itemPath) || !seenPaths.Add(itemPath.Trim()))
-                    {
-                        continue;
-                    }
-
-                    var itemId = ResolveItemByPath(connection, transaction, itemPath);
-                    if (itemId != null && writer.AddTagIfMissing(itemId, tagId))
+                    if (writer.IsInCatalog(itemId) && writer.AddTagIfMissing(itemId, tagId))
                     {
                         changedIds.Add(itemId);
                     }
@@ -3176,15 +3156,6 @@ public sealed class LibraryCatalogSession
         return rows;
     }
 
-    private static string? ResolveItemByPath(SqliteConnection connection, SqliteTransaction transaction, string fullPath)
-    {
-        return ScalarString(
-            connection,
-            transaction,
-            "SELECT id FROM items WHERE full_path_fold = $fold ORDER BY position LIMIT 1;",
-            ("$fold", LibraryCatalogStore.Fold(fullPath.Trim())));
-    }
-
     private static CatalogItemState? ReadItemState(SqliteConnection connection, SqliteTransaction? transaction, string identifier)
     {
         using var command = connection.CreateCommand();
@@ -3212,23 +3183,6 @@ public sealed class LibraryCatalogSession
             LastPlayedUtc = LibraryCatalogStore.ReadUtc(reader, 5),
             RatingHalfStars = reader.IsDBNull(6) ? null : reader.GetInt32(6)
         };
-    }
-
-    /// <summary>The items that hold the tag, in the order of their ids.</summary>
-    private static List<string> ReadItemIdsForTag(SqliteConnection connection, SqliteTransaction transaction, string tagId)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT item_id FROM item_tags WHERE tag_id = $tag ORDER BY item_id;";
-        command.Parameters.AddWithValue("$tag", tagId);
-        using var reader = command.ExecuteReader();
-        var ids = new List<string>();
-        while (reader.Read())
-        {
-            ids.Add(reader.GetString(0));
-        }
-
-        return ids;
     }
 
     private bool Commit(Func<SqliteConnection, SqliteTransaction, bool> mutate)
@@ -4135,7 +4089,7 @@ public sealed record CatalogItemMove(
 public sealed class CatalogAutoTagAssignment
 {
     public string TagId { get; init; } = string.Empty;
-    public IReadOnlyList<string> ItemPaths { get; init; } = [];
+    public IReadOnlyList<string> ItemIds { get; init; } = [];
 }
 
 public sealed class CatalogAutoTagAppliedAssignment

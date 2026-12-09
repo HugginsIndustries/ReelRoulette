@@ -511,7 +511,6 @@ function TagsPanel({ view }: { view: FilterDialogView }) {
  */
 function TagCategory({ category }: { category: FilterTagCategory }) {
   const { filterDialog } = useApp();
-  const categoryId = category.id ?? "";
   return (
     <Category
       name={category.name}
@@ -521,7 +520,7 @@ function TagCategory({ category }: { category: FilterTagCategory }) {
       unsaved={category.unsaved}
       onToggle={() => filterDialog.toggleCategory(category.collapseKey)}
       controls={
-        <select class="ctl ctl-small" data-cat-id={categoryId} aria-label={`Match mode for ${category.name}`} title="Match mode" value={String(category.localMode)} onChange={(event) => filterDialog.setLocalMatch(categoryId, Number.parseInt(event.currentTarget.value, 10) === TAG_MATCH_MODE.Or ? TAG_MATCH_MODE.Or : TAG_MATCH_MODE.And)}>
+        <select class="ctl ctl-small" data-cat-id={category.id} aria-label={`Match mode for ${category.name}`} title="Match mode" value={String(category.localMode)} onChange={(event) => filterDialog.setLocalMatch(category.id, Number.parseInt(event.currentTarget.value, 10) === TAG_MATCH_MODE.Or ? TAG_MATCH_MODE.Or : TAG_MATCH_MODE.And)}>
           <option value={String(TAG_MATCH_MODE.And)}>AND</option>
           <option value={String(TAG_MATCH_MODE.Or)}>OR</option>
         </select>
@@ -529,7 +528,7 @@ function TagCategory({ category }: { category: FilterTagCategory }) {
     >
       <SearchField collapseKey={category.collapseKey} name={category.name} search={category.search} />
       {category.chips.map((chip) => (
-        <TagChip key={chip.name} chip={chip} />
+        <TagChip key={chip.id} chip={chip} />
       ))}
     </Category>
   );
@@ -558,8 +557,8 @@ function TagChip({ chip }: { chip: FilterTagChip }) {
   return (
     <div class={`tag-chip${state}`}>
       <span class="tag-chip-label">{chip.name}</span>
-      <button type="button" class={chip.included ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Include" aria-label={`Include ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "include")}><span class="material-symbol-icon">add</span></button>
-      <button type="button" class={chip.excluded ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Exclude" aria-label={`Exclude ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.name, "exclude")}><span class="material-symbol-icon">remove</span></button>
+      <button type="button" class={chip.included ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Include" aria-label={`Include ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.id, "include")}><span class="material-symbol-icon">add</span></button>
+      <button type="button" class={chip.excluded ? "icon-btn icon-btn-on-color is-selected" : "icon-btn icon-btn-on-color"} title="Exclude" aria-label={`Exclude ${chip.name}`} onClick={() => filterDialog.toggleTag(chip.id, "exclude")}><span class="material-symbol-icon">remove</span></button>
     </div>
   );
 }

@@ -69,7 +69,7 @@ Core/server domain services own business rules and persisted state semantics.
   - Tag-editor model reads and tag-editor writes (item tags, categories, tags, and auto-tag apply) update those rows.
   - The source list reads those rows, and enabling, disabling, and updating a source, its name and media types in one write, update its row.
   - The tag table is the catalog's tag list, and items, visibility, and stored filters hold a tag by its id.
-  - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `retargetTagFilter` to `shared/fixtures/filter-tag-retarget.json`), and a category's delete removes its id from stored filters and randomization settings.
+  - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `mergeTagId` and `removeTagId` to `shared/fixtures/filter-tag-merge-delete.json`), and a category's delete removes its id from stored filters and randomization settings.
   - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, and have playback stats to clear, by clear-stats' own rule, in chunks of ids.
   - Library stats are one SQL pass grouped by source id and media type and include the loudness baseline and the count of rated items.
@@ -126,7 +126,7 @@ Core/server domain services own business rules and persisted state semantics.
   - Updating a preset gives its new values or filter to the profiles using it unchanged, in the session's same write (`UpdatePresetContent`).
   - Each preset has an id of its own, which `PresetResponse.id` carries, and creating, updating, renaming, reordering, or deleting one through its route under `/api/presets/` writes only that preset and publishes `presetCatalogChanged`.
   - a filter preset holding the default filter or another's by Core's `FilterStateComparison`, or a preset with another of its kind's name, is refused, and a write that throws or changes no catalog row is not saved, changes nothing, answers 500, and gets a `last.log` warning.
-  - A filter preset's filter is held and stored with its tags by id, and taken and given by name through `TagNameAdapter`.
+  - A filter preset's filter holds its tags by id.
   - A tag's delete or merge, and a category's delete, change the presets that hold it in the catalog's own write, run within the preset lock, after which the service reads its presets again; neither is refused for the filters it leaves.
   - A preset update in a profile keeps the stored conditions on what the profile hides, through `ProfilePresetUpdate`, and the refusals above apply to the filter as it would be stored.
 - `src/core/ReelRoulette.Server/Services/LibrarySourceService.cs`
@@ -140,11 +140,8 @@ Core/server domain services own business rules and persisted state semantics.
   - A new profile takes the default profile's default filter.
   - It resolves a request's profile to a `LibraryProfileView` of what it shows: every source and tag for no profile or an id the catalog doesn't have, which gets one `last.log` line the first time it comes, and every source for a profile that follows all sources.
   - It writes visibility, that of a list of tags, categories, and presets in one write with one event, and what a profile hides, refused on the default profile, and publishes `profilesChanged` once after a tag, category, preset, or source write that changed what a profile hides, a profile's chosen sources, or a profile's default filter.
-  - Profiles hold hidden tags and filters' tags by id, taken and given by name through `TagNameAdapter`, and a tag's delete or merge changes their default and current filters in the catalog's own write, publishing `profilesChanged` when what the profile list shows changed.
+  - Profiles hold hidden tags and filters' tags by id, and a tag's delete or merge changes their default and current filters in the catalog's own write, publishing `profilesChanged` when what the profile list shows changed.
   - It reads what each profile keeps for its devices, its settings, randomization options, and current filter, with whether each kind's values are still exactly their preset's, or Default's. It changes only the values a save names, or replaces every one and remembers the preset they came from, and stores a current filter saved as its preset's own as that preset has it now, publishing nothing.
-- `src/core/ReelRoulette.Server/Services/TagNameAdapter.cs`
-  - the API's tag names to the catalog's tag ids and back, by the catalog's fold, in filters (`selectedTags` and `excludedTags` to `includedTagIds` and `excludedTagIds`, each key where it was), items, hidden tags, visibility, the tag editor's routes, Auto Tag, and summaries, exact while tag names are unique across the library.
-  - A name no tag has passes through as itself, and an id no tag has goes back out as itself.
 - `src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`
   - core-owned runtime settings persistence/flow where applicable.
 
@@ -167,10 +164,10 @@ Boundary:
   - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
   - `POST /api/tag-editor/apply-item-tags` and `POST /api/autotag/apply`, whose `itemTagsChanged` lists the items.
   - an event that would list more than 1,000 items is published as `resyncRequired` in its place (`PublishListingItems` in `ServerStateService`), with one for all of an Auto Tag apply's (`PublishEachListingItems`), as clear-stats' resync is, with the revision before it and its own.
-  - A tag rename's or delete's `itemTagsChanged` is published whole, since other devices retarget their filters from it.
+  - The tag create, update, and delete, category upsert and delete handlers publish `tagCatalogChanged`, with a merge's ids in `merges`, and no `itemTagsChanged`, and answer 200 with no body; tag update, delete, and apply and Auto Tag apply refuse a tag id the catalog doesn't have.
   - Item-tag writes go through one set of statements prepared per write that find an item's rows by its primary key (`ItemTagWriter` in `LibraryCatalogSession`).
   - the profile routes under `/api/profiles`, those of what a profile keeps for its devices included, which `LibraryProfileService` serves, and the `profileId` of the library query, the ids-only query, random picks, their cycle and its reset, Auto Tag's scan, and library stats, which each handler resolves to the profile's view for the service it calls, and the preset update's `profileId`.
-  - `POST /api/profiles/visibility`, and the tag rename and delete, category delete, and preset delete handlers, which write through `LibraryProfileService.WriteTrackingVisibility`.
+  - `POST /api/profiles/visibility`, and the tag update and delete, category delete, and preset delete handlers, which write through `LibraryProfileService.WriteTrackingVisibility`.
   - `randomCycleChanged`, published after each random pick and each reset, with the profile whose cycle changed.
   - the item events' `sourceId`, read with each item's values before the change.
   - `POST /api/show-in-file-manager/{itemId}`, accepted only from localhost, as `LocalRequest` decides, and the `api.showInFileManager` capability, which `/api/version` lists only for a caller that route would accept.
@@ -485,7 +482,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - keeps what Selected file shows, which Show info or Edit metadata… in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
     - shows both files' tags the active profile shows, leaving out those it hides.
     - takes a 404 for the playing item, which has left the catalog, as no item, so the library still loads.
-    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags' catalog order) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
+    - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags, named and ordered by the tag catalog) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
     - the stars' changes, for either file, through the ratings service.
     - Show exact times, kept per device.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
@@ -512,7 +509,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a failed load keeps the baseline it has, relays `audio=baseline-load-failed error=<reason>`, and is tried again every 5 seconds, relaying nothing more, until one succeeds, the server runs without a library or asks for pairing, or the connection stops.
     - a 401 relays nothing and isn't tried again.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagCatalog.ts`
-  - the tag catalog the Tags, Filter, Info, and Randomization tabs, the Library tab's Random line, and Add Profile and Edit Profile share, kept in the store's signal so what the active profile hides can place tags in their categories: the Tags and Filter tabs give it each catalog they load, `tagCatalogChanged` brings the new one, a resync drops it, and it loads `POST /api/tag-editor/model` with no items when asked, or while the active profile hides a category, whose tags only it places, and none has loaded, and afresh for the Filter tab, either load sharing one already on its way.
+  - the tag catalog the Tags, Filter, Info, and Randomization tabs, the Library tab's Random line, Auto Tag, duplicate review, and Add Profile and Edit Profile share, kept in the store's signal so what the active profile hides can place tags in their categories: the Tags and Filter tabs give it each catalog they load, `tagCatalogChanged` brings the new one, a resync drops it, and it loads `POST /api/tag-editor/model` with no items when asked, or, while none has loaded, while the active profile hides a category, whose tags only it places, or Auto Tag's rows or duplicate review's cards show, whose tags only it names, and afresh for the Filter tab, either load sharing one already on its way.
+  - after each resync, which may have missed a delete or merge, the catalog given to what holds tag ids once the connection says the presets reload the resync asked for has ended, loaded or not, so the applied preset follows a missed merge first: the one loaded since the resync, or one it loads. A load that fails gives nothing and relays `tags=resync-load-failed`, unless it was a 401, which relayed its own line.
+  - the catalog's tags by id, and the tags of a list of ids, leaving out an id it lacks, which the Info tab, Auto Tag, and duplicate review name tags by.
+- `src/clients/web/ReelRoulette.WebUI/src/tags/tagCatalogChange.ts`
+  - what a `tagCatalogChanged` tells a device about the ids it holds, the tags it merged and the tags and categories it has, which every handler of the event applies to what it holds: a list of tag ids, a filter, its match modes, and a list of category ids, each merged id moved to the tag it merged into and each id the catalog lacks dropped.
+  - a merge's and a delete's change to a list of tag ids, locked with the server's `ReplacingTag` and `RemovingTag` to `shared/fixtures/filter-tag-merge-delete.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/uncategorized.ts`
   - Uncategorized's id, and whether a category id is it, or no id, which reads as it.
 - `src/clients/web/ReelRoulette.WebUI/src/settings/settings.ts`
@@ -674,7 +676,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a switch, which reads the new profile's and then enters it, and which a later one or choosing the active profile drops, with the store's `switchingProfile` on until it's done or dropped, so no tab's Apply starts.
   - moving a device whose active profile a list lacks, or the server doesn't have, to the default profile, popping up why once unless this device deleted it.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profileVisibility.ts`
-  - what a profile hides, by tag name, category id, and preset id, ignoring case, a tag hidden with its category by the catalog's first entry for it, and whether it shows a tag, category, or preset.
+  - what a profile hides, by tag id, category id, ignoring case, and preset id, a tag hidden with its category by the catalog, and whether it shows a tag, category, or preset.
   - a filter as a profile applies it, without its conditions on the tags it hides, locked to `shared/fixtures/profile-filter-projection.json` as Core's `ProfileFilterProjection` is, and as it compares it, with its sources cut to the profile's own.
   - the full order once a shown category or preset is dragged, moving only the dragged one.
   - Show in's choice, from the profile list, every profile for one not saved yet, and as a change in the visibility route's request.
@@ -713,7 +715,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the library's baseline, loudness normalization on the playing item and that baseline, compression and its settings, the audio stage, which applies normalization's gain and compression's compressor and asks the player for a new video element once Enhanced audio is off.
     - player, the ratings this device sets and shows, the player's rating on them, the playing item, and the audio stage, the player's controls on whether playback waits for the user and on the bell's list or the rating's popover.
     - the file items for the menus that act on a file, ambient mode on the settings, the playing item, and the player's media failure, the context menu, which a library tile's menu opens in.
-    - library, the tag catalog the Filter, Tags, Info, and Randomization tabs and the Library tab's Random line share, filter dialog, Auto Tag, the filter retargeting, tag editor, the profiles, info tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
+    - library, the tag catalog the Filter, Tags, Info, and Randomization tabs, the Library tab's Random line, Auto Tag, and duplicate review share, filter dialog, Auto Tag, tag editor, the catalog's changes to the filters, presets, and tiles the page holds, the profiles, info tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
     - admin, on the control access, the in-app dialogs, the notifications, and the device store, which keeps its layout.
     - what the profile keeps: its values, their saves, and the profile loader, whose read each play waits for and which a tab that shows the values asks again as it opens.
     - from the runtime config and a page reload when one is given, or the browser's own, for the update notice.
@@ -958,7 +960,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a filter with the General tab's durations and date ranges as their fields read.
   - the source list the fields were filled from, which checking the same sources again keeps, through loads of the sources.
   - include and exclude toggles.
-  - the Tags section's categories with Uncategorized for filter tags the catalog does not have, each with how many of its tags the filter uses and whether they differ from the applied filter, and its tags narrowed to those holding its searched text, leaving out those the active profile hides, which never count as tags the catalog doesn't have.
+  - the Tags section's categories, each with how many of its tags the filter uses and whether they differ from the applied filter, and its tags, by id, narrowed to those whose names hold its searched text, leaving out those the active profile hides; a filter tag the catalog lacks has no chip.
   - source names, which admin uses too, and labels.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetNames.ts`
   - Default's name, a preset found by its id, and the problems with a new preset's name and Edit Preset's, flagging a name another preset has, worded apart when only one the active profile hides has it. `src/text/names.ts` compares two names ignoring case.
@@ -992,8 +994,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Each popup and log line names a settings or randomization preset's kind, and compares what one holds whatever the order of its values.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterSummaryModel.ts`
   - the Library tab's Filters line: the applied filters it names, in order, by the Filter tab's labels, with the minimum rating in stars, the chosen sources counted out of those listed, and a custom date range in the device's own date format, and what goes before and between them.
-- `src/clients/web/ReelRoulette.WebUI/src/filter/retargetFilters.ts`
-  - a renamed or deleted tag's rewrite in every filter the page holds: the presets, as a new list that keeps the presets that don't name the tag, each profile's default filter, and the applied filter, all changed together, then the library's filter and the Filter tab's unsaved changes, rebuilding the preset dropdown when the presets or the applied filter change.
+- `src/clients/web/ReelRoulette.WebUI/src/filter/catalogFilters.ts`
+  - each `tagCatalogChanged`'s change to what the page holds, as the server made it to what it stores, since no preset event comes for it: the presets' filters and tag spread, the applied filter, each profile's default filter, the Randomization tab's saved and held tag spread, and the Filter tab's unsaved changes, all changed together, then the loaded tiles' merged tags, rebuilding the preset dropdown when the presets or the applied filter change, and querying the library again when its filter changed or, for a `tagCatalogChanged`, while it names any tag. The catalog after a resync drops the ids it lacks the same way.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditor.ts`
   - the Tags tab's tag editor's state and actions:
     - what it edits (`TagEditTarget`), the playing item, which it follows unless it holds an add or remove for its item or a save hasn't landed, a tile's item or the selection that Edit tags… points it at (`editTags`), after asking to discard adds and removes held for other items, a selection followed while it lasts and kept once it ends while adds or removes are held, and a chosen tile's item kept until another item plays, a save sent for it lands, or Discard changes, while none are held.
@@ -1013,12 +1015,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Auto Tag's Apply, sent in the background as a save of its own.
     - Save, which drops changes that cancel out and sends nothing, or plans the steps, updates the loaded tiles, shows the changes as saved, dropping a tag model load sent before it, and posts the steps in the background, putting tiles back for a refused step and showing the tags as they were.
     - once a save or apply lands, the editor follows the playing item and loads the tag model again.
-  - It renames or removes a saved tag, or another client's renamed or deleted tag that a file has, in the page's filters, through `retargetFilters.ts`, and in its own held changes, clears Auto Tag's kept scan, though not for a save that only moves a tag to another category, and loads the tag model again while it shows. It skips the tile patch for its own item-tag events.
-  - Another client's rename or delete of a tag no file has comes only as `tagCatalogChanged`, without the old name, and changes neither the page's filters nor the held changes. It still clears Auto Tag's kept scan when one of the scan's tags has left the catalog.
+  - On each `tagCatalogChanged`, and the catalog after a resync, its held changes follow a tag merged into another and drop one the catalog no longer has, keeping a new tag Save hasn't created, and it loads the tag model again while it shows, keeping them, after a resync only while it holds changes, since the resync loaded it otherwise. It skips the tile patch for its own item-tag events.
   - Nothing loads or saves while the server runs without a library, and while the tab shows it loads once the server is ready, keeping its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagSelection.ts`
-  - the Tags tab's selection, the tags picked by name, through `selection.ts`: what a click on a tag does, Shift+click's range over the tags in expanded categories, and Select all tags, which expands the category.
-  - Tags the tab no longer has under that name leave it, and a profile switch ends it.
+  - the Tags tab's selection, the tags picked by id, through `selection.ts`: what a click on a tag does, Shift+click's range over the tags in expanded categories, and Select all tags, which expands the category.
+  - A tag merged into another gives its place to that tag, tags the tab no longer shows leave it, and a profile switch ends it.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagsEdit.ts`
   - Edit {n} Tags, an edit of each selected tag: the category chosen for all of them or Keep current, each tag's own Show in with the boxes pressed changed, Save, which holds the edits and ends the selection, and Delete.
   - It closes once the selection ends or the tab hides.
@@ -1026,17 +1027,18 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the menus on tags: a Tags tab tag's, with Select, or Clear selection on a selected tag, Filter by this tag, shown while the Filter tab's filter doesn't include the tag and disabled with its reason until Save has given the tag its name, then Edit…, Copy name, and Delete…, a selected tag's acting on every selected tag, without Copy name for several; a category's, with Select all tags, shown while one of its tags isn't selected, New tag in this category, then Edit…, Copy name, and Delete…, without Edit… and Delete… on Uncategorized; an Info tab tag's, with Filter by this tag, shown while the filter doesn't include it, then Copy name; and an Auto Tag file row's, with Copy path and Show in File Manager.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagEditorModel.ts`
   - the categories that have tags, by sort order and then name, each with its tags, which the Filter and Randomization tabs list.
-  - the saved and new tags with the held renames and moves applied in order, a tag renamed to another's name taking its place, each with the saved or new tag it was and its own renames.
-  - the catalog with pending edits applied (those tags, category order, Uncategorized last only while a tag has none, renamed tags' counts under their new names), the model as a save of the changes leaves it.
-  - category rows and chips with what the items have, the add and remove each chip shows, and whether Save has given it its name, each row's count of tags in use and whether it holds unsaved changes, leaving out what the active profile hides or a held Show in leaves out of it.
-  - a tag's edit held, each rename or move as one more in the order they were made, and held changes moved to a tag renamed elsewhere or dropped for one deleted.
-  - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has and one free only once Save renames or deletes its tag each worded apart, order moves by the profile's reorder rule.
-  - a tag's or category's Show in as saved, or every profile for a new or merged tag, and the one visibility request a save sends for the held ones.
+  - the saved tags with the held new tags, renames and moves, and deletes applied in the order they were made, by id, a tag renamed to another's name merging into it, which keeps its id, and which tags merged into which.
+  - the catalog with pending edits applied (those tags, category order, Uncategorized last only while a tag has none, merged tags' counts on the tags they merged into), the model as a save of the changes leaves it.
+  - category rows and chips, by tag id, with what the items have, the add and remove each chip shows, and whether Save has created its tag, each row's count of tags in use and whether it holds unsaved changes, leaving out what the active profile hides or a held Show in leaves out of it.
+  - a tag's edit held, as one more change in the order they were made, a delete held after them, or a new tag's dropped with its changes and a delete held for each saved tag merged into it, held adds and removes passed to a tag merged into, and held changes after another device's catalog change, following a merge and dropping a tag the catalog lacks.
+  - category options, the Edit Tag, category, and new tag name problems, a name only a hidden one has worded apart, order moves by the profile's reorder rule.
+  - a tag's or category's Show in as saved, or every profile for a new one, and the one visibility request a save sends for the held ones, by id.
   - the save plan's input, with Uncategorized for a new or moved tag whose category is gone, and each save step's request.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTag.ts`
   - Auto Tag's state and actions:
     - whether it is open, its scan, within the active profile's sources, with Scan full library kept in the per-device store as `tags.scanFullLibrary`, its selections and status.
-    - its Cancel, which clears the scan, as do a renamed or deleted tag, a tag catalog change that leaves one of its tags out, a change to what the active profile shows, and a profile switch, the last two clearing a scan still running too.
+    - its Cancel, which clears the scan, as do a tag catalog that no longer has one of its rows' tags, deleted or merged into another, a change to what the active profile shows, and a profile switch, the last two clearing a scan still running too.
+    - its rows named from the tag catalog, which loads with the scan.
     - its Apply, which hands the selected files to the tag editor to send and shows them as having their tag, showing the files it sent without their tag again when the server refuses it, unless a new scan replaced them.
   - It neither scans nor applies while the server runs without a library.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/autoTagModel.ts`
@@ -1084,11 +1086,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - A favorite or blacklist on an item that is not loaded uses the event's previous values, and a rating change the event's rating and previous rating, which under Only unrated or a minimum rating reload only when the change takes a loaded tile out or brings an item in or takes it out, and under the Rating sort always.
   - an item that is not loaded reloads whenever the change could take it out of the results too, so the count follows.
   - Each reload, but not a further page, tells the library, which checks the selection.
-  - Tag save writes the tiles loaded now, updates the stored filter when a tag is renamed or deleted, and reloads that window once when a tag filter can change which files are shown.
+  - Tag save writes the tiles loaded now and reloads that window once when a tag filter can change which files are shown; a catalog change moves a merged tag's id on the tiles and revises the stored filter, saying whether it changed.
 - `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`
-  - pending-only tag-editor save plan, the visibility request after the deletes, the same local delta matched by item id (auto-tag by the scan rows' item ids), a confirmed tag kept when the request fails, failed-tail undo, the filter retarget, locked with the server's `ReplacingTag` and `RemovingTag` in `LibraryCatalogStoredValues` to `shared/fixtures/filter-tag-retarget.json`, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
-  - An incoming rename or delete retargets that filter before the reload.
-  - A rename or delete event for a wider set of files still applies.
+  - pending-only tag-editor save plan, the tags' changes in the order they were made, the visibility request after them, the same local delta matched by item id and tag id, a confirmed tag kept when the request fails, failed-tail undo, and the same own-event skip for an exact item-tag echo, with a step's item ids looked up in a set and, on `resyncRequired`, no more waiting for the echoes the resync may have replaced (`forgetEchoes`).
+  - A tag's create, update, or delete changes no tile: the tiles hold tag ids.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryBrowseModel.ts`
   - the sort modes, typed from the contract's, each with its name in the sort list and its direction labels, the sort and search text held by the Library tab, and the text of its count line, "{matching} / {total} shown", and of the selection bar's count, "{n} / {matching} selected", or "{n} selected" while the match count isn't known.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridLayout.ts`
@@ -1150,7 +1151,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Clearing every item's playback stats.
     - The saves: the Web access and Control cards' fields reset by their own revisions, and the refresh and backup saves sending only the fields that changed.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/duplicateReview.ts`
-  - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
+  - duplicate review's service: the scan's scope, where each group starts, kept on the device as `admin.duplicateDefault`, the card's line, the scan, which drops an answer that comes after review closed, the groups under review and each one's kept file, their tag ids following a merge, Select Best, and Apply after its confirmation, with the wording of its counts, summary, button, confirmation, and the notice for files not deleted.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/libraryTransfer.ts`
   - the library transfer service: Export Library, which reads the whole file before saving it; an import, from its upload and the notice for a file that isn't a library, through its source folders, to the replace after its confirmation, and its cancel, which asks the server to drop the upload; the backups a restore can open, and Restore after its confirmation; and the wording of the import line, of why an import can't start, and of each backup's label.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`

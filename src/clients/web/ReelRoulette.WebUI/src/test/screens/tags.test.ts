@@ -5,7 +5,7 @@ import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { NOTHING_HIDDEN } from "../profileFixtures";
-import { noTagNamed } from "../serverReasons";
+import { TAG_GONE } from "../serverReasons";
 import {
   backGesture,
   chooseProfile,
@@ -51,43 +51,46 @@ import {
   VERSION_ANSWER
 } from "./pageHarness";
 
-/** The fake server's catalog and each item's tags, which its tag model counts across the items a load names. */
+/** The fake server's catalog and each item's tags, by id, which its tag model counts across the items a load names. */
 interface TagModel {
   categories: Array<{ id: string; name: string; sortOrder: number }>;
-  tags: Array<{ name: string; categoryId: string }>;
-  items: Array<{ itemId: string; tags: string[] }>;
+  tags: Array<{ id: string; name: string; categoryId: string }>;
+  items: Array<{ itemId: string; tagIds: string[] }>;
 }
 
 /** The tag model's answer for the items `ids` names: how many of them hold each tag, and how many there are. */
 function countedModel(model: TagModel, ids: readonly string[]) {
   const named = model.items.filter((item) => ids.includes(item.itemId));
-  const counts = new Map<string, { name: string; itemCount: number }>();
+  const counts = new Map<string, number>();
   for (const item of named) {
-    for (const tag of item.tags) {
-      const row = counts.get(tag.toLowerCase()) ?? { name: tag, itemCount: 0 };
-      row.itemCount += 1;
-      counts.set(tag.toLowerCase(), row);
+    for (const tagId of item.tagIds) {
+      counts.set(tagId, (counts.get(tagId) ?? 0) + 1);
     }
   }
-  return { categories: model.categories, tags: model.tags, tagCounts: [...counts.values()], itemCount: named.length };
+  const tagCounts = [...counts].map(([tagId, itemCount]) => ({ tagId, itemCount }));
+  return { categories: model.categories, tags: model.tags, tagCounts, itemCount: named.length };
 }
 
-/** Categories in the server's order. "Loose" has no category, so the editor shows Uncategorized last. */
+/**
+ * Categories in the server's order, with Uncategorized, which the server always lists, last, and tags whose ids differ
+ * from their names. "Loose" has no category, so the editor and the Filter tab show it under Uncategorized.
+ */
 const TAG_MODEL: TagModel = {
   categories: [
     { id: "cat-places", name: "Places", sortOrder: 0 },
     { id: "cat-mood", name: "Mood", sortOrder: 1 },
-    { id: "cat-people", name: "People", sortOrder: 2 }
+    { id: "cat-people", name: "People", sortOrder: 2 },
+    { id: "uncategorized", name: "Uncategorized", sortOrder: 2147483647 }
   ],
   tags: [
-    { name: "Beach", categoryId: "cat-places" },
-    { name: "alps", categoryId: "cat-places" },
-    { name: "Bob", categoryId: "cat-people" },
-    { name: "Alice", categoryId: "cat-people" },
-    { name: "Calm", categoryId: "cat-mood" },
-    { name: "Loose", categoryId: "" }
+    { id: "t-beach", name: "Beach", categoryId: "cat-places" },
+    { id: "t-alps", name: "alps", categoryId: "cat-places" },
+    { id: "t-bob", name: "Bob", categoryId: "cat-people" },
+    { id: "t-alice", name: "Alice", categoryId: "cat-people" },
+    { id: "t-calm", name: "Calm", categoryId: "cat-mood" },
+    { id: "t-loose", name: "Loose", categoryId: "" }
   ],
-  items: [{ itemId: "item-video", tags: ["Beach", "Bob"] }]
+  items: [{ itemId: "item-video", tagIds: ["t-beach", "t-bob"] }]
 };
 
 const VIDEO_ITEM = {
@@ -101,20 +104,23 @@ const VIDEO_ITEM = {
   isBlacklisted: false
 };
 
-/** "Empty" has no files and is dropped; "Alps" has nothing to change and shows only with View all. */
+/**
+ * A scan by tag id, whose rows the tab names from the catalog. Loose's row has no files and is dropped; alps has
+ * nothing to change and shows only with View all.
+ */
 const SCAN = {
   rows: [
     {
-      tagName: "Sunset",
+      tagId: "t-calm",
       totalMatchedCount: 2,
       wouldChangeCount: 1,
       files: [
-        { itemId: "item-3", fullPath: "C:\\media\\sunset 1.mp4", displayPath: "sunset 1.mp4", needsChange: true },
-        { itemId: "item-4", fullPath: "C:\\media\\sunset 2.mp4", displayPath: "sunset 2.mp4", needsChange: false }
+        { itemId: "item-3", fullPath: "C:\\media\\calm 1.mp4", displayPath: "calm 1.mp4", needsChange: true },
+        { itemId: "item-4", fullPath: "C:\\media\\calm 2.mp4", displayPath: "calm 2.mp4", needsChange: false }
       ]
     },
     {
-      tagName: "beach",
+      tagId: "t-beach",
       totalMatchedCount: 3,
       wouldChangeCount: 2,
       files: [
@@ -124,12 +130,12 @@ const SCAN = {
       ]
     },
     {
-      tagName: "Alps",
+      tagId: "t-alps",
       totalMatchedCount: 1,
       wouldChangeCount: 0,
       files: [{ itemId: "item-6", fullPath: "C:\\media\\alps.mp4", displayPath: "alps.mp4", needsChange: false }]
     },
-    { tagName: "Empty", totalMatchedCount: 0, wouldChangeCount: 0, files: [] }
+    { tagId: "t-loose", totalMatchedCount: 0, wouldChangeCount: 0, files: [] }
   ]
 };
 
@@ -137,15 +143,15 @@ const BEACH_PRESET = {
   id: "preset-beach",
   kind: "filter" as const,
   name: "Beach days",
-  filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
+  filterState: { includedTagIds: ["t-beach"], excludedTagIds: [], includedSourceIds: [] }
 };
 
 /** The requests a tag editor save sends, in the order the editor sends them. */
 const SAVE_PATHS = [
   "/api/tag-editor/upsert-category",
   "/api/tag-editor/delete-category",
-  "/api/tag-editor/upsert-tag",
-  "/api/tag-editor/rename-tag",
+  "/api/tag-editor/create-tag",
+  "/api/tag-editor/update-tag",
   "/api/tag-editor/delete-tag",
   "/api/profiles/visibility",
   "/api/tag-editor/apply-item-tags",
@@ -225,26 +231,30 @@ function serveTags(server: FakeServer): FakeTags {
         const ids: string[] = call.body?.itemIds ?? [];
         const named = tags.model.items.filter((candidate) => ids.includes(candidate.itemId));
         for (const item of named) {
-          const removed = new Set((call.body?.removeTags ?? []).map((tag: string) => tag.toLowerCase()));
-          item.tags = item.tags.filter((tag) => !removed.has(tag.toLowerCase()));
-          for (const tag of call.body?.addTags ?? []) {
-            if (!item.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
-              item.tags.push(tag);
+          const removed = new Set<string>(call.body?.removeTagIds ?? []);
+          item.tagIds = item.tagIds.filter((tagId) => !removed.has(tagId));
+          for (const tagId of call.body?.addTagIds ?? []) {
+            if (!item.tagIds.includes(tagId)) {
+              item.tagIds.push(tagId);
             }
           }
         }
         return json({ count: named.length });
       }
       if (path === "/api/autotag/apply") {
-        const assignments: Array<{ tagName: string; itemPaths: string[] }> = call.body?.assignments ?? [];
-        return json({
-          applied: assignments.map((assignment) => ({ tagName: assignment.tagName, changedItemIds: [] }))
-        });
+        const assignments: Array<{ tagId: string; itemIds: string[] }> = call.body?.assignments ?? [];
+        return json({ applied: assignments.map((assignment) => ({ tagId: assignment.tagId, changedItemIds: [] })) });
       }
-      return json({});
+      // The catalog's routes answer with no body.
+      return new Response(null, { status: 200 });
     });
   }
   return tags;
+}
+
+/** Another device's catalog change, as the server sends it: the catalog it keeps now, and the tags a rename merged into others. */
+function catalogEvent(tags: FakeTags, merges: Array<{ fromId: string; intoId: string }> = []) {
+  return { reason: "updateTag", categories: tags.model.categories, tags: tags.model.tags, merges };
 }
 
 interface TagPage {
@@ -808,7 +818,7 @@ async function nextPick(server: FakeServer): Promise<any> {
 
 /** A library of the playing item and one more, so tag saves have loaded tiles. */
 function serveLibrary(server: FakeServer): void {
-  const tile = (id: string, tags: string[]) => ({
+  const tile = (id: string, tagIds: string[]) => ({
     id,
     sourceId: "source-1",
     fileName: `${id}.mp4`,
@@ -819,13 +829,13 @@ function serveLibrary(server: FakeServer): void {
     playCount: 0,
     isFavorite: false,
     isBlacklisted: false,
-    tags,
+    tagIds,
     hasThumbnail: false,
     thumbnailWidth: 1920,
     thumbnailHeight: 1080
   });
   server.on("POST", "/api/library/query", () =>
-    json({ items: [tile("item-video", ["Beach", "Bob"]), tile("item-2", ["Beach"])], totalCount: 2, searchBaselineCount: 2 })
+    json({ items: [tile("item-video", ["t-beach", "t-bob"]), tile("item-2", ["t-beach"])], totalCount: 2, searchBaselineCount: 2 })
   );
 }
 
@@ -966,13 +976,13 @@ describe("opening and closing", () => {
       setup: (_server, tags) => {
         tags.model = {
           categories: [{ id: "cat-x", name: "<em>Places</em>", sortOrder: 0 }],
-          tags: [{ name: "<i>Beach</i>", categoryId: "cat-x" }],
+          tags: [{ id: "t-x", name: "<i>Beach</i>", categoryId: "cat-x" }],
           items: []
         };
         tags.scan = {
           rows: [
             {
-              tagName: "<u>Sun</u>",
+              tagId: "t-x",
               totalMatchedCount: 1,
               wouldChangeCount: 1,
               files: [{ itemId: "item-1", fullPath: "C:\\<s>sun</s>.mp4", displayPath: "<b>sun</b>.mp4", needsChange: true }]
@@ -987,9 +997,9 @@ describe("opening and closing", () => {
     expect(optionLabels(footerCategory())).toContain("<em>Places</em>");
     await openAutoTag();
     await scan();
-    await expand("<u>Sun</u>");
-    expect(fileNames("<u>Sun</u>")).toEqual(["<b>sun</b>.mp4"]);
-    expect((rowFiles("<u>Sun</u>")!.querySelector(".autotag-file span") as HTMLElement).title).toBe("C:\\<s>sun</s>.mp4");
+    await expand("<i>Beach</i>");
+    expect(fileNames("<i>Beach</i>")).toEqual(["<b>sun</b>.mp4"]);
+    expect((rowFiles("<i>Beach</i>")!.querySelector(".autotag-file span") as HTMLElement).title).toBe("C:\\<s>sun</s>.mp4");
     expect(editor().querySelector("b, em, i, u, s")).toBeNull();
     expect(autoTag().querySelector("b, em, i, u, s")).toBeNull();
   });
@@ -1017,7 +1027,7 @@ describe("following the playing item", () => {
   }
 
   function withOtherItem(_server: FakeServer, tags: FakeTags): void {
-    tags.model.items.push({ itemId: "item-other", tags: ["Calm"] });
+    tags.model.items.push({ itemId: "item-other", tagIds: ["t-calm"] });
   }
 
   it("shows the new item's tags when the playing item changes", async () => {
@@ -1061,7 +1071,7 @@ describe("following the playing item", () => {
 
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTags: ["Calm"], removeTags: [] } }
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: ["t-calm"], removeTagIds: [] } }
     ]);
     await waitFor(() => expect(targetLine().hidden).toBe(true));
     expect(tags.modelRequests().at(-1)).toEqual({ itemIds: ["item-other"] });
@@ -1112,10 +1122,10 @@ describe("Edit Tags", () => {
             { id: "cat-first", name: "First", sortOrder: 0 }
           ],
           tags: [
-            { name: "lion", categoryId: "cat-a" },
-            { name: "Bear", categoryId: "cat-a" },
-            { name: "_Cub", categoryId: "cat-a" },
-            { name: "Stray", categoryId: "cat-gone" }
+            { id: "t-lion", name: "lion", categoryId: "cat-a" },
+            { id: "t-bear", name: "Bear", categoryId: "cat-a" },
+            { id: "t-cub", name: "_Cub", categoryId: "cat-a" },
+            { id: "t-stray", name: "Stray", categoryId: "cat-gone" }
           ],
           items: []
         };
@@ -1207,7 +1217,7 @@ describe("Edit Tags", () => {
     expect(chipState("Bob")).toEqual({ has: "none", pending: null });
     expect(savePending()).toBe(false);
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTags: ["Calm"], removeTags: ["Bob"] } }
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: ["t-calm"], removeTagIds: ["t-bob"] } }
     ]);
     await expectSaved();
   });
@@ -1672,7 +1682,7 @@ describe("Edit Tags", () => {
     expect(footerCategory().value).toBe("cat-mood");
 
     await save();
-    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-mood" } }]);
+    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Sunset", categoryId: "cat-mood" } }]);
   });
 
   it("Add tag opens the new chip's category, and a press on the chip's add puts it on the item", async () => {
@@ -1696,7 +1706,7 @@ describe("Edit Tags", () => {
     expect(chipState("Sunset").pending).toBe(null);
 
     await save();
-    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "uncategorized" } }]);
+    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Sunset", categoryId: "uncategorized" } }]);
   });
 
   it("keeps a typed tag name and the chosen category when it closes and opens again", async () => {
@@ -1812,8 +1822,8 @@ describe("Edit Tags", () => {
 
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Calm", newName: "Calm", newCategoryId: "cat-people" } }
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-calm", name: null, categoryId: "cat-people" } }
     ]);
   });
 
@@ -1829,7 +1839,7 @@ describe("Edit Tags", () => {
 
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Alice", newName: "BOB", newCategoryId: null } }
+      { path: "/api/tag-editor/update-tag", body: { id: "t-alice", name: "BOB", categoryId: null } }
     ]);
   });
 
@@ -1845,8 +1855,38 @@ describe("Edit Tags", () => {
 
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "BEACH", newCategoryId: null } }
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "BEACH", categoryId: null } }
     ]);
+  });
+
+  it("the new tag name and Edit Tag take a name a held rename or delete freed, and Save sends the changes in the order they were made", async () => {
+    const { tags } = await mountTags();
+    await openEditor();
+    await editTag("Bob");
+    await typeInto(modalName(), "Robert");
+    await click(modalButton("Save"));
+    await choose(footerCategory(), "cat-people");
+    await typeInto(newTagField(), "bob");
+    expect([fieldProblem(newTagField()), addTagButton().disabled]).toEqual([null, false]);
+    await click(addTagButton());
+    expect(chipNames("People")).toEqual(["Alice", "bob", "Robert"]);
+
+    await deleteTag("Calm");
+    await editTag("Alice");
+    await typeInto(modalName(), "calm");
+    expect([fieldProblem(modalName()), modalButton("Save").disabled]).toEqual([null, false]);
+    await click(modalButton("Save"));
+    expect(chipNames("People")).toEqual(["bob", "calm", "Robert"]);
+
+    await save();
+    const created = tags.saves()[1]!.body.id;
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/update-tag", body: { id: "t-bob", name: "Robert", categoryId: null } },
+      { path: "/api/tag-editor/create-tag", body: { id: created, name: "bob", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-calm" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-alice", name: "calm", categoryId: null } }
+    ]);
+    expect(created).toEqual(expect.any(String));
   });
 
   it("Delete in Edit Tag asks above it, Cancel goes back to it, and confirming deletes the tag with any change held for it", async () => {
@@ -1872,7 +1912,7 @@ describe("Edit Tags", () => {
     expect(appDialogs()).toEqual([]);
     expect(chipNames("People")).toEqual(["Alice"]);
     await save();
-    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/delete-tag", body: { name: "Bob" } }]);
+    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } }]);
   });
 
   it("Discard changes is disabled without changes, and puts back the changes at once, with no dialog, loading the tags again", async () => {
@@ -1889,7 +1929,7 @@ describe("Edit Tags", () => {
     expect(discardButton().disabled).toBe(false);
     expect(savePending()).toBe(true);
 
-    tags.model.tags.push({ name: "Snow", categoryId: "cat-places" });
+    tags.model.tags.push({ id: "t-snow", name: "Snow", categoryId: "cat-places" });
     await press(discardButton());
     expect(appDialogs()).toEqual([]);
     expect(tags.modelRequests()).toHaveLength(2);
@@ -2002,15 +2042,29 @@ describe("selecting tags", () => {
     expect(selectedTags()).toEqual(["Beach", "Bob"]);
   });
 
-  it("drops a tag another device renames or deletes", async () => {
+  it("another device's merge moves the selection and a held add to the tag merged into, a rename keeps a tag selected, and a delete drops it", async () => {
     const { page, tags } = await mountTags();
     await openEditor();
-    await selectTags("Beach", "Calm", "Alice");
-    tags.model.tags = tags.model.tags.filter((tag) => tag.name !== "Alice").map((tag) => (tag.name === "Beach" ? { ...tag, name: "Shore" } : tag));
-    page.stream().emit("tagCatalogChanged", 2, { categories: tags.model.categories, tags: tags.model.tags });
+    await click(chipButton("Calm", "Add"));
+    await selectTags("Beach", "Calm", "Bob");
+
+    // Another device renames Beach to Shore, renames Calm to Alice, which merges Calm into Alice, and deletes Bob.
+    tags.model.tags = tags.model.tags
+      .filter((tag) => tag.id !== "t-calm" && tag.id !== "t-bob")
+      .map((tag) => (tag.id === "t-beach" ? { ...tag, name: "Shore" } : tag));
+    tags.model.items = [{ itemId: "item-video", tagIds: ["t-beach"] }];
+    page.stream().emit("tagCatalogChanged", 2, catalogEvent(tags, [{ fromId: "t-calm", intoId: "t-alice" }]));
     await waitForEventLoad();
-    expect(chipNames("Places")).toEqual(["alps", "Shore"]);
-    expect(selectedTags()).toEqual(["Calm"]);
+    expect([chipNames("Places"), chipNames("Mood"), chipNames("People")]).toEqual([["alps", "Shore"], [], ["Alice"]]);
+    expect(selectedTags()).toEqual(["Shore", "Alice"]);
+
+    await openTagMenu("Shore");
+    await pick("Clear selection");
+    expect(chipState("Alice")).toEqual({ has: "none", pending: "add" });
+    await save();
+    expect(tags.saves()).toEqual([
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: ["t-alice"], removeTagIds: [] } }
+    ]);
   });
 
   it("one selected tag's menu is its usual one with Clear selection, and only its own filter, Edit…'s Save, or confirmed Delete… ends selection", async () => {
@@ -2051,7 +2105,7 @@ describe("selecting tags", () => {
     await answer("Delete");
     expect(selectedTags()).toEqual([]);
     await save();
-    expect(tags.saves().map((call) => call.body.name)).toEqual(["Loose", "Calm"]);
+    expect(tags.saves().map((call) => call.body.id)).toEqual(["t-loose", "t-calm"]);
   });
 
   it("several selected tags' menu deletes them, asking once, until Save, and Discard changes brings them back", async () => {
@@ -2087,8 +2141,8 @@ describe("selecting tags", () => {
     expect([appDialogs(), selectedTags()]).toEqual([[], []]);
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/delete-tag", body: { name: "Beach" } },
-      { path: "/api/tag-editor/delete-tag", body: { name: "Bob" } }
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-beach" } },
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } }
     ]);
   });
 
@@ -2133,9 +2187,9 @@ describe("selecting tags", () => {
     await save();
     // Alice is in People already.
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "alps", newName: "alps", newCategoryId: "cat-people" } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Beach", newCategoryId: "cat-people" } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } }
+      { path: "/api/tag-editor/update-tag", body: { id: "t-alps", name: null, categoryId: "cat-people" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: null, categoryId: "cat-people" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } }
     ]);
   });
 });
@@ -2214,7 +2268,7 @@ describe("menus", () => {
     expect(chipNames("People")).toEqual(["Alice"]);
     expect([savePending(), tags.saves()]).toEqual([true, []]);
     await save();
-    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/delete-tag", body: { name: "Bob" } }]);
+    expect(tags.saves()).toEqual([{ path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } }]);
   });
 
   it("Filter by this tag includes the tag in the Filter tab's filter, until Apply, on that tab's Tags section with the tag's category expanded", async () => {
@@ -2227,9 +2281,9 @@ describe("menus", () => {
     expect([filterTabOn(), filterExpanded()]).toEqual(["tags", ["Mood"]]);
     expect(byId("filter-apply-btn").classList.contains("has-pending")).toBe(true);
     // It isn't the applied filter until Apply.
-    expect((await nextPick(server)).filterState.selectedTags).toEqual([]);
+    expect((await nextPick(server)).filterState.includedTagIds).toEqual([]);
     await click(byId("filter-apply-btn"));
-    expect((await nextPick(server)).filterState.selectedTags).toEqual(["Calm"]);
+    expect((await nextPick(server)).filterState.includedTagIds).toEqual(["t-calm"]);
 
     // A tag the filter includes has no Filter by this tag.
     await openEditor();
@@ -2266,9 +2320,11 @@ describe("menus", () => {
 
     await click(panelTab("Tags"));
     await addTag("Sunset", "cat-places");
-    // The fake server keeps the catalog it is given, so it takes the new tag as a save does.
-    tags.model.tags.push({ name: "Sunset", categoryId: "cat-places" });
+    tags.holding = true;
     await save();
+    // The fake server keeps the catalog it is given, so it takes the new tag, by the id the tab gave it, as a save does.
+    tags.model.tags.push({ id: tags.saves()[0]!.body.id, name: "Sunset", categoryId: "cat-places" });
+    await tags.release();
     await expectSaved();
     expect(menuItemIn(await openTagMenu("Sunset"), "Filter by this tag").disabled).toBe(false);
 
@@ -2277,7 +2333,7 @@ describe("menus", () => {
     expect(filterExpanded()).toEqual(["Places"]);
   });
 
-  it("Filter by this tag waits for Save on a tag Save hasn't created or renamed yet, saying so", async () => {
+  it("Filter by this tag waits for Save on a tag Save hasn't created yet, saying so, and not on a renamed one", async () => {
     await mountTags();
     await openEditor();
     await addTag("Sunset", "cat-places");
@@ -2285,17 +2341,16 @@ describe("menus", () => {
     await typeInto(modalName(), "Quiet");
     await press(modalButton("Save"));
 
-    for (const name of ["Sunset", "Quiet"]) {
-      const item = menuItemIn(await openTagMenu(name), "Filter by this tag");
-      expect([name, item.disabled, item.title]).toEqual([name, true, "Save this tag first"]);
-    }
+    const created = menuItemIn(await openTagMenu("Sunset"), "Filter by this tag");
+    expect([created.disabled, created.title]).toEqual([true, "Save this tag first"]);
+    expect(menuItemIn(await openTagMenu("Quiet"), "Filter by this tag").disabled).toBe(false);
     expect(menuItemIn(await openTagMenu("Beach"), "Filter by this tag").disabled).toBe(false);
   });
 
   it("Filter by these tags includes every selected tag, taking them out of the excluded tags, keeps the match modes, and ends selection", async () => {
     const filterState = {
-      selectedTags: ["Beach"],
-      excludedTags: ["Bob", "Loose"],
+      includedTagIds: ["t-beach"],
+      excludedTagIds: ["t-bob", "t-loose"],
       includedSourceIds: [],
       globalMatchMode: false,
       categoryLocalMatchModes: { "cat-people": 1 }
@@ -2317,7 +2372,7 @@ describe("menus", () => {
     expect([filterTabOn(), filterExcluded(), filterExpanded()]).toEqual(["tags", ["Loose"], ["Places", "Mood", "People"]]);
     await click(byId("filter-apply-btn"));
     const applied = (await nextPick(server)).filterState;
-    expect([applied.excludedTags, applied.globalMatchMode, applied.categoryLocalMatchModes]).toEqual([["Loose"], false, { "cat-people": 1 }]);
+    expect([applied.excludedTagIds, applied.globalMatchMode, applied.categoryLocalMatchModes]).toEqual([["t-loose"], false, { "cat-people": 1 }]);
 
     // It shows while the filter leaves out one of the selected tags.
     await openEditor();
@@ -2452,19 +2507,22 @@ describe("saving", () => {
     await tags.release();
     await expectSaved();
 
+    const sunset = tags.saves().find((call) => call.path === "/api/tag-editor/create-tag")!.body.id;
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/upsert-category", body: { id: "cat-places", name: "Scenery", sortOrder: 0 } },
       { path: "/api/tag-editor/upsert-category", body: { id: "cat-people", name: "People", sortOrder: 1 } },
       { path: "/api/tag-editor/delete-category", body: { categoryId: "cat-mood", newCategoryId: null } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people" } },
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } },
-      { path: "/api/tag-editor/delete-tag", body: { name: "Bob" } },
-      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTags: ["Sunset", "Alice"], removeTags: [] } }
+      { path: "/api/tag-editor/create-tag", body: { id: sunset, name: "Sunset", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } },
+      { path: "/api/tag-editor/delete-tag", body: { id: "t-bob" } },
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: [sunset, "t-alice"], removeTagIds: [] } }
     ]);
+    expect(sunset).toEqual(expect.any(String));
+    expect(sunset).not.toBe("");
   });
 
   it("stops at a step the server refuses, says which, and loads the tags again", async () => {
-    const { server, tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/rename-tag", 500) });
+    const { server, tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/update-tag", 500) });
     await openEditor();
     await editTag("Beach");
     await typeInto(modalName(), "Shore");
@@ -2475,7 +2533,7 @@ describe("saving", () => {
     await save();
     await expectNotice(server, "Tag rename failed.", "Tag rename failed (HTTP 500).");
     expect(isOpen()).toBe(true);
-    expect(tags.saves().map((call) => call.path)).toEqual(["/api/tag-editor/rename-tag"]);
+    expect(tags.saves().map((call) => call.path)).toEqual(["/api/tag-editor/update-tag"]);
     // The tags load again, so the tab shows the server's tags in place of the changes it showed as saved.
     expect(tags.modelRequests()).toHaveLength(2);
     expect(chipNames("Places")).toEqual(["alps", "Beach"]);
@@ -2497,9 +2555,9 @@ describe("saving", () => {
     await deleteAndSave("Bob");
     await expectNotice(server, "Tag delete failed.", "Tag delete failed (HTTP 500).");
     tags.failures.set("/api/tag-editor/delete-tag", 409);
-    tags.failureReason = noTagNamed("Bob");
+    tags.failureReason = TAG_GONE;
     await deleteAndSave("Bob");
-    await expectNotice(server, `Tag delete failed: ${noTagNamed("Bob")}`, "Tag delete failed (HTTP 409).");
+    await expectNotice(server, `Tag delete failed: ${TAG_GONE}`, "Tag delete failed (HTTP 409).");
     tags.failures.set("/api/tag-editor/delete-tag", 0);
     await deleteAndSave("Alice");
     await expectNotice(server, "Tag delete failed: Couldn't reach the server.");
@@ -2559,7 +2617,7 @@ describe("saving", () => {
     await click(chipButton("Calm", "Add"));
     await save();
     await expectSaved();
-    const echo = { resolvedItemIds: ["item-video"], addedTags: ["Calm"], removedTags: [] };
+    const echo = { resolvedItemIds: ["item-video"], addedTagIds: ["t-calm"], removedTagIds: [] };
     page.stream().emit("itemTagsChanged", 2, echo);
     await settle();
     expect(libraryQueries(server)).toHaveLength(queriesWithoutFilter);
@@ -2571,13 +2629,13 @@ describe("saving", () => {
     await save();
     await expectSaved();
     expect(libraryQueries(server)).toHaveLength(before + 1);
-    expect(libraryQueries(server)[before]).toMatchObject({ filterState: { selectedTags: ["Beach"] }, offset: 0 });
-    page.stream().emit("itemTagsChanged", 3, { ...echo, addedTags: ["Alice"] });
+    expect(libraryQueries(server)[before]).toMatchObject({ filterState: { includedTagIds: ["t-beach"] }, offset: 0 });
+    page.stream().emit("itemTagsChanged", 3, { ...echo, addedTagIds: ["t-alice"] });
     await settle();
     expect(libraryQueries(server)).toHaveLength(before + 1);
   });
 
-  it("a renamed tag is renamed in the applied filter, its preset, the library, and random picks", async () => {
+  it("a renamed tag stays in the applied filter, its preset, and random picks, by its id", async () => {
     const { server } = await mountTags({
       setup: (fake) => {
         serveLibrary(fake);
@@ -2585,7 +2643,6 @@ describe("saving", () => {
       }
     });
     await pickPreset("preset-beach");
-    const before = libraryQueries(server).length;
     await openEditor();
     await editTag("Beach");
     await typeInto(modalName(), "Shore");
@@ -2593,49 +2650,15 @@ describe("saving", () => {
 
     await save();
     await expectSaved();
-    expect(libraryQueries(server)).toHaveLength(before + 1);
-    expect(libraryQueries(server)[before].filterState.selectedTags).toEqual(["Shore"]);
     expect(selectedPresetLabel()).toBe("Beach days");
+    expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-beach"]);
+    expect(server.calls.filter((call) => call.method === "POST" && call.path.startsWith("/api/presets"))).toEqual([]);
     const pick = await nextPick(server);
-    expect(pick.filterState.selectedTags).toEqual(["Shore"]);
+    expect(pick.filterState.includedTagIds).toEqual(["t-beach"]);
   });
 
-  it("a renamed tag reaches the Filter tab's unsaved changes and preset list, so its Apply doesn't put the old name back", async () => {
-    const { server } = await mountTags({
-      setup: (fake) => {
-        serveLibrary(fake);
-        fake.on("GET", "/api/presets", () => json([BEACH_PRESET]));
-        fake.on("POST", "/api/presets/add", (call) => json({ id: "preset-mine", kind: "filter" as const, name: call.body.name, filterState: call.body.filterState }));
-      }
-    });
-    await pickPreset("preset-beach");
-    await click(panelTab("Filter"));
-    // Only never played too, so Mine has a filter of its own.
-    await click(within(byId("filter-dialog")).getByLabelText("Only never played"));
-    await click(within(byId("filter-dialog")).getByRole("tab", { name: /^Presets/ }));
-    await typeInto(byId("filter-new-preset-name"), "Mine");
-    await click(byId("filter-add-preset-btn"));
-
-    await openEditor();
-    await editTag("Beach");
-    await typeInto(modalName(), "Shore");
-    await click(modalButton("Save"));
-    await save();
-    await expectSaved();
-
-    await click(panelTab("Filter"));
-    await click(byId("filter-apply-btn"));
-    // Beach days took the rename on the server, and its saved copy in the tab too, so Apply only creates Mine.
-    const presetWrites = server.calls.filter((call) => call.method === "POST" && call.path.startsWith("/api/presets"));
-    expect(presetWrites.map((call) => [call.path, call.body.name, call.body.filterState.selectedTags])).toEqual([
-      ["/api/presets/add", "Mine", ["Shore"]]
-    ]);
-    const pick = await nextPick(server);
-    expect(pick.filterState.selectedTags).toEqual(["Shore"]);
-  });
-
-  it("a deleted tag leaves the applied filter, its preset, and the Filters line, saving no filter, since the server takes it out of what the profile keeps", async () => {
-    const { server } = await mountTags({
+  it("a deleted tag leaves the applied filter, its preset, and the Filters line once the server's catalog change comes, saving no filter, since the server takes it out of what the profile keeps", async () => {
+    const { page, server, tags } = await mountTags({
       setup: (fake) => {
         serveLibrary(fake);
         fake.on("GET", "/api/presets", () => json([BEACH_PRESET]));
@@ -2643,25 +2666,27 @@ describe("saving", () => {
     });
     await pickPreset("preset-beach");
     expect(document.querySelector("#library-filter-summary .library-line-text")!.textContent).toBe("Filters: 1 tag");
-    const before = libraryQueries(server).length;
     await openEditor();
     await deleteTag("Beach");
 
     await save();
     await expectSaved();
-    expect(libraryQueries(server)).toHaveLength(before + 1);
-    expect(libraryQueries(server)[before].filterState.selectedTags).toEqual([]);
+    const before = libraryQueries(server).length;
+    tags.model.tags = tags.model.tags.filter((tag) => tag.id !== "t-beach");
+    page.stream().emit("tagCatalogChanged", 2, catalogEvent(tags));
+    await waitFor(() => expect(libraryQueries(server)).toHaveLength(before + 1));
+    expect(libraryQueries(server)[before].filterState.includedTagIds).toEqual([]);
     // The preset is left with the default filter, which is Default.
     expect(selectedPresetLabel()).toBe("Default");
     expect((document.getElementById("library-filter-summary") as HTMLElement).hidden).toBe(true);
     // Only the pick of the preset was saved.
     expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
-    expect(pick.filterState.selectedTags).toEqual([]);
+    expect(pick.filterState.includedTagIds).toEqual([]);
   });
 
-  it("another client's rename is applied to the filter, its preset, and the library", async () => {
-    const { page, server } = await mountTags({
+  it("another device's merge moves the applied filter, its preset, the library, and random picks to the tag merged into", async () => {
+    const { page, server, tags } = await mountTags({
       setup: (fake) => {
         serveLibrary(fake);
         fake.on("GET", "/api/presets", () => json([BEACH_PRESET]));
@@ -2670,21 +2695,17 @@ describe("saving", () => {
     await pickPreset("preset-beach");
     const before = libraryQueries(server).length;
 
-    page.stream().emit("itemTagsChanged", 2, {
-      resolvedItemIds: ["item-video", "item-2"],
-      addedTags: ["Shore"],
-      removedTags: ["Beach"],
-      catalogReplacedTag: "Beach",
-      catalogReplacementTag: "Shore"
-    });
+    // Another device renames Beach to alps, which merges Beach into alps.
+    tags.model.tags = tags.model.tags.filter((tag) => tag.id !== "t-beach");
+    page.stream().emit("tagCatalogChanged", 2, catalogEvent(tags, [{ fromId: "t-beach", intoId: "t-alps" }]));
     await settle();
 
     expect(libraryQueries(server)).toHaveLength(before + 1);
-    expect(libraryQueries(server)[before].filterState.selectedTags).toEqual(["Shore"]);
+    expect(libraryQueries(server)[before].filterState.includedTagIds).toEqual(["t-alps"]);
     expect(selectedPresetLabel()).toBe("Beach days");
     expect(server.requests("POST", "/api/profiles/default/filter")).toHaveLength(1);
     const pick = await nextPick(server);
-    expect(pick.filterState.selectedTags).toEqual(["Shore"]);
+    expect(pick.filterState.includedTagIds).toEqual(["t-alps"]);
   });
 });
 
@@ -2703,36 +2724,27 @@ describe("a profile's own default filter", () => {
     return mounted;
   }
 
-  it("takes another client's rename, so the device stays on Default with the renamed tag left out", async () => {
-    const { page, server } = await mountKids({ excludedTags: ["Beach"] });
-    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Beach"]));
+  it("takes another device's merge, so the device stays on Default with the tag merged into left out", async () => {
+    const { page, server, tags } = await mountKids({ excludedTagIds: ["t-beach"] });
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTagIds).toEqual(["t-beach"]));
     expect(selectedPresetLabel()).toBe("Default");
 
-    page.stream().emit("itemTagsChanged", 2, {
-      resolvedItemIds: ["item-video", "item-2"],
-      addedTags: ["Shore"],
-      removedTags: ["Beach"],
-      catalogReplacedTag: "Beach",
-      catalogReplacementTag: "Shore"
-    });
+    tags.model.tags = tags.model.tags.filter((tag) => tag.id !== "t-beach");
+    page.stream().emit("tagCatalogChanged", 2, catalogEvent(tags, [{ fromId: "t-beach", intoId: "t-alps" }]));
     await settle();
-    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTags).toEqual(["Shore"]));
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.excludedTagIds).toEqual(["t-alps"]));
     expect(selectedPresetLabel()).toBe("Default");
     expect(server.requests("POST", "/api/profiles/kids/filter")).toEqual([]);
   });
 
-  it("takes another client's delete, so a default filter that held only that tag no longer empties the library", async () => {
-    const { page, server } = await mountKids({ selectedTags: ["Beach"] });
-    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual(["Beach"]));
+  it("takes another device's delete, so a default filter that held only that tag no longer empties the library", async () => {
+    const { page, server, tags } = await mountKids({ includedTagIds: ["t-beach"] });
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual(["t-beach"]));
 
-    page.stream().emit("itemTagsChanged", 2, {
-      resolvedItemIds: ["item-video"],
-      addedTags: [],
-      removedTags: ["Beach"],
-      catalogReplacedTag: "Beach"
-    });
+    tags.model.tags = tags.model.tags.filter((tag) => tag.id !== "t-beach");
+    page.stream().emit("tagCatalogChanged", 2, catalogEvent(tags));
     await settle();
-    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.selectedTags).toEqual([]));
+    await waitFor(() => expect(libraryQueries(server).at(-1).filterState.includedTagIds).toEqual([]));
     expect(selectedPresetLabel()).toBe("Default");
   });
 });
@@ -2744,7 +2756,7 @@ describe("profiles", () => {
     followsAllSources: true,
     sourceIds: [],
     hiddenCategoryIds: ["cat-mood"],
-    hiddenTags: ["Bob", "Loose"]
+    hiddenTagIds: ["t-bob", "t-loose"]
   };
 
   /** Mounts the page on `active`, the device's active profile, with `profiles` as the list, and opens the Tags tab. */
@@ -2782,7 +2794,7 @@ describe("profiles", () => {
   }
 
   it("say \"No tags yet.\" in a profile that hides every tag, over the categories it shows, and not while a tag shows", async () => {
-    const hidesEvery = { ...KIDS, hiddenTags: ["Beach", "alps", "Bob", "Alice", "Loose"] };
+    const hidesEvery = { ...KIDS, hiddenTagIds: ["t-beach", "t-alps", "t-bob", "t-alice", "t-loose"] };
     const { page } = await mountIn(hidesEvery, [MAIN_PROFILE, hidesEvery]);
     expect(within(editor()).getByText("No tags yet.")).toBeTruthy();
     expect(categoryTitles()).toEqual(["Places", "People"]);
@@ -2836,7 +2848,7 @@ describe("profiles", () => {
     const { page } = await mountIn(KIDS);
     await click(chipButton("Alice", "Add"));
 
-    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenCategoryIds: [], hiddenTags: [] }]), clientId: "another-client" });
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenCategoryIds: [], hiddenTagIds: [] }]), clientId: "another-client" });
     await settle();
     expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
     expect(chipNames("People")).toEqual(["Alice", "Bob"]);
@@ -2897,8 +2909,8 @@ describe("profiles", () => {
     // Its place counts Mood, which Kids hides.
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/upsert-category", body: { id: expect.any(String), name: "Food", sortOrder: 3 } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people" } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } }
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Sunset", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Dusk", categoryId: "cat-people" } }
     ]);
   });
 
@@ -2929,8 +2941,8 @@ describe("profiles", () => {
     await save();
     expect(tags.saves()).toEqual([
       { path: "/api/tag-editor/upsert-category", body: { id: food, name: "Food", sortOrder: 3 } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Pizza", categoryId: food } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Pasta", categoryId: food } }
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Pizza", categoryId: food } },
+      { path: "/api/tag-editor/create-tag", body: { id: expect.any(String), name: "Pasta", categoryId: food } }
     ]);
   });
 
@@ -2964,13 +2976,13 @@ describe("profiles", () => {
     expect(tags.saves()).toEqual([
       {
         path: "/api/profiles/visibility",
-        body: { changes: [{ kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
+        body: { changes: [{ kind: "tag", id: "t-beach", showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
       }
     ]);
   });
 
   it("a Show in put back as it was saved holds nothing, and Discard changes drops a held one", async () => {
-    await mountIn(MAIN_PROFILE, [MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"] }, TRAVEL_PROFILE]);
+    await mountIn(MAIN_PROFILE, [MAIN_PROFILE, { ...KIDS, hiddenTagIds: ["t-beach"] }, TRAVEL_PROFILE]);
     await editTag("Beach");
     expect(showInChecked(modal())).toEqual({ Kids: false, Travel: true, "Profiles added later": true });
     await toggleShowIn(modal(), "Kids");
@@ -3003,7 +3015,7 @@ describe("profiles", () => {
     expect(chipNames("People")).toEqual(["Alice"]);
   });
 
-  it("a renamed tag's Show in names it by its new name, after the rename", async () => {
+  it("a renamed tag's Show in names it by its id, after the rename", async () => {
     const { page, tags } = await mountIn(MAIN_PROFILE);
     await editTag("Beach");
     await typeInto(modalName(), "Shore");
@@ -3011,8 +3023,8 @@ describe("profiles", () => {
     await click(modalButton("Save"));
     await save();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/rename-tag", body: { oldName: "Beach", newName: "Shore", newCategoryId: null } },
-      { path: "/api/profiles/visibility", body: { changes: [{ kind: "tag", id: "Shore", showsInNewProfiles: true, profileIds: [] }], clientId: page.clientId() } }
+      { path: "/api/tag-editor/update-tag", body: { id: "t-beach", name: "Shore", categoryId: null } },
+      { path: "/api/profiles/visibility", body: { changes: [{ kind: "tag", id: "t-beach", showsInNewProfiles: true, profileIds: [] }], clientId: page.clientId() } }
     ]);
   });
 
@@ -3030,20 +3042,22 @@ describe("profiles", () => {
     await click(modalButton("Save"));
 
     await save();
+    const [sunset, dusk] = tags.saves().slice(0, 2).map((call) => call.body.id);
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Sunset", categoryId: "cat-people" } },
-      { path: "/api/tag-editor/upsert-tag", body: { name: "Dusk", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/create-tag", body: { id: sunset, name: "Sunset", categoryId: "cat-people" } },
+      { path: "/api/tag-editor/create-tag", body: { id: dusk, name: "Dusk", categoryId: "cat-people" } },
       {
         path: "/api/profiles/visibility",
-        body: { changes: [{ kind: "tag", id: "Sunset", showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
+        body: { changes: [{ kind: "tag", id: sunset, showsInNewProfiles: true, profileIds: [KIDS.id] }], clientId: page.clientId() }
       }
     ]);
+    expect(sunset).not.toBe(dusk);
   });
 
   it("Edit {n} Tags shows a dash where the tags differ, changes only the boxes pressed, and Save sends one request, categories included", async () => {
     const { page, tags } = await mountIn(MAIN_PROFILE, [], (server) =>
       server.on("GET", "/api/profiles", () =>
-        json(profileList([MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTags: ["Beach"] }, TRAVEL_PROFILE], { ...NOTHING_HIDDEN, hiddenTags: ["Bob"] }))
+        json(profileList([MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"] }, TRAVEL_PROFILE], { ...NOTHING_HIDDEN, hiddenTagIds: ["t-bob"] }))
       )
     );
     await selectTags("Beach", "Bob");
@@ -3080,8 +3094,8 @@ describe("profiles", () => {
         body: {
           changes: [
             { kind: "category", id: "cat-mood", showsInNewProfiles: true, profileIds: [KIDS_PROFILE.id] },
-            { kind: "tag", id: "Beach", showsInNewProfiles: true, profileIds: [] },
-            { kind: "tag", id: "Bob", showsInNewProfiles: false, profileIds: [KIDS_PROFILE.id] }
+            { kind: "tag", id: "t-beach", showsInNewProfiles: true, profileIds: [] },
+            { kind: "tag", id: "t-bob", showsInNewProfiles: false, profileIds: [KIDS_PROFILE.id] }
           ],
           clientId: page.clientId()
         }
@@ -3096,7 +3110,7 @@ describe("profiles", () => {
     await toggleShowIn(nameDialog("Edit Category"), "Kids");
     await press(dialogButton(nameDialog("Edit Category"), "Save"));
     expect(selectedTags()).toEqual(["alps", "Beach"]);
-    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenTags: ["Beach"] }]), clientId: "another-client" });
+    page.stream().emit("profilesChanged", 5, { ...profileList([MAIN_PROFILE, { ...KIDS, hiddenTagIds: ["t-beach"] }]), clientId: "another-client" });
     await settle();
     expect(selectedTags()).toEqual(["alps"]);
 
@@ -3173,9 +3187,9 @@ describe("profiles", () => {
     await save();
     await expectSaved();
     expect(tags.saves()).toEqual([
-      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTags: ["Alice"], removeTags: ["Beach"] } }
+      { path: "/api/tag-editor/apply-item-tags", body: { itemIds: ["item-video"], addTagIds: ["t-alice"], removeTagIds: ["t-beach"] } }
     ]);
-    expect(tags.model.items[0]!.tags).toEqual(["Bob", "Alice"]);
+    expect(tags.model.items[0]!.tagIds).toEqual(["t-bob", "t-alice"]);
   });
 });
 
@@ -3241,7 +3255,7 @@ describe("Auto Tag", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await click(rowCheck("beach"));
+    await click(rowCheck("Beach"));
     expect(autoTagButton("Apply").disabled).toBe(false);
     expect(progressShown()).toBe(false);
 
@@ -3286,20 +3300,20 @@ describe("Auto Tag", () => {
       "Total matched",
       "To be changed"
     ]);
-    expect(rowNames()).toEqual(["beach", "Sunset"]);
-    expect(rowCells(row("beach"))).toEqual(["beach", "3", "2"]);
-    expect(rowFiles("beach")).toBeNull();
-    expect(rowCheck("beach").checked).toBe(false);
-    expect(rowCheck("beach").getAttribute("aria-label")).toBe("Apply beach");
+    expect(rowNames()).toEqual(["Beach", "Calm"]);
+    expect(rowCells(row("Beach"))).toEqual(["Beach", "3", "2"]);
+    expect(rowFiles("Beach")).toBeNull();
+    expect(rowCheck("Beach").checked).toBe(false);
+    expect(rowCheck("Beach").getAttribute("aria-label")).toBe("Apply Beach");
     expect(autoTagButton("Apply").disabled).toBe(true);
 
-    await expand("beach");
-    expect(within(row("beach")).getByRole("button", { name: "Collapse" }).textContent).toBe("expand_more");
-    expect(fileNames("beach")).toEqual(["beach a.mp4", "beach b.mp4"]);
-    expect((rowFiles("beach")!.querySelector(".autotag-file span") as HTMLElement).title).toBe("C:\\media\\beach a.mp4");
-    await click(within(row("beach")).getByRole("button", { name: "Collapse" }));
-    expect(rowFiles("beach")).toBeNull();
-    expect(within(row("beach")).getByRole("button", { name: "Expand" }).textContent).toBe("chevron_right");
+    await expand("Beach");
+    expect(within(row("Beach")).getByRole("button", { name: "Collapse" }).textContent).toBe("expand_more");
+    expect(fileNames("Beach")).toEqual(["beach a.mp4", "beach b.mp4"]);
+    expect((rowFiles("Beach")!.querySelector(".autotag-file span") as HTMLElement).title).toBe("C:\\media\\beach a.mp4");
+    await click(within(row("Beach")).getByRole("button", { name: "Collapse" }));
+    expect(rowFiles("Beach")).toBeNull();
+    expect(within(row("Beach")).getByRole("button", { name: "Expand" }).textContent).toBe("chevron_right");
   });
 
   it("lines each count up under its header: the header and every row share one column template", async () => {
@@ -3322,27 +3336,27 @@ describe("Auto Tag", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await expand("beach");
+    await expand("Beach");
 
-    await click(rowCheck("beach"));
-    expect(fileCheck("beach", "beach a.mp4").checked).toBe(true);
-    expect(fileCheck("beach", "beach b.mp4").checked).toBe(true);
-    expect(rowCheck("beach").checked).toBe(true);
-    expect(rowCheck("beach").indeterminate).toBe(false);
+    await click(rowCheck("Beach"));
+    expect(fileCheck("Beach", "beach a.mp4").checked).toBe(true);
+    expect(fileCheck("Beach", "beach b.mp4").checked).toBe(true);
+    expect(rowCheck("Beach").checked).toBe(true);
+    expect(rowCheck("Beach").indeterminate).toBe(false);
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 2/3 selected changes.");
     expect(autoTagButton("Apply").disabled).toBe(false);
     expect(savePending()).toBe(false);
 
-    await click(fileCheck("beach", "beach b.mp4"));
-    expect(rowCheck("beach").checked).toBe(false);
-    expect(rowCheck("beach").indeterminate).toBe(true);
+    await click(fileCheck("Beach", "beach b.mp4"));
+    expect(rowCheck("Beach").checked).toBe(false);
+    expect(rowCheck("Beach").indeterminate).toBe(true);
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 1/3 selected changes.");
 
-    await click(rowCheck("beach"));
-    expect(rowCheck("beach").checked).toBe(true);
-    expect(rowCheck("beach").indeterminate).toBe(false);
-    await click(rowCheck("beach"));
-    expect(fileCheck("beach", "beach a.mp4").checked).toBe(false);
+    await click(rowCheck("Beach"));
+    expect(rowCheck("Beach").checked).toBe(true);
+    expect(rowCheck("Beach").indeterminate).toBe(false);
+    await click(rowCheck("Beach"));
+    expect(fileCheck("Beach", "beach a.mp4").checked).toBe(false);
     expect(autoTagButton("Apply").disabled).toBe(true);
   });
 
@@ -3351,41 +3365,41 @@ describe("Auto Tag", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await expand("beach");
-    await click(fileCheck("beach", "beach a.mp4"));
+    await expand("Beach");
+    await click(fileCheck("Beach", "beach a.mp4"));
 
     await click(autoTagBox("View all matches"));
-    expect(rowNames()).toEqual(["Alps", "beach", "Sunset"]);
-    expect(fileNames("beach")).toEqual(["beach a.mp4", "beach b.mp4", "beach c.mp4"]);
-    const tagged = fileCheck("beach", "beach c.mp4");
+    expect(rowNames()).toEqual(["alps", "Beach", "Calm"]);
+    expect(fileNames("Beach")).toEqual(["beach a.mp4", "beach b.mp4", "beach c.mp4"]);
+    const tagged = fileCheck("Beach", "beach c.mp4");
     expect(tagged.checked).toBe(true);
     expect(tagged.disabled).toBe(true);
     expect(tagged.title).toBe("Already has this tag");
-    expect(fileCheck("beach", "beach b.mp4").disabled).toBe(false);
-    // Two of beach's three files show checked: the one selected and the one that has the tag.
-    expect(rowCheck("beach").indeterminate).toBe(true);
-    // Alps has nothing to change: its file shows checked, and so does its box, which can't change anything.
-    expect(rowCheck("Alps").checked).toBe(true);
-    expect(rowCheck("Alps").disabled).toBe(true);
-    await expand("Alps");
-    expect(fileCheck("Alps", "alps.mp4")).toMatchObject({ checked: true, disabled: true });
+    expect(fileCheck("Beach", "beach b.mp4").disabled).toBe(false);
+    // Two of Beach's three files show checked: the one selected and the one that has the tag.
+    expect(rowCheck("Beach").indeterminate).toBe(true);
+    // alps has nothing to change: its file shows checked, and so does its box, which can't change anything.
+    expect(rowCheck("alps").checked).toBe(true);
+    expect(rowCheck("alps").disabled).toBe(true);
+    await expand("alps");
+    expect(fileCheck("alps", "alps.mp4")).toMatchObject({ checked: true, disabled: true });
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 1/3 selected changes.");
 
-    await click(fileCheck("beach", "beach b.mp4"));
-    expect(rowCheck("beach").checked).toBe(true);
+    await click(fileCheck("Beach", "beach b.mp4"));
+    expect(rowCheck("Beach").checked).toBe(true);
     await click(autoTagBox("View all matches"));
-    expect(rowNames()).toEqual(["beach", "Sunset"]);
-    expect(fileNames("beach")).toEqual(["beach a.mp4", "beach b.mp4"]);
-    // Alps showed no files without View all, so it collapsed.
+    expect(rowNames()).toEqual(["Beach", "Calm"]);
+    expect(fileNames("Beach")).toEqual(["beach a.mp4", "beach b.mp4"]);
+    // alps showed no files without View all, so it collapsed.
     await click(autoTagBox("View all matches"));
-    expect(rowFiles("Alps")).toBeNull();
-    expect(rowFiles("beach")).not.toBeNull();
+    expect(rowFiles("alps")).toBeNull();
+    expect(rowFiles("Beach")).not.toBeNull();
 
     await click(autoTagButton("Apply"));
     expect(tags.saves()).toEqual([
       {
         path: "/api/autotag/apply",
-        body: { assignments: [{ tagName: "beach", itemPaths: ["C:\\media\\beach a.mp4", "C:\\media\\beach b.mp4"] }] }
+        body: { assignments: [{ tagId: "t-beach", itemIds: ["item-1", "item-2"] }] }
       }
     ]);
   });
@@ -3397,11 +3411,11 @@ describe("Auto Tag", () => {
     await scan();
 
     await click(autoTagButton("Select all"));
-    expect(rowCheck("beach").checked).toBe(true);
-    expect(rowCheck("Sunset").checked).toBe(true);
+    expect(rowCheck("Beach").checked).toBe(true);
+    expect(rowCheck("Calm").checked).toBe(true);
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 3/3 selected changes.");
     await click(autoTagButton("Deselect all"));
-    expect(rowCheck("beach").checked).toBe(false);
+    expect(rowCheck("Beach").checked).toBe(false);
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 0/3 selected changes.");
     expect(autoTagButton("Apply").disabled).toBe(true);
 
@@ -3415,9 +3429,9 @@ describe("Auto Tag", () => {
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 0/0 selected changes.");
     expect(autoTagButton("Apply").disabled).toBe(true);
     await click(autoTagBox("View all matches"));
-    await expand("beach");
-    expect(fileCheck("beach", "beach a.mp4")).toMatchObject({ checked: true, disabled: true });
-    expect(rowCells(row("beach"))).toEqual(["beach", "3", "0"]);
+    await expand("Beach");
+    expect(fileCheck("Beach", "beach a.mp4")).toMatchObject({ checked: true, disabled: true });
+    expect(rowCells(row("Beach"))).toEqual(["Beach", "3", "0"]);
     await tags.release();
     await expectSaved();
     expect(tags.saves()).toEqual([
@@ -3425,8 +3439,8 @@ describe("Auto Tag", () => {
         path: "/api/autotag/apply",
         body: {
           assignments: [
-            { tagName: "Sunset", itemPaths: ["C:\\media\\sunset 1.mp4"] },
-            { tagName: "beach", itemPaths: ["C:\\media\\beach a.mp4", "C:\\media\\beach b.mp4"] }
+            { tagId: "t-calm", itemIds: ["item-3"] },
+            { tagId: "t-beach", itemIds: ["item-1", "item-2"] }
           ]
         }
       }
@@ -3438,7 +3452,7 @@ describe("Auto Tag", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await click(rowCheck("Sunset"));
+    await click(rowCheck("Calm"));
 
     await press(autoTagButton("Close"));
     expect(findAutoTag()).toBeNull();
@@ -3447,7 +3461,7 @@ describe("Auto Tag", () => {
     expect(appDialogs()).toEqual([]);
     expect(tags.modelRequests()).toHaveLength(2);
     await openAutoTag();
-    expect(rowCheck("Sunset").checked).toBe(true);
+    expect(rowCheck("Calm").checked).toBe(true);
     expect(autoTagStatus()).toBe("Scan complete: 3 matching tags, 6 matches, 1/3 selected changes.");
     expect(savePending()).toBe(false);
 
@@ -3470,7 +3484,7 @@ describe("Auto Tag", () => {
     expect(progressShown()).toBe(false);
 
     await click(autoTagBox("View all matches"));
-    expect(rowNames()).toEqual(["Alps"]);
+    expect(rowNames()).toEqual(["alps"]);
     expect(autoTagStatus()).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
   });
 
@@ -3479,7 +3493,7 @@ describe("Auto Tag", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await click(rowCheck("beach"));
+    await click(rowCheck("Beach"));
     expect(autoTagButton("Apply").disabled).toBe(false);
 
     tags.scanStatus = 500;
@@ -3549,7 +3563,7 @@ describe("storage", () => {
     await openAutoTag();
     await click(autoTagBox("Scan full library"));
     await scan();
-    await click(rowCheck("beach"));
+    await click(rowCheck("Beach"));
     await click(autoTagButton("Apply"));
     await click(autoTagButton("Close"));
     await save();
@@ -3584,63 +3598,84 @@ describe("controls kept in place", () => {
 
     await openAutoTag();
     await scan();
-    const expandButton = within(row("beach")).getByRole("button", { name: "Expand" });
+    const expandButton = within(row("Beach")).getByRole("button", { name: "Expand" });
     expandButton.focus();
     await click(expandButton);
-    expect(within(row("beach")).getByRole("button", { name: "Collapse" })).toBe(expandButton);
+    expect(within(row("Beach")).getByRole("button", { name: "Collapse" })).toBe(expandButton);
     expect(document.activeElement).toBe(expandButton);
-    const box = rowCheck("beach");
+    const box = rowCheck("Beach");
     box.focus();
     await click(box);
-    expect(rowCheck("beach")).toBe(box);
+    expect(rowCheck("Beach")).toBe(box);
     expect(document.activeElement).toBe(box);
   });
 });
 
 describe("server events", () => {
-  it("a tag catalog change loads the tags again while it shows without changes, and keeps its changes, loading nothing, while it has some", async () => {
+  it("a tag catalog change loads the tags again while it shows, and while it has changes keeps them, so a renamed tag shows its new name", async () => {
     const { page, tags } = await mountTags();
     await openEditor();
     expect(tags.modelRequests()).toHaveLength(1);
 
-    tags.model.tags.push({ name: "Snow", categoryId: "cat-places" });
-    page.stream().emit("tagCatalogChanged", 40, { categories: tags.model.categories, tags: tags.model.tags });
+    tags.model.tags.push({ id: "t-snow", name: "Snow", categoryId: "cat-places" });
+    page.stream().emit("tagCatalogChanged", 40, catalogEvent(tags));
     await waitFor(() => expect(chipNames("Places")).toEqual(["alps", "Beach", "Snow"]));
     expect(tags.modelRequests()).toHaveLength(2);
 
     await click(chipButton("Calm", "Add"));
-    tags.model.tags.push({ name: "Rain", categoryId: "cat-places" });
-    page.stream().emit("tagCatalogChanged", 41, { categories: tags.model.categories, tags: tags.model.tags });
-    await waitForEventLoad();
-    expect(tags.modelRequests()).toHaveLength(2);
-    expect(chipNames("Places")).toEqual(["alps", "Beach", "Snow"]);
-    expect(chipState("Calm").pending).toBe("add");
+    await dragCategory("People", -2);
+    // Another device renames Calm to Quiet.
+    tags.model.tags = tags.model.tags.map((tag) => (tag.id === "t-calm" ? { ...tag, name: "Quiet" } : tag));
+    page.stream().emit("tagCatalogChanged", 41, catalogEvent(tags));
+    await waitFor(() => expect(chipNames("Mood")).toEqual(["Quiet"]));
+    expect(tags.modelRequests()).toHaveLength(3);
+    expect(chipState("Quiet").pending).toBe("add");
+    expect(categoryTitles()).toEqual(["People", "Places", "Mood", "Uncategorized"]);
     expect(savePending()).toBe(true);
     expect(openNotices()).toEqual([]);
   });
 
-  it("a resync loads the tags again while it shows, and a hidden tab loads nothing until it shows again", async () => {
-    const { page, tags } = await mountTags();
+  it("a resync loads the tags again once while it shows, and a hidden tab loads nothing until it shows again", async () => {
+    const { page, server, tags } = await mountTags();
+    // The tab's own loads, which name the playing item; the catalog after a resync loads alone, with none.
+    const tabLoads = () => tags.modelRequests().filter((body) => body.itemIds.length > 0);
     await openEditor();
-    tags.model.tags.push({ name: "Snow", categoryId: "cat-places" });
+    tags.model.tags.push({ id: "t-snow", name: "Snow", categoryId: "cat-places" });
+    // The presets the resync reloads answer after the tab's load has landed, as over a slower network.
+    const releasePresets = server.hold("GET", "/api/presets");
     page.stream().emit("resyncRequired", 40, { reason: "gap" });
     await waitFor(() => expect(chipNames("Places")).toEqual(["alps", "Beach", "Snow"]));
+    releasePresets();
+    await waitForEventLoad();
+    // The resync loads the tab once, and the catalog after it, which the tab's load gave, loads nothing more.
+    expect(tabLoads()).toHaveLength(2);
     expect(tags.modelRequests()).toHaveLength(2);
 
     await click(panelTab("Library"));
-    page.stream().emit("tagCatalogChanged", 41, { categories: tags.model.categories, tags: tags.model.tags });
+    page.stream().emit("tagCatalogChanged", 41, catalogEvent(tags));
     page.stream().emit("resyncRequired", 42, { reason: "gap" });
     await waitForEventLoad();
-    expect(tags.modelRequests()).toHaveLength(2);
+    expect(tabLoads()).toHaveLength(2);
     await click(panelTab("Tags"));
-    expect(tags.modelRequests()).toHaveLength(3);
+    expect(tabLoads()).toHaveLength(3);
+  });
+
+  it("drops a held add for a tag another device deleted while events were missed, once a resync brings the catalog", async () => {
+    const { page, tags } = await mountTags();
+    await openEditor();
+    await click(chipButton("Calm", "Add"));
+    expect(savePending()).toBe(true);
+    tags.model.tags = tags.model.tags.filter((tag) => tag.id !== "t-calm");
+    page.stream().emit("resyncRequired", 40, { reason: "gap" });
+    await waitFor(() => expect(chipNames("Mood")).toEqual([]));
+    expect(savePending()).toBe(false);
   });
 
   it("a load for an event that fails keeps the tags shown, says nothing, and logs one line with only its status", async () => {
     const { page, server, tags } = await mountTags();
     await openEditor();
     tags.modelStatus = 503;
-    page.stream().emit("tagCatalogChanged", 40, { categories: tags.model.categories, tags: tags.model.tags });
+    page.stream().emit("tagCatalogChanged", 40, catalogEvent(tags));
     await waitFor(() => expect(server.logLines()).toContain("tags=event-load-failed status=503"));
     await settle();
     expect(server.logLines().filter((line) => line.includes("event-load-failed"))).toEqual(["tags=event-load-failed status=503"]);
@@ -3668,7 +3703,7 @@ describe("Auto Tag's file rows", () => {
     return menu;
   }
 
-  /** Opens Auto Tag after a scan with beach's files listed, with or without the server offering Show in File Manager. */
+  /** Opens Auto Tag after a scan with Beach's files listed, with or without the server offering Show in File Manager. */
   async function showBeachFiles(options: { fileManager: boolean }): Promise<FakeServer> {
     const { server } = await mountTags({
       setup(fake) {
@@ -3681,19 +3716,19 @@ describe("Auto Tag's file rows", () => {
     await openEditor();
     await openAutoTag();
     await scan();
-    await expand("beach");
+    await expand("Beach");
     return server;
   }
 
   it("have a menu inside Auto Tag whose Copy path copies the file's path and Show in File Manager opens it, each saying so over Auto Tag", async () => {
     const writeText = stubClipboard();
     const server = await showBeachFiles({ fileManager: true });
-    expect(fileRow("beach", "beach a.mp4").classList.contains("menu-surface")).toBe(true);
+    expect(fileRow("Beach", "beach a.mp4").classList.contains("menu-surface")).toBe(true);
 
-    const menu = await openFileMenu("beach", "beach a.mp4");
+    const menu = await openFileMenu("Beach", "beach a.mp4");
     expect(autoTag().contains(menu)).toBe(true);
     expect(menuLabels(menu)).toEqual(new Set(["Copy path", "Show in File Manager"]));
-    expect(fileRow("beach", "beach a.mp4").classList.contains("is-menu-target")).toBe(true);
+    expect(fileRow("Beach", "beach a.mp4").classList.contains("is-menu-target")).toBe(true);
 
     fireEvent.click(menuItemIn(menu, "Copy path"));
     await settle();
@@ -3701,7 +3736,7 @@ describe("Auto Tag's file rows", () => {
     await waitFor(() => expect(popupsShown()).toEqual(["Path copied. | beach a.mp4"]));
     expect(autoTag().contains(document.getElementById("toasts"))).toBe(true);
 
-    fireEvent.click(menuItemIn(await openFileMenu("beach", "beach a.mp4"), "Show in File Manager"));
+    fireEvent.click(menuItemIn(await openFileMenu("Beach", "beach a.mp4"), "Show in File Manager"));
     await waitFor(() => expect(popupsShown()).toEqual(["Opened in the file manager. | beach a.mp4"]));
     expect(server.requests("POST", SHOW_BEACH_A)).toHaveLength(1);
     expect(findAutoTag()).not.toBeNull();
@@ -3709,7 +3744,7 @@ describe("Auto Tag's file rows", () => {
 
   it("leave out Show in File Manager while the server doesn't list it", async () => {
     await showBeachFiles({ fileManager: false });
-    expect(menuLabels(await openFileMenu("beach", "beach b.mp4"))).toEqual(new Set(["Copy path"]));
+    expect(menuLabels(await openFileMenu("Beach", "beach b.mp4"))).toEqual(new Set(["Copy path"]));
   });
 
   it("copy from a hidden field inside Auto Tag without the Clipboard API, since the page outside it takes no focus", async () => {
@@ -3717,7 +3752,7 @@ describe("Auto Tag's file rows", () => {
     const execCopy = stubExecCommand(true);
     await showBeachFiles({ fileManager: false });
 
-    fireEvent.click(menuItemIn(await openFileMenu("beach", "beach a.mp4"), "Copy path"));
+    fireEvent.click(menuItemIn(await openFileMenu("Beach", "beach a.mp4"), "Copy path"));
     await waitFor(() => expect(popupsShown()).toEqual(["Path copied. | beach a.mp4"]));
     expect(execCopy.fields).toEqual([{ value: "C:\\media\\beach a.mp4", selected: "C:\\media\\beach a.mp4", parentId: "autotag", focused: true }]);
   });
@@ -3726,15 +3761,15 @@ describe("Auto Tag's file rows", () => {
     await showBeachFiles({ fileManager: false });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-    await fingerPress(fileRow("beach", "beach a.mp4"), 500);
+    await fingerPress(fileRow("Beach", "beach a.mp4"), 500);
     expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Copy path"]));
-    expect(fileCheck("beach", "beach a.mp4").checked).toBe(false);
+    expect(fileCheck("Beach", "beach a.mp4").checked).toBe(false);
   });
 
   it("let a popup the mouse rests on inside Auto Tag run its time again once Auto Tag closes", async () => {
     stubClipboard();
     await showBeachFiles({ fileManager: false });
-    const copyPath = menuItemIn(await openFileMenu("beach", "beach a.mp4"), "Copy path");
+    const copyPath = menuItemIn(await openFileMenu("Beach", "beach a.mp4"), "Copy path");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.click(copyPath);
     await vi.advanceTimersByTimeAsync(0);
@@ -3754,7 +3789,7 @@ describe("Auto Tag's file rows", () => {
   it("leave the popups inside Auto Tag only while it is open", async () => {
     stubClipboard();
     await showBeachFiles({ fileManager: false });
-    fireEvent.click(menuItemIn(await openFileMenu("beach", "beach a.mp4"), "Copy path"));
+    fireEvent.click(menuItemIn(await openFileMenu("Beach", "beach a.mp4"), "Copy path"));
     await waitFor(() => expect(popupsShown()).toEqual(["Path copied. | beach a.mp4"]));
 
     await press(autoTagButton("Close"));

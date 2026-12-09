@@ -3,6 +3,7 @@ import type { FilterState, FlagFilterMode } from "../filter/filterStateModel";
 import { cloneFilterState, createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import type { components } from "../types/openapi.generated";
 import type { ItemMetadataChange, ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
+import { mergeTagIds, reviseFilter, type TagCatalogChange } from "../tags/tagCatalogChange";
 import {
   createDefaultBrowseControls,
   formatBrowseResultSummary,
@@ -87,11 +88,8 @@ export interface LibraryQuerySessionEvent {
   failureStatus?: number | null;
 }
 
-/** The items a tag change reached, the tags it added and removed, and the tag a catalog rename or delete replaced. */
-export type ItemTagsChange = Pick<
-  ServerEventPayloads["itemTagsChanged"],
-  "resolvedItemIds" | "addedTags" | "removedTags" | "catalogReplacedTag"
->;
+/** The items a tag change reached, and the ids of the tags it added and removed. */
+export type ItemTagsChange = Pick<ServerEventPayloads["itemTagsChanged"], "resolvedItemIds" | "addedTagIds" | "removedTagIds">;
 
 export interface LibraryTileFlags {
   isFavorite: boolean;
@@ -108,8 +106,8 @@ export interface LibraryTileChange {
   loaded: boolean;
   before?: LibraryTileFlags | null;
   after?: LibraryTileFlags | null;
-  addedTags?: readonly string[] | null;
-  removedTags?: readonly string[] | null;
+  addedTagIds?: readonly string[] | null;
+  removedTagIds?: readonly string[] | null;
   rating?: number | null;
   previousRating?: number | null;
   /** A play's count after it, which every playback change carries. */
@@ -124,7 +122,7 @@ export interface LibraryTileChange {
 
 export type LibraryTileEffectFilter = Pick<
   FilterState,
-  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "selectedTags" | "excludedTags" | "releasedRange"
+  "favoritesMode" | "blacklistedMode" | "onlyNeverPlayed" | "onlyUnrated" | "minRating" | "includedTagIds" | "excludedTagIds" | "releasedRange"
 >;
 
 /** The sort and the search a tile change's effect depends on. */
@@ -155,8 +153,11 @@ export interface LibraryQuerySession {
   applyRatings(changes: readonly ItemRatingChange[]): Promise<void>;
   /** Applies one event's metadata changes, one item's or a batch's, as `applyFavorites` does. */
   applyMetadata(changes: readonly ItemMetadataChange[]): Promise<void>;
-  writeTags(updates: readonly { itemId: string; tags: readonly string[] }[]): void;
-  reviseStoredFilter(revise: (selected: string[], excluded: string[]) => void): void;
+  writeTags(updates: readonly { itemId: string; tagIds: readonly string[] }[]): void;
+  /** Moves each merged tag's id to the tag it merged into on the loaded tiles, as a catalog change says. */
+  applyTagMerges(merges: ReadonlyMap<string, string>): void;
+  /** Revises the filter of the query the window shows as a catalog change says, and answers whether it changed. */
+  reviseStoredFilter(change: TagCatalogChange): boolean;
   reloadLoaded(): Promise<void>;
   resync(): Promise<void>;
 }
@@ -236,9 +237,12 @@ export function libraryQueryTileEffect(
   return reload ? "reload" : "patch";
 }
 
-/** A tag save made here can rename or delete a tag the filter holds, so it reloads under any tag filter. */
+/**
+ * A tag save made here can add or remove, on items not loaded, a tag the filter holds, or a tag's merge or delete can
+ * change it, so it reloads under any tag filter.
+ */
 export function libraryQueryTagSaveEffect(filter: LibraryTileEffectFilter): LibraryQueryTileEffect {
-  return filter.selectedTags.length > 0 || filter.excludedTags.length > 0 ? "reload" : "patch";
+  return filter.includedTagIds.length > 0 || filter.excludedTagIds.length > 0 ? "reload" : "patch";
 }
 
 /** Off allows any value, only requires the flag, and excluded requires it clear. */
@@ -265,22 +269,21 @@ function flagChangeReloads(change: LibraryTileChange, filter: LibraryTileEffectF
 }
 
 /**
- * Removing a selected tag or adding an excluded one can take a loaded tile out, and adding a selected tag keeps it in.
- * An item that is not loaded can enter or leave with any change to a filtered tag.
+ * Removing an included tag or adding an excluded one can take a loaded tile out, and adding an included tag keeps it
+ * in. An item that is not loaded can enter or leave with any change to a filtered tag.
  */
 function tagChangeReloads(change: LibraryTileChange, filter: LibraryTileEffectFilter): boolean {
-  const selected = new Set(filter.selectedTags.map((tag) => tag.toLowerCase()));
-  const excluded = new Set(filter.excludedTags.map((tag) => tag.toLowerCase()));
-  if (selected.size === 0 && excluded.size === 0) {
+  const included = new Set(filter.includedTagIds);
+  const excluded = new Set(filter.excludedTagIds);
+  if (included.size === 0 && excluded.size === 0) {
     return false;
   }
-  const hits = (tags: readonly string[] | null | undefined, set: Set<string>) =>
-    (tags ?? []).some((tag) => set.has(tag.toLowerCase()));
+  const hits = (ids: readonly string[] | null | undefined, set: Set<string>) => (ids ?? []).some((id) => set.has(id));
   if (change.loaded) {
-    return hits(change.removedTags, selected) || hits(change.addedTags, excluded);
+    return hits(change.removedTagIds, included) || hits(change.addedTagIds, excluded);
   }
-  const filtered = new Set([...selected, ...excluded]);
-  return hits(change.addedTags, filtered) || hits(change.removedTags, filtered);
+  const filtered = new Set([...included, ...excluded]);
+  return hits(change.addedTagIds, filtered) || hits(change.removedTagIds, filtered);
 }
 
 /**
@@ -321,36 +324,10 @@ export function libraryQueryReplayKind(
   return null;
 }
 
-
-export function mergeLibraryItemTags(
-  tags: readonly string[],
-  addedTags: readonly string[],
-  removedTags: readonly string[]
-): string[] {
-  const removed = new Set(removedTags.map((tag) => tag.toLowerCase()));
-  const next: string[] = [];
-  const seen = new Set<string>();
-  for (const tag of tags) {
-    const key = tag.toLowerCase();
-    if (removed.has(key) || seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    next.push(tag);
-  }
-  for (const tag of addedTags) {
-    const trimmed = tag.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    next.push(trimmed);
-  }
-  return next;
+/** An item's tag ids with `added` after them and `removed` left out, each id once, in the order it first comes. */
+export function mergeLibraryItemTags(tagIds: readonly string[], added: readonly string[], removed: readonly string[]): string[] {
+  const left = new Set(removed);
+  return [...new Set([...tagIds, ...added.map((id) => id.trim()).filter(Boolean)])].filter((id) => !left.has(id));
 }
 
 /** The HTTP status a failed query's error carries, as `api.getJson`'s errors do, or null. */
@@ -645,8 +622,29 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         notify({ scroll: "keep", statusMessage: null });
       }
     },
-    reviseStoredFilter(revise) {
-      revise(filterState.selectedTags, filterState.excludedTags);
+    reviseStoredFilter(change) {
+      const revised = reviseFilter(filterState, change);
+      if (revised === filterState) {
+        return false;
+      }
+      filterState = revised;
+      return true;
+    },
+    applyTagMerges(merges) {
+      if (merges.size === 0) {
+        return;
+      }
+      let changed = false;
+      for (const item of items) {
+        const tagIds = mergeTagIds(item.tagIds, merges);
+        if (tagIds !== item.tagIds) {
+          item.tagIds = [...tagIds];
+          changed = true;
+        }
+      }
+      if (changed) {
+        notify({ scroll: "keep", statusMessage: null });
+      }
     },
     writeTags(updates) {
       const index = indexProjectionItems(items);
@@ -656,7 +654,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         if (!item) {
           continue;
         }
-        item.tags = update.tags.slice();
+        item.tagIds = update.tagIds.slice();
         changed = true;
       }
       if (changed) {
@@ -674,21 +672,17 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
       if (ids.length === 0 || (!hasResult && !inFlight)) {
         return;
       }
-      const added = payload.addedTags;
-      const removed = payload.removedTags;
+      const added = payload.addedTagIds;
+      const removed = payload.removedTagIds;
       const index = indexProjectionItems(items);
-      // A catalog rename or delete also retargets the filter, so it keeps reloading under any tag filter.
-      const effect: LibraryQueryTileEffect =
-        payload.catalogReplacedTag && libraryQueryTagSaveEffect(filterState) === "reload"
-          ? "reload"
-          : batchEffect(
-              ids.map((id): LibraryTileChange => ({
-                kind: "tags",
-                loaded: findProjectionItem(index, id) != null,
-                addedTags: added,
-                removedTags: removed
-              }))
-            );
+      const effect = batchEffect(
+        ids.map((id): LibraryTileChange => ({
+          kind: "tags",
+          loaded: findProjectionItem(index, id) != null,
+          addedTagIds: added,
+          removedTagIds: removed
+        }))
+      );
       const replay = libraryQueryReplayKind(inFlight, effect);
       if (replay) {
         await run(replay);
@@ -700,7 +694,7 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         if (!item) {
           continue;
         }
-        item.tags = mergeLibraryItemTags(item.tags, added, removed);
+        item.tagIds = mergeLibraryItemTags(item.tagIds, added, removed);
         changed = true;
       }
       if (changed) {

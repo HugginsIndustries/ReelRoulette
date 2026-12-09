@@ -21,8 +21,8 @@ import { KIDS_PROFILE, MAIN_PROFILE, TRAVEL_PROFILE } from "./profileFixtures";
 
 interface ProjectionCase {
   name: string;
-  tags: { name: string; categoryId: string }[];
-  hiddenTags: string[];
+  tags: { id: string; categoryId: string }[];
+  hiddenTagIds: string[];
   hiddenCategoryIds: string[];
   filter: ApiFilterState;
   expected: ApiFilterState;
@@ -34,12 +34,12 @@ const cases: ProjectionCase[] = JSON.parse(
 );
 
 describe("projectFilter fixture", () => {
-  it.each(cases)("$name", ({ tags, hiddenTags, hiddenCategoryIds, filter, expected }) => {
-    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags, hiddenCategoryIds }, tags);
+  it.each(cases)("$name", ({ tags, hiddenTagIds, hiddenCategoryIds, filter, expected }) => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTagIds, hiddenCategoryIds }, tags);
     const projected = projectFilter(filterStateFromApiObject(filter), hidden);
     const wanted = filterStateFromApiObject(expected);
-    expect(projected.selectedTags).toEqual(wanted.selectedTags);
-    expect(projected.excludedTags).toEqual(wanted.excludedTags);
+    expect(projected.includedTagIds).toEqual(wanted.includedTagIds);
+    expect(projected.excludedTagIds).toEqual(wanted.excludedTagIds);
     expect(projected.categoryLocalMatchModes).toEqual(wanted.categoryLocalMatchModes);
     expect(projected.includedSourceIds).toEqual(wanted.includedSourceIds);
     expect(filterStatesEqualForPresetMatch(projected, wanted)).toBe(true);
@@ -48,23 +48,23 @@ describe("projectFilter fixture", () => {
 
 describe("what a profile hides", () => {
   const catalog = [
-    { name: "Ann", categoryId: "people" },
-    { name: "Paris", categoryId: "places" },
-    { name: "Loose", categoryId: "" }
+    { id: "t-ann", name: "Ann", categoryId: "people" },
+    { id: "t-paris", name: "Paris", categoryId: "places" },
+    { id: "t-loose", name: "Loose", categoryId: "" }
   ];
 
   it("hides nothing in the default profile or a profile that hides nothing", () => {
-    expect(hiddenInProfile({ ...MAIN_PROFILE, hiddenTags: ["Ann"] }, catalog)).toBeNull();
+    expect(hiddenInProfile({ ...MAIN_PROFILE, hiddenTagIds: ["t-ann"] }, catalog)).toBeNull();
     expect(hiddenInProfile(TRAVEL_PROFILE, catalog)).toBeNull();
     expect(hiddenInProfile(null, catalog)).toBeNull();
-    expect(showsTag(null, "Ann")).toBe(true);
+    expect(showsTag(null, "t-ann")).toBe(true);
   });
 
-  it("hides a hidden category's tags with it, an uncategorized tag with Uncategorized, and compares ignoring case", () => {
-    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTags: ["ANN"], hiddenCategoryIds: ["Places", "uncategorized"], hiddenPresetIds: ["p1"] }, catalog);
-    expect(showsTag(hidden, "ann")).toBe(false);
-    expect(showsTag(hidden, "Paris")).toBe(false);
-    expect(showsTag(hidden, "Loose")).toBe(false);
+  it("hides a hidden category's tags with it, an uncategorized tag with Uncategorized, and compares category ids ignoring case", () => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenTagIds: ["t-ann"], hiddenCategoryIds: ["Places", "uncategorized"], hiddenPresetIds: ["p1"] }, catalog);
+    expect(showsTag(hidden, "t-ann")).toBe(false);
+    expect(showsTag(hidden, "t-paris")).toBe(false);
+    expect(showsTag(hidden, "t-loose")).toBe(false);
     expect(showsCategory(hidden, "places")).toBe(false);
     expect(showsCategory(hidden, "people")).toBe(true);
     expect(showsPreset(hidden, "p1")).toBe(false);
@@ -73,8 +73,8 @@ describe("what a profile hides", () => {
 
   it("places a tag by its own category where a list gives it one", () => {
     const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["places"] }, catalog);
-    expect(showsTagIn(hidden, "Paris", "people")).toBe(true);
-    expect(showsTagIn(hidden, "Ann", "places")).toBe(false);
+    expect(showsTagIn(hidden, { id: "t-paris", categoryId: "people" })).toBe(true);
+    expect(showsTagIn(hidden, { id: "t-ann", categoryId: "places" })).toBe(false);
   });
 });
 
@@ -124,10 +124,10 @@ describe("moveInFullOrder", () => {
 });
 
 describe("Show in", () => {
-  const profiles: Profile[] = [MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTags: ["beach"] }, TRAVEL_PROFILE];
+  const profiles: Profile[] = [MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"] }, TRAVEL_PROFILE];
 
   it("starts from the profiles that don't hide it and whether profiles added later would", () => {
-    expect(showInChoiceOf("tag", "Beach", profiles, { hiddenTags: ["BEACH"], hiddenCategoryIds: [], hiddenPresetIds: [] })).toEqual({
+    expect(showInChoiceOf("tag", "t-beach", profiles, { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [] })).toEqual({
       showsInNewProfiles: false,
       profileIds: ["travel"]
     });
@@ -135,8 +135,8 @@ describe("Show in", () => {
   });
 
   it("starts a saved one from the profile list, and one not saved yet in every profile, those added later included", () => {
-    const newProfiles = { hiddenTags: ["Beach"], hiddenCategoryIds: [], hiddenPresetIds: [] };
-    expect(startingShowIn("tag", { id: "Beach" }, profiles, newProfiles)).toEqual({ showsInNewProfiles: false, profileIds: ["travel"] });
+    const newProfiles = { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+    expect(startingShowIn("tag", { id: "t-beach" }, profiles, newProfiles)).toEqual({ showsInNewProfiles: false, profileIds: ["travel"] });
     expect(startingShowIn("tag", null, profiles, newProfiles)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
   });
 

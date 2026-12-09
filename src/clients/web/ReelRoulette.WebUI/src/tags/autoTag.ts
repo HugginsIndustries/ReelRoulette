@@ -4,7 +4,7 @@ import type { TagSaveStep } from "../library/tagSave";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import type { ServerConnection } from "../state/serverConnection";
+import { tagsById, type TagCatalog } from "./tagCatalog";
 import {
   AUTO_TAG_SCANNING,
   autoTagApplyPending,
@@ -47,12 +47,15 @@ export interface AutoTagView extends AutoTagState {
 
 /**
  * Auto Tag, which opens over the whole page from the Tags tab to find files whose names hold a tag's name, with its own
- * Apply. A profile switch, a change to what the active profile shows, and a tag renamed or deleted clear its scan.
+ * Apply. Its rows name their tags from the tag catalog. A profile switch, a change to what the active profile shows, and
+ * a tag of its rows deleted or merged into another clear its scan.
  */
 export interface AutoTag {
   /** Whether Auto Tag shows, over the whole page. */
   readonly isOpen: ReadonlySignal<boolean>;
   readonly view: ReadonlySignal<AutoTagView>;
+  /** Whether a scan's rows show or are kept, which name their tags from the tag catalog, so it loads while they do. */
+  readonly needsTagCatalog: ReadonlySignal<boolean>;
 
   /** Opens it with its last scan. */
   open(): void;
@@ -65,8 +68,6 @@ export interface AutoTag {
    * apply puts the rows back. Not while a scan runs, nor while the server runs without a library.
    */
   apply(): void;
-  /** Clears a kept scan, which may name a tag just renamed or deleted, so its Apply can't create the tag again. */
-  clearKeptScan(): void;
   setScanFullLibrary(checked: boolean): void;
   setViewAll(checked: boolean): void;
   /** Selects every file without its tag; a file that has it can't be selected. */
@@ -81,7 +82,8 @@ export interface AutoTag {
 export interface AutoTagOptions {
   store: AppStore;
   api: Pick<AppApi, "postJson">;
-  connection: Pick<ServerConnection, "on">;
+  /** The tag catalog, which names the rows' tags, loaded with each scan. */
+  tagCatalog: Pick<TagCatalog, "catalog" | "ensureLoaded">;
   /** This device's memory, for Scan full library. */
   device: DeviceStore;
   /** Sends Apply's steps in the background with the tag editor's saves, and calls `onRefused` if the server refuses them. */
@@ -92,14 +94,15 @@ export interface AutoTagOptions {
 const NO_SCAN = { rows: [], hasRun: false, scanning: false, status: "" } satisfies Partial<AutoTagState>;
 
 export function createAutoTag(options: AutoTagOptions): AutoTag {
-  const { store, api, connection, device } = options;
+  const { store, api, device, tagCatalog } = options;
   const isOpen = signal(false);
   const state = signal<AutoTagState>({ ...NO_SCAN, scanFull: device.read(SCAN_FULL_LIBRARY_KEY, false, isBoolean), viewAll: false });
+  const catalogTags = computed(() => tagsById(tagCatalog.catalog.value));
   const view = computed<AutoTagView>(() => {
     const { rows, viewAll, hasRun, scanning } = state.value;
     return {
       ...state.value,
-      results: autoTagResults(rows, viewAll, hasRun),
+      results: autoTagResults(rows, viewAll, hasRun, catalogTags.value),
       applyPending: !scanning && autoTagApplyPending(rows, hasRun)
     };
   });
@@ -127,18 +130,13 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
     update(NO_SCAN);
   }
 
-  function clearKeptScan(): void {
-    const { hasRun, scanning } = state.peek();
-    if (hasRun && !scanning) {
+  // A kept scan whose tag has left the catalog, deleted or merged into another, is cleared, from this device or another,
+  // and after a resync once the catalog loads again. A merged tag's files matched the old name, not the surviving tag's,
+  // so its rows aren't moved to it: a new scan finds the files that match. A rename keeps the rows, named anew.
+  tagCatalog.catalog.subscribe((catalog) => {
+    const { rows, scanning } = state.peek();
+    if (catalog && !scanning && autoTagRowsLeftCatalog(rows, catalog.tags)) {
       clearScan();
-    }
-  }
-
-  // A rename or delete of a tag no file has comes only as a catalog change, without the old name, so a kept scan that
-  // names a tag no longer in the catalog is cleared, and its Apply can't create the tag again.
-  connection.on("tagCatalogChanged", (payload) => {
-    if (autoTagRowsLeftCatalog(state.peek().rows, payload.tags.map((tag) => tag.name))) {
-      clearKeptScan();
     }
   });
   // The scan covered the old profile's sources.
@@ -150,6 +148,7 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
   return {
     isOpen,
     view,
+    needsTagCatalog: computed(() => state.value.rows.length > 0),
 
     open() {
       isOpen.value = true;
@@ -191,8 +190,6 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
       });
     },
 
-    clearKeptScan,
-
     setScanFullLibrary(checked) {
       device.write(SCAN_FULL_LIBRARY_KEY, checked);
       update({ scanFull: checked });
@@ -219,9 +216,12 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
       const started = scans;
       let rows: AutoTagRow[];
       try {
-        rows = autoTagRowsFromScan(
-          await api.postJson("/api/autotag/scan", createAutoTagScanRequest(state.peek().scanFull, store.activeProfileId.peek()))
-        );
+        // The rows name their tags from the catalog, so a scan shows once both have loaded.
+        const [answer] = await Promise.all([
+          api.postJson("/api/autotag/scan", createAutoTagScanRequest(state.peek().scanFull, store.activeProfileId.peek())),
+          tagCatalog.ensureLoaded()
+        ]);
+        rows = autoTagRowsFromScan(answer);
       } catch (error) {
         if (scans !== started) {
           return;

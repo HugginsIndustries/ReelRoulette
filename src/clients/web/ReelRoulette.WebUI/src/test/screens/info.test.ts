@@ -5,7 +5,7 @@ import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { INFO_FAILED_REASON, INFO_GONE_REASON, INFO_LOADING_REASON } from "../../info/infoModel";
 import { METADATA_UPDATE_FAILED, NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
 import { fileNameStem, RELEASE_DATE_PROBLEM } from "../../library/itemMetadata";
-import { EDIT_METADATA_LABEL, EDITING_REASON } from "../../ui/InfoTab";
+import { EDIT_METADATA_LABEL, EDITING_REASON, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { DISCARD_CHANGES_LABEL, RELEASE_DATE_PLACEHOLDER } from "../../ui/MetadataFields";
 import { refreshStatus } from "../refreshStatus";
 import {
@@ -118,7 +118,7 @@ const STATS = {
   sources: []
 };
 
-/** Categories in their saved order: Places, Mood, then People. "Loose" has no category. */
+/** Categories in their saved order: Places, Mood, then People. "Loose" has no category. Each tag's id differs from its name. */
 const CATALOG = {
   categories: [
     { id: "cat-people", name: "People", sortOrder: 2 },
@@ -126,10 +126,10 @@ const CATALOG = {
     { id: "cat-mood", name: "Mood", sortOrder: 1 }
   ],
   tags: [
-    { name: "Bob", categoryId: "cat-people" },
-    { name: "Beach", categoryId: "cat-places" },
-    { name: "Calm", categoryId: "cat-mood" },
-    { name: "Loose", categoryId: "" }
+    { id: "t-bob", name: "Bob", categoryId: "cat-people" },
+    { id: "t-beach", name: "Beach", categoryId: "cat-places" },
+    { id: "t-calm", name: "Calm", categoryId: "cat-mood" },
+    { id: "t-loose", name: "Loose", categoryId: "" }
   ],
   tagCounts: [],
   itemCount: 0
@@ -152,7 +152,7 @@ function itemRow(played: typeof VIDEO, fields: Record<string, unknown> = {}): Re
     hasAudio: true,
     integratedLoudness: -23.4,
     peakDb: -1.2,
-    tags: [],
+    tagIds: [],
     ...fields
   };
 }
@@ -349,7 +349,7 @@ describe("Info tab", () => {
 
   it("follows a new play, and the server's favorite, blacklist, tag, and playback events", async () => {
     const { page, items } = await mountInfo({
-      items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })],
+      items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tagIds: ["t-beach"] })],
       picks: [VIDEO, OTHER_VIDEO]
     });
     fireEvent.click(document.getElementById("now-playing-name")!);
@@ -367,8 +367,8 @@ describe("Info tab", () => {
     emit(page, "itemStateChanged", { itemId: "item-other", path: OTHER_VIDEO.id, isFavorite: false, isBlacklisted: true, clientId: page.clientId() });
     await waitFor(() => expect([rows().Favorite, rows().Blacklisted]).toEqual(["No", "Yes"]));
 
-    items.set("item-other", { ...items.get("item-other")!, tags: ["Beach", "Calm"] });
-    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: ["Calm"], removedTags: [] });
+    items.set("item-other", { ...items.get("item-other")!, tagIds: ["t-beach", "t-calm"] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTagIds: ["t-calm"], removedTagIds: [] });
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
 
     items.set("item-other", { ...items.get("item-other")!, playCount: 8 });
@@ -496,7 +496,7 @@ describe("Info tab", () => {
   });
 
   it("shows the file's tags in the tag catalog's category order, from the catalog the Tags tab loaded, kept by its events", async () => {
-    const { page, server } = await mountInfo({ items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })] });
+    const { page, server } = await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-loose", "t-bob", "t-beach", "t-calm"] })] });
     await openInfoTab();
     fireEvent.click(document.getElementById("panel-tab-tags")!);
     await waitFor(() => expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1));
@@ -512,16 +512,17 @@ describe("Info tab", () => {
         { id: "cat-places", name: "Places", sortOrder: 1 },
         { id: "cat-mood", name: "Mood", sortOrder: 2 }
       ],
-      tags: CATALOG.tags
+      tags: CATALOG.tags,
+      merges: []
     });
     await waitFor(() => expect(tagChips()).toEqual(["Bob", "Beach", "Calm", "Loose"]));
     expect(server.requests("POST", "/api/tag-editor/model")).toHaveLength(1);
   });
 
   it("leaves out of the file's tags those the active profile hides, itself or by their category, following a change to them", async () => {
-    const travel = { ...TRAVEL_PROFILE, hiddenTags: ["BEACH"], hiddenCategoryIds: ["cat-mood"] };
+    const travel = { ...TRAVEL_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["cat-mood"] };
     const { page } = await mountInfo({
-      items: [itemRow(VIDEO, { tags: ["Loose", "Bob", "Beach", "Calm"] })],
+      items: [itemRow(VIDEO, { tagIds: ["t-loose", "t-bob", "t-beach", "t-calm"] })],
       setup: (server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, travel])))
     });
     await openInfoTab();
@@ -535,11 +536,39 @@ describe("Info tab", () => {
   });
 
   it("loads the tag catalog itself when no tab has loaded it", async () => {
-    const { server } = await mountInfo({ items: [itemRow(VIDEO, { tags: ["Bob", "Beach"] })] });
+    const { server } = await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-bob", "t-beach"] })] });
     fireEvent.click(document.getElementById("now-playing-name")!);
 
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Bob"]));
     expect(server.requests("POST", "/api/tag-editor/model").map((call) => call.body)).toEqual([{ itemIds: [] }]);
+  });
+
+  it("names the file's tags from the catalog by their ids, leaving out an id the catalog lacks", async () => {
+    await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-gone", "t-loose", "t-beach"] })] });
+    fireEvent.click(document.getElementById("now-playing-name")!);
+
+    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Loose"]));
+  });
+
+  it("follows another device's rename and merge of the file's tags, the merge as the server's read gives the surviving tag", async () => {
+    const { page, items } = await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-calm", "t-bob"] })] });
+    fireEvent.click(document.getElementById("now-playing-name")!);
+    await waitFor(() => expect(tagChips()).toEqual(["Calm", "Bob"]));
+
+    // A rename keeps the tag's id, so the file's tag takes its new name.
+    const renamed = CATALOG.tags.map((tag) => (tag.id === "t-bob" ? { ...tag, name: "Robert" } : tag));
+    emit(page, "tagCatalogChanged", { reason: "updateTag", categories: CATALOG.categories, tags: renamed, merges: [] });
+    await waitFor(() => expect(tagChips()).toEqual(["Calm", "Robert"]));
+
+    // Calm merged into Beach: the server's read gives the file Beach in its place.
+    items.set(VIDEO.itemId, { ...items.get(VIDEO.itemId)!, tagIds: ["t-beach", "t-bob"] });
+    emit(page, "tagCatalogChanged", {
+      reason: "updateTag",
+      categories: CATALOG.categories,
+      tags: renamed.filter((tag) => tag.id !== "t-calm"),
+      merges: [{ fromId: "t-calm", intoId: "t-beach" }]
+    });
+    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Robert"]));
   });
 
   it("loads only while it shows, and a burst of events loads once, plus once more for events during a load", async () => {
@@ -713,7 +742,7 @@ describe("Info tab", () => {
   });
 
   it("shows the file's tags, and nothing there for a file without tags", async () => {
-    await mountInfo({ items: [itemRow(VIDEO, { tags: ["Beach"] }), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
+    await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-beach"] }), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach"]));
 
@@ -1021,7 +1050,7 @@ describe("Info tab's tag menus", () => {
   }
 
   it("filter by the tag, including it in the Filter tab's filter until Apply, on that tab's Tags section, and only copy its name once it does", async () => {
-    await mountInfo({ items: [itemRow(VIDEO, { tags: ["Beach", "Calm"] })] });
+    await mountInfo({ items: [itemRow(VIDEO, { tagIds: ["t-beach", "t-calm"] })] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm"]));
     expect(infoTag("Beach").classList.contains("menu-surface")).toBe(true);
@@ -1581,7 +1610,7 @@ describe("Info tab's metadata editor", () => {
     // The next load is under way again, whatever the last one did.
     server.on("GET", "/api/library/stats", () => json(STATS));
     server.on("POST", "/api/library/item", (call) => new Promise<Response>((resolve) => held.push(() => resolve(json(items.get(call.body.id))))));
-    emit(page, "itemTagsChanged", { resolvedItemIds: [THIRD_VIDEO.itemId], addedTags: [], removedTags: [] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: [THIRD_VIDEO.itemId], addedTagIds: [], removedTagIds: [] });
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     expect(editButton(current).title).toBe(INFO_LOADING_REASON);
     held.splice(0).forEach((answer) => answer());
@@ -1721,14 +1750,16 @@ describe("Info tab's selected file", () => {
     const scrolls = vi.spyOn(Element.prototype, "scrollIntoView");
     const scrolled = () => scrolls.mock.contexts.filter((element) => element === selected()).length;
     try {
-      await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tags: ["Beach"] })] });
+      await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tagIds: ["t-beach"] })] });
       expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
 
       await showInfo(OTHER_VIDEO);
       expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
       expect([fileName(selected()).textContent, filePath(selected()).textContent]).toEqual(["beach day", "C:\\media\\beach day.mp4"]);
-      expect([rows(selected()).Plays, tagChips(selected()), rows(current())]).toEqual(["7", ["Beach"], {}]);
+      expect([rows(selected()).Plays, rows(current())]).toEqual(["7", {}]);
       expect(scrolled()).toBe(1);
+      // Its tags are named from the tag catalog, which the tab loads as it first shows.
+      await waitFor(() => expect(tagChips(selected())).toEqual(["Beach"]));
 
       await waitFor(() => expect(rows(current()).Plays).toBe("1"));
       await waitFor(() => expect(scrolled()).toBe(2));
@@ -1741,6 +1772,43 @@ describe("Info tab's selected file", () => {
     } finally {
       scrolls.mockRestore();
     }
+  });
+
+  it("names the tags every selected file has from the catalog by their ids, leaving out an id the catalog lacks", async () => {
+    await mountInfo({
+      items: [itemRow(VIDEO), itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)],
+      setup: (server) =>
+        server.on("POST", "/api/library/item-summary", (call) => {
+          const none = { mixed: false, value: null };
+          return json({
+            count: call.body.itemIds.length,
+            favoriteCount: 0,
+            blacklistedCount: 0,
+            playedCount: 0,
+            details: {
+              playCount: 0,
+              lastPlayedUtc: null,
+              videoCount: 0,
+              durationSeconds: 0,
+              dateAddedUtc: none,
+              dateCreatedUtc: none,
+              rating: none,
+              hasAudio: none,
+              releaseDate: none,
+              title: none,
+              tagIds: ["t-loose", "t-gone", "t-calm"]
+            }
+          });
+        })
+    });
+    await openLibraryTab();
+    await pickOn(tile(OTHER_VIDEO), "Select");
+    await click(tile(THIRD_VIDEO));
+    await click(within(document.getElementById("library-selection-bar")!).getByRole("button", { name: "Selection actions", hidden: true }));
+    await click(menuItemIn(document.getElementById("library-selection-menu")!, "Show info"));
+
+    const several = () => [...infoBody().querySelectorAll<HTMLElement>(".info-section")].find((part) => part.querySelector("h3")?.textContent === SELECTED_FILES_HEADING)!;
+    await waitFor(() => expect(tagChips(several())).toEqual(["Calm", "Loose"]));
   });
 
   it("stays while tiles are selected and another file plays, until Show info on another tile or a page reload", async () => {
@@ -1782,8 +1850,8 @@ describe("Info tab's selected file", () => {
     emit(page, "playbackRecorded", { itemId: "item-other", playCount: 8, previousLastPlayedUtc: new Date(Date.now() - DAY).toISOString() });
     await waitFor(() => expect([rows(selected()).Plays, rows(selected())["Last played"]]).toEqual(["8", "2 minutes ago"]));
 
-    change({ tags: ["Calm"] });
-    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: ["Calm"], removedTags: [] });
+    change({ tagIds: ["t-calm"] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTagIds: ["t-calm"], removedTagIds: [] });
     await waitFor(() => expect(tagChips(selected())).toEqual(["Calm"]));
 
     change({ fileName: "renamed.mp4", fullPath: "D:\\moved\\renamed.mp4" });
@@ -1817,7 +1885,7 @@ describe("Info tab's selected file", () => {
       held.splice(0).forEach((answer) => answer());
       await settle();
     };
-    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: [], removedTags: [] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTagIds: [], removedTagIds: [] });
     await waitFor(() => expect(held).toHaveLength(2));
 
     await showInfo(THIRD_VIDEO);
@@ -1874,7 +1942,7 @@ describe("Info tab's selected file", () => {
   it("shows only its name and path while the server asks for pairing", async () => {
     const { page, server } = await mountSelected();
     server.on("GET", "/api/library/stats", () => status(401));
-    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTags: [], removedTags: [] });
+    emit(page, "itemTagsChanged", { resolvedItemIds: ["item-other"], addedTagIds: [], removedTagIds: [] });
 
     await waitFor(() => expect(rows(selected())).toEqual({}));
     expect([fileName(selected()).textContent, ratingStars(selected())]).toEqual(["beach day", null]);

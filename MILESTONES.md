@@ -33,7 +33,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 | Slice | Status | Delivers |
 | --- | --- | --- |
 | Storage server | ✅ Complete | The schema step, the server keyed by tag id inside behind an interim adapter that keeps the contract's names in every route and event, and a tag's delete and merge in one transaction. |
-| Contract | ⏳ Planned | Tag ids across the contract and its events, the generated WebUI types, the WebUI keyed by tag id, and `docs/api.md`. |
+| Contract | ✅ Complete | Tag ids across the contract and its events, the generated WebUI types, the WebUI keyed by tag id, and `docs/api.md`. |
 | Names within a category | ⏳ Planned | A tag's name unique within its category on the server and in the WebUI, merges within a category, Auto Tag's row per tag, tags grouped by category in the Info tab and Auto Tag, and a shared name's category in text. |
 
 #### Storage server slice
@@ -138,30 +138,40 @@ Give each item a title and release date, fill movies' metadata and posters from 
   - `FilterState`'s `selectedTags` and `excludedTags` become `includedTagIds` and `excludedTagIds`, beside `includedSourceIds`, in the library query, the ids query, random, presets, and profiles;
   - profiles' `hiddenTags` becomes `hiddenTagIds`, beside `hiddenCategoryIds`, in the profile, new-profiles, add, and update schemas, and `VisibilityChange.id` is always an id;
   - Auto Tag's rows, assignments, and applied assignments carry `tagId` instead of `tagName`, and its apply names items by id instead of by full path.
-- The tag routes are keyed by id:
-  - Create tag `{id, name, categoryId}`, its id made by the WebUI as `UpsertCategoryRequest`'s is;
-  - Update tag `{id, name, categoryId}`, a rename, a move, or both, merging as Decisions says;
+- The tag routes are keyed by id, `upsert-tag` and `rename-tag` renamed with their meaning:
+  - Create tag (`create-tag`) `{id, name, categoryId}`, its id made by the WebUI as `UpsertCategoryRequest`'s is;
+  - Update tag (`update-tag`) `{id, name, categoryId}`, a rename, a move, or both, merging as Decisions says;
   - Delete tag `{id}`;
-  - Apply item tags `{addTagIds, removeTagIds}`, which creates no tag from a name, since the Tags tab's Save sends new tags first.
+  - Apply item tags `{addTagIds, removeTagIds}`, which creates no tag from a name, since the Tags tab's Save sends new tags first, and keeps its `{count}` answer;
+  - `TagItemCount` carries `tagId`;
+  - update and delete refuse an unknown id with "That tag no longer exists.", and apply item tags and Auto Tag's apply an unknown tag id with "One of the tags no longer exists.", changing nothing.
 - Each tag route's comment says what it refuses, which `UpsertTag`'s gets wrong.
 - Auto Tag's apply refuses a tag id the catalog no longer has, rather than re-creating the tag in Uncategorized.
 - Events:
   - `itemTagsChanged` carries `addedTagIds` and `removedTagIds`, and drops `catalogReplacedTag` and `catalogReplacementTag`;
-  - a rename, a move, and a delete publish only `tagCatalogChanged`, which lists a merge's `{fromId, intoId}` pairs.
+  - a rename, a move, and a delete publish only `tagCatalogChanged`, which lists a merge's `{fromId, intoId}` pairs in `merges`;
+  - apply item tags and Auto Tag's apply create no tag, so they publish no `tagCatalogChanged`.
 - The tag routes answer their declared 200 with no body: `ReplyWithTagCatalog`'s undeclared `{accepted, revision, categories, tags}` goes, since the WebUI ignores it and follows `tagCatalogChanged`.
 - `PresetCatalogChangedPayload`'s description says how devices see a tag delete's and a merge's changes to presets, instead of today's stale text.
 - The WebUI keys tags by id:
   - tiles, the Info tab, and duplicate review show names from the tag catalog it already holds (`tags/tagCatalog.ts`);
   - held changes, the selection, the filter, profile visibility, Auto Tag's rows, and React keys use ids instead of folds;
   - on each `tagCatalogChanged`, it drops ids the catalog lacks, as Decisions says, and applies a merge's pairs to the same places and to its loaded items, the Tags tab's selection, and the Info tab, and re-queries the library when the applied filter names either id;
-  - on each `tagCatalogChanged`, it also drops category ids the catalog lacks from its applied filter's and the Filter tab's unsaved match modes and from the Randomization tab's held tag spread, since a category's delete clears them on the server without an event for them;
+  - on each `tagCatalogChanged`, it keeps today's retargeting fan-out, since no `presetCatalogChanged` comes for a merge or delete: the presets it holds, the Filter tab's presets and default filter and their saved copies, and each profile's default filter take the change too, so the preset dropdown and Apply don't read them as changed;
+  - on each `tagCatalogChanged`, it also drops category ids the catalog lacks from its applied filter's and the Filter tab's unsaved match modes and from the Randomization tab's saved and held tag spread and randomization presets, since a category's delete clears them on the server without an event for them;
+  - it re-queries the library whenever a catalog change changed the applied filter, by a drop as well as a merge;
+  - a kept Auto Tag scan clears when one of its rows' tag ids leaves the catalog, as by name today, and takes no merge, since its rows match files by name;
+  - the Tags tab with held changes applies a merge's pairs and drops ids the catalog lacks, keeping held new tags, and loads its tags again on every `tagCatalogChanged` while it shows and no save is on its way;
+  - a held merge in the Tags tab previews the tag merged into, with its own Show in, as the server has kept it since the storage slice;
+  - the save session's echoes for its own rename and delete go, since no `itemTagsChanged` comes for them;
+  - duplicate review takes the tag catalog, which loads while Auto Tag's rows or duplicate review's cards show;
   - wherever tag names show, it skips an id the catalog lacks;
   - Filter by this tag sends the tag's id and expands only its own category (`filter/filterDialog.ts`);
   - Auto Tag's kept scan leaves the catalog by id instead of by name (`autoTagRowsLeftCatalog` in `tags/autoTagModel.ts`).
 - What only carried a rename or a delete by name goes: `filter/retargetFilters.ts`, `catalogRetargetStep` and `retargetTagFilter` in `library/tagSave.ts`, `retargetHeldTag`, and `FREE_ONCE_SAVED`'s check of a name that's free once Save runs (`tags/tagEditor.ts`, `tags/tagEditorModel.ts`).
-- The Tags tab's Save keeps sending its held changes in the order they were made.
+- The Tags tab's Save keeps sending its held changes in the order they were made, now its creates, updates, and deletes in one order, which removing `FREE_ONCE_SAVED` needs: neither grouping order handles both "rename A away from X, then a new tag X" and "a new tag N, then rename A onto N".
 - The Filter tab's block for filter tags the catalog lacks goes, and with it its second "Uncategorized" heading, since an id the catalog lacks has no name to show (`filter/filterDialogModel.ts`).
-- The shared fixtures `profile-filter-projection.json` and `preset-filter-equality.json` move to ids, and `filter-tag-retarget.json` becomes a merge's replacement and a delete's removal by id (`shared/fixtures/`).
+- The shared fixtures `profile-filter-projection.json` and `preset-filter-equality.json` move to ids, and `filter-tag-retarget.json` becomes a merge's replacement and a delete's removal by id, renamed `filter-tag-merge-delete.json` (`shared/fixtures/`).
 - The generated WebUI types, from `npm run generate:contracts`, and `docs/api.md` documents tags by id.
 - `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the contract and the WebUI by tag id.
 
@@ -196,9 +206,32 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - Another device drops a deleted tag, one no file has included, from its applied filter, the Filter tab's unsaved changes, the Tags tab's held changes, and a kept Auto Tag scan, in WebUI tests of `tagCatalogChanged`.
 - Filter by this tag expands only its own category, in Filter screen tests.
 - The C# and WebUI tests that read the shared fixtures pass with them holding ids.
-- Nothing else a user sees changes, apart from the Filter tab's block for filter tags the catalog lacks going, another device dropping a deleted tag no file has, and Auto Tag refusing a deleted tag, in the existing Tags, Filter, Info, profile, and Auto Tag screen tests.
+- Nothing else a user sees changes, apart from the Filter tab's block for filter tags the catalog lacks going, another device dropping a deleted tag no file has, Auto Tag refusing a deleted tag, and the Tags tab letting a new tag take a name a held rename or delete freed, and a rename take a held-deleted tag's name, before Save, in the existing Tags, Filter, Info, profile, and Auto Tag screen tests.
 - `docs/api.md` documents tags by id, checked by reading it.
 - `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+**Evidence**
+
+- The contract carries tag ids in every field Scope lists, with `upsert-tag` and `rename-tag` renamed `create-tag` and `update-tag`, `TagItemCount.tagId`, and `TagMerge` for `tagCatalogChanged.merges`; `TagNameAdapter` and its tests are gone, and the services pass ids straight to Core. The session's `UpdateTag` answers the id it merged into, Auto Tag's assignments name item ids, and the unused item lists of a rename and a delete, `ReadItemIdsForTag`, and `ResolveItemByPath` went.
+- The five catalog routes answer 200 with no body and publish `tagCatalogChanged` with a merge's pair; apply item tags and Auto Tag's apply create no tag, publish no `tagCatalogChanged`, and refuse an unknown tag id with "One of the tags no longer exists.", update and delete one with "That tag no longer exists.".
+- The WebUI: one shared module applies a catalog change to a list of ids, a filter, its match modes, and category ids (`tags/tagCatalogChange.ts`), used by `filter/catalogFilters.ts` (which replaces `retargetFilters.ts`, with its fan-out plus randomization's saved and held tag spread and randomization presets), the Tags tab's held changes and selection, and the library session's tiles and stored filter; the tag catalog names tags by id (`tags/tagCatalog.ts`), and loads while Auto Tag's rows or duplicate review's cards show.
+- The Tags tab holds `tagChanges`, one ordered list of creates, updates, and deletes, which its preview replays and Save sends in that order; `FREE_ONCE_SAVED`, `retargetHeldTag`, `retargetTag`, and the rename and delete echoes went.
+- Deviations from the plan, each small:
+  - Auto Tag clears a kept scan as the tag catalog signal changes rather than on the event, so a tag gone during a resync clears it too once the catalog loads again;
+  - Auto Tag and duplicate review load the catalog alongside their scan, so a failed catalog load shows as a failed scan;
+  - a chip's `saved` now means the saved catalog has its id, so Filter by this tag works on a tag renamed but not saved yet;
+  - the Info tab names a file's tags once the catalog has loaded, the first time a moment after the rest of the file;
+  - `update-tag`'s `name` is optional, and a held move sends none, so it keeps a rename another device makes before Save, as the name-based retargeting did; a held rename or delete of a tag another device merged away still goes to the tag merged into, as it did.
+- Tests: C# route, event, Auto Tag, and contract-shape tests for every acceptance criterion (`TagEditorRouteTests`, `BulkActionRouteTests`, `ItemIdContractTests`, `VisibilityRouteTests`), and WebUI tests of `tagCatalogChange` (with `filter-tag-merge-delete.json`), `catalogFilters`, the library session's merges and stored filter, the Tags tab's ordered changes, merges, and drops, Auto Tag by id, Info and duplicate review naming tags by id, Filter by this tag, and other devices' merges and deletes on the Filter and Randomization tabs, each shown failing with the code it guards broken and restored from a scratch copy (notes in `artifacts/scratch/tag-ids-contract/break-checks/`).
+- The shared fixtures `profile-filter-projection.json` and `preset-filter-equality.json` hold ids, their cases that folded names gone, and `filter-tag-retarget.json`, renamed `filter-tag-merge-delete.json`, holds a merge's and a delete's change by id.
+- Review fixes:
+  - another device's catalog change re-queries the library while its query names any tag, as this device's own tag save does, since a merge or a move can change what its tags match though its filter didn't;
+  - after a resync, which may have missed a delete or a merge, the page takes the tag catalog as a `tagCatalogChanged` without merges once the presets reload the resync asked for has ended, loaded or not (`resyncPresetsEnded` in `state/serverConnection.ts`, sent only when no newer resync waits), so the applied preset follows a missed merge's tag first, and then its applied filter, the Filter tab's unsaved changes, and the Tags tab's held changes drop an id the catalog lacks (`onResynced` in `tags/tagCatalog.ts`); it takes the catalog loaded since the resync, or loads one, sharing a load on its way, so it adds no catalog request where the Filter tab or the Tags tab has given it one, though the Tags tab's own model load stays its own, and it queries the library again only when that changed the query, which the resync reloaded already;
+  - a Tags tab with held changes, which the resync doesn't load, loads its tags again, keeping them, once the catalog after the resync comes, and one without loads only for the resync itself;
+  - deleting a new tag before Save also deletes each saved tag a held rename merged into it, rather than leaving it under the new tag's name;
+  - duplicate review's cards take a merge's ids, keeping the same groups when no file holds a merged tag, and one helper applies a change's merges to a list of ids (`mergeTagIds` in `tags/tagCatalogChange.ts`), there, in the library session's tiles, and in `reviseTagIds`;
+  - `filter-tag-retarget.json` is renamed `filter-tag-merge-delete.json`, and `preset-filter-equality.json` locks that tag ids compare exactly, case included.
+- `dotnet build ReelRoulette.sln`; `dotnet test ReelRoulette.sln`, 1,181 Core and 63 ServerApp tests passed; SystemChecks passed; `npm run generate:contracts`; `npm run verify` passed, 3,457 WebUI tests; `check-docs.ps1` passed (2026-12-08).
 
 #### Names within a category slice
 

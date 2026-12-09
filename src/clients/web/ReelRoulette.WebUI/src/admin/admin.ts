@@ -8,6 +8,7 @@ import type { Notifications } from "../notifications/notifications";
 import type { AppApi } from "../state/appApi";
 import type { DeviceStore } from "../state/deviceStore";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
+import type { TagCatalog } from "../tags/tagCatalog";
 import type { components } from "../types/openapi.generated";
 import { createAdminLayout, type AdminLayout } from "./adminLayout";
 import { CLEAR_ALL_STATS_MESSAGE, removeItemsMessage, removeSourceMessage, updateView } from "./adminModel";
@@ -150,6 +151,8 @@ export interface AdminOptions {
   connection: Pick<ServerConnection, "on">;
   /** The most rows the Log Viewer's live polls add to, as `createLogViewer` takes it. */
   logHeldMax: number;
+  /** The tag catalog, which names duplicate review's files' tags. */
+  tagCatalog: Pick<TagCatalog, "catalog" | "ensureLoaded">;
 }
 
 /** How often admin reads the server's status while it shows: its clients, its API events, and its library state. */
@@ -176,7 +179,7 @@ const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
 const EVERYWHERE = "ReelRoulette updates the library everywhere it's open.";
 const EMPTY_DATA: AdminData = { status: null, update: null, web: null, control: null, startup: null, library: null, refresh: null, refreshSettings: null, backup: null };
 
-export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax }: AdminOptions): Admin {
+export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax, tagCatalog }: AdminOptions): Admin {
   const control = createControlRequests(api);
   const layout = createAdminLayout({ device, dialogs });
   const open = signal(false);
@@ -188,7 +191,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   let timers: ReturnType<typeof setInterval>[] = [];
   let regaining = false;
   const logViewer = createLogViewer({ control, failed, heldMax: logHeldMax });
-  const duplicates = createDuplicateReview({ control, dialogs, device, done, failed });
+  const duplicates = createDuplicateReview({ control, dialogs, device, tagCatalog, connection, done, failed });
   const transfer = createLibraryTransfer({ control, dialogs, done, failed });
 
   /** The Log Viewer reads the log while admin shows its Activity tab, and not while it asks for the token again. */

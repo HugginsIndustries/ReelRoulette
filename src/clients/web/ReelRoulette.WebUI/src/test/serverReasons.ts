@@ -19,7 +19,8 @@ export const PRESETS_CHANGED = "The presets changed since they were loaded.";
 /** A preset update, rename, or delete for an id no preset has, as after another device deleted it (404). */
 export const PRESET_GONE = "That preset no longer exists.";
 
-/** A tag rename or delete for a tag the catalog doesn't have (409). */
-export function noTagNamed(name: string): string {
-  return `There's no tag named "${name}".`;
-}
+/** A tag update or delete for an id no tag has, as after another device deleted it (409). */
+export const TAG_GONE = "That tag no longer exists.";
+
+/** A tag apply or Auto Tag apply naming a tag id no tag has, as after another device deleted it (409). */
+export const ONE_TAG_GONE = "One of the tags no longer exists.";

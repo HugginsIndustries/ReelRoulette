@@ -1,8 +1,12 @@
-import { batch, signal, type ReadonlySignal } from "@preact/signals";
+import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { ControlRequests } from "../api/controlRequest";
 import type { Dialogs } from "../dialogs/dialogs";
+import { compareTagNames } from "../library/tagNameOrder";
 import { basenameFromPath } from "../playback/nowPlaying";
 import type { DeviceStore } from "../state/deviceStore";
+import type { ServerConnection } from "../state/serverConnection";
+import { catalogTagsOf, tagsById, type CatalogTagSnapshot, type TagCatalog } from "../tags/tagCatalog";
+import { mergeTagIds, tagCatalogChange } from "../tags/tagCatalogChange";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 
@@ -108,9 +112,20 @@ export function playsLine(file: DuplicateFile): string {
   return [countText(file.playCount, "play"), file.isFavorite ? "Favorite" : null, file.isBlacklisted ? "Blacklisted" : null].filter(Boolean).join(" · ");
 }
 
-/** A file card's tags, or that it has none. */
-export function tagsLine(file: DuplicateFile): string {
-  return file.tags.length > 0 ? `Tags: ${file.tags.join(", ")}` : "No tags";
+/**
+ * A file's tags, named from the catalog's tags by id, `byId`, in name order. An id the catalog lacks, such as a tag
+ * another device deleted, has no name to show and is left out.
+ */
+export function fileTagNames(file: DuplicateFile, byId: ReadonlyMap<string, CatalogTagSnapshot>): string[] {
+  return catalogTagsOf(file.tagIds, byId)
+    .map((tag) => tag.name)
+    .sort(compareTagNames);
+}
+
+/** A file card's tags, named from the catalog's tags by id, `byId`, or that it has none. */
+export function tagsLine(file: DuplicateFile, byId: ReadonlyMap<string, CatalogTagSnapshot>): string {
+  const names = fileTagNames(file, byId);
+  return names.length > 0 ? `Tags: ${names.join(", ")}` : "No tags";
 }
 
 /**
@@ -126,6 +141,10 @@ export interface DuplicateReview {
   readonly scanning: ReadonlySignal<boolean>;
   /** The groups under review, or null while review doesn't show. */
   readonly groups: ReadonlySignal<ReviewGroup[] | null>;
+  /** The tag catalog's tags by id, which name the files' tags. */
+  readonly tagsById: ReadonlySignal<ReadonlyMap<string, CatalogTagSnapshot>>;
+  /** Whether review shows its groups, whose files' tags the catalog names, so it loads while they show. */
+  readonly needsTagCatalog: ReadonlySignal<boolean>;
   setScope(scope: DuplicateScope): void;
   setStartsAt(start: DuplicateDefault): void;
   /** Scans the scope, and opens review on the groups found, each starting where this device's default says. */
@@ -142,6 +161,10 @@ export interface DuplicateReviewOptions {
   control: ControlRequests;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
   device: DeviceStore;
+  /** The tag catalog, which names the files' tags, loaded with each scan. */
+  tagCatalog: Pick<TagCatalog, "catalog" | "ensureLoaded">;
+  /** The server's events, whose catalog changes move a merged tag's id on the files under review. */
+  connection: Pick<ServerConnection, "on">;
   /** A Your actions popup. */
   done(text: string): void;
   /** A failed request, as admin words and shows it. */
@@ -164,12 +187,31 @@ function scanRequest(scope: DuplicateScope): Schemas["DuplicateScanRequest"] {
   }
 }
 
-export function createDuplicateReview({ control, dialogs, device, done, failed }: DuplicateReviewOptions): DuplicateReview {
+export function createDuplicateReview({ control, dialogs, device, tagCatalog, connection, done, failed }: DuplicateReviewOptions): DuplicateReview {
   const scope = signal<DuplicateScope>({ kind: "all" });
   const startsAt = signal(device.read(DUPLICATE_DEFAULT_KEY, "keepAll", isDuplicateDefault));
   const line = signal(NO_SCAN_YET);
   const scanning = signal(false);
   const groups = signal<ReviewGroup[] | null>(null);
+
+  // A merged tag's files hold the tag merged into now, which their cards name in its place.
+  connection.on("tagCatalogChanged", (payload) => {
+    const current = groups.peek();
+    const { merges } = tagCatalogChange(payload);
+    if (!current || merges.size === 0) {
+      return;
+    }
+    const next = current.map((group) => {
+      const files = group.files.map((file) => {
+        const tagIds = mergeTagIds(file.tagIds, merges);
+        return tagIds === file.tagIds ? file : { ...file, tagIds: [...tagIds] };
+      });
+      return files.every((file, index) => file === group.files[index]) ? group : { ...group, files };
+    });
+    if (next.some((group, index) => group !== current[index])) {
+      groups.value = next;
+    }
+  });
   /** Counts each close, so a scan's answer that comes after review was closed, as when admin closes, is dropped. */
   let closes = 0;
 
@@ -179,6 +221,8 @@ export function createDuplicateReview({ control, dialogs, device, done, failed }
     line,
     scanning,
     groups,
+    tagsById: computed(() => tagsById(tagCatalog.catalog.value)),
+    needsTagCatalog: computed(() => groups.value !== null),
 
     setScope(next) {
       scope.value = next;
@@ -194,7 +238,8 @@ export function createDuplicateReview({ control, dialogs, device, done, failed }
       scanning.value = true;
       const closed = closes;
       try {
-        const answer = await control.post("/api/duplicates/scan", scanRequest(scope.peek()));
+        // The files' tags show by their names in the catalog, so review opens once both have loaded.
+        const [answer] = await Promise.all([control.post("/api/duplicates/scan", scanRequest(scope.peek())), tagCatalog.ensureLoaded()]);
         if (closes !== closed) return;
         const best = startsAt.peek() === "best";
         batch(() => {

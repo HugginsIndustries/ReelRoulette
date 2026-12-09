@@ -3,9 +3,9 @@ import { SOURCE_OFF_REASON, SOURCES_PROBLEM, sourceLabel, type FilterSource } fr
 import { HEX_COLOR_PROBLEM, randomProfileColor } from "../profiles/profileColors";
 import { profileNameProblem, type Profile } from "../profiles/profileModel";
 import type { ProfileDialogTarget } from "../profiles/profiles";
-import { categoryFold, placedTags, tagFold, type NewProfiles } from "../profiles/profileVisibility";
+import { categoryFold, type NewProfiles } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
-import type { TagCatalogSnapshot } from "../tags/tagCatalog";
+import type { CatalogTagSnapshot, TagCatalogSnapshot } from "../tags/tagCatalog";
 import { categoryOptions, tagsByCategory, type TagCategory } from "../tags/tagEditorModel";
 import { actionBlock, isFlagged, type FieldProblem } from "../validation/fieldValidation";
 import { useApp } from "./appContext";
@@ -44,7 +44,7 @@ function startingChecks(own: Profile | null): ReadonlySet<string> | "all" {
   return !own || own.isDefault || own.followsAllSources ? "all" : new Set(own.sourceIds.map((id) => id.toLowerCase()));
 }
 
-/** What the Tags and Presets tabs leave unchecked: tags by `tagFold`, categories by `categoryFold`, presets by id. */
+/** What the Tags and Presets tabs leave unchecked: tags and presets by id, categories by `categoryFold`. */
 interface Unchecked {
   tags: ReadonlySet<string>;
   categories: ReadonlySet<string>;
@@ -57,7 +57,7 @@ interface Unchecked {
  */
 function startingUnchecked(lists: NewProfiles | null): Unchecked {
   return {
-    tags: new Set((lists?.hiddenTags ?? []).map(tagFold)),
+    tags: new Set(lists?.hiddenTagIds ?? []),
     categories: new Set((lists?.hiddenCategoryIds ?? []).map(categoryFold)),
     presets: new Set(lists?.hiddenPresetIds ?? [])
   };
@@ -65,10 +65,10 @@ function startingUnchecked(lists: NewProfiles | null): Unchecked {
 
 /**
  * Every category the catalog has, Uncategorized included, in the catalog's order, which puts Uncategorized last, each
- * with its tags' names in name order. A tag listed twice goes by its first entry, as what a profile hides places it.
+ * with its tags in name order.
  */
-function tagCategories(catalog: TagCatalogSnapshot): { category: TagCategory; names: string[] }[] {
-  return tagsByCategory(categoryOptions(catalog.categories), placedTags(catalog.tags));
+function tagCategories(catalog: TagCatalogSnapshot): { category: TagCategory; tags: CatalogTagSnapshot[] }[] {
+  return tagsByCategory(categoryOptions(catalog.categories), catalog.tags);
 }
 
 /**
@@ -101,9 +101,9 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const sources = store.sources.value ?? [];
   const catalog = store.tagCatalog.value;
   const categories = catalog ? tagCategories(catalog) : [];
-  const anyTag = categories.some(({ names }) => names.length > 0);
+  const anyTag = categories.some(({ tags }) => tags.length > 0);
   const categoryKeys = categories.map(({ category }) => categoryFold(category.id));
-  const tagKeys = categories.flatMap(({ names }) => names.map(tagFold));
+  const tagKeys = categories.flatMap(({ tags }) => tags.map((tag) => tag.id));
   const presets = store.presets.value;
   const presetsListed = store.presetsListed.value;
   const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
@@ -166,7 +166,7 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
       sourceIds: chosen.map((source) => source.id),
       hidden: catalog
         ? {
-            tags: categories.flatMap(({ names }) => names.filter((tag) => unchecked.tags.has(tagFold(tag)))),
+            tagIds: tagKeys.filter((tagId) => unchecked.tags.has(tagId)),
             categoryIds: categories.filter(({ category }) => unchecked.categories.has(categoryFold(category.id))).map(({ category }) => category.id)
           }
         : null,
@@ -282,9 +282,9 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                   }}
                 />
               ) : null}
-              {(anyTag ? categories : []).map(({ category, names }) => {
+              {(anyTag ? categories : []).map(({ category, tags }) => {
                 const shown = !unchecked.categories.has(categoryFold(category.id));
-                const keys = names.map(tagFold);
+                const keys = tags.map((tag) => tag.id);
                 return (
                   <div key={category.id} class="profile-tag-category">
                     <div class="profile-tag-head">
@@ -307,14 +307,14 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
                       ) : null}
                     </div>
                     <fieldset class="profile-tag-grid" disabled={!shown}>
-                      {names.map((tag) => (
-                        <label key={tag}>
+                      {tags.map((tag) => (
+                        <label key={tag.id}>
                           <input
                             type="checkbox"
-                            checked={!unchecked.tags.has(tagFold(tag))}
-                            onChange={(event) => setShown("tags", tagFold(tag), event.currentTarget.checked)}
+                            checked={!unchecked.tags.has(tag.id)}
+                            onChange={(event) => setShown("tags", tag.id, event.currentTarget.checked)}
                           />{" "}
-                          {tag}
+                          {tag.name}
                         </label>
                       ))}
                     </fieldset>

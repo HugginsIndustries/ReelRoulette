@@ -15,7 +15,7 @@ public sealed class PresetCatalogTests : IDisposable
 {
     private const string NightFilter = """{"favoritesMode":"only"}""";
     private const string ClipsFilter = """{"mediaTypeFilter":1,"maxDuration":"00:02:00"}""";
-    private const string AnnFilter = """{"selectedTags":["Ann","Bob"]}""";
+    private const string AnnFilter = """{"includedTagIds":["ann","bob"]}""";
 
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-preset-catalog-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
@@ -59,8 +59,8 @@ public sealed class PresetCatalogTests : IDisposable
     {
         var presets = SeededPresets(out var ids);
 
-        // The same tags in another case and order are the same filter.
-        var updated = presets.UpdatePreset(ids[2], Filter("""{"selectedTags":["bob","ann"]}"""), null);
+        // The same tags in another order are the same filter.
+        var updated = presets.UpdatePreset(ids[2], Filter("""{"includedTagIds":["bob","ann"]}"""), null);
 
         Assert.Equal(PresetWriteStatus.Done, updated.Status);
     }
@@ -209,8 +209,8 @@ public sealed class PresetCatalogTests : IDisposable
         var before = Describe(presets);
         var revision = _state.GetCurrentRevision();
 
-        // The same tags in another case and order, with a leftover AND mode, are Ann's filter.
-        var annAgain = Filter("""{"selectedTags":["bob","ANN"],"categoryLocalMatchModes":{"people":0},"globalMatchMode":null}""");
+        // The same tags in another order, with a leftover AND mode, are Ann's filter.
+        var annAgain = Filter("""{"includedTagIds":["bob","ann"],"categoryLocalMatchModes":{"people":0},"globalMatchMode":null}""");
         var created = presets.CreatePreset(LibraryPresetKind.Filter, "Ann again", annAgain, null);
         var updated = presets.UpdatePreset(ids[0], annAgain, null);
 
@@ -276,7 +276,7 @@ public sealed class PresetCatalogTests : IDisposable
     {
         CatalogSeed.Write(
             _tempDir,
-            tags: [new SeedTag("Ann"), new SeedTag("Bob")],
+            tags: [new SeedTag("Ann", Id: "ann"), new SeedTag("Bob", Id: "bob")],
             presets: Names.Select((name, index) => new SeedPreset(name, Filters[index])));
         var presets = Restarted(log);
         ids = presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Id).ToList();

@@ -502,14 +502,17 @@ public sealed class ItemIdContractTests : IDisposable
             [
                 new SeedItem("item-1", Path.Combine(_tempDir, "first.mp4")),
                 new SeedItem("item-2", Path.Combine(_tempDir, "second.mp4"))
-            ]);
+            ],
+            tags: [new SeedTag("Night", Id: "night")]);
         var state = new ServerStateService();
-        var request = new ApplyItemTagsRequest { ItemIds = ["item-1", "item-2", "missing"], AddTags = ["Night"] };
+        var request = new ApplyItemTagsRequest { ItemIds = ["item-1", "item-2", "missing"], AddTagIds = ["night"] };
 
         ServerHostComposition.ApplyItemTags(request, state, CreateOperations(CatalogOpen.Host(_tempDir)));
 
         var payload = Assert.IsType<ItemTagsChangedPayload>(SingleEvent(state, "itemTagsChanged").Payload);
         Assert.Equal(["item-1", "item-2"], payload.ResolvedItemIds);
+        Assert.Equal(["night"], payload.AddedTagIds);
+        Assert.Empty(payload.RemovedTagIds);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "ItemTagsChangedPayload");
     }
 
@@ -525,22 +528,26 @@ public sealed class ItemIdContractTests : IDisposable
                 new SeedItem("item-1", catPath) { FileName = "cat.mp4", RelativePath = "cat.mp4" },
                 new SeedItem("item-2", taggedPath) { FileName = "cat-tagged.mp4", RelativePath = "cat-tagged.mp4", Tags = ["Cat"] }
             ],
-            tags: [new SeedTag("Cat")]);
+            tags: [new SeedTag("Cat", Id: "cat")]);
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));
         var state = new ServerStateService();
 
         var scan = operations.ScanAutoTags(new AutoTagScanRequest { ScanFullLibrary = true });
-        var files = Assert.Single(scan.Rows).Files;
+        var row = Assert.Single(scan.Rows);
+        Assert.Equal("cat", row.TagId);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(row), "AutoTagMatchRowResponse");
+        var files = row.Files;
         Assert.Equal(["item-1", "item-2"], files.Select(file => file.ItemId).Order(StringComparer.Ordinal));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(files[0]), "AutoTagMatchedFileResponse");
 
         var result = ServerHostComposition.ApplyAutoTags(
-            new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagName = "Cat", ItemPaths = [catPath, taggedPath] }] },
+            new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagId = "cat", ItemIds = ["item-1", "item-2"] }] },
             operations,
             state);
 
         var response = Assert.IsType<AutoTagApplyResponse>(Value(result));
         var applied = Assert.Single(response.Applied);
+        Assert.Equal("cat", applied.TagId);
         Assert.Equal(["item-1"], applied.ChangedItemIds);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "AutoTagApplyResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(applied), "AutoTagAppliedAssignment");

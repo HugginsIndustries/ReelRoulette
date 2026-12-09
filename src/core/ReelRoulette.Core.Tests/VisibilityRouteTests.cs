@@ -30,8 +30,8 @@ public sealed class VisibilityRouteTests : IDisposable
         CatalogSeed.Write(
             _dataDir,
             categories: [new SeedCategory("people", "People", 0), new SeedCategory("places", "Places", 1)],
-            tags: [new SeedTag("Ann", "people"), new SeedTag("Paris", "places")],
-            presets: [new SeedPreset("Night", """{"selectedTags":["Ann","Paris"]}""")]);
+            tags: [new SeedTag("Ann", "people", "ann"), new SeedTag("Paris", "places", "paris")],
+            presets: [new SeedPreset("Night", """{"includedTagIds":["ann","paris"]}""")]);
         var host = CatalogOpen.Host(_dataDir);
         _presets = new LibraryPresetService(_state, host);
         _profiles = new LibraryProfileService(host, _state);
@@ -44,14 +44,14 @@ public sealed class VisibilityRouteTests : IDisposable
     public void EachCreate_ShowsEverywhere_AndPublishesNoProfilesChanged()
     {
         var revision = _state.GetCurrentRevision();
-        var tag = new UpsertTagRequest { Name = "Cid", CategoryId = "people" };
+        var tag = new CreateTagRequest { Id = "cid", Name = "Cid", CategoryId = "people" };
         var category = new UpsertCategoryRequest { Id = "pets", Name = "Pets" };
         var preset = new AddPresetRequest { Kind = "filter", Name = "All", FilterState = Filter("""{"onlyUnrated":true}"""), ClientId = "client-1" };
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(tag), "UpsertTagRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(tag), "CreateTagRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(category), "UpsertCategoryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(preset), "AddPresetRequest");
 
-        ServerHostComposition.UpsertTag(tag, _state, _operations);
+        ServerHostComposition.CreateTag(tag, _state, _operations);
         ServerHostComposition.UpsertCategory(category, _state, _operations);
         ServerHostComposition.AddPreset(preset, _presets);
 
@@ -68,7 +68,7 @@ public sealed class VisibilityRouteTests : IDisposable
             Changes =
             [
                 new VisibilityChange { Kind = "Tag", Id = " ann ", ShowsInNewProfiles = false, ProfileIds = [_kids] },
-                new VisibilityChange { Kind = "tag", Id = "Zed" },
+                new VisibilityChange { Kind = "tag", Id = "zed" },
                 new VisibilityChange { Kind = "category", Id = "places", ShowsInNewProfiles = true, ProfileIds = [_travel] },
                 new VisibilityChange { Kind = "preset", Id = PresetId("Night"), ShowsInNewProfiles = true }
             ],
@@ -83,7 +83,7 @@ public sealed class VisibilityRouteTests : IDisposable
         Assert.IsNotAssignableFrom<IValueHttpResult>(result);
         Assert.Equal("client-2", published.ClientId);
         Assert.Equal(["category places", "preset Night"], Hides(_kids));
-        Assert.Equal(["preset Night", "tag Ann"], Hides(_travel));
+        Assert.Equal(["preset Night", "tag ann"], Hides(_travel));
     }
 
     [Fact]
@@ -97,8 +97,8 @@ public sealed class VisibilityRouteTests : IDisposable
         // A kind that isn't one refuses the whole request.
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "kind must be tag, category, or preset"),
-            Refused(new VisibilityChange { Kind = "tag", Id = "Ann" }, new VisibilityChange { Kind = "source", Id = "src-a" }));
-        Assert.Equal((StatusCodes.Status404NotFound, "That tag no longer exists."), Refused(new VisibilityChange { Kind = "tag", Id = "Zed" }));
+            Refused(new VisibilityChange { Kind = "tag", Id = "ann" }, new VisibilityChange { Kind = "source", Id = "src-a" }));
+        Assert.Equal((StatusCodes.Status404NotFound, "That tag no longer exists."), Refused(new VisibilityChange { Kind = "tag", Id = "zed" }));
         Assert.Equal((StatusCodes.Status404NotFound, "That preset no longer exists."), Refused(new VisibilityChange { Kind = "preset", Id = "Night" }));
         Assert.Empty(Hides(_kids));
         Assert.Empty(ProfileEvents(revision));
@@ -111,38 +111,38 @@ public sealed class VisibilityRouteTests : IDisposable
         {
             Name = "Pets",
             Color = "#30a46c",
-            HiddenTags = ["Ann"],
+            HiddenTagIds = ["ann"],
             HiddenCategoryIds = ["places"],
             HiddenPresetIds = [],
             ClientId = "client-1"
         };
-        var update = new UpdateProfileRequest { HiddenTags = [], HiddenPresetIds = [PresetId("Night")] };
+        var update = new UpdateProfileRequest { HiddenTagIds = [], HiddenPresetIds = [PresetId("Night")] };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(create), "AddProfileRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdateProfileRequest");
 
         var pets = CreatedProfile(create);
-        Assert.Equal(["category places", "tag Ann"], Hides(pets));
+        Assert.Equal(["category places", "tag ann"], Hides(pets));
         Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.UpdateProfile(pets, update, _profiles)));
         Assert.Equal(["category places", "preset Night"], Hides(pets));
 
         Assert.Equal(
             (StatusCodes.Status400BadRequest, "The default profile always shows every tag, category, and preset."),
-            Refusal(ServerHostComposition.UpdateProfile(LibraryCatalogStore.DefaultProfileId, new UpdateProfileRequest { HiddenTags = ["Ann"] }, _profiles)));
+            Refusal(ServerHostComposition.UpdateProfile(LibraryCatalogStore.DefaultProfileId, new UpdateProfileRequest { HiddenTagIds = ["ann"] }, _profiles)));
     }
 
     [Fact]
     public void TheProfileListAndProfilesChanged_CarryWhatEachProfile_AndAProfileAddedLater_Hides()
     {
-        _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Tag, "Ann", false, [_kids])], null);
+        _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Tag, "ann", false, [_kids])], null);
         var revision = _state.GetCurrentRevision();
         _profiles.SetVisibility([new(LibraryCatalogVisibilityKind.Category, "places", true, [])], null);
 
         var list = _profiles.GetProfileList();
         Assert.Equal(
-            ["Main tags= categories= presets=", "Kids tags= categories=places presets=", "Travel tags=Ann categories=places presets="],
+            ["Main tags= categories= presets=", "Kids tags= categories=places presets=", "Travel tags=ann categories=places presets="],
             list.Profiles.Select(profile =>
-                $"{profile.Name} tags={string.Join(",", profile.HiddenTags)} categories={string.Join(",", profile.HiddenCategoryIds)} presets={string.Join(",", profile.HiddenPresetIds)}"));
-        Assert.Equal(["Ann"], list.NewProfiles.HiddenTags);
+                $"{profile.Name} tags={string.Join(",", profile.HiddenTagIds)} categories={string.Join(",", profile.HiddenCategoryIds)} presets={string.Join(",", profile.HiddenPresetIds)}"));
+        Assert.Equal(["ann"], list.NewProfiles.HiddenTagIds);
         Assert.Empty(list.NewProfiles.HiddenCategoryIds);
         Assert.Empty(list.NewProfiles.HiddenPresetIds);
         var json = OpenApiSpec.SerializeAsServer(list);
@@ -157,11 +157,13 @@ public sealed class VisibilityRouteTests : IDisposable
     }
 
     [Fact]
-    public void AProfileWrite_AnswersWithWhatTheProfileHides_AsTheCatalogNamesIt()
+    public void AProfileWrite_AnswersWithWhatTheProfileHides_LeavingOutATagTheCatalogDoesntHave()
     {
-        var created = ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Pets", Color = "#30a46c", HiddenTags = ["ann", "Gone"] }, _profiles);
+        var created = ServerHostComposition.AddProfile(new AddProfileRequest { Name = "Pets", Color = "#30a46c", HiddenTagIds = ["ann", "gone"] }, _profiles);
 
-        Assert.Equal(["Ann"], Assert.IsType<ProfileResponse>(Value(created)).HiddenTags);
+        var profile = Assert.IsType<ProfileResponse>(Value(created));
+        Assert.Equal(["ann"], profile.HiddenTagIds);
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(profile), "ProfileResponse");
     }
 
     [Fact]
@@ -169,15 +171,15 @@ public sealed class VisibilityRouteTests : IDisposable
     {
         var night = PresetId("Night");
         _profiles.UpdateProfile(_kids, new ProfileUpdate { Hidden = new ProfileHiddenLists { CategoryIds = ["places"] } }, null);
-        var update = new UpdatePresetRequest { FilterState = Filter("""{"selectedTags":["Ann"],"favoritesMode":"only"}"""), ProfileId = _kids };
+        var update = new UpdatePresetRequest { FilterState = Filter("""{"includedTagIds":["ann"],"favoritesMode":"only"}"""), ProfileId = _kids };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(update), "UpdatePresetRequest");
 
         var kept = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _presets, _profiles)));
-        Assert.Equal("""{"selectedTags":["Ann","Paris"],"favoritesMode":"only"}""", JsonSerializer.Serialize(kept.FilterState));
+        Assert.Equal("""{"includedTagIds":["ann","paris"],"favoritesMode":"only"}""", JsonSerializer.Serialize(kept.FilterState));
 
         update.ProfileId = null;
         var posted = Assert.IsType<PresetResponse>(Value(ServerHostComposition.UpdatePreset(night, update, _presets, _profiles)));
-        Assert.Equal("""{"selectedTags":["Ann"],"favoritesMode":"only"}""", JsonSerializer.Serialize(posted.FilterState));
+        Assert.Equal("""{"includedTagIds":["ann"],"favoritesMode":"only"}""", JsonSerializer.Serialize(posted.FilterState));
     }
 
     public void Dispose()
@@ -201,12 +203,12 @@ public sealed class VisibilityRouteTests : IDisposable
 
     private string PresetId(string name) => _presets.GetPresets(LibraryPresetKind.Filter).Single(preset => preset.Name == name).Id;
 
-    /// <summary>What a profile hides, as the profile list gives it, as "kind name" lines in order, presets by name.</summary>
+    /// <summary>What a profile hides, as the profile list gives it, as "kind id" lines in order, presets by name.</summary>
     private List<string> Hides(string profileId)
     {
         var profile = _profiles.GetProfileList().Profiles.Single(candidate => candidate.Id == profileId);
         var presetNames = _presets.GetPresets(LibraryPresetKind.Filter).ToDictionary(preset => preset.Id, preset => preset.Name);
-        return profile.HiddenTags.Select(name => "tag " + name)
+        return profile.HiddenTagIds.Select(id => "tag " + id)
             .Concat(profile.HiddenCategoryIds.Select(id => "category " + id))
             .Concat(profile.HiddenPresetIds.Select(id => "preset " + presetNames.GetValueOrDefault(id, id)))
             .Order(StringComparer.Ordinal)

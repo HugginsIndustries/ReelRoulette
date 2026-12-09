@@ -56,7 +56,7 @@ const LIBRARY_ITEM = {
   playCount: 0,
   isFavorite: false,
   isBlacklisted: false,
-  tags: [] as string[],
+  tagIds: [] as string[],
   hasThumbnail: false,
   thumbnailWidth: 1920,
   thumbnailHeight: 1080
@@ -64,7 +64,7 @@ const LIBRARY_ITEM = {
 
 const TAG_MODEL = {
   categories: [{ id: "cat-people", name: "People", sortOrder: 0 }],
-  tags: [{ name: "Alice", categoryId: "cat-people" }],
+  tags: [{ id: "t-alice", name: "Alice", categoryId: "cat-people" }],
   // The playing item holds none of the tags.
   tagCounts: [],
   itemCount: 1
@@ -97,7 +97,7 @@ async function mount(server = panelServer()): Promise<MountedPage> {
  * own tests.
  */
 async function emitTabEvents(page: MountedPage): Promise<void> {
-  page.stream().emit("tagCatalogChanged", 40, { categories: [], tags: [] });
+  page.stream().emit("tagCatalogChanged", 40, { reason: "deleteTag", categories: [], tags: [], merges: [] });
   page.stream().emit("sourceStateChanged", 41, { sourceId: "source-1", isEnabled: false });
   await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS + 50));
   await settle();

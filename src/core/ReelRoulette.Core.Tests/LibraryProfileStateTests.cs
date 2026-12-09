@@ -326,48 +326,55 @@ public sealed class LibraryProfileStateTests : IDisposable
     // Only current filters name the tags, and no profile hides them, so there is no profilesChanged. A default filter
     // that names them publishes one.
     [Fact]
-    public void TagRenamesAndDeletes_RewriteEachProfilesCurrentFilter_WithoutAProfilesChanged()
+    public void TagMergesAndDeletes_RewriteEachProfilesCurrentFilter_WithoutAProfilesChanged()
     {
         var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
-        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Ann" }));
-        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Bob" }));
-        AssertDone(_profiles.SaveFilter(_kids, Filter(Json("""{"selectedTags":["ann"],"excludedTags":["Bob"]}"""), "preset-1", unchanged: true)));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "ann", Name = "Ann" }));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "bob", Name = "Bob" }));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "cid", Name = "Cid" }));
+        AssertDone(_profiles.SaveFilter(_kids, Filter(Json("""{"includedTagIds":["ann"],"excludedTagIds":["bob"]}"""), "preset-1", unchanged: true)));
         AssertDone(_profiles.SaveFilter(LibraryCatalogStore.DefaultProfileId, Filter(Json("""{"onlyUnrated":true}"""))));
         var revision = _state.GetCurrentRevision();
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = "Ann", NewName = "Anne" }, _state, _presets, operations, _profiles);
+        // A rename changes no filter, which holds the tag by id.
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Anne" }, _state, _presets, operations, _profiles);
         Assert.Equal(
-            new LibraryProfileFilter("""{"selectedTags":["Anne"],"excludedTags":["Bob"]}""", "preset-1", true),
+            new LibraryProfileFilter("""{"includedTagIds":["ann"],"excludedTagIds":["bob"]}""", "preset-1", true),
             _profiles.ReadState(_kids)!.Filter);
 
-        ServerHostComposition.DeleteTag(new DeleteTagRequest { Name = "Bob" }, _state, _presets, operations, _profiles);
-        Assert.Equal("""{"selectedTags":["Anne"],"excludedTags":[]}""", _profiles.ReadState(_kids)!.Filter!.FilterJson);
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = "ann", Name = "Cid" }, _state, _presets, operations, _profiles);
+        Assert.Equal(
+            new LibraryProfileFilter("""{"includedTagIds":["cid"],"excludedTagIds":["bob"]}""", "preset-1", true),
+            _profiles.ReadState(_kids)!.Filter);
+
+        ServerHostComposition.DeleteTag(new DeleteTagRequest { Id = "bob" }, _state, _presets, operations, _profiles);
+        Assert.Equal("""{"includedTagIds":["cid"],"excludedTagIds":[]}""", _profiles.ReadState(_kids)!.Filter!.FilterJson);
         Assert.Equal("""{"onlyUnrated":true}""", _profiles.ReadState(LibraryCatalogStore.DefaultProfileId)!.Filter!.FilterJson);
-        Assert.Equal(["tagCatalogChanged", "tagCatalogChanged"], _state.GetReplayAfter(revision).Events.Select(envelope => envelope.EventType));
+        Assert.Equal(["tagCatalogChanged", "tagCatalogChanged", "tagCatalogChanged"], _state.GetReplayAfter(revision).Events.Select(envelope => envelope.EventType));
     }
 
-    // The names come with spaces around them, as a request may send them, and one preset has only one of the two.
+    // The id comes with spaces around it, as a request may send it, and one preset has only one of the two.
     [Fact]
-    public void ATagMerge_LeavesTheNewNameOnce_InPresetsAndInEachProfilesFilters()
+    public void ATagMerge_LeavesTheSurvivingIdOnce_InPresetsAndInEachProfilesFilters()
     {
-        const string both = """{"selectedTags":["Ann","Bob","Robert"],"excludedTags":["robert","bob"]}""";
-        const string merged = """{"selectedTags":["Ann","Robert"],"excludedTags":["Robert"]}""";
+        const string both = """{"includedTagIds":["ann","bob","robert"],"excludedTagIds":["robert","bob"]}""";
+        const string merged = """{"includedTagIds":["ann","robert"],"excludedTagIds":["robert"]}""";
         var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
-        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Bob" }));
-        Assert.True(operations.UpsertTag(new UpsertTagRequest { Name = "Robert" }));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "ann", Name = "Ann" }));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "bob", Name = "Bob" }));
+        Assert.True(operations.CreateTag(new CreateTagRequest { Id = "robert", Name = "Robert" }));
         Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Both", Json(both), null).Status);
-        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Robert", Json("""{"selectedTags":["robert"],"excludedTags":["Bob"]}"""), null).Status);
+        Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Robert", Json("""{"includedTagIds":["robert"],"excludedTagIds":["bob"]}"""), null).Status);
         AssertDone(_profiles.UpdateProfile(_kids, new ProfileUpdate { DefaultFilter = Json(both) }, null));
         AssertDone(_profiles.SaveFilter(_kids, Filter(Json(both))));
 
-        ServerHostComposition.RenameTag(new RenameTagRequest { OldName = " Bob ", NewName = " Robert " }, _state, _presets, operations, _profiles);
+        ServerHostComposition.UpdateTag(new UpdateTagRequest { Id = " bob ", Name = " Robert " }, _state, _presets, operations, _profiles);
 
         var restarted = new LibraryPresetService(_state, _host).GetPresets(LibraryPresetKind.Filter);
-        // A filter holds a tag by id, so it gives the tag's name as the catalog spells it.
         Assert.Equal(
-            [merged, """{"selectedTags":["Robert"],"excludedTags":["Robert"]}"""],
+            [merged, """{"includedTagIds":["robert"],"excludedTagIds":["robert"]}"""],
             restarted.Select(preset => preset.Content.GetRawText()));
-        Assert.Equal(merged, _host.Session.FilterByName(_host.Session.ReadProfiles().Single(profile => profile.Id == _kids).DefaultFilterJson));
+        Assert.Equal(merged, _host.Session.ReadProfiles().Single(profile => profile.Id == _kids).DefaultFilterJson);
         Assert.Equal(merged, _profiles.ReadState(_kids)!.Filter!.FilterJson);
     }
 

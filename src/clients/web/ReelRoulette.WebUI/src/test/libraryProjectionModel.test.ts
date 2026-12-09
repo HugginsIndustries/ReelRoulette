@@ -30,7 +30,7 @@ describe("libraryProjectionModel", () => {
           isBlacklisted: false,
           hasAudio: true,
           integratedLoudness: -14,
-          tags: ["Action"]
+          tagIds: ["t-action"]
         })
       ],
       totalCount: 1,
@@ -46,7 +46,7 @@ describe("libraryProjectionModel", () => {
       isFavorite: true,
       dateAddedUtcMs: Date.UTC(2023, 6, 1),
       dateCreatedUtcMs: Date.UTC(2023, 5, 1),
-      tags: ["Action"]
+      tagIds: ["t-action"]
     });
   });
 
@@ -142,7 +142,7 @@ describe("libraryProjectionModel", () => {
           sourceId: "s1",
           fileName: "clip.mp4",
           isFavorite: true,
-          tags: ["Night"],
+          tagIds: ["t-night"],
           hasThumbnail: true,
           thumbnailWidth: 320,
           thumbnailHeight: 180
@@ -157,7 +157,7 @@ describe("libraryProjectionModel", () => {
     expect(page.items[0]).toMatchObject({
       id: "i1",
       isFavorite: true,
-      tags: ["Night"],
+      tagIds: ["t-night"],
       hasThumbnail: true,
       thumbnailWidth: 320
     });

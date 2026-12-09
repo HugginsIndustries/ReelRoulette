@@ -1,5 +1,4 @@
 using ReelRoulette.Core.Library;
-using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.Core.Tests;
 
@@ -30,10 +29,6 @@ internal static class TagTestSupport
         var names = snapshot.Tags.ToDictionary(tag => tag.Id, tag => tag.Name, StringComparer.Ordinal);
         return [.. item.TagIds.Select(id => names[id])];
     }
-
-    /// <summary>A stored filter's JSON with its tags by name, as the API gives it, or null for none.</summary>
-    public static string? FilterByName(this LibraryCatalogSession session, string? filterJson) =>
-        filterJson == null ? null : TagNameAdapter.Read(session).FilterToNames(filterJson);
 
     /// <summary>The names of the tags of these ids, in their order.</summary>
     public static List<string> TagNames(this LibraryCatalogSession session, IEnumerable<string> tagIds)

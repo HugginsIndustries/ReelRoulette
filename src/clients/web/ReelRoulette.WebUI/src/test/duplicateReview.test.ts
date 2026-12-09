@@ -1,8 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { bestFile, deleteLabel, fileSizeText, folderOfPath, foundLine, reviewCounts, reviewSummary, type DuplicateFile } from "../admin/duplicateReview";
+import { describe, expect, it, vi } from "vitest";
+import { signal } from "@preact/signals";
+import type { ControlRequests } from "../api/controlRequest";
+import {
+  bestFile,
+  createDuplicateReview,
+  deleteLabel,
+  fileSizeText,
+  fileTagNames,
+  folderOfPath,
+  foundLine,
+  reviewCounts,
+  reviewSummary,
+  type DuplicateFile
+} from "../admin/duplicateReview";
+import { createDeviceStore } from "../state/deviceStore";
+import { tagsById, type TagCatalogSnapshot } from "../tags/tagCatalog";
 
 function file(itemId: string, overrides: Partial<DuplicateFile> = {}): DuplicateFile {
-  return { itemId, fullPath: `/media/${itemId}.mp4`, sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tags: [], ...overrides };
+  return { itemId, fullPath: `/media/${itemId}.mp4`, sourceId: "s1", isFavorite: false, isBlacklisted: false, playCount: 0, tagIds: [], ...overrides };
 }
 
 describe("Select Best", () => {
@@ -46,5 +61,103 @@ describe("duplicate review wording", () => {
     expect(folderOfPath("/media/videos/clip.mp4")).toBe("/media/videos");
     expect(folderOfPath("D:\\Videos\\clip.mp4")).toBe("D:\\Videos");
     expect([fileSizeText(300), fileSizeText(640 * 1024), fileSizeText(812 * 1024 * 1024), fileSizeText(1.4 * 1024 ** 3)]).toEqual(["1 KB", "640 KB", "812 MB", "1.4 GB"]);
+  });
+});
+
+describe("a file's tags", () => {
+  it("names them from the catalog by their ids, in name order, leaving out an id the catalog lacks", () => {
+    const byId = tagsById({
+      categories: [],
+      tags: [
+        { id: "t-beach", name: "beach", categoryId: "places" },
+        { id: "t-alice", name: "Alice", categoryId: "people" },
+        { id: "t-calm", name: "Calm", categoryId: "" }
+      ]
+    });
+    expect(fileTagNames(file("a", { tagIds: ["t-beach", "t-gone", "t-alice"] }), byId)).toEqual(["Alice", "beach"]);
+    expect(fileTagNames(file("b", { tagIds: ["t-beach"] }), tagsById(null))).toEqual([]);
+  });
+});
+
+describe("duplicate review's tag catalog", () => {
+  it("loads the catalog with a scan, and needs it while review shows its groups", async () => {
+    const catalog = signal<TagCatalogSnapshot | null>(null);
+    const ensureLoaded = vi.fn(async () => {
+      catalog.value = { categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "" }] };
+    });
+    const control = { post: async () => ({ groups: [{ items: [file("a", { tagIds: ["t-beach"] }), file("b")] }] }) } as unknown as ControlRequests;
+    const review = createDuplicateReview({
+      control,
+      dialogs: { confirm: async () => true, notice: async () => {} },
+      device: createDeviceStore(null),
+      tagCatalog: { catalog, ensureLoaded },
+      connection: { on: () => {} },
+      done: () => {},
+      failed: () => {}
+    });
+    expect(review.needsTagCatalog.value).toBe(false);
+
+    await review.scan();
+    expect(ensureLoaded).toHaveBeenCalledTimes(1);
+    expect(review.needsTagCatalog.value).toBe(true);
+    expect(fileTagNames(review.groups.value![0]!.files[0]!, review.tagsById.value)).toEqual(["Beach"]);
+
+    review.close();
+    expect(review.needsTagCatalog.value).toBe(false);
+  });
+
+  it("names a merged tag on the files under review as the tag merged into", async () => {
+    const catalog = signal<TagCatalogSnapshot | null>({ categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "" }, { id: "t-shore", name: "Shore", categoryId: "" }] });
+    let changed: ((payload: { reason: string; categories: []; tags: []; merges: { fromId: string; intoId: string }[] }) => void) | null = null;
+    const control = { post: async () => ({ groups: [{ items: [file("a", { tagIds: ["t-beach"] }), file("b", { tagIds: ["t-beach", "t-shore"] })] }] }) } as unknown as ControlRequests;
+    const review = createDuplicateReview({
+      control,
+      dialogs: { confirm: async () => true, notice: async () => {} },
+      device: createDeviceStore(null),
+      tagCatalog: { catalog, ensureLoaded: async () => {} },
+      connection: {
+        on: (event, listener) => {
+          if (event === "tagCatalogChanged") {
+            changed = listener as typeof changed;
+          }
+        }
+      },
+      done: () => {},
+      failed: () => {}
+    });
+    await review.scan();
+
+    // Beach merged into Shore, which the catalog keeps.
+    catalog.value = { categories: [], tags: [{ id: "t-shore", name: "Shore", categoryId: "" }] };
+    changed!({ reason: "tag", categories: [], tags: [], merges: [{ fromId: "t-beach", intoId: "t-shore" }] });
+
+    expect(review.groups.value![0]!.files.map((each) => fileTagNames(each, review.tagsById.value))).toEqual([["Shore"], ["Shore"]]);
+  });
+
+  it("keeps the files under review as they are when a merge names none of their tags", async () => {
+    const catalog = signal<TagCatalogSnapshot | null>({ categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "" }, { id: "t-alps", name: "Alps", categoryId: "" }, { id: "t-peaks", name: "Peaks", categoryId: "" }] });
+    let changed: ((payload: { reason: string; categories: []; tags: []; merges: { fromId: string; intoId: string }[] }) => void) | null = null;
+    const control = { post: async () => ({ groups: [{ items: [file("a", { tagIds: ["t-beach"] }), file("b", { tagIds: [] })] }] }) } as unknown as ControlRequests;
+    const review = createDuplicateReview({
+      control,
+      dialogs: { confirm: async () => true, notice: async () => {} },
+      device: createDeviceStore(null),
+      tagCatalog: { catalog, ensureLoaded: async () => {} },
+      connection: {
+        on: (event, listener) => {
+          if (event === "tagCatalogChanged") {
+            changed = listener as typeof changed;
+          }
+        }
+      },
+      done: () => {},
+      failed: () => {}
+    });
+    await review.scan();
+    const before = review.groups.value;
+
+    changed!({ reason: "tag", categories: [], tags: [], merges: [{ fromId: "t-alps", intoId: "t-peaks" }] });
+
+    expect(review.groups.value).toBe(before);
   });
 });

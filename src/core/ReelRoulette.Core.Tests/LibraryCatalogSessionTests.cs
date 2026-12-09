@@ -358,7 +358,7 @@ public sealed class LibraryCatalogSessionTests
         Assert.True(session.CreateTag("auto-id", "Auto", "people"));
         var applied = session.ApplyAutoTagAssignments(
         [
-            new CatalogAutoTagAssignment { TagId = "auto-id", ItemPaths = ["/clips/one.mp4"] }
+            new CatalogAutoTagAssignment { TagId = "auto-id", ItemIds = ["item-1"] }
         ]);
 
         Assert.Equal(["item-1"], Assert.Single(applied.Applied).ChangedItemIds);
@@ -366,7 +366,7 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
-    public void UpdateAndDelete_ReturnTheItemIdsThatHadTheTag_WithoutBuildingTheCatalogDocument()
+    public void UpdateAndDelete_AnswerWhetherTheCatalogHadTheTag_AndAMergeTheIdItMergedInto()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
@@ -389,18 +389,22 @@ public sealed class LibraryCatalogSessionTests
 
         // A change of case alone renames the tag, which the item still holds.
         Assert.True(session.UpdateTag("night-id", "night", null, out var recased));
-        Assert.Equal(["kept"], recased);
+        Assert.Null(recased);
         Assert.Equal(["night"], session.TagNames(session.ReadListedItem("kept")!.TagIds));
 
         Assert.True(session.UpdateTag("night-id", "Late", null, out var renamed));
-        Assert.Equal(["kept"], renamed);
+        Assert.Null(renamed);
         Assert.False(session.UpdateTag("missing", "Nope", null, out var missingUpdate));
-        Assert.Empty(missingUpdate);
+        Assert.Null(missingUpdate);
 
-        Assert.True(session.DeleteTag("night-id", out var deleted));
-        Assert.Equal(["kept"], deleted);
-        Assert.False(session.DeleteTag("missing", out var missingDelete));
-        Assert.Empty(missingDelete);
+        // Late takes Day's name, so it merges into Day, which the item holds in its place.
+        Assert.True(session.UpdateTag("night-id", "day", null, out var merged));
+        Assert.Equal("day-id", merged);
+        Assert.Equal(["day-id"], session.ReadListedItem("kept")!.TagIds);
+
+        Assert.True(session.DeleteTag("day-id"));
+        Assert.Empty(session.ReadListedItem("kept")!.TagIds);
+        Assert.False(session.DeleteTag("missing"));
     }
 
     [Fact]
@@ -440,7 +444,7 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
-    public void ApplyAutoTagAssignments_ReportsChangedItemIdsPerTag_AndLeavesOutAnIdNoTagHas()
+    public void ApplyAutoTagAssignments_ReportsChangedItemIdsPerTag_AndLeavesOutAnIdNoTagOrItemHas()
     {
         using var dir = new TempDirectory();
         var session = CatalogOpen.Open(dir.Path).Session!;
@@ -462,9 +466,9 @@ public sealed class LibraryCatalogSessionTests
 
         var applied = session.ApplyAutoTagAssignments(
         [
-            new CatalogAutoTagAssignment { TagId = "cat-id", ItemPaths = ["/clips/one.mp4", "/clips/two.mp4"] },
-            new CatalogAutoTagAssignment { TagId = "dog-id", ItemPaths = ["/clips/two.mp4"] },
-            new CatalogAutoTagAssignment { TagId = "missing", ItemPaths = ["/clips/one.mp4"] }
+            new CatalogAutoTagAssignment { TagId = "cat-id", ItemIds = ["item-1", "item-2", "gone"] },
+            new CatalogAutoTagAssignment { TagId = "dog-id", ItemIds = ["item-2", "item-2"] },
+            new CatalogAutoTagAssignment { TagId = "missing", ItemIds = ["item-1"] }
         ]);
 
         Assert.Equal(2, applied.Applied.Count);

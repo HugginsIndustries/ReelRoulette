@@ -86,21 +86,21 @@ const ALL_FAVORITES_PRESET = {
   id: "preset-favorites",
   kind: "filter" as const,
   name: "Favorites",
-  filterState: { favoritesMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] }
+  filterState: { favoritesMode: "only", includedTagIds: [], excludedTagIds: [], includedSourceIds: [] }
 };
 
 const UNRATED_PRESET = {
   id: "preset-unrated",
   kind: "filter" as const,
   name: "Unrated",
-  filterState: { onlyUnrated: true, selectedTags: [], excludedTags: [], includedSourceIds: [] }
+  filterState: { onlyUnrated: true, includedTagIds: [], excludedTagIds: [], includedSourceIds: [] }
 };
 
 const BEACH_PRESET = {
   id: "preset-beach",
   kind: "filter" as const,
   name: "Beach",
-  filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [] }
+  filterState: { includedTagIds: ["t-beach"], excludedTagIds: [], includedSourceIds: [] }
 };
 
 type LibraryRow = ReturnType<typeof libraryItem>;
@@ -117,7 +117,7 @@ function libraryItem(index: number, overrides: Record<string, unknown> = {}) {
     playCount: 0,
     isFavorite: false,
     isBlacklisted: false,
-    tags: [] as string[],
+    tagIds: [] as string[],
     hasThumbnail: false,
     thumbnailWidth: 1920,
     thumbnailHeight: 1080,
@@ -436,7 +436,7 @@ describe("first page", () => {
     const { library } = await mountLibrary(libraryItems(3));
     expect(library.queries()).toHaveLength(1);
     expect(library.queries()[0]).toMatchObject({
-      filterState: { favoritesMode: "off", blacklistedMode: "excluded", selectedTags: [], excludedTags: [] },
+      filterState: { favoritesMode: "off", blacklistedMode: "excluded", includedTagIds: [], excludedTagIds: [] },
       search: "",
       sortMode: "Name",
       sortDescending: false,
@@ -1206,7 +1206,7 @@ describe("live updates", () => {
   });
 
   it("a tag event on a loaded tile reloads the window under a tag filter", async () => {
-    const { page, library } = await mountLibrary(libraryItems(3, { tags: ["Beach"] }), (server) => {
+    const { page, library } = await mountLibrary(libraryItems(3, { tagIds: ["t-beach"] }), (server) => {
       server.on("GET", "/api/presets", () => json([BEACH_PRESET]));
     });
     await pickPreset("preset-beach");
@@ -1216,13 +1216,13 @@ describe("live updates", () => {
     library.items = library.items.slice(1);
     page.stream().emit("itemTagsChanged", 2, {
       resolvedItemIds: ["item-1"],
-      addedTags: [],
-      removedTags: ["Beach"]
+      addedTagIds: [],
+      removedTagIds: ["t-beach"]
     });
     await flush();
 
     expect(library.queries()).toHaveLength(3);
-    expect(library.queries()[2]).toMatchObject({ filterState: { selectedTags: ["Beach"] }, offset: 0, limit: 3 });
+    expect(library.queries()[2]).toMatchObject({ filterState: { includedTagIds: ["t-beach"] }, offset: 0, limit: 3 });
     expect(tileNames()).toEqual(["clip 2", "clip 3"]);
   });
 });
@@ -1245,7 +1245,7 @@ describe("tile patching", () => {
     id: "preset-everything",
     kind: "filter" as const,
     name: "Everything",
-    filterState: { blacklistedMode: "off", selectedTags: [], excludedTags: [], includedSourceIds: [] }
+    filterState: { blacklistedMode: "off", includedTagIds: [], excludedTagIds: [], includedSourceIds: [] }
   };
 
   it("a favorite or blacklist event changes only that tile, and playback, tag, and rating events change no tile", async () => {
@@ -1276,7 +1276,7 @@ describe("tile patching", () => {
       page.stream().emit("playbackRecorded", 4, { itemId: "item-5", playCount: 4, lastPlayedUtc: "2026-10-07T00:00:00Z" })
     );
     const tagged = await gridChangesBy(() =>
-      page.stream().emit("itemTagsChanged", 5, { resolvedItemIds: ["item-6"], addedTags: ["Beach"], removedTags: [] })
+      page.stream().emit("itemTagsChanged", 5, { resolvedItemIds: ["item-6"], addedTagIds: ["t-beach"], removedTagIds: [] })
     );
     const rated = await gridChangesBy(() =>
       page.stream().emit("itemRatingChanged", 6, { itemId: "item-7", path: "C:\\media\\clip 7.mp4", rating: 4, previousRating: null, clientId: "another-client" })
@@ -1580,8 +1580,8 @@ const RICH_PRESET = {
     onlyNeverPlayed: true,
     mediaTypeFilter: 2,
     minDuration: "00:01:30",
-    selectedTags: ["Beach", "Sunset"],
-    excludedTags: ["Rain"],
+    includedTagIds: ["t-beach", "t-sunset"],
+    excludedTagIds: ["t-rain"],
     includedSourceIds: []
   }
 };
@@ -1590,14 +1590,14 @@ const BLACKLISTED_ONLY_PRESET = {
   id: "preset-blacklisted",
   kind: "filter" as const,
   name: "Blacklisted",
-  filterState: { blacklistedMode: "only", selectedTags: [], excludedTags: [], includedSourceIds: [] }
+  filterState: { blacklistedMode: "only", includedTagIds: [], excludedTagIds: [], includedSourceIds: [] }
 };
 
 const ONE_SOURCE_PRESET = {
   id: "preset-one-source",
   kind: "filter" as const,
   name: "Movies",
-  filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] }
+  filterState: { includedTagIds: [], excludedTagIds: [], includedSourceIds: ["source-1"] }
 };
 
 const SOURCES = [
@@ -1782,7 +1782,7 @@ describe("Filters line", () => {
       server.on("GET", "/api/presets", () =>
         json([
           { id: "preset-recent", kind: "filter" as const, name: "Recent", filterState: { addedRange: "last30Days" } },
-          { id: "preset-year", kind: "filter" as const, name: "Year", filterState: { maxDuration: "00:10:00", createdRange: "thisYear", addedRange: "last7Days", selectedTags: ["Beach"] } },
+          { id: "preset-year", kind: "filter" as const, name: "Year", filterState: { maxDuration: "00:10:00", createdRange: "thisYear", addedRange: "last7Days", includedTagIds: ["t-beach"] } },
           { id: "preset-custom", kind: "filter" as const, name: "Custom", filterState: { addedRange: range, createdRange: "last90Days" } }
         ])
       );
@@ -1815,7 +1815,7 @@ describe("Filters line", () => {
   it("counts only the tags the active profile shows, following a change to what it hides, while the default profile counts them all", async () => {
     const { page } = await mountLibrary(libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([RICH_PRESET]));
-      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTags: ["beach", "RAIN"] }])));
+      server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, { ...TRAVEL_PROFILE, hiddenTagIds: ["t-beach", "t-rain"] }])));
     });
     await openLibrary();
     await pickPreset("preset-rich");
@@ -1855,7 +1855,7 @@ describe("Filters line", () => {
       fake.on("POST", "/api/tag-editor/model", () =>
         json({
           categories: [{ id: "sky", name: "Sky", sortOrder: 0 }],
-          tags: [{ name: "Sunset", categoryId: "sky" }, { name: "Rain", categoryId: "sky" }, { name: "Beach", categoryId: "uncategorized" }],
+          tags: [{ id: "t-sunset", name: "Sunset", categoryId: "sky" }, { id: "t-rain", name: "Rain", categoryId: "sky" }, { id: "t-beach", name: "Beach", categoryId: "uncategorized" }],
           tagCounts: [],
           itemCount: 0
         })
@@ -1893,8 +1893,8 @@ describe("Random line", () => {
       { id: "moods", name: "Moods", sortOrder: 2 }
     ],
     tags: [
-      { name: "Alice", categoryId: "people" },
-      { name: "Beach", categoryId: "places" }
+      { id: "t-alice", name: "Alice", categoryId: "people" },
+      { id: "t-beach", name: "Beach", categoryId: "places" }
     ],
     tagCounts: [],
     itemCount: 0
@@ -2363,10 +2363,10 @@ function serveTagCounts(server: FakeServer): void {
     const calm = ids.filter((id) => Number(id.replace("item-", "")) <= 10).length;
     return json({
       categories: [{ id: "cat-places", name: "Places", sortOrder: 0 }],
-      tags: ["Beach", "Calm", "Sunset"].map((name) => ({ name, categoryId: "cat-places" })),
+      tags: ["Beach", "Calm", "Sunset"].map((name) => ({ id: `t-${name.toLowerCase()}`, name, categoryId: "cat-places" })),
       tagCounts: [
-        { name: "Beach", itemCount: ids.length },
-        { name: "Calm", itemCount: calm }
+        { tagId: "t-beach", itemCount: ids.length },
+        { tagId: "t-calm", itemCount: calm }
       ].filter((row) => row.itemCount > 0),
       itemCount: ids.length
     });
@@ -2549,6 +2549,10 @@ describe("bulk actions", () => {
   it("Selected files shows the selection together, as the server sums it up, and asks again as the selection changes", async () => {
     const summaries: SummaryRequest[] = [];
     const { server } = await mountLibrary(libraryItems(3), (server) => {
+      // The Info tab names the tags the items share from the tag catalog.
+      server.on("POST", "/api/tag-editor/model", () =>
+        json({ categories: [], tags: [{ id: "t-beach", name: "Beach", categoryId: "" }], tagCounts: [], itemCount: 0 })
+      );
       server.on("POST", "/api/library/item-summary", (call) => {
         const body = call.body as SummaryRequest;
         summaries.push(body);
@@ -2563,7 +2567,7 @@ describe("bulk actions", () => {
             hasAudio: { mixed: false, value: true },
             releaseDate: { mixed: false, value: "2019-06-01" },
             title: { mixed: true, value: null },
-            tags: ["Beach"]
+            tagIds: ["t-beach"]
           },
           { favoriteCount: 1, playedCount: count }
         );
@@ -2730,7 +2734,7 @@ describe("bulk actions", () => {
     await click(document.getElementById("tag-editor-apply-btn")!);
     await waitFor(() => expect(popupsShown()).toContain(`Updated tags on ${grouped(ANSWERED)} items.`));
     expect(server.requests("POST", "/api/tag-editor/apply-item-tags").map((call) => call.body)).toEqual([
-      { itemIds: ids, addTags: ["Calm"], removeTags: ["Beach"] }
+      { itemIds: ids, addTagIds: ["t-calm"], removeTagIds: ["t-beach"] }
     ]);
   });
 
@@ -3277,37 +3281,37 @@ describe("memory", () => {
       server.on("GET", "/api/presets", () => json([BEACH_PRESET]));
     });
     await pickPreset("preset-beach");
-    expect(keptFilter()).toMatchObject({ filterState: { selectedTags: ["Beach"] }, presetId: "preset-beach", unchanged: true });
+    expect(keptFilter()).toMatchObject({ filterState: { includedTagIds: ["t-beach"] }, presetId: "preset-beach", unchanged: true });
 
-    const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: ["Shore"] } };
+    const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, includedTagIds: ["t-shore"] } };
     keepFilter({ ...keptFilter()!, filterState: shore.filterState });
     const second = await refresh(page, libraryItems(3), (server) => {
       server.on("GET", "/api/presets", () => json([shore]));
       server.on("POST", "/api/random", () => randomAnswer(playResponse(1)));
     });
     await waitFor(() => expect(selectedPresetLabel()).toBe("Beach"));
-    expect(second.library.queries().map((query) => query.filterState.selectedTags)).toEqual([["Shore"]]);
+    expect(second.library.queries().map((query) => query.filterState.includedTagIds)).toEqual([["t-shore"]]);
     await click(screen.getByRole("button", { name: "Play/Pause" }));
-    expect(second.server.requests("POST", "/api/random")[0]!.body.filterState.selectedTags).toEqual(["Shore"]);
+    expect(second.server.requests("POST", "/api/random")[0]!.body.filterState.includedTagIds).toEqual(["t-shore"]);
     // Loading it saves nothing.
     expect(second.server.requests("POST", "/api/profiles/default/filter")).toEqual([]);
   });
 
   it("keeps a changed filter's tags as they were, starred, as the open page keeps a tag no item held", async () => {
     keepFilter({
-      filterState: { selectedTags: ["Beach"], excludedTags: [], includedSourceIds: [], onlyNeverPlayed: true },
+      filterState: { includedTagIds: ["t-beach"], excludedTagIds: [], includedSourceIds: [], onlyNeverPlayed: true },
       presetId: "preset-beach",
       unchanged: false
     });
-    const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, selectedTags: ["Shore"] } };
+    const shore = { ...BEACH_PRESET, filterState: { ...BEACH_PRESET.filterState, includedTagIds: ["t-shore"] } };
     const { library } = await mountLibrary(libraryItems(3), (server) => server.on("GET", "/api/presets", () => json([shore])));
     await waitFor(() => expect(selectedPresetLabel()).toBe("Beach*"));
-    expect(library.queries().every((query) => query.filterState.selectedTags[0] === "Beach")).toBe(true);
+    expect(library.queries().every((query) => query.filterState.includedTagIds[0] === "t-beach")).toBe(true);
   });
 
   it("sends a source in the profile's filter as it was, and counts it out of the sources there are now", async () => {
     keepFilter({
-      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-gone"] },
+      filterState: { includedTagIds: [], excludedTagIds: [], includedSourceIds: ["source-gone"] },
       presetId: null,
       unchanged: false
     });
@@ -3366,7 +3370,7 @@ describe("kept sources", () => {
 
   it("names several folders in one notice from the source list already loaded", async () => {
     keepFilter({
-      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-1"] },
+      filterState: { includedTagIds: [], excludedTagIds: [], includedSourceIds: ["source-1"] },
       presetId: null,
       unchanged: false
     });
@@ -3391,7 +3395,7 @@ describe("kept sources", () => {
 
   it("loads the source list again when it lacks a kept source, and leaves out a source it still lacks", async () => {
     keepFilter({
-      filterState: { selectedTags: [], excludedTags: [], includedSourceIds: ["source-2"] },
+      filterState: { includedTagIds: [], excludedTagIds: [], includedSourceIds: ["source-2"] },
       presetId: null,
       unchanged: false
     });

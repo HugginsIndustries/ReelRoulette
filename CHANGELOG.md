@@ -21,6 +21,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Info tab:** its rows and its library's cards alternate shades, so a line reads across at a glance.
 - **New tags and presets:** adding a tag, a tag category, or a preset no longer asks which profiles show it. It shows in every profile, and its edit dialog's **Show in** can hide it from chosen profiles afterwards.
 - **Merging tags:** renaming a tag to another tag's name, which merges the two, keeps the other tag's **Show in**, rather than showing the merged tag in every profile.
+- **Tag names before Save:** in the Tags tab, a new tag can take the name of a tag you've renamed or deleted, and a tag you rename can take a deleted tag's name, without saving in between. ReelRoulette saves your changes in the order you made them.
 
 ### Deprecated
 

@@ -42,7 +42,7 @@ describe("filterStateModel", () => {
     expect(json.favoritesMode).toBe("off");
     expect(json.blacklistedMode).toBe("excluded");
     expect(json.audioFilter).toBe(AUDIO_FILTER.PlayAll);
-    expect(json.selectedTags).toEqual([]);
+    expect(json.includedTagIds).toEqual([]);
     expect(json).not.toHaveProperty("minDuration");
     expect(json).not.toHaveProperty("maxDuration");
     expect(json).not.toHaveProperty("addedRange");
@@ -117,11 +117,11 @@ describe("filterStateModel", () => {
 
   it("tri-state tag lists round-trip", () => {
     const s = createDefaultFilterState();
-    s.selectedTags = ["A", "b"];
-    s.excludedTags = ["C"];
+    s.includedTagIds = ["t-a", "t-b"];
+    s.excludedTagIds = ["t-c"];
     const back = filterStateFromApiObject(serializeFilterStateForApi(s));
-    expect(back.selectedTags).toEqual(["A", "b"]);
-    expect(back.excludedTags).toEqual(["C"]);
+    expect(back.includedTagIds).toEqual(["t-a", "t-b"]);
+    expect(back.excludedTagIds).toEqual(["t-c"]);
   });
 
   it("categoryLocalMatchModes round-trip", () => {
@@ -133,11 +133,11 @@ describe("filterStateModel", () => {
 
   it("cloneFilterState is deep for collections", () => {
     const a = createDefaultFilterState();
-    a.selectedTags.push("x");
+    a.includedTagIds.push("x");
     const b = cloneFilterState(a);
-    b.selectedTags.push("y");
-    expect(a.selectedTags).toEqual(["x"]);
-    expect(b.selectedTags).toEqual(["x", "y"]);
+    b.includedTagIds.push("y");
+    expect(a.includedTagIds).toEqual(["x"]);
+    expect(b.includedTagIds).toEqual(["x", "y"]);
   });
 
   it("cloneFilterState copies a custom range, so the copy shares none with the filter", () => {
@@ -166,8 +166,8 @@ describe("filterStateModel", () => {
   });
 
   it("treats an unset global mode as AND, so a preset saved with null matches an explicit AND but not OR", () => {
-    const storedPreset = filterStateFromApiObject(JSON.parse('{"selectedTags":["Ann","Bob"],"globalMatchMode":null}'));
-    const and = { ...createDefaultFilterState(), selectedTags: ["Ann", "Bob"], globalMatchMode: true };
+    const storedPreset = filterStateFromApiObject(JSON.parse('{"includedTagIds":["t-ann","t-bob"],"globalMatchMode":null}'));
+    const and = { ...createDefaultFilterState(), includedTagIds: ["t-ann", "t-bob"], globalMatchMode: true };
     const or = { ...and, globalMatchMode: false };
 
     expect(storedPreset.globalMatchMode).toBeNull();
@@ -179,7 +179,7 @@ describe("filterStateModel", () => {
   });
 
   it("the Filter tab has no unsaved changes after switching the global mode away and back from an unset applied filter", () => {
-    const applied = filterStateFromApiObject(JSON.parse('{"selectedTags":["Ann","Bob"],"globalMatchMode":null}'));
+    const applied = filterStateFromApiObject(JSON.parse('{"includedTagIds":["t-ann","t-bob"],"globalMatchMode":null}'));
     const working = cloneFilterState(applied);
 
     expect(filterDialogHasUnsavedChanges(working, applied, false)).toBe(false);
@@ -428,8 +428,8 @@ function writtenFixtureFilter(): FilterState {
     mediaTypeFilter: MEDIA_TYPE_FILTER.VideosOnly,
     minDurationSeconds: 90,
     maxDurationSeconds: 5400,
-    selectedTags: ["Beach"],
-    excludedTags: ["Spoiler"],
+    includedTagIds: ["t-beach"],
+    excludedTagIds: ["t-spoiler"],
     categoryLocalMatchModes: { people: TAG_MATCH_MODE.Or },
     globalMatchMode: false,
     includedSourceIds: ["source-1"],
@@ -461,8 +461,8 @@ describe("AND match modes read for use", () => {
   });
 
   it("reads a preset from the server without AND entries, so a preset saved with a leftover one matches the filter it describes", () => {
-    const leftover = { id: "p-beach", name: "Beach", filterState: { selectedTags: ["Beach"], categoryLocalMatchModes: { places: 0 } } };
-    const described: FilterState = { ...createDefaultFilterState(), selectedTags: ["Beach"] };
+    const leftover = { id: "p-beach", name: "Beach", filterState: { includedTagIds: ["t-beach"], categoryLocalMatchModes: { places: 0 } } };
+    const described: FilterState = { ...createDefaultFilterState(), includedTagIds: ["t-beach"] };
 
     expect(presetFilter(leftover).categoryLocalMatchModes).toBeNull();
     expect(isPresetOwnFilter(described, [leftover], "p-beach")).toBe(true);
