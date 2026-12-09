@@ -71,7 +71,7 @@ Checks for a change:
 
 ## Testing a branch
 
-The developer tests a branch before it merges, from its worktree, on a copy of their data:
+A branch the developer tests, by the rule in `~/.claude/CLAUDE.md`, runs from its worktree on a copy of their data:
 1. Stop the installed server.
 2. Run `pwsh <worktree>/tools/scripts/run-server.ps1`, with the worktree's full path. It runs the branch's server on a fresh copy of the live data, on the usual port, so the phone and iPad connect as usual, and deletes the copy when it stops.
 3. Start the installed server again afterward.

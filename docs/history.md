@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Point branch testing at the standard's rule
+
+- Testing a branch cites the standard's rule that the developer tests only a branch whose change they'd notice in normal use, rather than saying every branch is tested (the developer's: "yes, i only spot check when there's something i'd notice during normal usage", then "record it, but don't duplicate it, just reference the one rule where needed").
+
 ### M14d: Store tags by id, with each tag's delete and merge in one transaction
 
 - Schema 14's step from 13, extended in place as v0.16.0's one upgrade step, gives each tag a GUID id, keys item tags and tag visibility by it with a unique name within each category, and rewrites stored preset and profile filters from tag names to ids, dropping names that are no tag and deleted categories' leftover ids.
