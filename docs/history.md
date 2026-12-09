@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Docs: Plan v0.16.0's follow-ups: seamless reloads with Stop and Clear selection, event contract fixes, and a backups copy
+
+- M15f Seamless Reloads with Stop and Clear Selection joins v0.17.0: a page reloads itself when the server's build changes and nothing unsaved would be lost, even while a video plays (the developer's: "since updating is a user triggered action, i think reloading is fine even if a video is playing"), and every reload reopens what was playing at its place and the admin section, kept per tab or window (the developer's: "yeah, i'd reopen it", then "Yes, both").
+- Stop ends playback from the playing item's menus and an icon button on the Info tab's Current file card, and the Selected file card shows the Library's selection with Clear selection beside it, each left of Edit and disabled with "Nothing playing" or "Nothing selected" (the developer's: "menu item works, i'd probably also add it as an icon button on the current file card in the info tab"), while Show info or Edit metadata on a tile makes it the selection (the developer's: "1 - Select that tile").
+- M15a Playback Session Contracts gains the event envelope's missing `ItemMetadataChangedPayload` and the TMDB fetch as one of its publishers.
+- `TODO.md` returns, as the home for work too small for a milestone (the developer's: "yes, bring it back. it's the home for anything too small for a full milestone."), with a `--backups` flag for `copy-live-data.sh`, and the project's `CLAUDE.md` names it again.
+
 ### Bugfix: Rotate the backups after an import or a restore only while backups are on
 
 - After an import or a restore, the server runs the scheduled backups' rotation only while backups are on; while they're off it trims only the backups taken before an import, a restore, or an upgrade, as v0.16.0's upgrade does, so turning backups off never loses scheduled ones (the developer's: "Yes, all four", on the follow-ups from v0.16.0's release).

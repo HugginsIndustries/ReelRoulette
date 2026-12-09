@@ -15,12 +15,22 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Defines OpenAPI contracts for playback-session create and read and the stream URL.
 - The session-create request can say that direct playback of the item failed in this browser.
+- The event envelope's `payload` `oneOf` lists every event payload, `ItemMetadataChangedPayload` included.
+- `ItemMetadataChangedPayload`'s description names a TMDB fetch, a refresh's or Fetch from TMDB's, as one of its publishers, beside `POST /api/metadata` and `POST /api/bulk/metadata`.
 - The WebUI types are regenerated.
+
+#### Traps
+
+- `ServerEventEnvelope.payload`'s `oneOf` in `shared/api/openapi.yaml` lists every `*Payload` schema but `ItemMetadataChangedPayload`, and no test compares the two.
+- `ItemMetadataChangedPayload`'s description in `shared/api/openapi.yaml` names only `POST /api/metadata` and `POST /api/bulk/metadata`, while `TmdbMetadataService.cs` also publishes `itemMetadataChanged` for each movie a fetch changes, through `LibraryChangeEvents.PublishMetadataChanges`.
+- The WebUI maps each event type to its payload by hand in `src/types/serverContracts.ts` and drops the envelope's generated `payload` union, so the missing entry breaks no WebUI type.
 
 #### Acceptance
 
 - OpenAPI includes the playback-session surfaces and validates, in contract tests.
 - The session-create request's field saying direct playback failed is in OpenAPI, in contract tests.
+- Every `*Payload` schema in OpenAPI is in the event envelope's `payload` `oneOf`, in a contract test over the spec.
+- `ItemMetadataChangedPayload`'s description names each of its publishers, checked by reading it.
 - Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
 
 #### Not included
@@ -302,6 +312,184 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 #### Release checks
 
 - Manual: In the multi-client playback matrix on Linux and on Windows, playback stays stable when transcode capacity is limited.
+
+### M15f - Seamless Reloads with Stop and Clear Selection
+
+- **Status**: ⏳ Planned
+- **Goal**: A reload, the page's own for a new build or one the user starts, picks up where the page was, and stopping playback and clearing Selected file get controls of their own rather than a reload.
+- **Design**: A reload picks up where the page was, An open page follows the server's build, Stop ends playback, and Selected file is the Library's selection.
+
+#### Decisions
+
+- The page keeps its place for a reload in the tab's `sessionStorage`, so a reload in the same tab or app window picks up where it was, while a new tab or a fresh start of the installed app starts as before.
+- Reopening keeps its own place, saved as the page goes, so it needs neither Resume Position and Session Continuity nor its resume settings, and it reopens at the exact place.
+- Stop puts the player back as a fresh page has it and clears what a reload would reopen, so a reload after a stop opens empty.
+- The Info tab's Current file card offers Stop, and its Selected file card offers Clear selection, each an icon button left of the card's Edit, disabled when it doesn't apply, with Nothing playing or Nothing selected as its tooltip.
+- Nothing here changes the API: Stop needs no request, and reopening uses the play request the player's recovery uses.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Stop | ⏳ Planned | Stop in the playing item's menus and Current file's card, which puts the player back as a fresh page has it. |
+| Selection | ⏳ Planned | Selected file shows the Library tab's selection, and its card offers Clear selection. |
+| Reopen | ⏳ Planned | A reload reopens the item that was playing, at its place, and the admin section. |
+| Self-reload | ⏳ Planned | A page reloads itself for a new build once a reload would lose nothing. |
+
+#### Stop slice
+
+**Scope**
+
+- The player's menu offers Stop, as its own group at the top, and so does the now-playing line's menu (`src/playback/playingItemMenus.ts`).
+- The Info tab's Current file card offers a Stop icon button left of its Edit, disabled while nothing plays, with Nothing playing as its tooltip (`src/ui/InfoTab.tsx`).
+- Stop, from any of them, asks Discard changes? first while Current file's editor holds changes.
+- Stop unloads the playing item as a new play unloads the last one, without holding Loading… or recording a play, and empties the Next and Previous history (`src/playback/player.ts`, `src/state/appStore.ts`).
+- So the player shows Tap to play…, the now-playing line hides, and the Info tab's Current file says nothing is playing.
+- A random pick or history step still waiting when Stop is chosen plays nothing.
+- After a stop, Play, a tap on the player, and Next pick at random, as on a fresh page.
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `README.md` describe Stop.
+
+**Traps**
+
+- No code path clears the player: nothing sets `store.current` to null, and only `beginAttempt` in `src/playback/player.ts` touches the empty state, to hide it.
+- `beginAttempt` holds the whole unload of the last item, but it also holds Loading… and records the play, so Stop needs the unload apart from it.
+- The store writes `current`, `history`, and `historyIndex` only through `appendHistory`, `insertHistory`, and `stepHistory` (`src/state/appStore.ts`), and a `historyIndex` of -1 means nothing has played.
+- A pick's or history step's answer plays when it arrives unless `isStale` or the pick's `userPlays` check drops it, and Loading…'s media and pick holds must be released.
+- Ambient mode, the library tile's playing mark, the favorite and blacklist flags, the rating popover, the playing item's menus, loudness normalization, the Tags tab, and the Info tab follow `store.current`, and their code handles null (inferred).
+- Fullscreen and Enhanced audio's stage don't follow `store.current`, so a stop leaves them as they are.
+- With nothing playing, the player's menu doesn't open and the now-playing line's `nameGroups` is null, so the menus offer Stop only while something plays.
+- Current file's and Selected file's heading rows are one component, `SectionHead` in `src/ui/InfoTab.tsx`, holding one button, Edit (`#info-edit-current-btn` and `#info-edit-selected-btn`, `.icon-btn icon-btn-small`), whose title is its disabled reason while it's disabled.
+- With nothing playing, Current file shows "Nothing is playing yet." and its Edit is disabled with `NOTHING_TO_EDIT_REASON`.
+- `mayLeave` in `src/info/infoTab.ts` asks Discard changes? before an Info tab editor holding changes leaves what it edits.
+- The server doesn't know what a device plays: `POST /api/record-playback` only counts a play, so Stop sends no request.
+
+**Acceptance**
+
+- Stop puts the player back to Tap to play…, with no item, history, timers, loop markers, or Loading…, in player screen tests.
+- A pick or history step answered after Stop plays nothing, in player screen tests.
+- The player's and the now-playing line's menus offer Stop while something plays, in player and header screen tests.
+- Current file's Stop stops what plays, and is disabled with its reason while nothing plays, in info screen tests.
+- Stop asks Discard changes? first while Current file's editor holds changes, and stops nothing when the user keeps them, in info screen tests.
+- After Stop, Current file says nothing is playing and the now-playing line hides, in info and header screen tests.
+- After Stop, Play picks at random, in player screen tests.
+- `npm run verify` passes.
+- Spot check: Stop a video from the player's menu, and another from Current file's Stop.
+
+#### Selection slice
+
+**Scope**
+
+- Selected file shows the Library tab's selection while it holds items, following it as it changes, with or without Show info, and shows nothing once it ends (`src/info/infoTab.ts`).
+- Show info and Edit metadata… on a tile make that tile the Library's selection, so the card and the Library agree (`src/library/library.ts`).
+- Selected file's card offers Clear selection, an icon button with the Library's `deselect` icon left of its Edit, which clears the Library's selection and so the card, and is disabled while nothing is selected, with Nothing selected as its tooltip (`src/ui/InfoTab.tsx`).
+- It asks Discard changes? first while the card's editor holds changes.
+- `CONTEXT.md` and `docs/domain-inventory.md` describe it.
+
+**Traps**
+
+- Selected file is the Info tab's own `selected` signal in `src/info/infoTab.ts`, set only by Show info and Edit metadata…, from a tile's menu or the Selection actions menu (`src/library/library.ts`).
+- Show info on one tile shows a copy of that item that never follows the selection, and Show info on the selection follows it only while selecting lasts, then keeps its last items (`live: false`).
+- The card clears only on a profile switch or once its one item has left the library: the Info tab has no clear.
+- The Library's Clear selection, in its selection bar (`src/ui/LibraryOverlay.tsx`), is an `.icon-btn` with the `deselect` icon and the title Clear selection, and calls `selection.clear`.
+- A new search or filter, a profile switch, and Delete files on the selection also end the Library's selection.
+- A followed selection follows whether or not the Info tab shows, but its summary loads only while it shows (`load` returns early when it's closed).
+- The card's heading row is `SectionHead` in `src/ui/InfoTab.tsx`, which Current file's shares, and to which the Stop slice adds Stop.
+- Leaving the card's editor already asks first through `mayLeave` in `src/info/infoTab.ts`.
+
+**Acceptance**
+
+- Selecting tiles shows them in Selected file, following each change, and ending the selection empties it, in info screen tests.
+- Show info and Edit metadata… on a tile make it the Library's selection, in library and info screen tests.
+- Clear selection in the card clears the Library's selection and the card, asking Discard changes? first while the card's editor holds changes, in info screen tests.
+- Clear selection is disabled with its reason while nothing is selected, in info screen tests.
+- `npm run verify` passes.
+- Spot check: with the Library and Info tabs in different panels, select a few tiles and clear them from the card.
+
+#### Reopen slice
+
+**Scope**
+
+- As the page goes (`pagehide`), and before it reloads itself, it keeps in the tab's `sessionStorage` the playing item, its place, and whether it played, and whether the admin section is open, and on which page.
+- On start, once the server is ready and the profile's values have loaded, the page reopens that item at its place through a play request that counts no play, playing on when it played and the browser allows it, or else paused there until a tap (`src/playback/player.ts`).
+- The reopened item starts the Next and Previous history.
+- An item that can't be reopened, such as one gone from the library, leaves the player empty, with a `last.log` line and no notice.
+- The admin section opens again, on the page it showed, once the page has started, asking for the control token as opening it does when the server needs one (`src/admin/admin.ts`).
+- `CONTEXT.md`, `docs/domain-inventory.md`, `docs/architecture.md`, and `README.md` describe what a reload keeps.
+
+**Traps**
+
+- The store's `current`, `history`, and `historyIndex`, and the admin section's `open` and `page`, live only in memory.
+- The page keeps Loop, Autoplay, the volume, mute, the panel layout with its open panels, and the admin cards' layout in `localStorage` under `rr_device.`, so they come back on every load, unlike what this slice keeps.
+- `sessionStorage` holds only the session id (`getSessionId` in `src/api/coreApi.ts`), through `browserStorage`, which gives null where the browser blocks it (`src/state/deviceStore.ts`).
+- The player's recovery already plays an item on from a position with a fresh media URL that counts no second play (`recover` and `playFreshUrl` in `src/playback/player.ts`, through `resumeAt`).
+- A play request records a play unless it sends `recordPlayback: false`, until Resume Position and Session Continuity moves play recording to `POST /api/record-playback` once media starts, so the reopen skips whichever records it.
+- A history step waits for the profile's values before it plays (`playFresh`), as a reopen must.
+- The player starts nothing on its own when the page loads: it doesn't listen for `serverReady`.
+- Browsers may refuse to play a video with sound before the page's first tap, and `playRefused` in `src/playback/player.ts` already leaves such a video waiting for the user (inferred).
+- Enhanced audio's stage starts only on a tap or key, since Web Audio needs one (`src/playback/audioStage.ts`), so a reopened video plays without it until then (inferred).
+- Opening the admin section asks `GET /control/access` first and shows the control token prompt on a `401` (`src/api/controlAccess.ts`), and control sessions live in the server's memory, so after a server restart a device other than the server's machine is asked for the token again (inferred).
+- `App` closes the admin section when it unmounts (`src/ui/App.tsx`), so reopening it waits until the page has mounted (inferred).
+
+**Acceptance**
+
+- A reload reopens the playing video at its place, playing or paused as it was, and a photo, counting no play, in player screen tests with a stand-in session storage.
+- A reload after Stop, or with nothing playing, opens empty, in player screen tests.
+- An item that can't be reopened leaves the player empty without a notice, in player screen tests.
+- A reload reopens the admin section on the page it showed, and one with it closed doesn't, in admin screen tests.
+- `npm run verify` passes.
+- Spot check: reload the page mid-video, on the desktop and on the iPad.
+
+#### Self-reload slice
+
+**Scope**
+
+- After the build check finds a different build, the page reloads itself through `reloadPage` once nothing holds it and Reconnecting… doesn't show, at once or as soon as the last thing holding it goes, such as on Apply, Discard changes, or a dialog closing (`src/state/appServices.ts`, `src/state/serverConnection.ts`).
+- A video playing doesn't hold it, since the reload reopens it.
+- One signal beside `unsaved` in `src/state/appServices.ts` says whether a reload would lose anything, gathering:
+  - `anyUnsaved`, the tabs' unsaved changes;
+  - text typed and not yet added or taken: the Tags tab's new tag name, the Filter, Settings, and Randomization tabs' new preset names, and a Settings or Randomization field holding text it refuses;
+  - an open dialog or overlay, whatever it holds: the in-app dialogs, the Tags tab's tag and category dialogs, Edit Preset, the profile dialog, Edit Tags, the bulk Rate dialog, the control-token prompt, the admin section, Auto Tag, and Duplicate Review;
+  - a write on its way: any write request the page has sent and not seen answered, Fetch from TMDB, a library import or restore, and an update download included, and a profile save queued behind another.
+- The library's search text, selection, and scroll position don't hold it, since they're how the library is being viewed.
+- While the page is held, the update notice shows as it does today, and its tap still asks Discard changes? first.
+- One `last.log` line says the page reloads for the server's build.
+- `CONTEXT.md` and `docs/domain-inventory.md` describe the reload, and `README.md`'s update notice bullet says the page reloads itself, and when the notice shows instead.
+
+**Traps**
+
+- The build check (`checkBuild` in `src/state/serverConnection.ts`) runs after each version check that reaches the server, and a version check runs on start, on each stream open, and on focus, `visibilitychange` to visible, `pageshow`, and `online`.
+- So a new build is found as a restarted server comes back, while a desktop video often plays on after the player's recovery, and as an installed app returns to the foreground (inferred).
+- `store.differentBuild` stays on while Reconnecting… shows: only `activeLastingStates` in `src/state/lastingStates.ts` hides the notice then, so the reload checks `store.reconnecting` itself, as it reloads.
+- `reloadForUpdate` in `src/state/appServices.ts` asks Discard changes? only for `anyUnsaved`, which gathers the five tab flags in `UnsavedTabs` and nothing else.
+- The Tags tab clears its changes before its save starts, so its `savePending` is false while the save is on its way, and `savesInFlight` in `src/tags/tagEditor.ts` is a plain count with no signal.
+- Profile saves queue behind the one being sent, and only that one has `keepalive` (`src/state/profileSaves.ts`), so a reload drops the queued ones, and `settled()` there is a promise, not a signal.
+- A count of requests in flight can find none in the moment between two queued profile saves (inferred).
+- A field's `typed` in `src/validation/fieldValidation.ts` counts only valid text, so text a Settings or Randomization field refuses isn't an unsaved change there, while the Filter tab counts it.
+- The Tags tab's new tag name and its tag and category dialogs are outside its `hasChanges` (`src/tags/tagEditor.ts`), and the preset tabs' new preset name and Edit Preset are outside `presetsChanged` (`src/presets/presetDrafts.ts`), which the Filter tab, through `src/filter/filterDialog.ts`, and the Settings and Randomization tabs, through `src/presets/valuesTab.ts`, share.
+- The profile dialog's, the admin cards', and the import remap dialog's fields are component state (`src/ui/ProfileDialog.tsx`, `src/ui/AdminCards.tsx`, `src/ui/AdminLibraryCards.tsx`, `src/ui/ImportDialog.tsx`), so only the signals saying they're open can hold the reload.
+- Fetch from TMDB is one `POST /api/library/tmdb-fetch`, whose handler passes the request's cancellation token to the fetch, so a reload cancels it partway (inferred).
+- Client log lines go out as `POST`s without `keepalive` (`src/logging/log.ts`), so the reload's own line can be cut off unless the reload waits for it (inferred).
+- `index.html` is served `no-store` (`WebUiStaticServing.cs`), and `public/sw.js` passes navigations to the network, so a reload loads the build the check found (inferred).
+- Only a page already running a build with this slice reloads itself, so pages open on an older build keep showing only the notice, and the first update it acts on is the one after the release that ships it (inferred).
+
+**Acceptance**
+
+- With a different build found and nothing holding it, the page reloads, at once and while a video plays, in screen tests with the page harness's stand-in reload.
+- Each hold in Scope keeps the page from reloading while the update notice shows, and the page reloads once it goes, in screen tests for each hold.
+- The page doesn't reload while Reconnecting… shows, and reloads once the connection is back, in screen tests.
+- The update notice's tap still asks Discard changes? while a tab holds unsaved changes, in the notifications screen tests.
+- The reload's `last.log` line is sent before the page reloads, in screen tests.
+- `npm run verify` passes.
+- Spot check: with the branch's server running and a video playing, restarting the server on a rebuilt WebUI reloads the page and reopens the video.
+
+#### Release checks
+
+- Manual: A page left open while the server updates from one dev build of this release to the next reloads itself and reopens what played.
+
+#### Not included
+
+- Keeping the library's search text, selection, and scroll position across a reload.
+- Keeping the Next and Previous history across a reload.
 
 ## v0.18.0 — Structured Log Migration
 

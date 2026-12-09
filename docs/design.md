@@ -6,6 +6,15 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 - **Server problems go to the bell.** A server state worth reporting only when something is wrong, such as running without a library or an unreadable settings file, shows as a lasting state in the bell's Now list, with a popup when the page connects. It never becomes a permanent line in an admin card; lines useful every day stay in their cards.
 
+## Reloads
+
+- **A reload picks up where the page was.** A reload, the page's own or one the user starts, reopens the item that was playing at its place, playing on when it played and the browser allows it, or else paused there until a tap, and counts no new play. It reopens the admin section too, on the page it showed.
+  - This holds within the browser tab or app window that reloads: a new tab or a fresh start of the installed app starts empty, as a page always has.
+  - The library's search, selection, and scroll position, and the Next and Previous history, start over.
+- **An open page follows the server's build.** When the server starts serving another build of ReelRoulette, as after an update, each open page reloads itself to load it, so no page goes on running its old build against the new server. It reloads while a video plays too, since the user starts an update and the reload reopens the video.
+  - A page where a reload would lose something the user made or is doing, such as a tab's unsaved changes, text typed and not yet added, an open dialog or the admin section, or a change still being saved, shows the update notice instead, and reloads itself as soon as nothing would be lost.
+  - It never reloads while the server can't be reached, since the browser's error page would replace it, and an installed iOS app can't leave that page.
+
 ## Backups
 
 - **An upgrade backs up the library first.** Before the server upgrades the library to a newer release's layout, it backs the library up as it is, whatever the backup settings, as an import or a restore backs up the library it replaces, so going back to the release before needs no backup the user made before updating. The backup is kept and listed with the ones an import or a restore takes, as "(before upgrade)". When it can't be written, the library isn't upgraded, and the server runs without it until a start can back it up.
@@ -53,6 +62,7 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 ## Info tab
 
+- **Selected file is the Library's selection.** Selected file shows the Library tab's selection, following it as it changes, with or without Show info, and Show info or Edit metadata… on a tile makes that tile the selection. Its card offers Clear selection, an icon button left of its Edit, which clears the Library's selection too, so a selection ends from either tab, and is disabled while nothing is selected, with Nothing selected as its tooltip.
 - **A selection shows together.** Selected files shows several selected files as one summary: each row the value every file shares, or Mixed where they differ, and a total where values add up, such as plays and duration. The server works it out, so a selection of items this device hasn't loaded, such as the whole library's, shows the same, and quickly. A selection of one shows the same way, its own values. Show info on a selection shows it there, as Show info on one file shows that file.
 
 ## Filter tab
@@ -66,6 +76,7 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 ## Player
 
+- **Stop ends playback.** Stop puts the player back as a fresh page has it: nothing playing, Tap to play…, and the Next and Previous history started over. It's how playback ends, now that a reload brings it back. The playing item's menus, the player's and the now-playing line's, offer it, and so does an icon button in the Info tab's Current file card, left of its Edit, which is disabled while nothing plays, with Nothing playing as its tooltip.
 - **Ctrl+wheel is reserved for the app's zoom.** The player cancels every wheel event over it, Ctrl+wheel and pinch included, so the browser never zooms the page there. Ctrl+wheel will drive the app's own zoom once that's built.
 
 ## Side panels

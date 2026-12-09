@@ -17,7 +17,7 @@ Each doc has one job. Move text found in the wrong doc.
 
 - `README.md`: installing and using ReelRoulette on Windows and Linux, for end users, with troubleshooting.
 - `CONTEXT.md`: current implemented capabilities across the server and the WebUI.
-- `MILESTONES.md` and `ISSUES.md`: the tracker, in the tracker skill's format.
+- `MILESTONES.md`, `ISSUES.md`, and `TODO.md`: the tracker, in the tracker skill's format, with `TODO.md` holding anything too small for a milestone.
 - `docs/history.md`: what landed on main, by date, newest first, in the tracker skill's format.
 - `docs/design.md`: the product's lasting design decisions: what it does and why.
 - `CHANGELOG.md`, `RELEASE-NOTES.md`, and `docs/checklists/testing-checklist.md`: the release records and the release pass.
