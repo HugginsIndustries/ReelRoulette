@@ -105,6 +105,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
   - catalog backups.
     - Server startup backs up an older catalog before upgrading it, syncing the backups folder before the upgrade commits, and then trims the backups taken before an import, a restore, or an upgrade to the newest two, leaving the scheduled backups to their own rotation, which never runs while backups are off.
+    - After an import or a restore replaces the catalog, it rotates the backups while backups are on, and otherwise runs only startup's trim of the backups taken before an import, a restore, or an upgrade.
     - Server startup attaches them when it opens a catalog with a library, which takes a startup backup and then backs up after catalog writes.
     - Backups write `library.db.backup.*` checkpoints under the backup settings `CoreSettingsService` holds at each check.
     - An import's or a restore's backup of the library it replaces, and an upgrade's backup of the catalog it upgrades, are written whatever the settings, their names ending `.before-import`, `.before-restore`, or `.before-upgrade`, and kept apart from the count and the gap, the newest two of them staying.

@@ -15,6 +15,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Fixed
 
+- **Backups while backups are off:** Importing or restoring a library while backups are turned off no longer deletes older backups. Only the ones taken before an import, a restore, or an upgrade are still trimmed, to the newest two.
+
 ### Security
 
 ---

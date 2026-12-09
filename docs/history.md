@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Bugfix: Rotate the backups after an import or a restore only while backups are on
+
+- After an import or a restore, the server runs the scheduled backups' rotation only while backups are on; while they're off it trims only the backups taken before an import, a restore, or an upgrade, as v0.16.0's upgrade does, so turning backups off never loses scheduled ones (the developer's: "Yes, all four", on the follow-ups from v0.16.0's release).
+- The tests with backups off and daily retention on failed with the fix undone, and those with backups on failed with the replace always trimming only the safety backups.
+
 ### Chore: Start v0.17.0 at v0.17.0-dev.1
 
 - v0.16.0 is published from d130649c (the developer's: "Release created"), so its release checks leave the testing checklist, the milestone checker compares against the `v0.16.0` tag, and the version moves to v0.17.0-dev.1 for v0.17.0 — Playback Sessions.

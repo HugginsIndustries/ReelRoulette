@@ -314,6 +314,46 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Contains(newer, BackupNames());
     }
 
+    // Only rotation trims the scheduled backups, which the count and daily retention would here, and never while backups
+    // are off, so the replace keeps only the backups taken before an import, a restore, or an upgrade to their newest two.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replace_WithBackupsOff_LeavesTheScheduledBackups_ThoughDailyRetentionIsOn_AndKeepsTheNewestTwoSafetyBackups(bool restore)
+    {
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":false,"numberOfBackups":1,"dailyBackupDays":7}}""");
+        SeedServerLibrary();
+        var placed = PlaceBackupsToRotate();
+        var server = Server();
+
+        var replaced = await ReplaceAsync(server, restore, placed.KeptDaily);
+
+        Assert.Equal(StatusCodes.Status204NoContent, replaced.StatusCode);
+        Assert.Equal([.. placed.Scheduled, placed.NewerSafety, SafetyBackupTakenNow(restore)], BackupNames());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replace_WithBackupsOn_RotatesTheBackups_AsAScheduledBackupDoes(bool restore)
+    {
+        // A backup an hour ago by the server's own clock, inside the week's gap, so the server takes no scheduled backup
+        // as it starts or after the replace, and only the replace rotates.
+        File.WriteAllText(Path.Combine(_serverDir, "core-settings.json"), """{"backup":{"enabled":true,"minimumBackupGapMinutes":10080,"numberOfBackups":1,"dailyBackupDays":7}}""");
+        SeedServerLibrary();
+        var placed = PlaceBackupsToRotate();
+        var recent = Path.GetFileName(PlaceBackup(ExportOtherLibrary(), DateTimeOffset.Now.AddHours(-1)));
+        var server = Server();
+
+        var replaced = await ReplaceAsync(server, restore, placed.KeptDaily);
+
+        // The count keeps the newest current-version backup, the recent one, and daily retention the newest of 11-28.
+        Assert.Equal(StatusCodes.Status204NoContent, replaced.StatusCode);
+        Assert.Equal(
+            new[] { recent, placed.KeptDaily, placed.NewerSafety, SafetyBackupTakenNow(restore) }.Order(StringComparer.Ordinal),
+            BackupNames());
+    }
+
     [Fact]
     public async Task Import_WithTheReplacedLibraryLeftAsideByAnEarlierOne_StillReplacesTheLibrary()
     {
@@ -640,6 +680,48 @@ public sealed class LibraryImportTests : IDisposable
         File.SetCreationTimeUtc(path, when.UtcDateTime);
         File.SetLastWriteTimeUtc(path, when.UtcDateTime);
         return path;
+    }
+
+    /// <summary>
+    /// Backups for rotation to trim, with the clock's 11-29 as today, the count at one, and daily retention of seven days:
+    /// current-version scheduled backups from 11-10, outside the window, and from 11-28 at 06:00 and 18:00, of which daily
+    /// retention keeps the later; an older-version one from 11-05, outside the window; and the backups taken before an
+    /// import and a restore at 05:00 and 06:00 today.
+    /// </summary>
+    private PlacedBackups PlaceBackupsToRotate()
+    {
+        var export = ExportOtherLibrary();
+        var outsideTheWindow = Path.GetFileName(PlaceBackup(export, At(10, 6)));
+        var earlierThatDay = Path.GetFileName(PlaceBackup(export, At(28, 6)));
+        var keptDaily = Path.GetFileName(PlaceBackup(export, At(28, 18)));
+        var olderVersion = "library.db.backup." + ReelRoulette.Core.Storage.BackupFileNaming.FormatForBackupSuffix(At(5, 6));
+        CatalogSeed.WriteAtVersion(Path.Combine(_serverDir, "backups"), LibraryCatalogStore.SchemaVersion - 1, olderVersion, standalone: true);
+        PlaceBackup(export, At(29, 5), ".before-import");
+        var newerSafety = Path.GetFileName(PlaceBackup(export, At(29, 6), ".before-restore"));
+        Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(Path.Combine(_serverDir, "backups", olderVersion)));
+        return new PlacedBackups([olderVersion, outsideTheWindow, earlierThatDay, keptDaily], keptDaily, newerSafety);
+    }
+
+    /// <summary>
+    /// The scheduled backups <see cref="PlaceBackupsToRotate"/> placed, ordered by name, the one daily retention keeps, and
+    /// the newer of the two backups taken before an import or a restore.
+    /// </summary>
+    private sealed record PlacedBackups(string[] Scheduled, string KeptDaily, string NewerSafety);
+
+    /// <summary>The name of the backup an import, or a restore, takes of the library it replaces, at the clock's time.</summary>
+    private static string SafetyBackupTakenNow(bool restore) =>
+        "library.db.backup.2026-11-29_14-32-00_p0000" + (restore ? ".before-restore" : ".before-import");
+
+    /// <summary>Replaces the server's library with the other machine's, by an import of its export or a restore of <paramref name="backup"/>.</summary>
+    private async Task<LibraryTransferOutcome> ReplaceAsync(ServerParts server, bool restore, string backup)
+    {
+        if (restore)
+        {
+            return await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
+        }
+
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        return await server.Transfer.ImportAsync(null);
     }
 
     private static void SetSchemaVersion(string path, int version)

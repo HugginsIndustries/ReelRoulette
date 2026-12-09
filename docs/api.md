@@ -285,6 +285,7 @@ Reconnect/resync behavior:
   - Backups are deferred, and a backup in flight finishes first.
   - It then backs up the current library, whatever the backup settings and the gap, as `library.db.backup.{stamp}.before-import`, or `.before-restore` for a restore, which is kept apart from the backup count and the time between backups, the newest two of them staying.
   - The catalog store moves `library.db` aside, puts the upload in its place, and deletes the one it replaced once the new one opens; a failure at any step leaves the library as it was and answers **500** with a sentence, and a crash between the renames leaves the previous library or the new one at the next start.
+  - Once the new library opens, the server rotates the catalog backups as a scheduled backup does while backups are on. While they're off, it only trims the backups taken before an import, a restore, or an upgrade to the newest two, and the scheduled backups stay.
   - A library on the server that a newer version saved, or that can't be read at the moment, is left as it is, with **422**.
   - What each profile keeps, its shuffle cycle included, is the new library's.
   - Afterwards the server reads the presets again, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and the backup's name.

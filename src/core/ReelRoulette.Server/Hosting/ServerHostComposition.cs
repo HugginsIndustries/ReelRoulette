@@ -108,7 +108,7 @@ public static class ServerHostComposition
             // The backups taken before an import, a restore, or an upgrade keep to their newest two, even with backups off.
             try
             {
-                LibraryCatalogBackup.TrimSafetyBackupsAfterUpgrade(appDataRoot);
+                LibraryCatalogBackup.TrimSafetyBackupsOnly(appDataRoot);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

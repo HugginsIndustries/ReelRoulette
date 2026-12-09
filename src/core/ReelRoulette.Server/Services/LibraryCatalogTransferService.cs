@@ -529,7 +529,7 @@ public sealed class LibraryCatalogTransferService
         // of two backups taken before an import, a restore, or an upgrade.
         try
         {
-            LibraryCatalogBackup.Rotate(directory, _coreSettings, _clock);
+            LibraryCatalogBackup.RotateAfterReplace(directory, _coreSettings, _clock);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

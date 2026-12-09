@@ -93,11 +93,11 @@ public static class LibraryCatalogBackup
     /// <summary>
     /// Backs up the catalog before an import or a restore replaces it, or before the server upgrades it to the current
     /// schema version, whatever the backup settings and the gap, so the library before it can be had back from the
-    /// backups. It doesn't rotate them: an import does with <see cref="Rotate(string, CoreSettingsService, TimeProvider)"/>
-    /// once the replace has succeeded, so a failed restore never loses the backup it read, and the server's start trims
-    /// these backups with <see cref="TrimSafetyBackupsAfterUpgrade"/> once the upgrade has. Its name is a scheduled
-    /// backup's with what it came before at the end, such as
-    /// <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure throws.
+    /// backups. It doesn't rotate them: an import does with <see cref="RotateAfterReplace"/> once the replace has
+    /// succeeded, so a failed restore never loses the backup it read, and the server's start trims these backups with
+    /// <see cref="TrimSafetyBackupsOnly"/> once the upgrade has. Its name is a scheduled backup's with what it came before
+    /// at the end, such as <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure
+    /// throws.
     /// </summary>
     internal static string CreateSafetyBackup(string databasePath, string appDataDirectory, TakenBefore takenBefore, ServerLogService serverLog, TimeProvider timeProvider)
     {
@@ -132,10 +132,10 @@ public static class LibraryCatalogBackup
 
     /// <summary>
     /// Keeps the newest <see cref="SafetyBackupsKept"/> backups taken before an import, a restore, or an upgrade, after the
-    /// server's upgrade, and touches no scheduled backup, which only a scheduled backup's rotation trims, by the backup
-    /// settings, and never while backups are off.
+    /// server's upgrade, or after an import or a restore while backups are off, and touches no scheduled backup, which
+    /// only rotation trims, by the backup settings, and never while backups are off.
     /// </summary>
-    internal static void TrimSafetyBackupsAfterUpgrade(string appDataDirectory)
+    internal static void TrimSafetyBackupsOnly(string appDataDirectory)
     {
         var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
         lock (Gate)
@@ -147,15 +147,26 @@ public static class LibraryCatalogBackup
         }
     }
 
-    /// <summary>Rotates the backups as a scheduled backup does, after an import or a restore has replaced the catalog.</summary>
-    internal static void Rotate(string appDataDirectory, CoreSettingsService coreSettings, TimeProvider timeProvider)
+    /// <summary>
+    /// Rotates the backups as a scheduled backup does, after an import or a restore has replaced the catalog, while
+    /// backups are on. While they're off, it only keeps the newest backups taken before an import, a restore, or an
+    /// upgrade, with <see cref="TrimSafetyBackupsOnly"/>, and the scheduled backups stay.
+    /// </summary>
+    internal static void RotateAfterReplace(string appDataDirectory, CoreSettingsService coreSettings, TimeProvider timeProvider)
     {
+        var settings = coreSettings.GetBackupSettings();
+        if (!settings.Enabled)
+        {
+            TrimSafetyBackupsOnly(appDataDirectory);
+            return;
+        }
+
         var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
         lock (Gate)
         {
             if (Directory.Exists(backupDirectory))
             {
-                Rotate(backupDirectory, coreSettings.GetBackupSettings(), timeProvider);
+                Rotate(backupDirectory, settings, timeProvider);
             }
         }
     }
