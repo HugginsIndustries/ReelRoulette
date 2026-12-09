@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-08
 
+### Docs: Plan tag ids, with tag names unique within a category
+
+- Tag Ids joins v0.16.0 as M14d, ahead of TMDB, which moves to M14e and its posters to M14f (the developer's: "it becomes the new M14d and the rest move down"), since a tag name has to be usable in more than one category (the developer's: "i've already ran into certain times when i'd want to use the same tag name in more than one category for different things") and tags get ids (the developer's: "tags and categories should probably just get id's").
+- With ids a rename changes one row, where today renaming the most-used tag rewrites 3,212 item rows, every preset, and every device's filters (measured on a copy, 2026-12-08), so Tag Rename and Delete Events is retired (the developer's: "makes sense") and Failed Thumbnail Memory takes M17b2.
+- Ids are made by whichever side creates a tag, the app or the server (the developer's: "Whoever creates"), after asking "doesn't the server have to hand out ids for tags/categories it creates for movies anyway?".
+- Renaming onto a name the category has merges the two (the developer's: "Merge"), and the tag that stays keeps its own Show in (the developer's: "Its own"); a deleted tag leaves every stored filter (the developer's: "ok, not sure why you'd leave it in place").
+- The Info tab and Auto Tag group tags under their categories (the developer's: "i was already thinking of doing option 3 anyway so let's do that"), and text names a tag's category only when another category shares its name.
+- Movie Metadata from TMDB matches a fetched name only within its own category, and the upgrade step's core SQL took 237 to 293 ms on copies of the developer's catalog, whose 13 presets naming tags it converts (measured, 2026-12-08).
+
 ### Docs: Put movies' collections in a Collection tag category
 
 - A movie's TMDB collection becomes a tag in Collection rather than Series (the developer's: "series for movies should be collection"), while a TV show's name stays in Series, so the design entry on what tags hold becomes **Genres, directors, collections, series, and editions are tags**, and Movie Metadata from TMDB's fetch, its added categories, and its spot check name Collection.

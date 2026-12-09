@@ -4,21 +4,21 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 
 ## Tags and presets
 
-### A tag delete or rename can leave a preset that shows as Default or as another preset
+### A tag delete or merge can leave a preset that shows as Default or as another preset
 
-- **What goes wrong**: Deleting a tag removes it from every preset, and renaming a tag onto another tag's name merges the two in every preset, so a preset can be left holding the default filter, or the same filter as another preset:
+- **What goes wrong**: Deleting a tag removes it from every preset, and merging a tag into another, by renaming it onto the other's name, puts the other in its place in every preset, so a preset can be left holding the default filter, or the same filter as another preset:
   - The WebUI names the default filter Default, so choosing a preset that holds it shows Default in the preset dropdown and the Filter tab's heading.
   - The WebUI names the first preset whose filter matches, so choosing the later of two presets with one filter shows the earlier one's name there.
   - The retired desktop's Add Preset, and the WebUI's before v0.15.0, could save either kind of preset too, so the catalog can still hold them.
 - **How to make it happen**:
   - Save a preset whose only condition is one tag, delete that tag in the Tags tab or on another client, then choose the preset (measured, in Library and Tags screen tests).
-  - Save one preset including Bob and another including Robert, otherwise the same, rename Bob to Robert in Edit Tag and save, then choose the second preset (inferred). Deleting a tag does the same when that tag was all that set one preset apart from another (inferred).
+  - With tags Bob and Robert in one category, save one preset including Bob and another including Robert, otherwise the same, rename Bob to Robert in Edit Tag and save, then choose the second preset (inferred). Deleting a tag does the same when that tag was all that set one preset apart from another (inferred).
 - **How much it matters**: Low. Each preset applies what it now holds and keeps its name in the Filter tab's preset list, where it can be renamed or deleted (inferred).
 - **Since**: v0.15.0 for a preset that shows as Default, which WebUI Tweaks named None before Profile Settings and Presets renamed it. A preset that shows as another one is in v0.12.0 at least, whose WebUI also named the first preset whose filter matches. A tag delete has left presets with no conditions since v0.9.0.
 - **Where**:
   - `RemoveTag` and `RenameTag` in `src/core/ReelRoulette.Server/Services/LibraryPresetService.cs`, which `/api/tag-editor/delete-tag` and `/api/tag-editor/rename-tag` call, remove or rename the tag in each preset's included and excluded tags.
   - `resolvePresetAnchor` in `src/clients/web/ReelRoulette.WebUI/src/filter/filterStateModel.ts` names the default filter Default, and otherwise the first preset whose filter matches.
-  - The server keeps such presets. Per-Preset Preset Writes makes the preset routes refuse a preset holding the default filter or another preset's, which tag deletes and renames don't go through.
+  - The server keeps such presets. Per-Preset Preset Writes makes the preset routes refuse a preset holding the default filter or another preset's, which tag deletes and merges don't go through.
 
 ### Renaming a category can give it the same place as another category
 

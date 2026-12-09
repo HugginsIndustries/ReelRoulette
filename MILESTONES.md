@@ -6,11 +6,230 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Give each item a title and release date, fill movies' metadata and posters from TMDB, and lay the tabs out in two side panels.
 
-### M14d - Movie Metadata from TMDB
+### M14d - Tag Ids
+
+- **Status**: ⏳ Planned
+- **Goal**: Every tag has an id that items, filters, presets, and profiles hold it by, so renaming or moving a tag changes only the tag, and a tag's name is unique only within its category, so different categories can use the same name.
+- **Design**: **A tag is known by its id**, **A tag's name is unique within its category**, **Tags merge within a category**, **Tag lists group by category**, and **A shared tag name shows its category in text**, in `docs/design.md`.
+
+#### Decisions
+
+- Tag ids are GUIDs, as category, preset, and profile ids are, made by whichever side creates the tag: the WebUI for a tag the user creates, so a new tag held before Save already has its id, and the server for one it creates itself, such as Movie Metadata from TMDB's. Categories already work this way.
+- The catalog moves to the next schema version, with its upgrade step from the version before:
+  - `tags` gains `id TEXT PRIMARY KEY` and a unique index on `(category_id, name_fold)`;
+  - `item_tags` becomes `(item_id, tag_id, position)`, keyed `(item_id, tag_id)`, with an index on `tag_id`, and drops `name` and `name_fold`, so an item shows its tag's catalog spelling;
+  - `tag_differing_profiles` becomes `(tag_id, profile_id)`;
+  - stored filters' `selectedTags` and `excludedTags`, in `presets.content` and profiles' `default_filter` and `current_filter`, become `includedTagIds` and `excludedTagIds`, holding ids, so the contract's rename to the same names needs no second step.
+- A tag's identity is its id everywhere. Names are folded only where they're compared: uniqueness within a category, Auto Tag's matching, and the Filter tab's search.
+- A rename or a move changes only the tag's row. From the contract slice on, it publishes only `tagCatalogChanged`, while the storage slice keeps today's events.
+- A delete removes the tag's id from every stored preset and profile filter in the delete's own transaction.
+- Each device drops ids the new tag catalog lacks, as each `tagCatalogChanged` arrives, from its applied filter, the Filter tab's unsaved changes, the Tags tab's held changes, and a kept Auto Tag scan, which covers a tag no file has too, and skips them wherever tag names show.
+- A merge, as **Tags merge within a category** says, keeps the id of the tag merged into, and its own visibility, and moves the other's id to it in items and stored filters in one transaction: the one change that still follows a tag into what holds it.
+- From the contract slice on, `tagCatalogChanged` lists a merge's `{fromId, intoId}` pairs, and each device applies them to its loaded items, its views, and its filters, and re-queries the library when its applied filter names either id.
+- Each slice keeps what users see as it is until the last, apart from the few changes the contract slice's Acceptance names: the storage slice keeps the contract and its events through an interim adapter, the contract slice keeps names unique across the library, and the names within a category slice lets them repeat.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Storage server | ⏳ Planned | The schema step, the server keyed by tag id inside behind an interim adapter that keeps the contract's names in every route and event, and a tag's delete and merge in one transaction. |
+| Contract | ⏳ Planned | Tag ids across the contract and its events, the generated WebUI types, the WebUI keyed by tag id, and `docs/api.md`. |
+| Names within a category | ⏳ Planned | A tag's name unique within its category on the server and in the WebUI, merges within a category, Auto Tag's row per tag, tags grouped by category in the Info tab and Auto Tag, and a shared name's category in text. |
+
+#### Storage server slice
+
+**Scope**
+
+- The schema step as Decisions says, with a new catalog's tables written the same in `WriteEmptyDatabase` (`LibraryCatalogStore.cs`):
+  - each tag gets a new GUID;
+  - an `item_tags` name no tag has first becomes a tag in Uncategorized, where the catalog puts a tag it lacks today;
+  - stored filters' tag names become ids by the catalog's fold, and a name that's no tag is dropped;
+  - stored filters' `categoryLocalMatchModes` keys and stored randomization settings' `spreadCategoryIds` lose the ids of categories the catalog doesn't have.
+- The session reads and writes tags by id: item tags, the tag editor's read, upsert, rename, merge, and delete, `ItemTagWriter`, and Auto Tag's apply (`LibraryCatalogSession.cs`).
+- Filtering keys tags by id: `FilterStateModel`'s `SelectedTags` and `ExcludedTags` become `IncludedTagIds` and `ExcludedTagIds`, and `AppendSelectedTags` takes each id's category by id and matches `item_tags.tag_id`, with `COUNT(DISTINCT tag_id)` under AND (`FilteringContracts.cs`, `LibraryCatalogListQuery.cs`).
+- Profile visibility, preset comparison, `ProfilePresetUpdate.KeepHiddenConditions`, and randomization's tag key use ids instead of folds (`ProfileFilterProjection.cs`, `LibraryProfileView.cs`, `FilterStateComparison.cs`, `RandomSelectionEngineCore.cs`).
+- One interim adapter translates every route and event that carries a tag between the contract's names and the catalog's ids, both ways, exact while names are unique across the library, so every route and event reads as it did; the contract slice deletes it (`ServerHostComposition.cs`, `LibraryPresetService.cs`, `LibraryProfileService.cs`). It covers:
+  - presets' and profiles' stored filters, which now hold ids under the new keys;
+  - the filters of the library, ids, and random queries;
+  - profiles' `hiddenTags` and `VisibilityChange`;
+  - items' `tags`, the item summary's, and duplicate review's;
+  - the tag editor's routes, Auto Tag's rows and apply, and `itemTagsChanged`.
+- A delete removes the tag, its visibility rows, and its id from every preset and profile filter in one transaction, and a merge moves its id in items and stored filters in the same way, dropping its visibility rows so the surviving tag keeps its own. Both replace the preset rewrite that runs after the profile write and outside it.
+- `FilterTagRevision`, the preset service's `RenameTag` and `RemoveTag`, `LibraryProfileService.ReviseFilters`, and the session's `ReviseProfileFilters` give way to the delete's and the merge's own writes by id.
+- `DeleteCategory` removes the deleted category's id from stored filters' `categoryLocalMatchModes` and stored randomization settings' `spreadCategoryIds` in its own transaction.
+- `LibraryOperationsService` uses `LibraryCatalogStore`'s `UncategorizedCategoryId` and `NormalizeCategoryId` instead of its own copies.
+- `ISSUES.md`'s "A tag delete or merge can leave a preset that shows as Default or as another preset" names, in its Where, the code that replaces the preset service's `RemoveTag` and `RenameTag`.
+- `CONTEXT.md` drops "An item can still hold a tag name that is not in that table", which the step makes impossible, and `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the catalog's tags by id.
+
+**Traps**
+
+- `tags` has no id: its key is `position INTEGER PRIMARY KEY`, beside `name`, `name_fold`, `category_id`, and `shows_in_new_profiles` (`LibraryCatalogStore.cs`).
+- `item_tags` points at a tag only by `name_fold`, keyed `(item_id, position)`, and keeps the item's own spelling in `name`, which `AddTagIfMissing` writes as it's sent.
+- `tag_differing_profiles` is keyed `(name_fold, profile_id)`.
+- No index is unique: `UpsertTag`, `InsertCatalogTagIfMissing`, and `RenameTag`'s merge keep names unique across the library in code.
+- `AttachRandomizationTags`, `LibraryProfileView.HiddenTagFoldsIn`, and `AppendSelectedTags` each take the first catalog tag of a fold.
+- `AppendSelectedTags` puts a selected name the catalog lacks in a category `""`, which matches no item, and so empties the result under AND (inferred). An unknown id does the same, which matters only until a device drops a deleted tag (inferred).
+- `FilterStateComparison` folds with `ToUpperInvariant`, while the catalog folds with `ToLowerInvariant`.
+- A key can't be changed with `ALTER TABLE`, so the step creates each new table, copies, drops the old one, and renames, which no earlier step did ([SQLite ALTER TABLE](https://www.sqlite.org/lang_altertable.html)).
+- Schema 5's step filled a `Guid.NewGuid()` per row in C# and rewrote each stored filter's JSON, the closest model for this one.
+- `WriteEmptyDatabase`, `CatalogSeed`'s schema arm and its tag insert, `RequirementsBySchemaVersion`, and `UpgradeSteps` each need the next version, and `CatalogSeedTests.DescribeSchema` compares an upgraded catalog with a new one column by column.
+- `CatalogSeed` names tags 24 times (measured).
+- An item's tags are read in `item_tags.position` order, so `position` stays, and it has gaps on 4,978 of the developer's items (measured).
+- On a copy of the developer's catalog, 2026-12-08 (measured):
+  - 11 categories, 340 tags, 27,856 `item_tags` rows on 20,270 items, and 527 `tag_differing_profiles` rows;
+  - no `item_tags` row naming no tag, no spelling differing from its tag's, and no two tags of one fold;
+  - every `name_fold` equal to SQLite's `lower(name)`;
+  - 13 of the 22 filter presets name tags, 75 references to 45 names, each a tag by `lower()`, and no profile's default or current filter names one;
+  - 12 stored `categoryLocalMatchModes` keys name 2 deleted categories.
+- The step's core SQL, rebuilding the three tables with the unique index and rewriting the filters with SQLite's JSON functions, took 293, 242, and 237 ms on three fresh copies of the developer's catalog, about 105 ms of it the `item_tags` copy and 104 ms the commit (measured, with the sqlite3 CLI 3.54.1 rather than the bundled e_sqlite3).
+- The developer's live catalog is at schema 13 (measured), so the first start of v0.16.0 runs schema 14's step, about 150 ms, then this step and Movie Metadata from TMDB's, well under a second in all (inferred).
+- `LibraryPresetService` sends each preset's stored content out as it is stored (`ParseContent`), so once the step rewrites it, presets go out with ids under the new keys unless the adapter turns them back.
+- Stored filters are the contract's `FilterState` JSON, read by `LibraryListFilterParser` and rewritten by `FilterTagRevision` and `ProfilePresetUpdate`, by the keys `selectedTags` and `excludedTags`.
+- A rename or delete rewrites the presets after the profile write and outside it, and a failure there is only logged, so the catalog, profiles, and presets can disagree (`ServerHostComposition.cs`, `LibraryPresetService.cs`).
+- With the new keys `(item_id, tag_id)` and `(tag_id, profile_id)`, a merge's `UPDATE … SET tag_id` collides for an item or a profile holding both tags, so their rows for the merged tag go first (inferred).
+- A rename of the developer's most-used tag rewrites 3,212 `item_tags` rows today (measured: the most items holding one tag).
+- `LibraryOperationsService` repeats `UncategorizedCategoryId`, its name, and `NormalizeCategoryId`, beside `LibraryCatalogStore`'s.
+- The shared fixtures `profile-filter-projection.json` and `preset-filter-equality.json` hold names, and the WebUI's tests read them too, so they move to ids only in the contract slice, and their cases that fold names don't fit ids until then (inferred).
+- About 130 tests across 34 Core test files mention tags (measured: keyword counts, an upper bound), most of them changing from names to ids through the seed helpers (inferred).
+
+**Acceptance**
+
+- A catalog at the version before opens upgraded through the step: each tag has an id that its items, visibility, and stored filters name; an item tag with no tag first becomes a tag in Uncategorized; and deleted categories' ids are gone from stored filters and randomization, in the upgrade chain's catalog upgrade tests.
+- An upgraded catalog and a new one have the same tables, columns, and indexes, in `CatalogSeedTests.DescribeSchema` and the schema-equality test.
+- A rename and a move change only the tag's row, and a merge moves the merged id in items and stored filters, keeps one row for an item holding both tags, and leaves the surviving tag's visibility as it was, in catalog session tests.
+- A delete removes the tag from items, visibility, presets, and profile filters in one transaction, and a failed one leaves all of them as they were, in server tests of the delete.
+- Deleting a category clears its id from stored filters and randomization, in tag editor route tests.
+- Every existing route test and WebUI test passes unchanged through the adapter, presets' and profiles' stored filters included, apart from tests of the code this slice removes.
+- `dotnet test ReelRoulette.sln`, `npm run verify`, and SystemChecks pass.
+
+#### Contract slice
+
+**Scope**
+
+- Tag ids across the contract, in `shared/api/openapi.yaml`, `ApiContracts.cs`, and the route handlers, with the interim adapter deleted:
+  - `TagSnapshot` gains `id`;
+  - items carry `tagIds` instead of `tags`: `LibraryProjectionItem`, which `/api/library/item` also answers, `LibraryItemSummaryDetails`, and `DuplicateGroupItemResponse`;
+  - `FilterState`'s `selectedTags` and `excludedTags` become `includedTagIds` and `excludedTagIds`, beside `includedSourceIds`, in the library query, the ids query, random, presets, and profiles;
+  - profiles' `hiddenTags` becomes `hiddenTagIds`, beside `hiddenCategoryIds`, in the profile, new-profiles, add, and update schemas, and `VisibilityChange.id` is always an id;
+  - Auto Tag's rows, assignments, and applied assignments carry `tagId` instead of `tagName`, and its apply names items by id instead of by full path.
+- The tag routes are keyed by id:
+  - Create tag `{id, name, categoryId}`, its id made by the WebUI as `UpsertCategoryRequest`'s is;
+  - Update tag `{id, name, categoryId}`, a rename, a move, or both, merging as Decisions says;
+  - Delete tag `{id}`;
+  - Apply item tags `{addTagIds, removeTagIds}`, which creates no tag from a name, since the Tags tab's Save sends new tags first.
+- Each tag route's comment says what it refuses, which `UpsertTag`'s gets wrong.
+- Auto Tag's apply refuses a tag id the catalog no longer has, rather than re-creating the tag in Uncategorized.
+- Events:
+  - `itemTagsChanged` carries `addedTagIds` and `removedTagIds`, and drops `catalogReplacedTag` and `catalogReplacementTag`;
+  - a rename, a move, and a delete publish only `tagCatalogChanged`, which lists a merge's `{fromId, intoId}` pairs.
+- The tag routes answer their declared 200 with no body: `ReplyWithTagCatalog`'s undeclared `{accepted, revision, categories, tags}` goes, since the WebUI ignores it and follows `tagCatalogChanged`.
+- `PresetCatalogChangedPayload`'s description says how devices see a tag delete's and a merge's changes to presets, instead of today's stale text.
+- The WebUI keys tags by id:
+  - tiles, the Info tab, and duplicate review show names from the tag catalog it already holds (`tags/tagCatalog.ts`);
+  - held changes, the selection, the filter, profile visibility, Auto Tag's rows, and React keys use ids instead of folds;
+  - on each `tagCatalogChanged`, it drops ids the catalog lacks, as Decisions says, and applies a merge's pairs to the same places and to its loaded items, the Tags tab's selection, and the Info tab, and re-queries the library when the applied filter names either id;
+  - wherever tag names show, it skips an id the catalog lacks;
+  - Filter by this tag sends the tag's id and expands only its own category (`filter/filterDialog.ts`);
+  - Auto Tag's kept scan leaves the catalog by id instead of by name (`autoTagRowsLeftCatalog` in `tags/autoTagModel.ts`).
+- What only carried a rename or a delete by name goes: `filter/retargetFilters.ts`, `catalogRetargetStep` and `retargetTagFilter` in `library/tagSave.ts`, `retargetHeldTag`, and `FREE_ONCE_SAVED`'s check of a name that's free once Save runs (`tags/tagEditor.ts`, `tags/tagEditorModel.ts`).
+- The Tags tab's Save keeps sending its held changes in the order they were made.
+- The Filter tab's block for filter tags the catalog lacks goes, and with it its second "Uncategorized" heading, since an id the catalog lacks has no name to show (`filter/filterDialogModel.ts`).
+- The shared fixtures `profile-filter-projection.json` and `preset-filter-equality.json` move to ids, and `filter-tag-retarget.json` becomes a merge's replacement and a delete's removal by id (`shared/fixtures/`).
+- The generated WebUI types, from `npm run generate:contracts`, and `docs/api.md` documents tags by id.
+- `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the contract and the WebUI by tag id.
+
+**Traps**
+
+- Every tag in the contract is a name: about 20 fields and the 5 tag routes, listed in Scope.
+- `itemTagsChanged` carries `addedTags`, `removedTags`, `catalogReplacedTag`, and `catalogReplacementTag`, all names, and `tagCatalogChanged` carries the catalog's snapshot.
+- A rename or delete publishes an uncapped `itemTagsChanged` listing every item that holds the tag, from which other devices retarget their filters, and publishes it only when some item holds the tag, so a rename or delete of a tag no file has never reaches other devices' applied filters (`ServerHostComposition.cs`, `handleIncomingItemTags` in `library/tagSave.ts`).
+- `PublishListingItems` turns an `itemTagsChanged` of more than 1,000 items into `resyncRequired`, as tag apply and Auto Tag apply already go through (`ServerStateService.cs`).
+- The WebUI keys every tag flow by a fold: `tagFold` in `profiles/profileVisibility.ts` trims and lower-cases, and several modules lower-case without trimming.
+- 29 WebUI source files and 35 test files handle tag names, and 35 files name a tag-bearing generated type or event (measured: `git grep`).
+- `docs/api.md` has 100 lines that mention tags (measured).
+- `UpsertCategoryRequest`'s id is already made by the WebUI (`api/coreApi.ts`, `tags/tagEditor.ts`).
+- The `UpsertTag` route's comment says it refuses a tag already in the category it names, while the session refuses an existing tag when no category is named too (`ServerHostComposition.cs`, `LibraryCatalogSession.cs`).
+- `ReplyWithTagCatalog` answers `{accepted, revision, categories, tags}` to five tag editor routes whose 200s declare no body in `openapi.yaml`, and the WebUI ignores it.
+- `PresetCatalogChangedPayload`'s description says clients see a tag rename's preset changes through `tagCatalogChanged`, while the WebUI retargets presets from `itemTagsChanged` (inferred stale).
+- Auto Tag's apply resolves items by full path and calls `InsertCatalogTagIfMissing`, which re-creates a deleted tag in Uncategorized (`LibraryOperationsService.cs`, `LibraryCatalogSession.cs`).
+- Filter by this tag expands every category with a chip of that name today (`filter/filterDialog.ts`).
+- The Filter tab can show two "Uncategorized" headings: the catalog's, and its block for filter tags the catalog lacks (`filter/filterDialogModel.ts`; inferred that both show, not run).
+- The catalog's unique index and its merges act on each request as it lands, so Save's order still matters: held "A: X→Y" then "B: Z→X", sent out of order, would merge B into A (inferred).
+- Loaded items and the Tags tab's selection follow `itemTagsChanged` today (`library/libraryQuerySession.ts`, `tags/tagEditor.ts`), while the Tags tab and the Info tab also reload on `tagCatalogChanged` (`tags/tagEditor.ts`, `info/infoTab.ts`).
+- `OpenApiRouteContractTests.Spec_ListsEveryMappedApiAndControlRoute` matches every mapped route to `openapi.yaml`, both ways.
+- `npm run verify` fails while the generated types are stale.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry tag ids in every field and route Scope lists, in contract tests.
+- The tag routes take ids, answer no body, and refuse an unknown id, checked against their schemas, in tag editor route tests.
+- A rename and a move publish only `tagCatalogChanged`, and a merge's pairs move its id, in tag editor route tests.
+- Another device applies a merge's pairs to its loaded items, the Tags tab's selection, the Info tab, its applied filter, the Filter tab's unsaved changes, and the Tags tab's held changes, and re-queries the library when its applied filter names either id, in WebUI tests of `tagCatalogChanged`.
+- Auto Tag's apply names items by id and refuses a tag the catalog no longer has, in Auto Tag route tests.
+- Another device drops a deleted tag, one no file has included, from its applied filter, the Filter tab's unsaved changes, the Tags tab's held changes, and a kept Auto Tag scan, in WebUI tests of `tagCatalogChanged`.
+- Filter by this tag expands only its own category, in Filter screen tests.
+- The C# and WebUI tests that read the shared fixtures pass with them holding ids.
+- Nothing else a user sees changes, apart from the Filter tab's block for filter tags the catalog lacks going, another device dropping a deleted tag no file has, and Auto Tag refusing a deleted tag, in the existing Tags, Filter, Info, profile, and Auto Tag screen tests.
+- `docs/api.md` documents tags by id, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Names within a category slice
+
+**Scope**
+
+- The server keeps a tag's name unique within its category through the unique index: it refuses a new tag whose name the category has, and merges a rename or a move onto one, as **Tags merge within a category** says (`LibraryCatalogSession.cs`, `LibraryOperationsService.cs`).
+- A merge's `WinningCategory` goes, since a merge is within one category.
+- The server's refusal of a duplicate within one category names that category, as "Genre already has a tag named "Comedy".", since the clash is within it, as **A shared tag name shows its category in text** says.
+- Auto Tag's scan answers one row per tag, so two tags of one name in different categories each get a row matching the same files, rather than `Distinct` folding them into one (`ScanAutoTags` in `LibraryOperationsService.cs`).
+- The WebUI checks a tag's name within its category only:
+  - New tag name checks the chosen category, and again when the category changes, such as "Use a name no other tag in Genre has.", with the hidden-tag variant as today (`newTagNameProblem` in `tags/tagEditorModel.ts`);
+  - Edit Tag and Edit {n} Tags merge only onto a name the target category has, in the order the changes are held.
+- Names compare by one fold, in C# and in the WebUI, locked to a shared fixture under `shared/fixtures/`, in place of preset comparison's `ToUpperInvariant`, Auto Tag's `OrdinalIgnoreCase`, and the WebUI's untrimmed lower-casing wherever those still compare tag names.
+- Tag lists group by category, as **Tag lists group by category** says: the Info tab's tags for one file and for a selection, and Auto Tag's rows, sit under category headings (`ui/InfoTab.tsx`, `info/infoModel.ts`, `info/infoTab.ts`, `ui/AutoTag.tsx`, `tags/autoTagModel.ts`).
+- One WebUI helper beside `tags/tagCatalog.ts` names a tag outside its list with its category when another category has its name, as **A shared tag name shows its category in text** says, used by the delete confirmation and duplicate review's cards (`tags/tagEditor.ts`, `admin/duplicateReview.ts`).
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe names within a category, merging within it, and the grouping, and `CHANGELOG.md`'s `[Unreleased]` has a line saying different categories can use the same tag name.
+
+**Traps**
+
+- `newTagNameProblem` and Edit Tag's merge check every category (`tags/tagEditorModel.ts`), and only the WebUI refuses a duplicate category name (`categoryNameProblem`).
+- A merge's `WinningCategory` can override the category the rename asked for (`LibraryCatalogSession.cs`).
+- New tag name already has a Category select beside it, defaulting to the first category shown, which New tag in this category sets (`ui/TagEditor.tsx`, `tags/tagEditor.ts`).
+- The server refuses with "A tag named "X" already exists." and "There's no tag named "X"." (`ServerHostComposition.cs`).
+- `ScanAutoTags` reads the names the profile shows, removes duplicates with `Distinct(OrdinalIgnoreCase)`, matches each as a case-insensitive substring of the file name or the path inside the source, and answers each row with no category.
+- The Info tab shows one file's tags as `.info-tag` pills in one row, ordered by category without naming it (`ui/InfoTab.tsx`, `info/infoModel.ts`), and a selection's as the summary's shared tags (`info/infoTab.ts`).
+- Auto Tag shows one flat row per name, sorted by name, with "Apply {name}" (`ui/AutoTag.tsx`, `tags/autoTagModel.ts`).
+- The Tags tab, the Filter tab, and the profile dialog's Tags page already group tags under their categories (`ui/TagEditor.tsx`, `ui/FilterDialog.tsx`, `ui/ProfileDialog.tsx`).
+- The delete confirmation reads "Delete tag "{name}"?" though it opens from a chip inside its category (`tags/tagEditor.ts`), and duplicate review's cards read "Tags: a, b" (`admin/duplicateReview.ts`).
+- The Library's tiles, menus, and overlay, the Filters line, the player and its menus, popups, toasts, and randomization show no tag names.
+- The catalog folds with `ToLowerInvariant`, preset comparison with `ToUpperInvariant`, and Auto Tag with `OrdinalIgnoreCase`, while the WebUI's `tagFold` trims and `namesEqualIgnoringCase`, `tagChangeReloads`, and `tagKeys` don't, and no fixture locks the fold.
+- `shared/fixtures/tag-name-order.json` already locks the order of tag names in both languages.
+- JavaScript's `toLowerCase` and .NET's `ToLowerInvariant` can differ on a few characters, which the fixture would show (inferred).
+- The developer's catalog has no two tags of one name (measured), so nothing changes for it until a name repeats. Movie Metadata from TMDB's directors, beside the 184 People tags, are the first likely pair (inferred).
+
+**Acceptance**
+
+- The server refuses a new tag whose name its category has, takes one another category has, and merges a rename or a move only onto a name its target category has, in catalog session and tag editor route tests.
+- Auto Tag gives each of two same-named tags its own row, and applying one adds only that tag, in Auto Tag tests.
+- New tag name, Edit Tag, and Edit {n} Tags check names within the chosen category, in Tags screen tests.
+- The C# and WebUI folds give the same answers, in tests of both sides reading the shared fixture.
+- The Info tab's tags, for one file and for a selection, and Auto Tag's rows list each tag under its own category's heading, in Info and Auto Tag screen tests.
+- The delete confirmation and duplicate review's cards name a tag's category exactly when another category has a tag of that name, in tests of the helper and of those screens.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass, and a spot check on the desktop, the iPad, and the phone of the grouping, which is a first pass for the developer to judge: the Info tab of a file with tags in several categories, and Auto Tag's rows.
+
+#### Release checks
+
+- Manual: In the Tags tab, a new tag takes a name another category already has, and the Info tab shows both under their categories.
+
+#### Not included
+
+- Presets a tag delete or merge leaves holding the default filter or another preset's, a known issue in `ISSUES.md`.
+
+### M14e - Movie Metadata from TMDB
 
 - **Status**: ⏳ Planned
 - **Goal**: Movies in a source marked as holding them take their title and release date from TMDB, with their genres, directors, collection, and edition as tags, matched by the TMDB id in their paths, at each refresh and on demand.
-- **Design**: **Genres, directors, collections, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
+- **Depends on**: Tag Ids, whose tag ids and names unique within a category the movie's write uses.
+- **Design**: **Genres, directors, collections, series, and editions are tags**, **A source can hold movies**, **Movies take their metadata from TMDB**, **Tag categories are added when needed**, **A tag's name is unique within its category**, **TMDB's values win**, **A movie is fetched when it's new, renamed, or six months old**, **A failed fetch waits for the next refresh**, **The TMDB token is the server owner's own**, and **TMDB is credited**, in `docs/design.md`.
 
 #### Decisions
 
@@ -30,7 +249,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
   - tags in Genre from `genres[].name`, in Director from the names of `credits.crew` entries whose `job` is `Director`, and in Collection from `belongs_to_collection.name`, each name kept whole and taken once ignoring case;
   - a tag in Edition from the path's `{edition-X}`, such as Theatrical, and none when the path has none.
 - The four categories are found by name ignoring case, and one a fetch needs but doesn't find is added after the other categories, as **Tag categories are added when needed** says.
-- A name that's already a tag in any category is that tag, where it is, and the movie takes the catalog's spelling of it; any other name becomes a new tag in its category.
+- Each fetched name is matched only within its own category, ignoring case, and a name only another category has becomes a new tag, as **Tag categories are added when needed** says.
+- The server makes the id of each tag and category a fetch creates, as Tag Ids decides.
 - Each fetch replaces the movie's tags in the four categories with the fetched ones and leaves its other tags, as **TMDB's values win** says.
 - A refresh fetches a movie whose `tmdb_id` is null, whose path names another id than its `tmdb_id` or another edition than its `tmdb_edition`, or whose `tmdb_fetched_utc` is more than six months old.
 - One fetcher serves the refresh stage and Fetch from TMDB, sending one request at a time between them, so the two never double the request rate or write one movie twice at once.
@@ -70,7 +290,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 **Traps**
 
-- The catalog is at schema version 14, whose step adds the title and the release date, and this step takes the next version.
+- Schema 14's step adds the title and the release date, and Tag Ids' step comes next, so this step takes the version after Tag Ids'.
 - `RequirementsBySchemaVersion`, `UpgradeSteps`, and `CatalogSeed`'s schema arms each need the next version, as schema 14's did, and `WriteEmptyDatabase` writes a new catalog's tables apart from the steps.
 - `ALTER TABLE` adds the columns last, and the upgrade chain's tests compare an upgraded catalog's columns with a new one's (`LibraryCatalogMigrationTests`, `CatalogSeedTests.DescribeSchema`), so a new catalog lists them last too.
 - `SchemaRequirements` checks only tables and item columns, so `sources.contents` isn't checked as a catalog opens, as `media_types` wasn't.
@@ -132,8 +352,8 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - A TMDB client in the server, registered with `AddHttpClient`, sends the token as `Authorization: Bearer`, a user agent naming ReelRoulette and its version, a 15-second timeout, and the caller's cancellation token on every request (`src/core/ReelRoulette.Server/Services/`).
 - The mapping from TMDB's answer and the path to the title, the release date, and each category's names, as Decisions says.
 - A session write for one fetched movie, in one transaction, as Decisions says (`LibraryCatalogSession.cs`):
-  - it finds or adds the four categories, and finds or adds each tag;
-  - it replaces the movie's tags in the four categories, reading its tags joined to the catalog's by fold where the tag's category is one of them;
+  - it finds or adds the four categories, and finds each tag by its folded name within its category, or adds it there;
+  - it replaces the movie's tags in the four categories, reading its tags joined to the catalog's by tag id where the tag's category is one of them;
   - it writes the title, the release date, and the TMDB columns;
   - it answers what changed: the metadata, the tags added and removed, and whether it created a tag or a category.
 - The `tmdbMetadata` stage, after `nameSortKeys` and before `fingerprintScan` (`RefreshPipelineService.cs`):
@@ -158,10 +378,10 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - No two movie files share a TMDB id, and no other source's items carry `{tmdb-N}` (measured).
 - The 10 editions are up to 15 characters long, and none holds a comma or semicolon (measured).
 - The developer's catalog has a Genre category holding 2 tags, both TMDB genre names, and no category named Director, Collection, Series, or Edition; no other category holds a tag named like a TMDB genre, no tag is named like an edition or holds "collection", and the 145 movie items carry no tags (measured on a copy, 2026-12-08).
-- A tag is unique by its folded name across every category, enforced in code by `UpsertTag` and `InsertCatalogTagIfMissing`, while the index on `name_fold` isn't unique.
+- Once Tag Ids lands, a tag's folded name is unique within its category through a unique index on `(category_id, name_fold)`, and an item's tags are held by tag id, so a movie shows the catalog's spelling of each.
+- The developer's People category holds 184 tags (measured), so a director whose name is a People tag gets a Director tag of the same name, the library's first likely pair of same-named tags (inferred).
 - The server keeps category names unique nowhere, and only the WebUI refuses a duplicate name, ignoring case (`tags/tagEditorModel.ts`), so the write finds a category by its folded name itself.
-- `ApplyItemTagEdits` creates a missing tag in Uncategorized, Auto Tag creates no categories, and `ItemTagWriter`'s `AddTagIfMissing` and `RemoveTag` are private.
-- `AddTagIfMissing` writes an item's link with the spelling it's given, so a TMDB spelling differing in case from the catalog's would leave the two apart (inferred).
+- Auto Tag creates no categories, and `ItemTagWriter`'s `AddTagIfMissing` and `RemoveTag` are private.
 - `RunInTransaction` joins several `Commit`s into one transaction, and only presets and profiles use it (measured: grep).
 - `ReadTagEditor` opens its own write connection, so the model for `tagCatalogChanged` is read after the transaction ends, or it waits out the busy timeout against the fetch's own lock (inferred), as `ISSUES.md`'s "Reading the tag model takes the catalog's write lock" describes.
 - `itemTagsChanged` holds one added list and one removed list for all its items, so each movie with its own changes needs its own event (inferred).
@@ -192,7 +412,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 
 - A path's TMDB id is found in its file name or its own folder's name and nowhere else, and its edition in its file name, with either separator, in Core tests of the matching.
 - TMDB's answers map to the title, the release date, and each category's names as Decisions says, clearing what TMDB leaves empty, in tests of the mapping.
-- A fetch adds a missing category and uses an existing one whatever its case, uses a name already a tag in another category where it is, replaces the movie's tags in the four categories, and keeps its other tags, in server tests of the movie's write.
+- A fetch adds a missing category and uses an existing one whatever its case, uses a tag of the fetched name in its own category whatever its case, makes its own tag when only another category has the name, replaces the movie's tags in the four categories, and keeps its other tags, in server tests of the movie's write.
 - A new category and tag show in every profile, in server tests of the movie's write.
 - A fetch keeps the name sort key, and publishes `itemMetadataChanged`, `itemTagsChanged`, and `tagCatalogChanged` only for what changed, in server tests of the fetch.
 - A refresh fetches a movie never fetched, one renamed to another id or edition, and one fetched more than six months ago, and leaves the other movies and every other item alone, in refresh pipeline tests with a stub TMDB.
@@ -278,7 +498,7 @@ Give each item a title and release date, fill movies' metadata and posters from 
 - A movie's overview and cast.
 - Matching a movie by its `{imdb-tt…}` id, since every movie carries `{tmdb-N}`.
 
-### M14e - TMDB Movie Posters
+### M14f - TMDB Movie Posters
 
 - **Status**: ⏳ Planned
 - **Goal**: A movie's thumbnail is its TMDB poster instead of a frame of the video.
@@ -901,31 +1121,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Logging slow sources and refresh durations, which is Server Instrumentation.
 - The server's known bugs, which `ISSUES.md` lists.
 
-### M17b2 - Tag Rename and Delete Events
-
-- **Status**: ⏳ Planned
-- **Goal**: A tag rename or delete reaches every device without listing each item that holds the tag, so its `itemTagsChanged` can go through the 1,000-item cap the other item events use, and a rename or delete of a tag no file has reaches other devices too. Low priority.
-
-#### Scope
-
-- The server carries a tag's rename or delete, with its old and new names, to every device without listing the items that hold it, such as in `tagCatalogChanged`, which every device already gets.
-- Other devices retarget their applied filter, the Filter tab's unsaved changes, the Tags tab's held changes, and a kept Auto Tag scan from it, for a tag no file has too.
-- The rename's and delete's `itemTagsChanged` then go through the 1,000-item cap, which publishes `resyncRequired` in place of an event past it.
-
-#### Traps
-
-- Tag rename and delete publish `itemTagsChanged` listing every item that holds the old tag, with `catalogReplacedTag` and `catalogReplacementTag`, from which other devices retarget their filters (`ServerHostComposition.cs`, `handleIncomingItemTags` in `src/clients/web/ReelRoulette.WebUI/src/library/tagSave.ts`).
-- One tag of the developer catalog is held by 22,476 items (measured).
-- A rename or delete of a tag no file has publishes only `tagCatalogChanged`, without the old name, so other devices' applied filters keep the old name.
-- Tag apply and Auto Tag apply publish `resyncRequired` in place of an `itemTagsChanged` that would name more than 1,000 items (`PublishListingItems` in `ServerStateService.cs`).
-
-#### Acceptance
-
-- Another device retargets its applied filter for a rename and a delete of a tag more than 1,000 items hold, and of a tag no file has, in WebUI tests of the tag events.
-- A rename or delete of a tag more than 1,000 items hold publishes `resyncRequired` in place of its `itemTagsChanged`, in server tests of the routes.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-### M17b3 - Failed Thumbnail Memory
+### M17b2 - Failed Thumbnail Memory
 
 - **Status**: ⏳ Planned
 - **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
@@ -1268,7 +1464,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Traps
 
 - Favorite, blacklist, play count, and last played are columns of `items`, and Item Ratings adds the rating there too.
-- `item_tags` refers to tags by their folded name.
+- Tag Ids keys `item_tags`, tag visibility, and stored filters by tag id, so each account's tags need no keys by folded name (inferred).
 - Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
 - Each profile's shuffle cycle is in the catalog, keyed by its profile's id (`profile_picks` and `profile_recent_picks`), so it moves to an account with its profile.
 - Account Store keeps accounts out of `library.db`, so catalog export carries no PIN hashes and import doesn't replace accounts.
