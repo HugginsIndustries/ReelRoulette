@@ -6,314 +6,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.
 
-### M15a - Playback Session Contracts
-
-- **Status**: ⏳ Planned
-- **Goal**: Establish contract-first playback-session APIs.
-
-#### Scope
-
-- Defines OpenAPI contracts for playback-session create and read and the stream URL.
-- The session-create request can say that direct playback of the item failed in this browser.
-- The event envelope's `payload` `oneOf` lists every event payload, `ItemMetadataChangedPayload` included.
-- `ItemMetadataChangedPayload`'s description names a TMDB fetch, a refresh's or Fetch from TMDB's, as one of its publishers, beside `POST /api/metadata` and `POST /api/bulk/metadata`.
-- The WebUI types are regenerated.
-
-#### Traps
-
-- `ServerEventEnvelope.payload`'s `oneOf` in `shared/api/openapi.yaml` lists every `*Payload` schema but `ItemMetadataChangedPayload`, and no test compares the two.
-- `ItemMetadataChangedPayload`'s description in `shared/api/openapi.yaml` names only `POST /api/metadata` and `POST /api/bulk/metadata`, while `TmdbMetadataService.cs` also publishes `itemMetadataChanged` for each movie a fetch changes, through `LibraryChangeEvents.PublishMetadataChanges`.
-- The WebUI maps each event type to its payload by hand in `src/types/serverContracts.ts` and drops the envelope's generated `payload` union, so the missing entry breaks no WebUI type.
-
-#### Acceptance
-
-- OpenAPI includes the playback-session surfaces and validates, in contract tests.
-- The session-create request's field saying direct playback failed is in OpenAPI, in contract tests.
-- Every `*Payload` schema in OpenAPI is in the event envelope's `payload` `oneOf`, in a contract test over the spec.
-- `ItemMetadataChangedPayload`'s description names each of its publishers, checked by reading it.
-- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
-
-#### Not included
-
-- Checking each stream session against the user's sources once accounts exist, which is Per-User Source Permissions.
-
-### M15b1 - Server Playback Decision Engine
-
-- **Status**: ⏳ Planned
-- **Goal**: Make the server the only place that chooses direct, remux, or transcode playback.
-
-#### Scope
-
-- A playback-session decision service that decides from media probe metadata and client capability hints.
-- Probe results are cached by file path and modification time to avoid repeated `ffprobe` runs.
-- Decision output: playback mode (`direct`, `remux`, `transcode`), delivery type (`progressive` or `hls-fmp4`), and a reason for troubleshooting.
-- A session request that says direct playback failed decides `transcode`, never `remux`, whatever the probe metadata and client hints say, since a file the browser rejected has a container like one it plays.
-- A decision is made for its request alone: nothing remembers that a file failed direct playback, so each play of it tries direct playback again before its transcode, which costs under a second.
-- Each decision is logged through the structured log API (component, operation, mode, reason), without file names or paths.
-
-#### Traps
-
-- A YouTube VP9 MP4 that Safari on the iPad rejects and one it plays have the same codec string, a byte-identical `vpcC` box, and matching sample tables, and both decode without errors in ffmpeg and libvpx (measured), so probe metadata can't tell which files a browser will reject.
-- On iOS and iPadOS, WebKit plays VP9 only through a hardware decoder, with no software fallback, so the iPad's capability hints will say it plays VP9 in MP4 (inferred).
-- Safari on the iPad rejects such a file 0.15–0.7 s after its play starts (measured).
-
-#### Acceptance
-
-- The server chooses `direct`, `remux`, or `transcode` for each session request, and the same inputs give the same decision, in decision tests over a fixture of probe results and client hints.
-- A request that says direct playback failed decides `transcode` for a file that would otherwise play directly, in decision tests over the same fixture.
-- Session responses include the delivery type and a reason, in decision tests over the same fixture.
-- Each decision appears in `last.log` as a structured entry without file names or paths.
-- A probe result is reused for an unchanged file and probed again for a changed one, in probe-cache tests for unchanged and changed files.
-
-#### Not included
-
-- Remembering per file or browser that direct playback failed.
-
-### M15b2 - Resume Position and Session Continuity
-
-- **Status**: ⏳ Planned
-- **Goal**: The server remembers playback position for the WebUI on every device and counts only plays that start.
-
-#### Scope
-
-- A server-owned resume-position contract and storage, with throttled writes and clear completion and reset rules.
-- Resume-position query and clear APIs.
-- Resume settings (on or off, threshold windows, retention) through server settings.
-- Loop iterations do not count as plays and do not create resume points.
-- A play counts only once its media starts: the WebUI records it through `POST /api/record-playback` once the video first fires `playing` or the photo loads, so a file that fails to load isn't counted.
-- No playback start request records a play, so their `recordPlayback` option goes.
-- Don't record plays in this profile keeps working: while it is on, the WebUI posts no `POST /api/record-playback`.
-- Resume positions are kept per server, shared by every device, until accounts exist.
-
-#### Traps
-
-- `POST /api/play/{itemId}` records a play before the browser loads anything, for a library play and a history step.
-- A random pick records its play through `POST /api/record-playback` as its attempt starts (`beginAttempt` in `src/playback/player.ts`).
-- Apart from Don't record plays in this profile, only the recovery of a video that had played and the recheck after a `404` send `recordPlayback: false`.
-- Don't record plays in this profile skips `POST /api/record-playback` for a random pick and sends `recordPlayback: false` for a library play and a history step, so with every play recorded through `POST /api/record-playback`, its one check moves there.
-- A file Safari rejected at load still counted a play: one file's only recorded play was its failed attempt (measured).
-
-#### Acceptance
-
-- Resume position survives reconnects and restarts through server state, in server tests for recording.
-- The WebUI resumes from the server's position on every device, in client tests for resume.
-- Clearing a resume position works and is visible on every device, in server tests for clearing.
-- Resume settings are stored and enforced by the server, and documented, checked by reading the docs.
-- A video or photo that fails before it plays or shows records no play, and one that plays or shows records one, in WebUI tests of play recording for a library play, a history step, and a random pick.
-- No playback start request records a play, in server tests of the start routes.
-- With Don't record plays in this profile on, a library play, a history step, and a random pick record no play, in WebUI tests of play recording.
-- Loop iterations record no play and create no resume point, in server tests for the loop rule.
-
-#### Not included
-
-- Deciding whether resume positions become per account, which is Per-Account Library Data.
-
-### M15c1 - Media Token Lifetime and Direct-Stream Sessions
-
-- **Status**: ⏳ Planned
-- **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
-
-#### Scope
-
-- Media tokens get a time to live and a size cap, and are tied to the playback session.
-- Expired sessions are cleaned up.
-- When the WebUI swaps the playing video to a fresh media URL, as its recovery from a lost token does and expiring tokens will make it do while a video plays, it keeps the last frame on screen until the new source plays, so the picture doesn't cut to black.
-
-#### Traps
-
-- `POST /api/random` and `POST /api/play/{itemId}` already issue a media token, and `GET /api/media/{token}` streams it with range requests.
-- `ServerMediaTokenStore` has no expiry or eviction: every play adds a token that is never removed and stays valid until the server stops.
-- `GET /api/media/{token}` takes only tokens since Desktop Client Removal.
-- The WebUI's history steps, Next and Previous through its history, get a fresh media token through `POST /api/play/{itemId}` before playing, and the player gets one the same way at once when a video that has played fails, and for any other failed media once its range request answers `404`, so an expired token is recovered rather than read as a missing file.
-- After a server restart, the WebUI's recovery cuts the picture to black for about half a second while the fresh source loads, 400 to 800 ms by the user's estimate, not measured.
-
-#### Acceptance
-
-- Direct-stream URLs are issued and validated through playback sessions, in a range-request test on a session URL.
-- An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
-- The token store size stays bounded under repeated plays, in size-cap tests.
-- When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
-
-### M15c2 - Playback History and Analytics
-
-- **Status**: ⏳ Planned
-- **Goal**: Record playback history on the server and show analytics from it in the WebUI.
-
-#### Scope
-
-- A server-owned playback events table (catalog schema change), written when the server records a play, with a retention setting.
-- Server analytics queries over that history and library stats: plays per day, week, and month; top-played items; favorites ratio; duration, source, and time-of-day distributions; tag usage.
-- Date ranges (`7d`, `30d`, `90d`, `1y`, `all`) and optional grouping.
-- Charts and summary panels in the WebUI, a date-range selector, and image and CSV or JSON export.
-- This milestone's plan decides whether the charts and summary panels go in the Info tab or a tab of their own.
-- The server computes analytics; clients only render.
-- History is kept per account once accounts exist, as Per-Account Library Data sets out.
-- Analytics cover the active profile's sources, as the Info tab's library cards do.
-
-#### Traps
-
-- The catalog keeps only a play count and last-played time per item, so there is no history to chart yet.
-- A new tab joins the end of the right panel in each device's saved layout, as Two Side Panels decides.
-
-#### Acceptance
-
-- Each recorded play adds a history row, and retention removes old rows, in history write and retention tests.
-- Analytics come only from server APIs and match across devices for the same range.
-- Date ranges change the aggregates correctly, in aggregate tests per range.
-- Exports match the current query.
-- The catalog migrates to the schema with the playback events table, in schema migration tests.
-
-### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
-
-- **Status**: ⏳ Planned
-- **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
-
-#### Scope
-
-- Remux and transcode with ffmpeg.
-- Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
-- ffmpeg workers and temporary segment and transcode files are cleaned up.
-- Once this lands, the Browser-Playable Filter is revisited: files the server can remux or transcode play in every browser.
-
-#### Acceptance
-
-- With API playback, incompatible media is served through remux or transcode, with no client-side format workarounds, in remux and transcode tests on a small media fixture set.
-- Segmented streaming is HLS with fMP4 segments, in the same remux and transcode tests.
-- No ffmpeg process or segment or transcode file is left after a session expires or the server stops, in a cleanup test after session expiry and after shutdown.
-
-### M15d2 - Event Stream Heartbeat
-
-- **Status**: ⏳ Planned
-- **Goal**: The server notices a device whose event stream died without closing, and a device notices when its stream has gone quiet, so neither waits for the next event or a visibility change to find out.
-
-#### Decisions
-
-- The server sends a ping on each event stream every 20 seconds.
-- The ping is a named event with no `id` and no revision, so it moves no client's last event ID and stays out of the replay history.
-- The WebUI reconnects its stream when nothing, event or ping, has arrived for 45 seconds.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Contract | ⏳ Planned | The ping in OpenAPI's event stream description and `docs/api.md`. |
-| Server | ⏳ Planned | A ping on each stream every 20 seconds, and a stream whose ping fails to write ended. |
-| WebUI | ⏳ Planned | A reconnect after 45 seconds with nothing on the stream. |
-
-#### Contract slice
-
-**Scope**
-
-- OpenAPI's `/api/events` description and `docs/api.md`'s eventing section describe the ping, its interval, and that it carries no `id`.
-
-**Traps**
-
-- OpenAPI describes the event stream's reconnect and resync rules in `/api/events`' description, and `docs/api.md` lists every event.
-
-**Acceptance**
-
-- OpenAPI and `docs/api.md` describe the ping, checked by reading them, and `npm run verify:contracts` passes.
-
-#### Server slice
-
-**Scope**
-
-- The event stream loop writes a ping every 20 seconds while no event arrives (`ServerHostComposition.cs`).
-- A ping that fails to write ends the stream, which unsubscribes it and drops it from Connected clients.
-- `CONTEXT.md` describes the ping.
-
-**Traps**
-
-- The stream loop writes only when an event arrives (`ServerHostComposition.cs`).
-- Each stream's channel is unbounded (`ServerStateService.cs`), so a stream whose device went away keeps its events until the socket's buffer fills (inferred).
-- An iPad that sleeps without closing its socket stays subscribed, and listed under Connected clients, until a write to it fails (inferred).
-- `GET /api/events` sends `X-Accel-Buffering: no`, so nginx passes events through without buffering.
-
-**Acceptance**
-
-- A stream with no events gets a ping every 20 seconds, and one whose write fails is unsubscribed, in server tests of the event stream.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### WebUI slice
-
-**Scope**
-
-- The WebUI listens for the ping and reopens its stream after 45 seconds with nothing on it, as a visibility change does (`src/state/serverConnection.ts`, `src/events/sseClient.ts`).
-- `CONTEXT.md` and `docs/domain-inventory.md` describe the reconnect.
-
-**Traps**
-
-- The WebUI reads the stream through the browser's `EventSource`, which never passes comment lines to the page and fires only the named events it listens for (`src/events/sseClient.ts`), so a `: ping` comment would reach no WebUI code.
-- The WebUI reopens its stream on focus, visibility, and network changes (`src/state/serverConnection.ts`).
-- A phone that stays visible through a Wi-Fi drop can't tell its stream died until it next changes visibility or focus (inferred).
-
-**Acceptance**
-
-- With no event or ping for 45 seconds, the WebUI reopens its stream, and each ping restarts the wait, in server connection tests with fake timers.
-- `npm run verify` passes.
-
-### M15e1 - WebUI Playback Cutover and Format Resilience
-
-- **Status**: ⏳ Planned
-- **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-- **Depends on**: Playback Session Contracts, Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
-
-#### Scope
-
-- WebUI playback start goes through the playback-session API.
-- Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
-- When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
-- The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.
-- A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
-- Best-quality downloads stay as they are: this retry is what makes the YouTube VP9 MP4 files the iPad rejects play there.
-- The WebUI's seamless loop stays on both progressive and HLS playback.
-- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
-- Checks long-form buffering, seek, reconnect, and format edge cases.
-
-#### Traps
-
-- Safari on the iPad rejected 7 of 15 YouTube VP9 MP4 downloads in one session, each 0.15–0.7 s after its play started, before any `playing` event (measured).
-- A file it rejects plays in Chrome on Android and Firefox on Linux (measured).
-- `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
-- A video that fails at the same point mid-file may get fresh media URLs without end and never reach the probe, which `ISSUES.md` lists as "A video that fails at the same point mid-file may recover without end" (inferred).
-- Failure recovery in `src/playback/player.ts` is 228 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), tangled into the player's timer and loop state (measured).
-- Play, history steps, and the video's own events also use failure recovery's state.
-
-#### Acceptance
-
-- WebUI playback starts from server-issued playback sessions, in WebUI tests of session start.
-- Formats the browser cannot play are handled by the server pipeline, in WebUI tests of fallback.
-- A file whose direct playback fails while the server can read it plays on through a transcode session from where it failed, in WebUI tests of the retry before and after the video has played.
-- A retry that fails too shows the format notice, or skips the file during autoplay, in WebUI tests of the retry.
-- Looping behaves the same on progressive and HLS playback, in WebUI tests.
-- `npm run verify` passes.
-
-#### Release checks
-
-- Manual: Movie-length playback in the WebUI works on the long-form validation set.
-- Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
-
-### M15e2 - Playback Concurrency, Diagnostics, and Hardening
-
-- **Status**: ⏳ Planned
-- **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
-
-#### Scope
-
-- A limit on concurrent transcodes, with a queueing policy, as a server setting with a safe default.
-- Admin section diagnostics for active sessions, mode decisions, and failure reasons.
-
-#### Acceptance
-
-- Multi-client playback stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
-- The admin section shows enough to troubleshoot a playback failure.
-- After the server stops, no ffmpeg worker remains, and temporary playback and transcode folders are cleaned or expire, in a shutdown cleanup test.
-
-#### Release checks
-
-- Manual: In the multi-client playback matrix on Linux and on Windows, playback stays stable when transcode capacity is limited.
-
-### M15f - Seamless Reloads with Stop and Clear Selection
+### M15a - Seamless Reloads with Stop and Clear Selection
 
 - **Status**: ⏳ Planned
 - **Goal**: A reload, the page's own for a new build or one the user starts, picks up where the page was, and stopping playback and clearing Selected file get controls of their own rather than a reload.
@@ -322,7 +15,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 #### Decisions
 
 - The page keeps its place for a reload in the tab's `sessionStorage`, so a reload in the same tab or app window picks up where it was, while a new tab or a fresh start of the installed app starts as before.
-- Reopening keeps its own place, saved as the page goes, so it needs neither Resume Position and Session Continuity nor its resume settings, and it reopens at the exact place.
+- Reopening keeps its own place, saved as the page goes, so it needs neither Resume Position and Play Recording nor its resume settings, and it reopens at the exact place.
 - Stop puts the player back as a fresh page has it and clears what a reload would reopen, so a reload after a stop opens empty.
 - The Info tab's Current file card offers Stop, and its Selected file card offers Clear selection, each an icon button left of the card's Edit, disabled when it doesn't apply, with Nothing playing or Nothing selected as its tooltip.
 - Nothing here changes the API: Stop needs no request, and reopening uses the play request the player's recovery uses.
@@ -422,7 +115,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - The page keeps Loop, Autoplay, the volume, mute, the panel layout with its open panels, and the admin cards' layout in `localStorage` under `rr_device.`, so they come back on every load, unlike what this slice keeps.
 - `sessionStorage` holds only the session id (`getSessionId` in `src/api/coreApi.ts`), through `browserStorage`, which gives null where the browser blocks it (`src/state/deviceStore.ts`).
 - The player's recovery already plays an item on from a position with a fresh media URL that counts no second play (`recover` and `playFreshUrl` in `src/playback/player.ts`, through `resumeAt`).
-- A play request records a play unless it sends `recordPlayback: false`, until Resume Position and Session Continuity moves play recording to `POST /api/record-playback` once media starts, so the reopen skips whichever records it.
+- A play request records a play unless it sends `recordPlayback: false`, until Resume Position and Play Recording moves play recording to `POST /api/record-playback` once media starts, so the reopen skips whichever records it.
 - A history step waits for the profile's values before it plays (`playFresh`), as a reopen must.
 - The player starts nothing on its own when the page loads: it doesn't listen for `serverReady`.
 - Browsers may refuse to play a video with sound before the page's first tap, and `playRefused` in `src/playback/player.ts` already leaves such a video waiting for the user (inferred).
@@ -468,7 +161,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - The Tags tab's new tag name and its tag and category dialogs are outside its `hasChanges` (`src/tags/tagEditor.ts`), and the preset tabs' new preset name and Edit Preset are outside `presetsChanged` (`src/presets/presetDrafts.ts`), which the Filter tab, through `src/filter/filterDialog.ts`, and the Settings and Randomization tabs, through `src/presets/valuesTab.ts`, share.
 - The profile dialog's, the admin cards', and the import remap dialog's fields are component state (`src/ui/ProfileDialog.tsx`, `src/ui/AdminCards.tsx`, `src/ui/AdminLibraryCards.tsx`, `src/ui/ImportDialog.tsx`), so only the signals saying they're open can hold the reload.
 - Fetch from TMDB is one `POST /api/library/tmdb-fetch`, whose handler passes the request's cancellation token to the fetch, so a reload cancels it partway (inferred).
-- Client log lines go out as `POST`s without `keepalive` (`src/logging/log.ts`), so the reload's own line can be cut off unless the reload waits for it (inferred).
+- Client log lines go out as `POST`s without `keepalive` (`src/state/appApi.ts`, which sends `src/logging/log.ts`'s lines), so the reload's own line can be cut off unless the reload waits for it (inferred).
 - `index.html` is served `no-store` (`WebUiStaticServing.cs`), and `public/sw.js` passes navigations to the network, so a reload loads the build the check found (inferred).
 - Only a page already running a build with this slice reloads itself, so pages open on an older build keep showing only the notice, and the first update it acts on is the one after the release that ships it (inferred).
 
@@ -482,14 +175,676 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - `npm run verify` passes.
 - Spot check: with the branch's server running and a video playing, restarting the server on a rebuilt WebUI reloads the page and reopens the video.
 
-#### Release checks
-
-- Manual: A page left open while the server updates from one dev build of this release to the next reloads itself and reopens what played.
-
 #### Not included
 
 - Keeping the library's search text, selection, and scroll position across a reload.
 - Keeping the Next and Previous history across a reload.
+
+### M15b - Event Contract Fixes
+
+- **Status**: ⏳ Planned
+- **Goal**: The event envelope's contract lists every event payload, and each payload's description names its publishers.
+
+#### Scope
+
+- The event envelope's `payload` `oneOf` lists every event payload, `ItemMetadataChangedPayload` included.
+- `ItemMetadataChangedPayload`'s description names a TMDB fetch, a refresh's or Fetch from TMDB's, as one of its publishers, beside `POST /api/metadata` and `POST /api/bulk/metadata`.
+- The WebUI types are regenerated.
+
+#### Traps
+
+- `ServerEventEnvelope.payload`'s `oneOf` in `shared/api/openapi.yaml` lists every `*Payload` schema but `ItemMetadataChangedPayload`, and no test compares the two.
+- `ItemMetadataChangedPayload`'s description in `shared/api/openapi.yaml` names only `POST /api/metadata` and `POST /api/bulk/metadata`, while `TmdbMetadataService.cs` also publishes `itemMetadataChanged` for each movie a fetch changes, through `LibraryChangeEvents.PublishMetadataChanges`.
+- `docs/api.md`'s eventing section already names TMDB's fetch as a publisher of `itemMetadataChanged`, so only OpenAPI's description lags.
+- The WebUI maps each event type to its payload by hand in `src/types/serverContracts.ts` and drops the envelope's generated `payload` union, so the missing entry breaks no WebUI type.
+- `OpenApiSpec` (`src/core/ReelRoulette.Core.Tests/OpenApiSpec.cs`) reads a schema's lines through a private `ReadSchemaLines`, and has no reader for a `oneOf`.
+- Only event payload schemas end in `Payload`: `UnmappedPayloads` in `src/types/serverContracts.ts` fails the WebUI's typecheck for a `*Payload` schema no event names.
+
+#### Acceptance
+
+- Every `*Payload` schema in OpenAPI is in the event envelope's `payload` `oneOf`, in a Core.Tests contract test over the spec.
+- `ItemMetadataChangedPayload`'s description names each of its publishers, checked by reading it.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+### M15c1 - Server Playback Decision Engine
+
+- **Status**: ⏳ Planned
+- **Goal**: Make the server the only place that chooses direct, remux, or transcode playback, through playback sessions.
+
+#### Decisions
+
+- Each video's probe result is kept in the catalog with its item, as only the fields a decision needs, which extends v0.17.0's one catalog upgrade step, which the release's first milestone to change the catalog adds.
+- The refresh's durations stage becomes a general probe stage, since its one ffprobe call reads a video's streams and format as well as its duration.
+- The stage is renamed as a probe stage through the server's code, the contract's stage name (`durationScan`) and its rescan setting (`forceRescanDuration`), the WebUI's words for it, and the docs, since a forced rescan now probes every video again.
+
+#### Open questions
+
+- The probe stage's words in the WebUI: its progress label in place of Scanning durations, the Library refresh card's Rescan durations on the next refresh, and the refresh summary's Durations rescanned and duration scan failures.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Decision | ⏳ Planned | A decision service that chooses the playback mode, delivery type, and reason from client hints and probe results kept in the catalog, which the refresh's probe stage fills. |
+| Contract | ⏳ Planned | Playback-session create and read in OpenAPI, served from an in-memory session store, and the probe stage's names in the contract, with the generated WebUI types and the docs. |
+
+#### Decision slice
+
+**Scope**
+
+- A playback-session decision service that decides from a video's stored probe result and the client's capability hints.
+- Decision output: playback mode (`direct`, `remux`, `transcode`), delivery type (`progressive` or `hls-fmp4`), and a reason for troubleshooting.
+- A session request that says direct playback failed decides `transcode`, never `remux`, whatever the probe metadata and client hints say, since a file the browser rejected has a container like one it plays.
+- A decision is made for its request alone: nothing remembers that a file failed direct playback, so each play of it tries direct playback again before its transcode, which costs under a second.
+- Each decision is logged through `ILogger` in a `ServerLogFields` scope, with `comp` and `op`, and the mode and reason in `data`, without file names or paths.
+- A probe result keeps the format's name, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, bit depth, transfer, channels, and sample rate, never ffprobe's whole output.
+- The catalog upgrade step adds the probe result's columns and fills none.
+- The probe stage reads each video without a probe result, and a video whose file changed since its result was read counts as having none, so a refresh probes each new or changed video, and the first refresh after the upgrade probes every video once.
+- The probe stage's one ffprobe call returns a video's streams and format, and the stage stores the duration from it as the durations stage did.
+- Fixes the duration half of "A video replaced at the same path keeps its old duration and loudness": the probe stage probes a changed video again, and that call reads its duration. Its loudness and its thumbnail's frame stay as the issue says.
+- A video without a probe result, such as one added or changed since the last refresh, is probed when it plays, and its result is stored.
+- The server's code and tests take the probe stage's name, such as `RunDurationStageAsync` in `RefreshPipelineService.cs`, apart from the contract's names, which the Contract slice renames.
+- `docs/architecture.md` and `CONTEXT.md` describe the decision service and the probe results.
+
+**Traps**
+
+- A YouTube VP9 MP4 that Safari on the iPad rejects and one it plays have the same codec string, a byte-identical `vpcC` box, and matching sample tables, and both decode without errors in ffmpeg and libvpx (measured 2026-10-22), so probe metadata can't tell which files a browser will reject.
+- On iOS and iPadOS, WebKit plays VP9 only through a hardware decoder, with no software fallback, so the iPad's capability hints will say it plays VP9 in MP4 (inferred).
+- Safari on the iPad rejects such a file 0.15–0.7 s after its play starts (measured 2026-10-22).
+- `MediaFileProbe` (`src/core/ReelRoulette.Server/MediaFileProbe.cs`) already names the server's file readability check, and `probeMedia` (`src/playback/mediaFailure.ts`) the WebUI's range-request check.
+- ffprobe runs today only in refresh, through `GetVideoDurationAsync` in `RefreshPipelineService.cs`, for the durations stage and for the thumbnail stage's videos without a stored duration.
+- `ResolveTool` in `RefreshPipelineService.cs`, which finds ffprobe, is private and static, so a probe at play time needs the lookup shared.
+- Refresh runs ffprobe at up to `Math.Clamp(ProcessorCount / 2, 2, 8)` at a time through a static semaphore, so a probe at play time mustn't queue behind a refresh's.
+- The durations stage probes only videos without a stored duration (`RunDurationStageAsync`), and the fingerprint stage marks a changed file's fingerprint stale without clearing its duration, as `ISSUES.md`'s "A video replaced at the same path keeps its old duration and loudness" describes, so finding a changed video needs a check of its own.
+- The catalog keeps each item's `last_write_time_utc` and `duration_ticks` (`LibraryCatalogStore.cs`).
+- Resume Position and Play Recording, built at the same time in this milestone's group, may add v0.17.0's catalog upgrade step first, so whichever merges second folds its changes into that one step.
+- Measured on 2026-12-09 on the developer's desktop, a Ryzen 9 7950X with 32 threads running CachyOS, with the media read from the NAS over SMB 3.0 on wired 2.5 GbE, and the scripts and raw timings kept in the main checkout's `artifacts/scratch/v017-plan-check/`:
+  - A probe of streams and format reads what the duration probe reads: cold, the two took a median of 93 and 99 ms, and warm, 36 and 35 ms (measured).
+  - A cold probe, what a play without a stored result waits for, took a median of 93 ms, a 90th percentile of 131 ms, and at worst 490 ms, for a two-hour movie MP4 (measured).
+  - About 35 ms of every probe is ffprobe starting up (measured).
+  - A first pass over the library's 20,319 videos takes about 11 minutes at 8 at a time, and about 30 minutes one at a time (inferred from measured rates).
+  - At 8 at a time each probe takes a median of 197 ms and at worst 779 ms, since they share the NAS (measured).
+  - A play during the first pass shares the NAS with it (inferred).
+  - A refresh that finds no changes takes a median of 25.6 s, with its durations stage a median of 0.17 s, over 124 refreshes in `last.log` (measured).
+  - About 10 videos are added a day, from the catalog's added dates over 58 days (measured).
+  - The fields a decision needs take a median of 386 bytes per video as compact JSON, and at most 586, about 8 MB for the library on its 121 MB catalog, while ffprobe's whole output averages 7 KB a video (measured).
+
+**Acceptance**
+
+- The server chooses `direct`, `remux`, or `transcode` for each decision request, and the same inputs give the same decision, in decision tests over a fixture of probe results and client hints.
+- A request that says direct playback failed decides `transcode` for a file that would otherwise play directly, in decision tests over the same fixture.
+- Each decision includes the delivery type and a reason, in decision tests over the same fixture.
+- Each decision is a structured `last.log` entry without file names or paths, in decision tests with a captured log.
+- A refresh stores each new or changed video's probe result and duration from one ffprobe call, and leaves alone an unchanged video that already has a result, in refresh tests of the probe stage.
+- A refresh probes an unchanged video that has no probe result, as every video after the upgrade, and a forced rescan probes every video, in refresh tests of the probe stage.
+- A video replaced at the same path gets its new duration from the next refresh, in refresh tests of the probe stage.
+- A video without a probe result, or whose file changed since its result was read, is probed when it plays and its result is stored, in decision tests.
+- An upgraded catalog has the probe result's columns, empty, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
+- `dotnet test ReelRoulette.sln` and SystemChecks pass.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI defines playback-session create and read and the session's stream URL, and the server serves them from an in-memory session store through the decision service.
+- The session-create request can say that direct playback of the item failed in this browser.
+- A playback session's id is `playbackSessionId`.
+- Session create records no play.
+- The refresh status's stage `durationScan` and the refresh setting `forceRescanDuration` take the probe stage's name in OpenAPI, the server's contract models, and the WebUI (`src/events/refreshStatusProjection.ts`, `src/admin/adminModel.ts`, `src/ui/AdminLibraryCards.tsx`), with the WebUI's words this milestone settles.
+- The WebUI types are regenerated, and `docs/api.md` and `CONTEXT.md` describe the routes and the probe stage.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` (`src/core/ReelRoulette.Core.Tests/OpenApiRouteContractTests.cs`) fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+- "Session" already names `/api/events`' `sessionId`, a runtime session id that playback-originated events carry, `last.log`'s `sessionId`, and the pairing sessions in `src/core/ReelRoulette.Server/Auth/ServerSessionStore.cs`.
+- Only event payload schemas end in `Payload`: `UnmappedPayloads` in `src/types/serverContracts.ts` fails the WebUI's typecheck for a `*Payload` schema no event names.
+- No OpenAPI validator is in the repo: contract tests read the spec as text (`OpenApiSpec.cs`) and check answers with `AssertMatchesSchema`.
+- The stage names are in OpenAPI's `currentStage` enum and its stages object, and `RefreshPipelineServiceTests.cs` checks their order.
+- The developer's `core-settings.json` holds `forceRescanDuration`, and the first refresh after the upgrade probes every video anyway, so a pending rescan under the old name loses nothing (inferred).
+
+**Acceptance**
+
+- Session create and read answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
+- A create request saying direct playback failed decides `transcode`, in route tests.
+- Session create records no play, in route tests.
+- The refresh status and the refresh settings use the probe stage's names, in the server's refresh and settings tests and the WebUI's refresh status tests.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` and `npm run verify` pass.
+- `dotnet test ReelRoulette.sln` passes.
+- Spot check: run a refresh from admin's Library refresh card and watch its progress and summary name the probe stage.
+
+#### Not included
+
+- Remembering per file or browser that direct playback failed.
+- Checking each stream session against the user's sources once accounts exist, which is Per-User Source Permissions.
+
+### M15c2 - Resume Position and Play Recording
+
+- **Status**: ⏳ Planned
+- **Goal**: The server remembers where each video was left, so playing it again from the Library or through Next and Previous on any device resumes there, and counts only plays that start.
+- **Depends on**: Seamless Reloads with Stop and Clear Selection, whose reopen this milestone keeps at its own place and records no play for.
+- **Design**: A video played again resumes where it was left, Library tiles show where a video was left, and A play counts once its media starts.
+
+#### Decisions
+
+- Resume positions are kept in the catalog by item id, shared by every device until accounts exist, which extends v0.17.0's one catalog upgrade step, which the release's first milestone to change the catalog adds.
+- Plays count as A play counts once its media starts decides: the WebUI records each through `POST /api/record-playback` once the video first fires `playing` or the photo loads, and no playback start request records a play.
+- `recordPlayback` leaves the contract in the Play recording slice, not the Contract slice, since the server stops recording at start in the same change as the WebUI starts recording once media starts, so no build counts a play twice or not at all.
+- Clearing a position publishes an event, and so does a position that settles, as when a video is paused or left or the page goes, so every device's Library tiles follow, while the throttled writes as a video plays publish nothing, so they don't crowd the shared replay history.
+
+#### Open questions
+
+- Whether Stop keeps the position, as a pause does, or clears it.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | Resume positions in the catalog, with throttled writes, completion and reset rules, and the resume settings. |
+| Contract | ⏳ Planned | The resume-position and resume settings routes, the position events, and the Library's items carrying their position. |
+| Play recording | ⏳ Planned | Start requests that record no play, without `recordPlayback`, and the WebUI recording each play once its media starts. |
+| WebUI | ⏳ Planned | Library plays and history steps resuming, position saves, the resume settings' admin card, and the tile bar. |
+
+#### Server slice
+
+**Scope**
+
+- Resume positions are kept in the catalog by item id, with the time each was saved, in a table the upgrade step adds.
+- Writes are throttled, with clear completion and reset rules: a position near the end counts as finished and clears, and one near the start saves nothing, by the resume settings' threshold windows.
+- Resume settings (on or off, threshold windows, retention) are a server settings group in `core-settings.json`, and retention removes positions older than it.
+- An item's removal removes its position.
+- `docs/architecture.md` and `CONTEXT.md` describe resume positions.
+
+**Traps**
+
+- Server settings live in `core-settings.json` (`src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
+- `Open_OlderCatalog_UpgradesToTheCurrentSchemaAndKeepsItsItems` (`src/core/ReelRoulette.Core.Tests/LibraryCatalogMigrationTests.cs`) runs for every older version, and `CatalogSeed.cs` has a seed of v0.16.0's schema.
+- Server Playback Decision Engine, built at the same time in this milestone's group, may add v0.17.0's catalog upgrade step first, so whichever merges second folds its changes into that one step.
+
+**Acceptance**
+
+- A saved position survives a server restart, in catalog tests of resume positions.
+- Finished, near-start, and expired positions follow the resume settings, in resume position tests for each rule.
+- An item's removal removes its position, in catalog tests of resume positions.
+- An upgraded catalog has the resume positions' table, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
+- Resume settings are stored and read back, in `CoreSettingsServiceTests.cs`.
+- `dotnet test ReelRoulette.sln` and SystemChecks pass.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI defines resume-position query, save, and clear routes, which the server serves from the Server slice's store.
+- A save says whether its position settles, and only a settling save publishes an event.
+- Clearing a position and a settling save publish events listed in the event envelope's `payload` `oneOf`.
+- The resume settings get their own GET and POST route pair, as the other settings groups do.
+- The Library's items (`LibraryQueryResponse`, from `POST /api/library/query`) carry each video's saved position, for the tile bar.
+- The WebUI types are regenerated, and `docs/api.md` describes the routes, the settings, and the events.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+- Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so saves that each published an event would crowd it (inferred).
+- Only event payload schemas end in `Payload`, and every one belongs in the envelope's `oneOf`, which Event Contract Fixes checks once it lands.
+
+**Acceptance**
+
+- Query, save, and clear answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
+- A settling save and a clear each publish one event, and any other save publishes none, in route tests.
+- The resume settings' routes store and return them, in route tests.
+- The Library's items carry their saved position, in library query tests.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+#### Play recording slice
+
+**Scope**
+
+- No playback start request records a play, so `recordPlayback` leaves the play request in OpenAPI and the server's contracts (`ApiContracts.cs`).
+- The WebUI records each play through `POST /api/record-playback` once the video first fires `playing` or the photo loads, for a library play, a history step, and a random pick (`src/playback/player.ts`).
+- Recovery, the recheck after a `404`, and a reload's reopen record no play, and the retry after direct playback fails, which WebUI Playback Cutover and Format Resilience adds, records none either.
+- Loop iterations record no play.
+- Don't record plays in this profile keeps working: while it is on, the WebUI posts no `POST /api/record-playback`.
+- `CONTEXT.md` and `docs/api.md` describe when a play counts.
+
+**Traps**
+
+- `POST /api/play/{itemId}` records a play before the browser loads anything, for a library play and a history step.
+- A random pick records its play through `POST /api/record-playback` as its attempt starts (`beginAttempt` in `src/playback/player.ts`).
+- Apart from Don't record plays in this profile, only the recovery of a video that had played and the recheck after a `404` send `recordPlayback: false`, and Seamless Reloads with Stop and Clear Selection, earlier in this release, adds a reload's reopen.
+- Don't record plays in this profile skips `POST /api/record-playback` for a random pick and sends `recordPlayback: false` for a library play and a history step, so with every play recorded through `POST /api/record-playback`, its one check moves there.
+- `recordsPlays` (`src/state/appStore.ts`) is also false until the profile's values load, and nothing records while the server runs without a library (`src/playback/player.ts`).
+- A video loops through its own `loop` (`src/playback/player.ts`), so the server never sees a loop, and `src/test/player.test.ts` already checks that a looping photo records no play again.
+- A file Safari rejected at load still counted a play: one file's only recorded play was its failed attempt (measured 2026-10-22).
+
+**Acceptance**
+
+- No playback start request records a play, in server tests of the start routes (`PlayItemOrchestrationTests.cs`, `LibraryPlaybackServiceTests.cs`).
+- A video or photo that fails before it plays or shows records no play, and one that plays or shows records one, in WebUI tests of play recording for a library play, a history step, and a random pick.
+- Recovery, the recheck after a `404`, and a reload's reopen record no play, in WebUI tests of play recording.
+- With Don't record plays in this profile on, a library play, a history step, and a random pick record no play, in WebUI tests of play recording.
+- A loop records no play, in WebUI player tests.
+- Generated WebUI types match OpenAPI, and `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### WebUI slice
+
+**Scope**
+
+- A library play and a history step of a video resume from its saved position, on any device, and a random pick starts from the beginning (`src/library/library.ts`, `src/playback/player.ts`).
+- A reload's reopen keeps its own place, as A reload picks up where the page was decides, and the server's position doesn't apply to it.
+- The player saves a video's position as it plays, throttled, and once as it settles.
+- Loop iterations create no resume point.
+- A Library tile of a video with a saved position shows a thin bar along its bottom, in the app's orange (`--huggins-orange`), whose length is how far through the video the saved place is, and follows the position events (`src/library/libraryGridTile.ts`).
+- The admin section has a card for the resume settings, as the other server settings groups have.
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `README.md` describe resuming and the tile bar.
+
+**Traps**
+
+- The player's recovery already plays an item on from a position (`resumeAt` in `src/playback/player.ts`), and Seamless Reloads with Stop and Clear Selection's reopen uses it too.
+- A Library tile's playing mark is set by `setPlaying` in `src/library/libraryGridTile.ts`.
+
+**Acceptance**
+
+- A library play and a history step resume from the saved position, and a random pick starts from the beginning, in WebUI player tests.
+- A reload's reopen resumes at its own place, not the server's, in player screen tests.
+- A loop creates no resume point, in WebUI player tests.
+- A tile shows the bar for a video with a saved position, its length the saved place's share of the video, and none without one, and follows a position event, in library screen tests.
+- The resume settings' card stores them, in admin screen tests.
+- `npm run verify` passes.
+- Spot check: watch part of a movie on the desktop, then find its tile's bar in the Library on the iPad and play it there from where it was left.
+
+#### Not included
+
+- Deciding whether resume positions become per account, which is Per-Account Library Data.
+
+### M15d1 - Media Token Lifetime and Direct-Stream Sessions
+
+- **Status**: ⏳ Planned
+- **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
+- **Depends on**: Server Playback Decision Engine, whose playback sessions the tokens are tied to.
+
+#### Open questions
+
+- Whether a token's lifetime runs from when it's issued or from its last request, and how long it is, since a fixed lifetime from issue would end a long movie's token while it plays, on its next range request (inferred).
+
+#### Scope
+
+- Media tokens get a time to live and a size cap, and are tied to the playback session.
+- Tokens from `POST /api/random` and `POST /api/play/{itemId}` get the same lifetime and cap.
+- Expired sessions are cleaned up.
+- When the WebUI swaps the playing video to a fresh media URL, as its recovery from a lost token does and expiring tokens will make it do while a video plays, it keeps the last frame on screen until the new source plays, so the picture doesn't cut to black.
+
+#### Traps
+
+- `POST /api/random` and `POST /api/play/{itemId}` already issue a media token, and `GET /api/media/{token}` streams it with range requests.
+- `ServerMediaTokenStore` has no expiry or eviction: every play adds a token that is never removed and stays valid until the server stops.
+- `GET /api/media/{token}` takes only tokens since Desktop Client Removal.
+- The WebUI's history steps, Next and Previous through its history, get a fresh media token through `POST /api/play/{itemId}` before playing, and the player gets one the same way at once when a video that has played fails, and for any other failed media once its range request answers `404`, so an expired token is recovered rather than read as a missing file.
+- While the server runs without a library, a history step plays its kept media URL with no request (`src/playback/player.ts`), so an expired token can't be refreshed then (inferred).
+- After a server restart, the WebUI's recovery cuts the picture to black for about half a second while the fresh source loads, 400 to 800 ms by the developer's estimate, not measured.
+
+#### Acceptance
+
+- Direct-stream URLs are issued and validated through playback sessions, in a range-request test on a session URL.
+- An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
+- The token store size stays bounded under repeated plays, from sessions and from `POST /api/random` and `POST /api/play/{itemId}`, in size-cap tests.
+- When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
+
+### M15d2 - Playback History and Analytics
+
+- **Status**: ⏳ Planned
+- **Goal**: Record playback history on the server and show analytics from it in the WebUI.
+
+#### Decisions
+
+- A server-owned playback events table, written where the server records a play, extends v0.17.0's one catalog upgrade step, which the release's first milestone to change the catalog adds.
+- The server computes analytics; clients only render.
+- Analytics cover the active profile's sources, as the Info tab's library cards do.
+- Days and times of day are counted in the server's local time, so every device shows the same.
+- History is kept per account once accounts exist, as Per-Account Library Data sets out.
+
+#### Open questions
+
+- Whether the charts and summary panels go in the Info tab or a tab of their own.
+- Whether Clear All Playback Stats (`POST /api/playback/clear-stats`) and an item's removal clear its history rows.
+- How the charts are drawn: a chart library, which is a new dependency, or the WebUI's own SVG.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | The playback events table, written where a play is recorded, with retention, and the analytics queries. |
+| Contract | ⏳ Planned | The analytics routes, the retention setting's route pair, and the extended library stats. |
+| WebUI | ⏳ Planned | Charts and summary panels, a date-range selector, export, and the retention setting's control. |
+
+#### Server slice
+
+**Scope**
+
+- A playback events table in the catalog gets a row for each play the server records, and the upgrade step adds it.
+- History retention is a server setting in `core-settings.json`, and rows older than it are removed.
+- Server analytics queries over that history and library stats: plays per day, week, and month; top-played items; favorites ratio; duration, source, and time-of-day distributions; tag usage.
+- Date ranges (`7d`, `30d`, `90d`, `1y`, `all`) and optional grouping.
+- `docs/architecture.md` and `CONTEXT.md` describe the history.
+
+**Traps**
+
+- The catalog keeps only a play count and last-played time per item (`items.play_count` and `last_played_utc` in `LibraryCatalogStore.cs`), and `profile_recent_picks` keeps each profile's recent random picks without times, so there is no history to chart yet.
+- Resume Position and Play Recording, earlier in this release, records every play through `POST /api/record-playback` once media starts, so history rows are written there.
+- Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
+
+**Acceptance**
+
+- Each recorded play adds a history row, and retention removes old rows, in history write and retention tests.
+- Date ranges change the aggregates correctly, in aggregate tests per range.
+- Days and times of day count in the server's local time, in aggregate tests with a fixed time zone.
+- An upgraded catalog has the playback events table, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
+- `dotnet test ReelRoulette.sln` and SystemChecks pass.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI defines the analytics routes, for a date range and the active profile's sources, which the server serves from the Server slice's queries.
+- Library stats extend `GET /api/library/stats`, which already gives favorites, totals, plays, unique played, and never played for the profile's enabled sources.
+- The retention setting gets a route pair, as the other settings groups do.
+- The WebUI types are regenerated, and `docs/api.md` describes the routes.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+- The Info tab's library cards fetch `GET /api/library/stats?profileId=` (`src/info/infoTab.ts`), scoped to the profile's enabled sources.
+
+**Acceptance**
+
+- The analytics routes and the extended library stats answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
+- The retention setting's routes store and return it, in route tests.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- Charts and summary panels, where this milestone's open question places them, with a date-range selector, and image and CSV or JSON export.
+- The admin section sets history retention, as it sets the other server settings.
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `README.md` describe the analytics.
+
+**Traps**
+
+- A new tab joins the end of the right side in each device's saved layout (`readLayout` in `src/panel/panelLayout.ts`).
+- The WebUI has no chart dependency: `package.json`'s only dependencies are `preact` and `@preact/signals`.
+
+**Acceptance**
+
+- The charts and panels show the server's aggregates for the chosen range, in WebUI tests of the analytics.
+- Exports match the current query, in WebUI export tests.
+- The retention setting's control stores it, in admin screen tests.
+- `npm run verify` passes.
+- Spot check: open the analytics on the desktop and on the phone for the same range.
+
+### M15e1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
+
+- **Status**: ⏳ Planned
+- **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
+- **Depends on**: Server Playback Decision Engine, whose decision picks remux and transcode, and Media Token Lifetime and Direct-Stream Sessions, whose session expiry ends a session's workers.
+
+#### Open questions
+
+- The transcode's target codec, and what a transcode does when the server's ffmpeg has no encoder for it.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | Remux and transcode workers with ffmpeg, HLS fMP4 segmenting, and their cleanup. |
+| Contract | ⏳ Planned | The HLS playlist and segment routes, and a session's stream URL serving its remux or transcode. |
+
+#### Server slice
+
+**Scope**
+
+- Remux and transcode with ffmpeg, as the session's decision says.
+- Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
+- ffmpeg workers and temporary segment and transcode files are cleaned up when their session expires and when the server stops.
+- `docs/architecture.md` and `CONTEXT.md` describe remux and transcode.
+
+**Traps**
+
+- On Linux the server runs the system's ffmpeg (`README.md`), so which encoders a transcode has depends on the distribution's build, and Fedora's `ffmpeg-free` can't read HEVC, while Windows bundles BtbN's `win64-gpl` build (`release.yml`).
+- `ResolveTool` in `RefreshPipelineService.cs`, which finds ffmpeg and ffprobe, is private and static.
+- CI installs ffmpeg on Linux and Windows (`.github/workflows/ci.yml`).
+- No media fixtures are tracked, so tests make theirs with ffmpeg (inferred).
+
+**Acceptance**
+
+- Incompatible media is remuxed or transcoded, in remux and transcode tests on a small media fixture set the tests make with ffmpeg.
+- Segmented output is HLS with fMP4 segments, in the same remux and transcode tests.
+- No ffmpeg process or segment or transcode file is left after a session expires or the server stops, in a cleanup test after session expiry and after shutdown.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI defines the HLS playlist and segment routes, which the server serves from the session's workers.
+- A session's stream URL serves its remux or transcode.
+- The WebUI types are regenerated, and `docs/api.md` describes the routes.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+- `GET /api/media/{token}` takes only tokens, with range processing (`ServerHostComposition.cs`).
+
+**Acceptance**
+
+- With API playback, incompatible media is served through remux or transcode, with no client-side format workarounds, in route tests on the same fixture set.
+- The playlist and segment routes answer as OpenAPI describes, in route tests.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+#### Release checks
+
+- Manual: In the Windows VM, a video that needs a transcode plays.
+
+### M15e2 - Event Stream Heartbeat
+
+- **Status**: ⏳ Planned
+- **Goal**: The server notices a device whose event stream died without closing, and a device notices when its stream has gone quiet, so neither waits for the next event or a visibility change to find out.
+
+#### Decisions
+
+- The server sends a ping on each event stream every 20 seconds.
+- The ping is a named `ping` event with a `data:` line and no `id`, outside the event envelope: it takes no revision, so it moves no client's last event ID, stays out of the replay history, and isn't one of the envelope's payloads.
+- The WebUI listens for the ping apart from its envelope handlers, and reconnects its stream when nothing, event or ping, has arrived for 45 seconds.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | A ping on each stream every 20 seconds, and a stream whose ping fails to write ended. |
+| Contract | ⏳ Planned | The ping in OpenAPI's event stream description and `docs/api.md`. |
+| WebUI | ⏳ Planned | A reconnect after 45 seconds with nothing on the stream. |
+
+#### Server slice
+
+**Scope**
+
+- The event stream loop writes a ping every 20 seconds while no event arrives (`ServerHostComposition.cs`).
+- A ping that fails to write ends the stream, which unsubscribes it and drops it from Connected clients.
+- `CONTEXT.md` describes the ping.
+
+**Traps**
+
+- The stream loop writes only when an event arrives (`ServerHostComposition.cs`).
+- Each stream's channel is unbounded (`ServerStateService.cs`), so a stream whose device went away keeps its events until the socket's buffer fills (inferred).
+- An iPad that sleeps without closing its socket stays subscribed, and listed under Connected clients, until a write to it fails (inferred).
+- `GET /api/events` sends `X-Accel-Buffering: no`, so nginx passes events through without buffering.
+- `ServerStateService.CreateEnvelope` takes a revision, so the ping isn't built with it.
+- `WriteSseEnvelopeAsync` (`ServerHostComposition.cs`) records each event in `ApiTelemetryService`'s bounded list behind admin's API events, so the ping is written apart from it, or a ping from each device every 20 seconds would push real events out of that list (inferred).
+- A write to a half-open socket succeeds into the kernel's send buffer, so the server finds such a stream dead only once TCP stops retransmitting, about 15 minutes with Linux defaults (inferred).
+- `StreamEventsAsync` is static and takes no clock, while `TimeProvider.System` is registered (`ServerHostComposition.cs`), so the 20 seconds come from `TimeProvider` for tests to advance.
+
+**Acceptance**
+
+- A stream with no events gets a ping every 20 seconds, and one whose write fails is unsubscribed, in server tests of the event stream with a fake `TimeProvider`.
+- A ping adds nothing to admin's API events, in server tests of the event stream.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI's `/api/events` description and `docs/api.md`'s eventing section describe the ping, its interval, its `data:` line, and that it carries no `id` and no envelope.
+
+**Traps**
+
+- OpenAPI describes the event stream's reconnect and resync rules in `/api/events`' description, and `docs/api.md` lists every event.
+
+**Acceptance**
+
+- OpenAPI and `docs/api.md` describe the ping, checked by reading them, and `npm run verify:contracts` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- The WebUI listens for the ping and reopens its stream after 45 seconds with nothing on it, as a visibility change does (`src/state/serverConnection.ts`, `src/events/sseClient.ts`).
+- `CONTEXT.md` and `docs/domain-inventory.md` describe the reconnect.
+
+**Traps**
+
+- The WebUI reads the stream through the browser's `EventSource`, which never passes comment lines to the page and fires only the named events it listens for (`src/events/sseClient.ts`), so a `: ping` comment would reach no WebUI code.
+- Every named listener parses an envelope through `parseEventEnvelope` (`src/events/eventEnvelope.ts`), which throws without a numeric `revision`, and the listener drops it (`src/events/sseClient.ts`), and the listeners are typed by `ServerEventType`.
+- An event with no `data:` line is never dispatched: the WHATWG HTML spec's dispatch step returns while the data buffer is empty ([§9.2.6](https://html.spec.whatwg.org/multipage/server-sent-events.html#dispatchMessage), read 2026-12-09).
+- The WebUI reopens its stream on focus, `visibilitychange`, `pageshow`, and `online` (`src/state/serverConnection.ts`).
+- A phone that stays visible through a Wi-Fi drop can't tell its stream died until it next changes visibility or focus (inferred).
+
+**Acceptance**
+
+- With no event or ping for 45 seconds, the WebUI reopens its stream, and each ping restarts the wait, in server connection tests with fake timers.
+- `npm run verify` passes.
+
+#### Not included
+
+- Fixing `ISSUES.md`'s "A restarted server can replay events without a resync".
+- Fixing `ISSUES.md`'s "Devices reload everything on each wake after a server restart", which a 45-second reconnect makes happen more often after a restart (inferred).
+
+### M15f1 - WebUI Playback Cutover and Format Resilience
+
+- **Status**: ⏳ Planned
+- **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
+- **Depends on**: Server Playback Decision Engine, Media Token Lifetime and Direct-Stream Sessions, Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline), and Resume Position and Play Recording, whose play recording once media starts lets a session start and its retry count no play.
+
+#### Open questions
+
+- How the WebUI plays the HLS fMP4 stream in a browser without native HLS, such as Firefox: through an MSE library such as hls.js, which is a new dependency, or its own MSE code.
+
+#### Scope
+
+- WebUI playback start goes through the playback-session API.
+- Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
+- When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
+- The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.
+- Fixes "A video that fails at the same point mid-file may recover without end": a video that fails again at the place it recovered from goes to the probe, and so to the retry.
+- A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
+- The developer's YouTube downloads need no re-encoding: this retry is what makes the VP9 MP4 files the iPad rejects play there.
+- The WebUI's seamless loop stays on both progressive and HLS playback.
+- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
+- Checks long-form buffering, seek, reconnect, and format edge cases.
+
+#### Traps
+
+- Safari on the iPad rejected 7 of 15 YouTube VP9 MP4 downloads in one session, each 0.15–0.7 s after its play started, before any `playing` event (measured 2026-10-22).
+- A file it rejects plays in Chrome on Android and Firefox on Linux (measured 2026-10-22).
+- `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
+- `recover` in `src/playback/player.ts` sets `recovered`, and every `playing` clears it, so a video that fails at the same point mid-file gets fresh media URLs without end and never reaches the probe, as `ISSUES.md`'s "A video that fails at the same point mid-file may recover without end" describes (inferred).
+- Failure recovery in `src/playback/player.ts` is about 225 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), of the file's 1,926, tangled into the player's timer and loop state (measured 2026-12-09).
+- Play, history steps, and the video's own events also use failure recovery's state.
+- Seamless Reloads with Stop and Clear Selection, earlier in this release, also uses the play request, `resumeAt`, and the attempt state, for its Reopen and Stop.
+- The WebUI has no HLS player: `package.json`'s only dependencies are `preact` and `@preact/signals`, Firefox plays HLS only through MSE, and the video's `loop` over MSE needs its own check (inferred).
+
+#### Acceptance
+
+- WebUI playback starts from server-issued playback sessions, in WebUI tests of session start.
+- Formats the browser cannot play are handled by the server pipeline, in WebUI tests of fallback.
+- A file whose direct playback fails while the server can read it plays on through a transcode session from where it failed, in WebUI tests of the retry before and after the video has played.
+- A video that fails again at the place it recovered from goes to the probe and the retry, in WebUI tests of the retry.
+- A retry that fails too shows the format notice, or skips the file during autoplay, in WebUI tests of the retry.
+- A session start and the retry after direct playback fails record no play, in WebUI tests of play recording.
+- Looping behaves the same on progressive and HLS playback, in WebUI tests.
+- `npm run verify` passes.
+
+#### Release checks
+
+- Manual: A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
+- Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
+
+### M15f2 - Playback Concurrency, Diagnostics, and Hardening
+
+- **Status**: ⏳ Planned
+- **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
+- **Depends on**: Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline), whose transcodes it limits.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | A limit on concurrent transcodes, with a queue, as a server setting. |
+| Contract | ⏳ Planned | The transcode limit setting's route pair and a diagnostics route for active sessions and the transcode queue. |
+| WebUI | ⏳ Planned | Admin diagnostics for active sessions and the transcode queue, and the limit's control. |
+
+#### Server slice
+
+**Scope**
+
+- A limit on concurrent transcodes, with a queueing policy, as a server setting in `core-settings.json` with a safe default.
+- `docs/architecture.md` and `CONTEXT.md` describe the limit.
+
+**Traps**
+
+- Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
+
+**Acceptance**
+
+- Playback from several clients stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
+- A queued transcode that's cancelled leaves no worker or file, in queueing tests.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### Contract slice
+
+**Scope**
+
+- The transcode limit gets a route pair, as the other settings groups do.
+- OpenAPI defines a diagnostics route for active sessions and the transcode queue.
+- The WebUI types are regenerated, and `docs/api.md` describes the routes.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+
+**Acceptance**
+
+- The limit's routes and the diagnostics route answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- Admin section diagnostics for active sessions and the transcode queue, beside the Log Viewer's decision entries.
+- The admin section sets the transcode limit.
+- `CONTEXT.md` and `docs/domain-inventory.md` describe the diagnostics.
+
+**Traps**
+
+- Admin's Activity tab already has the Log Viewer, filterable by Component, beside Connected clients and API events, and Server Playback Decision Engine logs each decision there.
+
+**Acceptance**
+
+- The diagnostics show the server's active sessions and transcode queue, in admin screen tests.
+- The limit's control stores it, in admin screen tests.
+- `npm run verify` passes.
+
+#### Release checks
+
+- Manual: With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
 
 ## v0.18.0 — Structured Log Migration
 
@@ -1100,7 +1455,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 #### Scope
 
-- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
+- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, playback history, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
 - Favorites, the blacklist, ratings, play counts, and last played move out of `items` into rows per account and item.
 - No global tags or presets remain: each account has its own.
 - Settings and randomization presets become each account's own, as filter presets do, and each profile keeps its settings, randomization options, current filter, and shuffle cycle as it moves to its account.
@@ -1114,7 +1469,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - A profile's sources come from those its account may see.
 - Decides what a catalog import or a backup restore does with data for account ids the account store doesn't have.
 - Decides whose favorites, ratings, plays, and tags duplicate review shows and Select Best compares.
-- Decides whether resume positions, which Resume Position and Session Continuity keeps per server, become per account.
+- Decides whether resume positions, which Resume Position and Play Recording keeps per server, become per account.
 
 #### Traps
 

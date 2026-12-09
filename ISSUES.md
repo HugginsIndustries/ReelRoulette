@@ -70,6 +70,7 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 - **Where**:
   - `mediaFailedNow` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts` recovers a video that has played while `recovered` is false.
   - `recover` sets `recovered` and plays the fresh URL from the failed position, and `videoPlaying` clears `recovered` on every `playing` event.
+- **Intended fix**: WebUI Playback Cutover and Format Resilience sends a video that fails again at the place it recovered from to the range-request probe, and so to its transcode retry, instead of recovering it again.
 
 ### The sound drifts out of sync on iOS with Enhanced audio on
 
@@ -165,6 +166,7 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
   - `NeedsLoudness` scans again only a video never scanned, scanned under an older analysis version, or with a recorded error.
   - The loudness stage scans an item whose `HasAudio` is null whatever its fingerprint's state, so it scans a file the fingerprint stage marked unstable (inferred).
   - The thumbnail stage picks its frames from the stored duration.
+- **Intended fix**: Server Playback Decision Engine fixes the duration: its probe stage, the durations stage renamed, probes a video whose file changed since it was last probed, and that call reads the duration. The loudness and the thumbnail's frame stay open.
 
 ### Reading the tag model takes the catalog's write lock
 

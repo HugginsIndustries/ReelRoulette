@@ -77,7 +77,13 @@ The product's lasting design decisions: what it does and why. How the code does 
 ## Player
 
 - **Stop ends playback.** Stop puts the player back as a fresh page has it: nothing playing, Tap to play…, and the Next and Previous history started over. It's how playback ends, now that a reload brings it back. The playing item's menus, the player's and the now-playing line's, offer it, and so does an icon button in the Info tab's Current file card, left of its Edit, which is disabled while nothing plays, with Nothing playing as its tooltip.
+- **A play counts once its media starts.** A video counts as played once it starts playing, and a photo once it shows, so a file that fails to load adds nothing to its plays, its last played, or the playback history. Picking the same play up again, as a loop, the player's recovery, a retry through the server's transcode, or a reload's reopen does, counts no new play.
 - **Ctrl+wheel is reserved for the app's zoom.** The player cancels every wheel event over it, Ctrl+wheel and pinch included, so the browser never zooms the page there. Ctrl+wheel will drive the app's own zoom once that's built.
+
+## Resuming
+
+- **A video played again resumes where it was left.** The server keeps where each video was left, so playing it again from the Library, or stepping back to it through Next and Previous, resumes it there, on any device. A random pick starts from the beginning, since a pick that lands mid-video would be odd, and a reload keeps its own place, as A reload picks up where the page was says.
+- **Library tiles show where a video was left.** A Library tile of a video with a saved place shows a thin bar along its bottom, in the app's orange, whose length is how far through the video the saved place is, so videos started and not finished stand out while browsing.
 
 ## Side panels
 
