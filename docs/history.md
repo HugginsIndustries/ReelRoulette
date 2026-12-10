@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Docs: Group v0.17.0's next three milestones as M15b1 to M15b3
+
+- Event Contract Fixes, Server Playback Decision Engine, and Resume Position and Play Recording are built at the same time, so they become the group M15b1, M15b2, and M15b3, to be tested and landed together, and the milestones after them move up a letter, from M15c1 to M15e2 (the developer's: "running together is fine, but they should be renamed to M15b1, M15b2, and M15b3 then. slices that run together should be grouped. the rest move up a letter.").
+
 ### M15a - Seamless Reloads with Stop and Clear Selection
 
 - Stop ends playback from the playing item's menus and an icon button on the Info tab's Current file card, putting the player back as a fresh page has it, and Current file then says "Nothing is playing.", on a fresh page too (the developer's: "Nothing is playing.").

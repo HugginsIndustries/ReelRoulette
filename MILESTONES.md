@@ -6,7 +6,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.
 
-### M15b - Event Contract Fixes
+### M15b1 - Event Contract Fixes
 
 - **Status**: ⏳ Planned
 - **Goal**: The event envelope's contract lists every event payload, and each payload's description names its publishers.
@@ -32,7 +32,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - `ItemMetadataChangedPayload`'s description names each of its publishers, checked by reading it.
 - Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
 
-### M15c1 - Server Playback Decision Engine
+### M15b2 - Server Playback Decision Engine
 
 - **Status**: ⏳ Planned
 - **Goal**: Make the server the only place that chooses direct, remux, or transcode playback, through playback sessions.
@@ -143,7 +143,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - Remembering per file or browser that direct playback failed.
 - Checking each stream session against the user's sources once accounts exist, which is Per-User Source Permissions.
 
-### M15c2 - Resume Position and Play Recording
+### M15b3 - Resume Position and Play Recording
 
 - **Status**: ⏳ Planned
 - **Goal**: The server remembers where each video was left, so playing it again from the Library or through Next and Previous on any device resumes there, and counts only plays that start.
@@ -280,7 +280,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Deciding whether resume positions become per account, which is Per-Account Library Data.
 
-### M15d1 - Media Token Lifetime and Direct-Stream Sessions
+### M15c1 - Media Token Lifetime and Direct-Stream Sessions
 
 - **Status**: ⏳ Planned
 - **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
@@ -313,7 +313,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - The token store size stays bounded under repeated plays, from sessions and from `POST /api/random` and `POST /api/play/{itemId}`, in size-cap tests.
 - When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
 
-### M15d2 - Playback History and Analytics
+### M15c2 - Playback History and Analytics
 
 - **Status**: ⏳ Planned
 - **Goal**: Record playback history on the server and show analytics from it in the WebUI.
@@ -405,7 +405,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - `npm run verify` passes.
 - Spot check: open the analytics on the desktop and on the phone for the same range.
 
-### M15e1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
+### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
 
 - **Status**: ⏳ Planned
 - **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
@@ -468,7 +468,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Manual: In the Windows VM, a video that needs a transcode plays.
 
-### M15e2 - Event Stream Heartbeat
+### M15d2 - Event Stream Heartbeat
 
 - **Status**: ⏳ Planned
 - **Goal**: The server notices a device whose event stream died without closing, and a device notices when its stream has gone quiet, so neither waits for the next event or a visibility change to find out.
@@ -551,7 +551,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - Fixing `ISSUES.md`'s "A restarted server can replay events without a resync".
 - Fixing `ISSUES.md`'s "Devices reload everything on each wake after a server restart", which a 45-second reconnect makes happen more often after a restart (inferred).
 
-### M15f1 - WebUI Playback Cutover and Format Resilience
+### M15e1 - WebUI Playback Cutover and Format Resilience
 
 - **Status**: ⏳ Planned
 - **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
@@ -601,7 +601,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - Manual: A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
 - Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
 
-### M15f2 - Playback Concurrency, Diagnostics, and Hardening
+### M15e2 - Playback Concurrency, Diagnostics, and Hardening
 
 - **Status**: ⏳ Planned
 - **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
