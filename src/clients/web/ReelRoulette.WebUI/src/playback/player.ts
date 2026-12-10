@@ -21,6 +21,7 @@ import { playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { AudioStage } from "./audioStage";
 import { createFrameClock, type FramedVideo } from "./frameStep";
+import { createHeldFrame, type HeldFrame, type HeldFrameCanvas, type HeldFrameVideo } from "./heldFrame";
 import {
   dragLoopMark,
   hasLoopMarks,
@@ -48,7 +49,7 @@ export interface ShownElement {
 }
 
 /** The parts of the `<video>` element the player drives, and whose frames it follows for a frame step. */
-export interface VideoElement extends ShownElement, FramedVideo {
+export interface VideoElement extends ShownElement, FramedVideo, HeldFrameVideo {
   src: string;
   loop: boolean;
   currentTime: number;
@@ -93,6 +94,8 @@ export interface SeekStretchElement extends StyledElement {
 export interface PlayerElements {
   video: VideoElement;
   photo: PhotoElement;
+  /** Holds the video's picture over it while the video swaps to a fresh media URL. */
+  heldFrame: HeldFrameCanvas;
   emptyState: ShownElement;
   /** Not rendered from state, so a re-render never moves it while it is dragged. */
   seekSlider: SeekSliderElement;
@@ -338,6 +341,7 @@ export interface Player {
   videoPlaying(): void;
   videoFailed(): void;
   videoMetadataLoaded(): void;
+  videoSeeked(): void;
   videoTimeUpdated(): void;
   videoEnded(): void;
   photoLoaded(): void;
@@ -414,6 +418,8 @@ export function createPlayer(options: PlayerOptions): Player {
   const videoTimer = createPhotoTimer({ onEnd: videoTimerEnded });
 
   let elements: PlayerElements | null = null;
+  /** The video's picture, held on screen while the video swaps to a fresh media URL until the new source shows its own. */
+  let heldFrame: HeldFrame | null = null;
   /** The animation frame that moves the bar next, while something plays. */
   let frameId: number | null = null;
   let armed: ArmedAttempt | null = null;
@@ -1056,6 +1062,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // doesn't wait for the user.
     video.style.display = "none";
     photo.style.display = "none";
+    heldFrame!.release();
     // The last item stops at once, so a pause still fading out has nothing left to do.
     audio.cancelPause();
     video.pause();
@@ -1362,6 +1369,8 @@ export function createPlayer(options: PlayerOptions): Player {
     // A new source pauses the video, so playing it again plays it on.
     audio.cancelPause();
     video.pause();
+    // A new source empties the picture until it shows its own, at its place, so the picture held until then stands in.
+    heldFrame!.hold(video);
     videoSource = api.url(item.mediaUrl);
     video.src = videoSource;
     // Its metadata seeks it to where it was.
@@ -1433,6 +1442,8 @@ export function createPlayer(options: PlayerOptions): Player {
   function mediaFailedNow(attempt: ArmedAttempt): void {
     // A failure already handled, such as one from an element a new one took over from, changes nothing.
     if (failurePhase !== "none") return;
+    // A fresh source that fails too shows no picture of its own, so the held one would stay over it.
+    heldFrame!.release();
     stopMovingBar();
     videoTimer.hold();
     photoTimer.hold();
@@ -1705,6 +1716,7 @@ export function createPlayer(options: PlayerOptions): Player {
 
     attach(attached) {
       elements = attached;
+      heldFrame = createHeldFrame(attached.heldFrame);
       frameClock.follow(attached.video);
     },
 
@@ -1716,6 +1728,7 @@ export function createPlayer(options: PlayerOptions): Player {
       stopMovingBar();
       armed = null;
       elements = null;
+      heldFrame = null;
       store.loading.releaseAll();
     },
 
@@ -2028,6 +2041,7 @@ export function createPlayer(options: PlayerOptions): Player {
         trace("info", "video-onplaying-stale", { expectedPlayAttemptId: attempt.attemptId });
         return;
       }
+      heldFrame!.release();
       // A repeat from the video's end only plays on, so it relays nothing.
       const repeat = restartingFromEnd;
       restartingFromEnd = false;
@@ -2080,6 +2094,12 @@ export function createPlayer(options: PlayerOptions): Player {
       // shows.
       showPlayState();
       syncVideo();
+    },
+
+    videoSeeked() {
+      // The video shows its own picture at its place, a fresh source's after its metadata moved it there.
+      if (!armedFor("video") || !elements) return;
+      heldFrame!.release();
     },
 
     videoTimeUpdated() {

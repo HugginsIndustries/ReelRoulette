@@ -6,43 +6,10 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose direct, remux, or transcode playback per session, and keep stream health with it.
 
-### M15c - Media Token Lifetime and Direct-Stream Sessions
-
-- **Status**: ⏳ Planned
-- **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
-
-#### Open questions
-
-- Whether a token's lifetime runs from when it's issued or from its last request, and how long it is, since a fixed lifetime from issue would end a long movie's token while it plays, on its next range request (inferred).
-
-#### Scope
-
-- Media tokens get a time to live and a size cap, and are tied to the playback session.
-- Tokens from `POST /api/random` and `POST /api/play/{itemId}` get the same lifetime and cap.
-- Expired sessions are cleaned up.
-- When the WebUI swaps the playing video to a fresh media URL, as its recovery from a lost token does and expiring tokens will make it do while a video plays, it keeps the last frame on screen until the new source plays, so the picture doesn't cut to black.
-
-#### Traps
-
-- `POST /api/random` and `POST /api/play/{itemId}` already issue a media token, and `GET /api/media/{token}` streams it with range requests.
-- `ServerMediaTokenStore` has no expiry or eviction: every play adds a token that is never removed and stays valid until the server stops.
-- `GET /api/media/{token}` takes only tokens since Desktop Client Removal.
-- The WebUI's history steps, Next and Previous through its history, get a fresh media token through `POST /api/play/{itemId}` before playing, and the player gets one the same way at once when a video that has played fails, and for any other failed media once its range request answers `404`, so an expired token is recovered rather than read as a missing file.
-- While the server runs without a library, a history step plays its kept media URL with no request (`src/playback/player.ts`), so an expired token can't be refreshed then (inferred).
-- After a server restart, the WebUI's recovery cuts the picture to black for about half a second while the fresh source loads, 400 to 800 ms by the developer's estimate, not measured.
-
-#### Acceptance
-
-- Direct-stream URLs are issued and validated through playback sessions, in a range-request test on a session URL.
-- An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
-- The token store size stays bounded under repeated plays, from sessions and from `POST /api/random` and `POST /api/play/{itemId}`, in size-cap tests.
-- When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
-
 ### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
 
 - **Status**: ⏳ Planned
 - **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
-- **Depends on**: Media Token Lifetime and Direct-Stream Sessions, whose session expiry ends a session's workers.
 
 #### Decisions
 
@@ -66,10 +33,13 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - Remux and transcode with ffmpeg, as the session's decision says.
 - Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
 - ffmpeg workers and temporary segment and transcode files are cleaned up when their session expires and when the server stops.
+- A sweep on a timer finds expired sessions, so a session's workers end as it expires rather than when the next token is issued.
 - `docs/architecture.md` and `CONTEXT.md` describe remux and transcode.
 
 **Traps**
 
+- `ServerMediaTokenStore` removes expired tokens and sessions only when a token is issued, and refuses an expired one the moment it expires, as `docs/design.md`'s A video's stream lasts an hour unused decides.
+- The Core tests' `TestClock` has no timers.
 - On Linux the server runs the system's ffmpeg (`README.md`), so which encoders a transcode has depends on the distribution's build, and Fedora's `ffmpeg-free` can't read HEVC, while Windows bundles BtbN's `win64-gpl` build (`release.yml`).
 - `ResolveTool` in `RefreshPipelineService.cs`, which finds ffmpeg and ffprobe, is private and static.
 - CI installs ffmpeg on Linux and Windows (`.github/workflows/ci.yml`).
@@ -194,7 +164,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - **Status**: ⏳ Planned
 - **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-- **Depends on**: Media Token Lifetime and Direct-Stream Sessions, and Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
+- **Depends on**: Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
 
 #### Open questions
 
@@ -203,6 +173,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 #### Scope
 
 - WebUI playback start goes through the playback-session API.
+- The WebUI's request log names a playback session's id as `{playbackSessionId}`, as `requestRoute` in `src/api/serverRequest.ts` hides a media token, since a session's id is its media token.
 - Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
 - When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
 - The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.

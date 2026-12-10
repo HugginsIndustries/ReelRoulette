@@ -703,6 +703,34 @@ describe("a file that can't play", () => {
     expect(probes(server)).toEqual([]);
   });
 
+  it("holds the video's picture while a paused video swaps to a fresh media URL, until it shows its place", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, mediaUrl: "/api/media/item-video?token=fresh" }));
+    await mountAndPlay(server);
+    stubElementProperty(video(), "duration", 65);
+    video().currentTime = 40;
+    await click(button("Play/Pause"));
+    expect(video().paused).toBe(true);
+    // happy-dom has no picture and draws nothing, so the video has a picture and the canvas a 2D context here.
+    stubElementProperty(video(), "readyState", 4);
+    stubElementProperty(video(), "videoWidth", 1920);
+    stubElementProperty(video(), "videoHeight", 1080);
+    const held = document.getElementById("held-frame") as HTMLCanvasElement;
+    stubElementProperty(held, "getContext", () => ({ drawImage() {} }));
+
+    fireEvent.error(video());
+    await flush();
+    expect(video().src).toBe(`${API_BASE_URL}/api/media/item-video?token=fresh`);
+    expect(held.style.display).toBe("block");
+    fireEvent.loadedMetadata(video());
+    await flush();
+    expect(held.style.display).toBe("block");
+
+    fireEvent.seeked(video());
+    expect(held.style.display).toBe("none");
+    expect(video().paused).toBe(true);
+  });
+
   it("keeps it playing through a second server restart in the same video, once it has played again", async () => {
     const server = serverPicking(VIDEO_ITEM);
     let fresh = 0;

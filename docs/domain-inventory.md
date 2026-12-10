@@ -108,13 +108,15 @@ Core/server domain services own business rules and persisted state semantics.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
   - Refresh writes its own columns.
 - `src/core/ReelRoulette.Server/Services/LibraryPlaybackService.cs`
-  - random picks, each profile's cycle and its reset, direct play with its refusals, which a playback session's start shares, and the media path behind a media token.
+  - random picks, each profile's cycle and its reset, and direct play with its refusals, which a playback session's start shares, each answer with a media token for its file.
 - `src/core/ReelRoulette.Server/Services/ResumePositionService.cs`
   - where each video was left: saves judged by the resume settings' windows and minimum length, a save in the end window clearing the place, and reads within the retention, which each save that writes also applies to the catalog. It takes a clock, which tests set.
 - `src/core/ReelRoulette.Server/Services/PlaybackDecisionService.cs`
   - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, and each decision's `last.log` entry.
 - `src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`
-  - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision, and a media URL for a direct one, kept in memory until the server stops.
+  - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision, and a media URL for a direct one, kept as a media token.
+- `src/core/ReelRoulette.Server/Services/ServerMediaTokenStore.cs`
+  - media tokens, from plays, random picks, and playback sessions alike, with their lifetime and cap, the file each streams through `GET /api/media/{token}`, and a `last.log` entry each time the cap drops some, by count alone.
 - `src/core/ReelRoulette.Server/Services/VideoProbeService.cs` and `MediaTools.cs`
   - ffprobe runs for a video's probe result: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
@@ -393,7 +395,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Player.tsx`
   - the media area:
     - ambient mode's glow layer with its canvas, which comes first so it sits behind the picture.
-    - then video, photo, empty state.
+    - then video, the held-frame canvas, which holds the video's picture over it while the video swaps to a fresh media URL, photo, empty state.
     - the player's indicator, which shows the first active lasting state from `src/state/lastingStates.ts` that isn't list-only, a long state ending in an ellipsis, and takes a tap only while it shows the update notice, which asks the services to reload for the update and goes no further.
     - Counts disabled while the store's Don't record plays is on.
     - the volume indicator and the seek indicator's back and forward sides, outside the controls.
@@ -855,7 +857,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
   - A step through the history gets a fresh media URL through the play route, which counts no play, and the rating the route gives becomes the item's read.
-  - When an item's media fails, a video that had played gets a fresh URL that counts no play and plays on from where it was, waiting for the connection when needed.
+  - When an item's media fails, a video that had played gets a fresh URL that counts no play and plays on from where it was, waiting for the connection when needed, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
   - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a URL not renewed since the media last played gets a fresh URL first.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a history step waits for its fresh media URL, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or given it a fresh URL.
@@ -864,6 +866,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/resumeSaves.ts`
   - the throttle of a playing video's place saves, one per 10 s of its time, and the settling saves, skipping one that repeats the last settled place once it has gone; one save goes at a time, each video's latest place waiting, a save unanswered after 10 s aborted, and as the page goes every waiting place goes at once with `keepalive`.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/heldFrame.ts`
+  - the video's picture, copied onto a canvas over it while the player swaps the video to a fresh media URL, and the canvas's pixels let go once the video shows its own.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/videoPicture.ts`
+  - the `readyState` a video has a picture at, which the held frame and ambient mode share.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/mediaFailure.ts`
   - why a file's media failed, from the server's answer to a `Range: bytes=0-0` request to its media URL (format, missing, or couldn't load), the messages and Skipped files texts for each, and the ten-skip limit.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/frameStep.ts`

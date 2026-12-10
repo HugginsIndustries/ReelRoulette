@@ -96,6 +96,7 @@ export function Player() {
   const ambientLayer = useRef<HTMLDivElement>(null);
   const ambientCanvas = useRef<HTMLCanvasElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const heldFrame = useRef<HTMLCanvasElement>(null);
   const photo = useRef<HTMLImageElement>(null);
   const emptyState = useRef<HTMLDivElement>(null);
   const seekWrap = useRef<HTMLSpanElement>(null);
@@ -153,6 +154,7 @@ export function Player() {
     player.attach({
       video: video.current!,
       photo: photo.current!,
+      heldFrame: heldFrame.current!,
       emptyState: emptyState.current!,
       seekSlider: seekSlider.current!,
       seekWrap: seekWrap.current!,
@@ -301,9 +303,11 @@ export function Player() {
         onPlaying={player.videoPlaying}
         onError={player.videoFailed}
         onLoadedMetadata={player.videoMetadataLoaded}
+        onSeeked={player.videoSeeked}
         onTimeUpdate={player.videoTimeUpdated}
         onEnded={player.videoEnded}
       ></video>
+      <canvas id="held-frame" class="held-frame" style="display:none" ref={heldFrame}></canvas>
       <img id="photo" alt="Photo" style="display:none" ref={photo} onLoad={player.photoLoaded} onError={player.photoFailed} />
       <div id="empty-state" class="empty-state" ref={emptyState}>Tap to play, or open the panel to choose a preset or filter.</div>
       <PlayerIndicator />

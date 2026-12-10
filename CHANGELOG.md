@@ -17,6 +17,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Selected file follows your selection:** the Info tab's Selected file now always shows what's selected in the Library, as you select, with or without Show info, and empties when the selection ends. Show info or Edit metadata… on a tile selects that tile, so a tap on another tile then adds it to the selection, and a new **Clear selection** button beside Selected file ends the selection from the Info tab.
 - **Nothing playing:** with nothing playing, the Info tab's Current file now says "Nothing is playing."
 - **Plays count once they start:** a video now counts as played once it starts playing, and a photo once it shows, so a file that fails to load no longer adds to its plays or its last played time.
+- **Reconnecting without going black:** a video paused for more than an hour now reconnects to the server when you play it again, as one does after the server restarts. A video that reconnects keeps its picture on screen until it plays on, rather than going black for a moment.
 - **Probing videos:** a library refresh now reads each video's formats along with its length, and shows "Probing videos" where it showed "Scanning durations", and admin's Library refresh card offers Reprobe videos on the next refresh in place of Rescan durations on the next refresh. The first refresh after updating reads every video once, which takes several minutes on a large library, and later refreshes read only new or changed videos.
 
 ### Deprecated

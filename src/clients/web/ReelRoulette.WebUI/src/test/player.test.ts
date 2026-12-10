@@ -65,6 +65,10 @@ function fakeVideo() {
     duration: Number.NaN,
     paused: true,
     ended: false,
+    /** No picture until a test gives it one, as `showPicture` does. */
+    readyState: 0,
+    videoWidth: 0,
+    videoHeight: 0,
     style: { display: "none" },
     plays: [] as string[],
     /** Set once the element is emptied, as one a new element has taken over from is. */
@@ -113,6 +117,24 @@ function withFrameTimings<T extends object>(video: T) {
       due.forEach((callback) => callback(0, { mediaTime, presentedFrames }));
     }
   });
+}
+
+/** A stand-in for the canvas that holds the video's picture, noting each picture it copies: the source it came from, and its size. */
+function fakeHeldFrame() {
+  const canvas = {
+    width: 300,
+    height: 150,
+    style: { display: "none" },
+    copied: [] as string[],
+    getContext() {
+      return {
+        drawImage(image: object, _dx: number, _dy: number, width: number, height: number) {
+          canvas.copied.push(`${(image as { src: string }).src} ${width}x${height}`);
+        }
+      };
+    }
+  };
+  return canvas;
 }
 
 /** A stand-in for the `<img>`. It notes each source it is given, so a test sees whether a photo loaded again. */
@@ -292,6 +314,7 @@ function setup(
   const elements = {
     video: options.frameTimings ? withFrameTimings(fakeVideo()) : fakeVideo(),
     photo: fakePhoto(),
+    heldFrame: fakeHeldFrame(),
     emptyState: { style: { display: "" } },
     seekSlider: { value: "0", max: "100" },
     seekWrap: fakeStyled(),
@@ -2790,6 +2813,23 @@ describe("a file that fails to load", () => {
     expect(leakedLines(page)).toEqual([]);
   });
 
+  it("holds a video's picture through the swap to a fresh media URL after its 404, until the fresh source shows its place", async () => {
+    const page = setup();
+    answerProbe(page, MKV, () => json({ error: "Media not found" }, 404));
+    page.replies.set("/api/play/item-mkv", () => json({ ...MKV, mediaUrl: "/api/media/item-mkv?token=fresh" }));
+    page.play(MKV);
+    // A video loaded paused, as a reload's reopen leaves it, shows its picture before it plays.
+    Object.assign(page.elements.video, { readyState: 2, videoWidth: 1280, videoHeight: 720 });
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("token=fresh"));
+    expect(page.elements.heldFrame.copied).toEqual([`http://server${MKV.mediaUrl} 1280x720`]);
+    expect(page.elements.heldFrame.style.display).toBe("block");
+    page.player.videoMetadataLoaded();
+    page.player.videoSeeked();
+    expect(page.elements.heldFrame.style.display).toBe("none");
+  });
+
   it("says a file is missing when its fresh media URL answers 404 too, asking the play route only once", async () => {
     const page = setup();
     answerProbe(page, MKV, () => json({ error: "Media not found" }, 404));
@@ -3739,6 +3779,81 @@ describe("recovering a video that had played", () => {
     expect(page.store.loading.shown.value).toBe(false);
     expect(page.relayed).toContain("playback=recover attempt=1 hasCurrent=true");
     expect(leakedLines(page)).toEqual([]);
+  });
+
+  /** Gives the video a picture on screen, 1920 by 1080, as a video that has played has until its source changes. */
+  function showPicture(page: ReturnType<typeof setup>) {
+    Object.assign(page.elements.video, { readyState: 4, videoWidth: 1920, videoHeight: 1080 });
+  }
+
+  it("holds the video's picture over it from the swap to its fresh URL until the fresh source plays", async () => {
+    const page = playedTo(30);
+    showPicture(page);
+    const { heldFrame } = page.elements;
+    page.player.videoFailed();
+    expect(heldFrame.style.display).toBe("none");
+
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("token=fresh"));
+    expect(heldFrame.copied).toEqual(["http://server/api/media/item-video?token=t 1920x1080"]);
+    expect([heldFrame.width, heldFrame.height]).toEqual([1920, 1080]);
+    expect(heldFrame.style.display).toBe("block");
+    page.player.videoMetadataLoaded();
+    expect(heldFrame.style.display).toBe("block");
+
+    page.player.videoPlaying();
+    expect(heldFrame.style.display).toBe("none");
+    // A canvas keeps its pixels while it has a size, some 33 MB for a 4K picture, so a released one has none.
+    expect([heldFrame.width, heldFrame.height]).toEqual([0, 0]);
+  });
+
+  it("holds a paused video's picture until the fresh source shows its place", async () => {
+    const page = playedTo(12, { paused: true });
+    showPicture(page);
+    const { heldFrame } = page.elements;
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("token=fresh"));
+    expect(heldFrame.style.display).toBe("block");
+    page.player.videoMetadataLoaded();
+    expect(heldFrame.style.display).toBe("block");
+
+    page.player.videoSeeked();
+    expect(heldFrame.style.display).toBe("none");
+    expect(page.elements.video.paused).toBe(true);
+  });
+
+  it("lets the held picture go when playback stops before the fresh source shows its own", async () => {
+    const page = playedTo(30);
+    showPicture(page);
+    page.player.videoFailed();
+    await vi.waitFor(() => expect(page.elements.heldFrame.style.display).toBe("block"));
+
+    page.player.stop();
+
+    expect(page.elements.heldFrame.style.display).toBe("none");
+  });
+
+  it("lets the held picture go when the fresh source fails too, as while the drive or share is down, since nothing replaces it", async () => {
+    const page = playedTo(30);
+    answerProbe(page, VIDEO, () => json({ error: "Media can't be read" }, 503));
+    showPicture(page);
+    page.player.videoFailed();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("token=fresh"));
+    expect(page.elements.heldFrame.style.display).toBe("block");
+
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.notices).toEqual([COULD_NOT_LOAD_VIDEO]));
+    expect(page.elements.heldFrame.style.display).toBe("none");
+  });
+
+  it("holds no picture for a video that has none to copy", async () => {
+    const page = playedTo(30);
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("token=fresh"));
+    expect(page.elements.heldFrame.copied).toEqual([]);
+    expect(page.elements.heldFrame.style.display).toBe("none");
   });
 
   it("stays paused at its position when it was paused", async () => {

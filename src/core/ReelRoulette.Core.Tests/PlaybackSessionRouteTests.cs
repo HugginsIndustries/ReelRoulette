@@ -19,8 +19,10 @@ public sealed class PlaybackSessionRouteTests : IDisposable
     };
 
     private readonly TempDirectory _dir = new();
+    private readonly TestClock _clock = new(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
     private readonly string _videoPath;
     private readonly LibraryCatalogHost _catalog;
+    private readonly ServerMediaTokenStore _tokens;
     private readonly LibraryPlaybackService _playback;
     private readonly PlaybackSessionService _sessions;
 
@@ -41,10 +43,12 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         };
         CatalogSeed.Write(
             _dir.Path,
+            sources: [new SeedSource("s1", _dir.Path)],
             items:
             [
                 new SeedItem("video", _videoPath)
                 {
+                    SourceId = "s1",
                     Duration = TimeSpan.FromSeconds(3),
                     Probe = probe,
                     ProbeStamp = new FileStamp(file.Length, file.LastWriteTimeUtc)
@@ -52,17 +56,18 @@ public sealed class PlaybackSessionRouteTests : IDisposable
                 new SeedItem("gone", Path.Combine(_dir.Path, "Gone.mp4"))
             ]);
         _catalog = CatalogOpen.Host(_dir.Path);
-        _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, _catalog);
+        _tokens = new ServerMediaTokenStore(_clock);
+        _playback = new LibraryPlaybackService(_tokens, NullLogger<LibraryPlaybackService>.Instance, _catalog);
         var probes = new VideoProbeService();
         probes.SetProbe((_, _) => throw new InvalidOperationException("A video with a current probe result isn't probed."));
         var decisions = new PlaybackDecisionService(_catalog, probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path));
-        _sessions = new PlaybackSessionService(_playback, decisions);
+        _sessions = new PlaybackSessionService(_tokens, decisions);
     }
 
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task Start_ADirectSession_StreamsTheItemsFile_AndReadsBackTheSame()
+    public async Task Start_ADirectSession_StreamsTheItemsFileThroughItsId_AndReadsBackTheSame()
     {
         var started = await Start(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
 
@@ -73,12 +78,13 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         Assert.Equal("direct", json.GetProperty("mode").GetString());
         Assert.Equal("progressive", json.GetProperty("delivery").GetString());
         Assert.Equal("directPlayable", json.GetProperty("reason").GetString());
-        var streamUrl = json.GetProperty("streamUrl").GetString()!;
-        Assert.StartsWith("/api/media/", streamUrl);
-        Assert.True(_playback.TryResolveMediaPath(streamUrl["/api/media/".Length..], out var streamed));
-        Assert.Equal(_videoPath, streamed);
+        var playbackSessionId = json.GetProperty("playbackSessionId").GetString()!;
+        Assert.Equal($"/api/media/{playbackSessionId}", json.GetProperty("streamUrl").GetString());
+        var range = await MediaRequest.ServeAsync(_tokens, playbackSessionId, "bytes=1-2");
+        Assert.Equal(StatusCodes.Status206PartialContent, range.Status);
+        Assert.Equal([2, 3], range.Body);
 
-        var read = ServerHostComposition.GetPlaybackSession(json.GetProperty("playbackSessionId").GetString()!, _sessions);
+        var read = ServerHostComposition.GetPlaybackSession(playbackSessionId, _sessions);
 
         Assert.Equal(StatusCodes.Status200OK, Status(read));
         Assert.Equal(json.GetRawText(), OpenApiSpec.SerializeAsServer(Value(read)).GetRawText());
@@ -95,6 +101,74 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         Assert.Equal("hls-fmp4", json.GetProperty("delivery").GetString());
         Assert.Equal("directPlaybackFailed", json.GetProperty("reason").GetString());
         Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("streamUrl").ValueKind);
+        var streamed = await MediaRequest.ServeAsync(_tokens, json.GetProperty("playbackSessionId").GetString()!);
+        Assert.Equal(StatusCodes.Status404NotFound, streamed.Status);
+    }
+
+    [Fact]
+    public async Task ASessionUnusedForAnHour_Ends_WithItsStream()
+    {
+        var id = await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
+
+        _clock.Advance(ServerMediaTokenStore.IdleLifetime);
+
+        var read = ServerHostComposition.GetPlaybackSession(id, _sessions);
+        Assert.Equal(StatusCodes.Status404NotFound, Status(read));
+        Assert.Equal(
+            ServerHostComposition.PlaybackSessionNotFoundCode,
+            OpenApiSpec.SerializeAsServer(Value(read)).GetProperty("code").GetString());
+        Assert.Equal(StatusCodes.Status404NotFound, (await MediaRequest.ServeAsync(_tokens, id)).Status);
+    }
+
+    [Fact]
+    public async Task ReadingASession_KeepsItAndItsStreamAlive()
+    {
+        var almostAnHour = ServerMediaTokenStore.IdleLifetime - TimeSpan.FromMinutes(1);
+        var id = await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
+
+        _clock.Advance(almostAnHour);
+        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.GetPlaybackSession(id, _sessions)));
+        _clock.Advance(almostAnHour);
+        Assert.Equal(StatusCodes.Status200OK, (await MediaRequest.ServeAsync(_tokens, id)).Status);
+        _clock.Advance(almostAnHour);
+        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.GetPlaybackSession(id, _sessions)));
+    }
+
+    [Fact]
+    public async Task StartingASession_RemovesTheExpiredOnes()
+    {
+        await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
+        await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac, DirectPlaybackFailed = true });
+        Assert.Equal(2, _tokens.Count);
+
+        _clock.Advance(ServerMediaTokenStore.IdleLifetime);
+        var id = await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
+
+        Assert.Equal(1, _tokens.Count);
+        Assert.Equal(StatusCodes.Status200OK, Status(ServerHostComposition.GetPlaybackSession(id, _sessions)));
+    }
+
+    [Fact]
+    public async Task TheStoreStaysAtItsCapacity_UnderSessionsRandomPicksAndPlays()
+    {
+        while (_tokens.Count < ServerMediaTokenStore.Capacity)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            _tokens.CreateToken(_videoPath);
+        }
+
+        var pick = new RandomRequest();
+        for (var i = 0; i < 3; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await StartedId(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac });
+            Assert.Equal(ServerMediaTokenStore.Capacity, _tokens.Count);
+            Assert.True(_playback.TryPlayItem("video", out _, out _, out _, out _));
+            Assert.Equal(ServerMediaTokenStore.Capacity, _tokens.Count);
+            Assert.True(_playback.TrySelectRandom(pick, out var picked, out _, out _));
+            Assert.NotNull(picked!.Item);
+            Assert.Equal(ServerMediaTokenStore.Capacity, _tokens.Count);
+        }
     }
 
     [Fact]
@@ -143,6 +217,13 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         Assert.Equal(
             Enum.GetValues<PlaybackDecisionReason>().Select(reason => reason.Name()).Order(),
             OpenApiSpec.ReadSchemaEnum("PlaybackDecisionReason").Order());
+    }
+
+    private async Task<string> StartedId(PlaybackSessionCreateRequest request)
+    {
+        var started = await Start(request);
+        Assert.Equal(StatusCodes.Status200OK, Status(started));
+        return OpenApiSpec.SerializeAsServer(Value(started)).GetProperty("playbackSessionId").GetString()!;
     }
 
     private Task<IResult> Start(PlaybackSessionCreateRequest request) =>

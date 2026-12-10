@@ -1,6 +1,7 @@
 import { computed, effect, untracked, type ReadonlySignal } from "@preact/signals";
 import { isRecord } from "../state/deviceStore";
 import type { FrameScheduler } from "./player";
+import { HAVE_CURRENT_DATA } from "./videoPicture";
 
 /** The name the profile keeps whether ambient mode is on under. */
 export const AMBIENT_KEY = "appearance.ambient";
@@ -124,9 +125,6 @@ export interface Ambient {
    */
   replaceVideo(video: AmbientElements["video"]): void;
 }
-
-/** A video's `readyState` once it has a picture to copy. */
-const HAVE_CURRENT_DATA = 2;
 
 /**
  * Ambient mode: a heavily blurred, dimmed copy of the picture's colors fills the black space around it. At the update

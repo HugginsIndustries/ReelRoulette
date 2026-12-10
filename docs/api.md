@@ -482,10 +482,11 @@ Reconnect/resync behavior:
   - `mode` is `direct`, `remux`, or `transcode`, `delivery` is `progressive` for a direct session and `hls-fmp4` otherwise, and `reason` says why, for troubleshooting, by the rules in `docs/architecture.md`'s playback decisions.
   - `directPlaybackFailed: true` says the browser failed to play the item directly, so the session transcodes it. Nothing remembers it: the next session for the item tries direct playback again.
   - A video without a probe result, or whose file's size or write time changed since its result was read, is probed first, and its result and duration are kept.
-  - `streamUrl` is the item's media URL, which `GET /api/media/{token}` streams, for a direct session, and null for a remux or transcode session, which the server can't stream yet.
+  - `streamUrl` is the item's media URL, `/api/media/{playbackSessionId}`, which `GET /api/media/{token}` streams, for a direct session, and null for a remux or transcode session, which the server can't stream yet and whose token streams nothing.
   - The item is refused as `POST /api/play/{itemId}` refuses it, with the same statuses and codes.
   - A session records no play and publishes no event. Each decision is a `last.log` entry (`playback.decision`, `Decide`) with the item id, the decision, and the format and codec names, never a file name or path.
-- `GET /api/playback/sessions/{playbackSessionId}` answers the session as it started, or **404** with `playback_session_not_found`. Sessions live only in the server's memory, so one given before the server last started is no longer known.
+- `GET /api/playback/sessions/{playbackSessionId}` answers the session as it started, which counts as a use of it, or **404** with `playback_session_not_found`.
+  - A session's id is its media token, so it lasts as its token does, by the rules of `GET /api/media/{token}`: one unused for an hour, dropped when the server reached its cap of tokens, or given before the server last started, is no longer known.
 
 #### Show in File Manager
 
@@ -798,7 +799,9 @@ Reconnect/resync behavior:
 
 ### Media, thumbnail, events, client logs
 
-- `GET /api/media/{token}` — streams the file a playback token names, from the `mediaUrl` of `POST /api/random` or `POST /api/play/{itemId}`. A catalog item id or a full path is not a token and returns **404**, and so does every token issued before the server last started, since tokens live only in its memory. A missing file returns **404**, and one that is there but can't be read **503**.
+- `GET /api/media/{token}` — streams the file a media token names, with range requests, from the `mediaUrl` of `POST /api/random` or `POST /api/play/{itemId}`, or a direct playback session's `streamUrl`. A catalog item id or a full path is not a token and returns **404**. A missing file returns **404**, and one that is there but can't be read **503**.
+  - A token lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending, or a read of its session. An expired token returns **404**, as an unknown one does.
+  - The server keeps at most 1,000 tokens, only in its memory, so none outlasts a restart. Past that, issuing one drops the token unused the longest that has no response open.
 - `GET /api/thumbnail/{itemId}` — the item's thumbnail JPEG, or **404**. Every 200 and 304 response has an ETag and `Last-Modified`, and a matching `If-None-Match` or `If-Modified-Since` returns **304**. With `v` equal to the item's current `thumbnailVersion`, the response is `Cache-Control: private, max-age=31536000, immutable`. Without `v`, or with an older one, it is `no-cache`.
 - `GET /api/poster/{itemId}` — a movie's TMDB poster JPEG, or **404** when the item has none, cached as a thumbnail is, by its `posterVersion` as `v`.
 - `GET /api/events`

@@ -638,10 +638,6 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Null(code);
         Assert.Equal(mediaPath, played!.Id);
         Assert.StartsWith("/api/media/", played.MediaUrl, StringComparison.Ordinal);
-        Assert.True(playback.TryResolveMediaPath(played.MediaUrl["/api/media/".Length..], out var byToken));
-        Assert.Equal(mediaPath, byToken);
-        Assert.False(playback.TryResolveMediaPath("kept", out _));
-        Assert.False(playback.TryResolveMediaPath(mediaPath, out _));
     }
 
     // Each old mode's combination of options: Pure random, Weighted random, Smart shuffle, Spread, and Weighted with spread.

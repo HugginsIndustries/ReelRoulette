@@ -24,7 +24,6 @@ public sealed class MediaResponseTests : IDisposable
         File.WriteAllBytes(mediaPath, new byte[1024 * 1024]);
         var tokens = new ServerMediaTokenStore();
         var token = tokens.CreateToken(mediaPath);
-        var playback = new LibraryPlaybackService(tokens, NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
 
         var connection = new Connection();
         var player = new StalledPlayer();
@@ -36,7 +35,7 @@ public sealed class MediaResponseTests : IDisposable
         context.Response.Body = player;
         using var stopping = new CancellationTokenSource();
 
-        var result = ServerHostComposition.ServeMedia(context, token, playback, stopping.Token);
+        var result = ServerHostComposition.ServeMedia(context, token, tokens, stopping.Token);
         var sending = result.ExecuteAsync(context);
         await player.WriteStarted.WaitAsync(TestWait.Limit);
         Assert.False(sending.IsCompleted);
@@ -58,7 +57,8 @@ public sealed class MediaResponseTests : IDisposable
             _appData,
             sources: [new SeedSource("s1", _appData)],
             items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
-        var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
+        var tokens = new ServerMediaTokenStore();
+        var playback = new LibraryPlaybackService(tokens, NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
         Assert.True(playback.TryPlayItem("item-1", out var played, out _, out _, out _));
         var token = played!.MediaUrl["/api/media/".Length..];
 
@@ -76,7 +76,7 @@ public sealed class MediaResponseTests : IDisposable
             };
             using var body = new MemoryStream();
             context.Response.Body = body;
-            var result = ServerHostComposition.ServeMedia(context, requested, playback, CancellationToken.None);
+            var result = ServerHostComposition.ServeMedia(context, requested, tokens, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (context.Response.StatusCode, body.ToArray());
         }
@@ -93,7 +93,6 @@ public sealed class MediaResponseTests : IDisposable
         var tokens = new ServerMediaTokenStore();
         var token = tokens.CreateToken(mediaPath);
         var missingToken = tokens.CreateToken(Path.Combine(_appData, "gone.mp4"));
-        var playback = new LibraryPlaybackService(tokens, NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
         var logDirectory = Path.Combine(_appData, "logs");
         var logs = new ServerLogService(logDirectory);
 
@@ -141,7 +140,7 @@ public sealed class MediaResponseTests : IDisposable
 
             using var body = new MemoryStream();
             context.Response.Body = body;
-            var result = ServerHostComposition.ServeMedia(context, requested, playback, CancellationToken.None);
+            var result = ServerHostComposition.ServeMedia(context, requested, tokens, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (context.Response.StatusCode, body.ToArray());
         }

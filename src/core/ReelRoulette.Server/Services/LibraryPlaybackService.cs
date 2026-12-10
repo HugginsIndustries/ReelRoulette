@@ -434,15 +434,6 @@ public sealed class LibraryPlaybackService
         return true;
     }
 
-    /// <summary>A new media URL for <paramref name="fullPath"/>, through a media token, which <c>GET /api/media/{token}</c> streams.</summary>
-    public string CreateMediaUrl(string fullPath) => $"/api/media/{_tokenStore.CreateToken(fullPath)}";
-
-    /// <summary>The file a token from the random or play route names. An item id or a full path is not a token.</summary>
-    public bool TryResolveMediaPath(string token, out string fullPath)
-    {
-        return _tokenStore.TryResolve(token, out fullPath);
-    }
-
     /// <summary>A random pick's or a direct play's answer: the item, with a media token for its file.</summary>
     private PlaybackItemResponse PlaybackResponse(CatalogPlaybackItem item)
     {
@@ -455,7 +446,7 @@ public sealed class LibraryPlaybackService
             durationSeconds: DurationSeconds(item.DurationTicks),
             integratedLoudness: item.IntegratedLoudness,
             peakDb: item.PeakDb,
-            mediaUrl: CreateMediaUrl(item.FullPath),
+            mediaUrl: ServerMediaTokenStore.MediaUrl(_tokenStore.CreateToken(item.FullPath)),
             isFavorite: item.IsFavorite,
             isBlacklisted: item.IsBlacklisted,
             ratingHalfStars: item.RatingHalfStars);

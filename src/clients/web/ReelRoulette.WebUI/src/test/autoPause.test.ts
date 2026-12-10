@@ -76,6 +76,9 @@ function fakeVideo() {
     duration: Number.NaN,
     paused: true,
     ended: false,
+    readyState: 0,
+    videoWidth: 0,
+    videoHeight: 0,
     style: { display: "none" },
     play() {
       video.paused = false;
@@ -143,6 +146,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
   player.attach({
     video,
     photo,
+    heldFrame: { width: 300, height: 150, style: { display: "none" }, getContext: () => null },
     emptyState: { style: { display: "" } },
     seekSlider: { value: "0", max: "100" },
     seekWrap: { style: { setProperty() {} } },

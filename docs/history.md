@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### M15c - Media Token Lifetime and Direct-Stream Sessions
+
+- Media tokens from plays, random picks, and playback sessions share one store with a lifetime: a token lasts while a response on it is open and for an hour after its last use, so a playing video never loses its stream, and an expired token answers as an unknown one (the developer's: "1 - a 2 - option a should be fine with option a for #1 yeah?"). `docs/design.md` gains "A video's stream lasts an hour unused".
+- At most 1,000 tokens are kept, dropping the one unused the longest with no response open, with a `last.log` entry when the cap drops one, and a playback session's id is its media token, so a session lasts as long as its stream.
+- When the player reconnects a video to a fresh media URL, after an expired token or a server restart, it holds the last picture on screen until the new source plays, rather than going black, and lets it go if the fresh source fails too, under "A video reconnects without going black".
+- The release checks gain a video paused for over an hour on the iPad playing on with its picture held.
+- The developer tested the branch on a copy of their data through `run-server.ps1`, a video picking up with its picture held while the server restarted under it ("Test passed").
+
 ### Docs: Move playback history to a release of its own, with counting a play by share watched
 
 - Playback History and Analytics leaves v0.17.0 for a new last release, v0.25.0 — Playback History, as M23b, joined by M23a Play Recording by Share Watched from `TODO.md`, whose rule is `docs/design.md`'s open question When a skipped play counts, and the `TODO.md` line goes (the developer's: "i think we actually move M15c2 out of this release and put it in it's own release at the end of the milestones for now. we can add the playback recording based on percentage TODO item as another milestone in that release since they're related. then remove the TODO.").

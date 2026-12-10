@@ -1178,9 +1178,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream media by an issued playback token
-         * @description Streams the file a playback token names. `POST /api/random` and `POST /api/play/{itemId}` issue the
-         *     token in their `mediaUrl`. A catalog item id or a full path is not a token.
+         * Stream media by an issued media token
+         * @description Streams the file a media token names, with range requests. `POST /api/random` and `POST /api/play/{itemId}` issue
+         *     the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A token
+         *     lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending,
+         *     or a read of its session. The server keeps at most 1,000 tokens, dropping the one unused the longest, and none
+         *     outlasts a restart. An expired token answers as one never issued. A catalog item id or a full path is not a token.
          */
         get: operations["getMediaByToken"];
         put?: never;
@@ -1447,7 +1450,8 @@ export interface paths {
          *     can have a container and codecs like one it plays; nothing remembers it, so the next session for the item tries
          *     direct playback again. The item is refused as `POST /api/play/{itemId}` refuses it, with the same codes. A
          *     session records no play and publishes no event. Each decision is a `last.log` entry, without file names or
-         *     paths. Sessions are kept in memory until the server stops.
+         *     paths. A session's id is its media token, so the session lasts as its token does, by the rules of
+         *     `GET /api/media/{token}`, and a remux or transcode session's token streams nothing.
          */
         post: operations["postPlaybackSession"];
         delete?: never;
@@ -1465,7 +1469,7 @@ export interface paths {
         };
         /**
          * Read a playback session
-         * @description The session as it started. A session the server gave before it last started is no longer known.
+         * @description The session as it started, which counts as a use of its media token. A session lasts as its token does, so one unused for an hour, dropped when the server reached its cap of tokens, or given before the server last started, is no longer known.
          */
         get: operations["getPlaybackSession"];
         put?: never;
@@ -2768,6 +2772,7 @@ export interface components {
              * @description The true peak the loudness scan measured, in dBTP, or null when the scan hasn't measured one. A video without audio, a digitally silent one included, has none.
              */
             peakDb?: number | null;
+            /** @description The file's media URL, which `GET /api/media/{token}` streams for as long as its token lasts. */
             mediaUrl: string;
             isFavorite: boolean;
             isBlacklisted: boolean;
@@ -2845,13 +2850,14 @@ export interface components {
          */
         PlaybackAudioCodecKey: "aac" | "mp3" | "opus" | "vorbis" | "flac" | "ac3" | "eac3";
         PlaybackSessionResponse: {
+            /** @description The session's id, which is also its media token, so it streams a direct session's file. */
             playbackSessionId: string;
             /** @description Catalog item id. */
             itemId: string;
             mode: components["schemas"]["PlaybackMode"];
             delivery: components["schemas"]["PlaybackDelivery"];
             reason: components["schemas"]["PlaybackDecisionReason"];
-            /** @description The item's media URL, streamed by `GET /api/media/{token}`, for a direct session; null for a remux or transcode session, which the server can't stream yet. */
+            /** @description The item's media URL, `/api/media/{playbackSessionId}`, streamed by `GET /api/media/{token}`, for a direct session; null for a remux or transcode session, which the server can't stream yet. */
             streamUrl: string | null;
         };
         /**
@@ -6880,7 +6886,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A playback token from a `mediaUrl`. */
+                /** @description A media token, from a `mediaUrl` or a playback session's `streamUrl`. */
                 token: string;
             };
             cookie?: never;
@@ -6905,7 +6911,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Unknown token, or the file is missing */
+            /** @description Unknown or expired token, or the file is missing */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7548,7 +7554,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description No session has this id (code playback_session_not_found). */
+            /** @description No session has this id, or it expired (code playback_session_not_found). */
             404: {
                 headers: {
                     [name: string]: unknown;

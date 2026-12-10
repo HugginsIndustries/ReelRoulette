@@ -314,8 +314,8 @@ public static class ServerHostComposition
 
         app.MapPost("/api/show-in-file-manager/{itemId}", ShowInFileManager);
 
-        app.MapGet("/api/media/{token}", (HttpContext context, string token, LibraryPlaybackService playback, IHostApplicationLifetime lifetime) =>
-            ServeMedia(context, token, playback, lifetime.ApplicationStopping));
+        app.MapGet("/api/media/{token}", (HttpContext context, string token, ServerMediaTokenStore tokens, IHostApplicationLifetime lifetime) =>
+            ServeMedia(context, token, tokens, lifetime.ApplicationStopping));
 
         app.MapPost("/api/favorite", SetFavorite);
 
@@ -562,7 +562,7 @@ public static class ServerHostComposition
         return Results.Ok(playResponse);
     }
 
-    internal const string PlaybackSessionNotFound = "This playback session has ended. The server may have restarted.";
+    internal const string PlaybackSessionNotFound = "This playback session has ended, since it went unused for a while or the server restarted.";
     internal const string PlaybackSessionNotFoundCode = "playback_session_not_found";
 
     /// <summary>
@@ -2009,13 +2009,17 @@ public static class ServerHostComposition
     internal static IResult ServeMedia(
         HttpContext context,
         string token,
-        LibraryPlaybackService playback,
+        ServerMediaTokenStore tokens,
         CancellationToken serverStopping)
     {
-        if (!playback.TryResolveMediaPath(token, out var fullPath))
+        if (!tokens.TryOpen(token, out var fullPath, out var lease))
         {
             return Results.NotFound(new { error = "Media not found" });
         }
+
+        // The token lasts while its response is open, so a player reading a long video through one response never loses
+        // it, and its lifetime runs again from the response's end.
+        context.Response.RegisterForDispose(lease);
 
         var fileState = MediaFileProbe.Probe(fullPath, out var readError);
         if (fileState == MediaFileState.Missing)
