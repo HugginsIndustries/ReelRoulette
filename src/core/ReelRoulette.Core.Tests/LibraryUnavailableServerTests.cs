@@ -55,6 +55,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             catalog,
             log,
             TmdbTestSupport.Service(catalog, settings, state, log),
+            new VideoProbeService(),
             dataDirectory);
         var nextAutoRun = typeof(RefreshPipelineService).GetField("_nextAutoRunUtc", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(nextAutoRun);
@@ -100,6 +101,8 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             "POST /api/backup/settings",
             "GET /api/refresh/settings",
             "POST /api/refresh/settings",
+            "GET /api/resume/settings",
+            "POST /api/resume/settings",
             "POST /api/logs/client",
             "POST /api/library/import/upload",
             "POST /api/library/import",

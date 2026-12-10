@@ -52,6 +52,7 @@ public sealed class ProfileRouteTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, settings, refreshState, log),
+            new VideoProbeService(),
             _dataDir);
     }
 
@@ -406,6 +407,7 @@ public sealed class ProfileRouteTests : IDisposable
             _operations,
             _refresh,
             new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(_dataDir)),
+            ResumeTestSupport.Service(_host, _dataDir),
             _profiles);
         var body = Assert.IsType<JsonObject>(Value(result));
         return (

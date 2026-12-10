@@ -20,6 +20,12 @@ Core/server domain services own business rules and persisted state semantics.
   - filtering helpers, library path and backup file naming helpers, verification modules.
 - `src/core/ReelRoulette.Core/Randomization/RandomSelectionEngineCore.cs`
   - picks a random file for a profile: the filter decides the eligible files, Shuffle leaves out recent picks, Spread by folder leaves out recent folders, Favor and tag spread weigh the rest, and one weighted roll picks.
+- `src/core/ReelRoulette.Core/Playback/PlaybackDecisionEngine.cs` and `PlaybackMediaKeys.cs`
+  - how an item plays in a browser, direct, remux, or transcode, with its delivery and reason, from its probe result, the browser's hints, and whether direct playback failed, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
+- `src/core/ReelRoulette.Core/Playback/VideoProbe.cs`
+  - the fields of a video's ffprobe output a decision needs, read from that output and kept as compact JSON.
+- `src/core/ReelRoulette.Core/Library/FileStamp.cs`
+  - a file's size and write time, which tell a file changed in place: the refresh's fingerprint stage compares them, and a probe result keeps the stamp of the file it was read from.
 - `src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`
   - the video containers a browser can play (`.mp4`, `.m4v`, `.webm`), which the library list filter's `onlyBrowserPlayable` keeps, with every photo.
 - `src/core/ReelRoulette.Core/Filtering/FilterDateRange.cs`
@@ -35,7 +41,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Library/TmdbMoviePath.cs`
   - the TMDB movie a path names: the `{tmdb-N}` in its file name or its own folder's name, never a folder further up, and the `{edition-X}` in its file name, with `/` and `\` alike.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
-  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 14) is the live library store.
+  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 15) is the live library store.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
     - Version 3 brings the stored file name sort key, the sort indexes, and neither a separate item tag index nor a file name fold index, which no query uses.
     - Version 4 brings each item's loudness analysis version, with every stored peak cleared.
@@ -52,11 +58,14 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 14 also keys tags by id: `tags.id`, unique `(category_id, name_fold)`, `item_tags` keyed `(item_id, tag_id)`, and `tag_differing_profiles` by `tag_id`, with an item tag no tag had made a tag in Uncategorized.
     - Its stored filters hold their tags by id as `includedTagIds` and `excludedTagIds`, a name that was no tag dropped, and they and stored randomization settings lose the ids of categories the catalog doesn't have.
     - Version 14 last brings `contents` on `sources`, `any` for every one, and each item's last TMDB fetch, `tmdb_id`, `tmdb_edition`, `tmdb_fetched_utc`, and `tmdb_poster_path`, none for every item.
+    - Version 15 brings each video's probe result, `probe`, with the stamp of the file it was read from, `probe_file_size_bytes` and `probe_last_write_time_utc`, none for every item.
+    - Version 15 also brings `resume_positions`, where each video was left, keyed by `item_id`, with `position_ticks`, `duration_ticks`, and `saved_utc`, none for every video.
   - Open runs the caller's backup before it upgrades a catalog, and one that throws leaves the catalog unchanged and reports it unreadable; the server passes its safety backup, and an imported or restored file, upgraded as it comes in, takes none, since it's a copy, not the live library.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
   - Search matches the folded title, file name, and relative path with `instr`, and the `ReleaseDate` sort and a filter's released range read the release date's indexes.
   - Presets, profiles with their chosen sources, the visibility of tags, categories, and presets, and thumbnail revision, width, and height are catalog columns.
+  - `SetVideoProbe` stores a probe result with its file's stamp and the duration it read in one update.
   - `MoveSourceRoot` points a source at a new folder in a given transaction: its root, each item's full path from its kept relative path through `LibraryRelativePath.CombineRootAndRelative`, their folds, and the folder keys of the items' last picks by the random pick's own `GetFolderKey`. An import's remap calls it per remapped source in its standalone write, and the session's `MoveSource` in one commit with the source's other values.
   - Core settings stay in `core-settings.json`.
   - Startup opens it without reading the whole catalog and updates catalog rows in place.
@@ -87,7 +96,7 @@ Core/server domain services own business rules and persisted state semantics.
   - A single-item read returns one row by its catalog id.
   - Auto-tag scan and duplicate scan read catalog rows.
   - Duplicate apply deletes the non-kept rows.
-  - Adding a source inserts only its row; removing one deletes its row, its items with their tags, and its place in profiles' chosen sources in one write.
+  - Adding a source inserts only its row; removing one deletes its row, its items with their tags and resume positions, and its place in profiles' chosen sources in one write.
   - Refresh writes the columns each stage owns.
   - `GET /api/library/catalog-checkpoint`, an admin action, and server catalog backups write a standalone SQLite copy of `library.db`; the export's copy waits beside the catalog while it downloads.
 - `src/core/ReelRoulette.Server/Services/LibraryOperationsService.cs`
@@ -99,7 +108,15 @@ Core/server domain services own business rules and persisted state semantics.
   - Duplicate apply deletes the files and catalog rows through the delete-files code.
   - Refresh writes its own columns.
 - `src/core/ReelRoulette.Server/Services/LibraryPlaybackService.cs`
-  - random picks, each profile's cycle and its reset, direct play with its refusals, and the media path behind a media token.
+  - random picks, each profile's cycle and its reset, direct play with its refusals, which a playback session's start shares, and the media path behind a media token.
+- `src/core/ReelRoulette.Server/Services/ResumePositionService.cs`
+  - where each video was left: saves judged by the resume settings' windows and minimum length, a save in the end window clearing the place, and reads within the retention, which each save that writes also applies to the catalog. It takes a clock, which tests set.
+- `src/core/ReelRoulette.Server/Services/PlaybackDecisionService.cs`
+  - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, and each decision's `last.log` entry.
+- `src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`
+  - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision, and a media URL for a direct one, kept in memory until the server stops.
+- `src/core/ReelRoulette.Server/Services/VideoProbeService.cs` and `MediaTools.cs`
+  - ffprobe runs for a video's probe result: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
   - the open catalog, or why there is none, the library state the control status reports, and reopening the catalog after an import or a restore.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
@@ -130,7 +147,8 @@ Core/server domain services own business rules and persisted state semantics.
   - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap.
   - `TryHoldRuns` holds refreshes back for an import or a source's move, a refresh started meanwhile refused with the hold's own sentence.
   - The TMDB stage, between `nameSortKeys` and `fingerprintScan`, has `TmdbMetadataService` fetch the movies due with their posters, download the posters missing, and remove those it no longer keeps, and keeps how it went.
-  - Overlap guards, status snapshots, duration/loudness scans (loudness one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
+  - Overlap guards, status snapshots, the probe stage and the loudness scan (one video at a time, with each result's loudness analysis version), server-scheduled **auto-refresh**, and **list-query thumbnail metadata enrichment** at serve time stay here.
+  - The probe stage probes each video without a current probe result, by the size and write time the fingerprint stage read, and stores each result with its duration.
 - `src/core/ReelRoulette.Server/Services/TmdbMetadataService.cs`
   - TMDB's fetch of movies' metadata, one per server, for the refresh's TMDB stage and for the fetch of named items, whatever their fetch state; its gate sends one request at a time between them.
   - A refresh fetches a movie never fetched, whose path names another TMDB id or edition, or fetched more than six months ago.
@@ -181,6 +199,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/CoreSettingsService.cs`
   - core-owned runtime settings persistence/flow where applicable.
   - the server owner's TMDB token, in `core-settings.json`'s `tmdb` section, which no settings read returns; only TMDB's fetch and its check read it.
+  - the resume settings, in `core-settings.json`'s `resume` section, which `ResumePositionService` reads at each save and read.
 
 Boundary:
 
@@ -193,11 +212,13 @@ Boundary:
 `ReelRoulette.Server` remains a thin transport/composition layer.
 
 - `src/core/ReelRoulette.Server/Hosting/ServerHostComposition.cs`
-  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/play/{itemId}` with `record-playback`-equivalent persistence and SSE).
+  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/play/{itemId}`, which records no play, and `POST /api/record-playback`, the one route that does).
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
-  - `GET /api/thumbnail/{itemId}` and `GET /api/poster/{itemId}`, which serve an item's thumbnail and its poster through one handler, refusing an id that isn't a file name, and the library query, which adds each item's thumbnail and poster fields.
+  - `GET /api/thumbnail/{itemId}` and `GET /api/poster/{itemId}`, which serve an item's thumbnail and its poster through one handler, refusing an id that isn't a file name, and the library query, which adds each item's thumbnail and poster fields and its resume position.
+  - `POST /api/resume/save`, which saves a place through `ResumePositionService` and publishes `resumePositionChanged` for a settling save that saved one and any save that cleared one, `GET` and `POST /api/resume/settings`, and the play answer's resume position.
+  - `POST /api/resume/clear`, Clear resume points…, which clears the named items' places through `ResumePositionService` and publishes `resumePositionsCleared` for those it cleared, or `resyncRequired` in its place past 1,000 items, and the item summary's `resumeCount`.
   - `POST /api/library/tmdb-fetch`, which has `TmdbMetadataService` fetch the named items' movies and answers its counts and problem, and `GET` and `POST /control/tmdb-settings`, which answer whether the TMDB token is set, never the token, and save it once TMDB accepts it or can't check it, refusing one TMDB refuses with 400.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
   - the source routes but `GET /api/sources`, the library export, the import routes, and the backup list, admin actions accepted by the same check (`RefuseNonAdmin`).
@@ -215,7 +236,7 @@ Boundary:
 - `src/core/ReelRoulette.Server/SupportedMediaExtensions.cs`
   - the video and photo extensions the refresh adds and the play route accepts (`415` otherwise). Which of them a browser can play is Core's `BrowserPlayableContainers`.
 - `src/core/ReelRoulette.Server/MediaFileProbe.cs`
-  - opens a media file to tell a missing one from one that is there but can't be read, for the media and play routes' `404` and `503`.
+  - opens a media file to tell a missing one from one that is there but can't be read, for the media and play routes' `404` and `503`; reading a video's formats is `VideoProbeService`.
 - `src/core/ReelRoulette.Server/Contracts/ApiContracts.cs`
   - request/response/event DTOs used on transport boundaries.
 - `src/core/ReelRoulette.Server/Contracts/ApiContractMapper.cs`
@@ -664,6 +685,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
   - admin's library cards: Library refresh (its line, Refresh Now, the refresh settings, and Clear All Playback Stats…), Library transfer (its hint, Export Library, Import Library…, and the import line), Backups (the backup settings and the restore list, each backup's row with its label and Restore…, which its menu holds too), and Duplicates (the scan's scope, Scan, where each group starts, and its line).
+  - the Resume card (`ResumeCard`), after Backups: the resume settings, built as the Backups card is, its values and checks in `admin/adminModel.ts` and its load and save in `admin/admin.ts` (`saveResumeSettings`), at layout key `resume`.
   - the settings cards' shared pieces: fields holding only the user's edits over the settings as last read, a whole-number field with its unit and hint, and Save, held by a flagged field and disabled by an empty one.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/DuplicateReview.tsx`
   - duplicate review, in place of admin's bar and tabs: its bar, each group with Keep All, each file's card with its thumbnail, details, rating, Keep this one, and menu, and the footer with its summary, Cancel, and the red delete button.
@@ -746,6 +768,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - version check, at start, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, given up after 10 seconds, which:
     - sets the server's version and capabilities from each check it answers, whether the server can't be reached, its library state, and its `settingsMessage`, popping up "Running with default settings" as a warning when a check first finds one.
     - sends `serverReady` and loads the presets only when the server goes from not ready to ready, with a library, where a check that finds no library or is answered with 401 makes it not ready.
+  - relays `resumePositionChanged` and `resumePositionsCleared` to the Library, whose tiles' bars follow them.
   - after each check the server answers, the build check, which fetches `/index.html` and, once the build it names differs from the page's own, says the server serves a different build, with one `last.log` line.
   - a running refresh's progress, cleared once it stops and on `resyncRequired`, and how a refresh ended as a popup, finished with its summary or failed as a warning.
   - "Reconnected." when Reconnecting… ends.
@@ -793,7 +816,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/serverBuildReload.ts`
   - the page's own reload onto the server's build: once the server serves a different build, Reconnecting… doesn't show, and nothing holds it, it sends its `last.log` line, waits for the answer a request's time limit at most, checks the holds again, keeps the reload place, and reloads.
 - `src/clients/web/ReelRoulette.WebUI/src/state/reloadPlace.ts`
-  - the page's place across a reload in the same tab, one `sessionStorage` entry (`rr_reload`): kept on `pagehide`, as the tab hides, and by a reload the page makes itself, from the player's `place` and admin's page; read once on start and dropped, reopening admin on its page, and, the first time the server is ready, the item through the player's `reopen`, keeping the item for a reload before it has reopened.
+  - the page's place across a reload in the same tab, one `sessionStorage` entry (`rr_reload`): kept on `pagehide`, as the tab hides, and by a reload the page makes itself, from the player's `place` and admin's page, the same moments settling the playing video's place on the server through the player's `settlePlace`; read once on start and dropped, reopening admin on its page, and, the first time the server is ready, the item through the player's `reopen`, keeping the item for a reload before it has reopened.
 - `src/clients/web/ReelRoulette.WebUI/src/state/deviceStore.ts`
   - the per-device store:
     - what the WebUI remembers on this device across a page refresh, one `localStorage` entry per setting as JSON under `rr_device.`, read with a fallback for a value missing, unreadable, or not accepted, with the shared checks that accept a true or false setting and a record of fields, and written best effort.
@@ -805,6 +828,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Previous and Next through history.
     - Stop, which unloads the playing item as a new play unloads the last, without Loading… or a play recorded, empties the history, and drops a random pick or history step still waiting, as a play the user started.
     - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, with a fresh media URL that counts no play, and empties the player silently when it can't be reopened or its media fails before it plays.
+    - counting each play once its media starts, through `POST /api/record-playback`, once per attempt, but a reopen's.
+    - resuming a library play and a history step at the place their answer carries, and saving where a video was left as it plays and as it settles, through `resumeSaves.ts`, a looping video by the same rules, with `settlePlace` for the page going.
     - whether playback waits for the user as Play shows, though not while a video moves on from its end as it repeats or autoplay goes on.
     - whether the media of the attempt playing now failed.
     - play/pause through the audio stage, a video whose pause is fading out counting as paused.
@@ -829,14 +854,16 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Auto-Pause's pause and resume, which resume a photo's timer with the time it had left without loading or recording the photo again, and hold playback in between, so an item that starts meanwhile starts paused for the resume to play, while a play, pause, or start the user makes since stands and ends the hold.
   - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
-  - A step through the history gets a fresh media URL through the play route, which counts its play unless Don't record plays is on, and the rating the route gives becomes the item's read.
+  - A step through the history gets a fresh media URL through the play route, which counts no play, and the rating the route gives becomes the item's read.
   - When an item's media fails, a video that had played gets a fresh URL that counts no play and plays on from where it was, waiting for the connection when needed.
   - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a URL not renewed since the media last played gets a fresh URL first.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a history step waits for its fresh media URL, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or given it a fresh URL.
-  - Records a play on start unless the server already did or Don't record plays is on, and relays playback steps to `last.log` without file names.
+  - Records each play once its media starts, through `POST /api/record-playback`, unless Don't record plays is on, and relays playback steps to `last.log` without file names.
   - Each play answer's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/resumeSaves.ts`
+  - the throttle of a playing video's place saves, one per 10 s of its time, and the settling saves, skipping one that repeats the last settled place once it has gone; one save goes at a time, each video's latest place waiting, a save unanswered after 10 s aborted, and as the page goes every waiting place goes at once with `keepalive`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/mediaFailure.ts`
   - why a file's media failed, from the server's answer to a `Range: bytes=0-0` request to its media URL (format, missing, or couldn't load), the messages and Skipped files texts for each, and the ten-skip limit.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/frameStep.ts`
@@ -1115,6 +1142,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - an item's metadata as the WebUI keeps it, each field null while it isn't set, its fields with their Info tab labels, the rule that reads typed release date text, locked to `shared/fixtures/release-date-text.json`, the name the app shows for an item, its title or else its file's name without its extension, which an untitled item's editor starts its Title at too.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionSync.ts`
   - pure SSE patch helpers for favorite, blacklist, playback, rating, and metadata fields on loaded tiles, matched by item id only, for one item or a batch.
+  - a loaded item's resume place, set, changed, or cleared from `resumePositionChanged`, which `resumePositionsCleared` becomes for each id it names (`applyResumePositionChanged`).
 - `src/clients/web/ReelRoulette.WebUI/src/selection/selection.ts`
   - a selection, which the Library and Tags tabs' use: the picked ids, whether selection is on, which ends when the last is taken out, Shift+click's range from the last one chosen in the order given, several added, as by Select all, ones removed, and one picked alone in a single change, which never ends selection on the way.
 - `src/clients/web/ReelRoulette.WebUI/src/library/librarySelection.ts`
@@ -1127,6 +1155,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Edit tags…, which hands what the menu acts on to the tag editor and shows the Tags tab unless its Discard changes? was cancelled.
     - Edit metadata… and Show info, on the selection, or on one item once the menu's read of it worked, which show the Info tab and hand it the items: Edit metadata… opens Selected file's editor on them, and Show info shows them, Show info's label and icon shared with the menus on the playing item.
     - Clear playback stats… after its confirmation (`POST /api/playback/clear-stats`).
+    - Clear resume points… after its confirmation (`POST /api/resume/clear`), beside Clear playback stats…, disabled while none of the items has a saved place, by the loaded tiles' places or the item summary's `resumeCount`.
     - Delete files…, after the control access check and its confirmation, which ends selection when it acts on the selection, so its answer never ends a later one (`POST /api/library/delete-files`), shows a notice for files that couldn't be deleted, and moves the player on, as Next does, when it deleted the playing item.
     - on one item, Copy title, Copy name, Copy path, and Show in File Manager through `fileLocation.ts`.
   - the menus' items, one list for both: each with its icon, the favorite and blacklist adds and removes only while they would change something, from a summary of what the menu acts on, or all four without one, Fetch from TMDB while one of the items is in an enabled source of movies, from the loaded tiles' sources or the item summary's `inMovieSourceCount`, or while that can't be told, as when the source list or the menu's read fails, Clear playback stats… disabled with its reason while nothing has stats to clear, and Delete file… for one item; and the summary of loaded tiles, whose count of items in sources of movies is unknown without the source list.
@@ -1145,6 +1174,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - Each pops up as Your actions with the file name, or for Copy title the shown name, as the second line, which `last.log` never gets.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryQuerySession.ts`
   - list-query window: first page, fill-on-scroll, hide/show, patch or reload, resync, and the filter and search of the query it shows, for Select all, and whether a new query changes them, which ends selection.
+  - places from the place events patched onto loaded tiles without reading the library again (`applyResumePositions`), replaying a query still on its way, whose answer may hold the places from before.
   - An event for one item or a batch of them, favorite and blacklist, rating, or metadata, takes the patch-or-reload rule for each item and then reloads the window once or patches every loaded tile it names.
   - A metadata change reloads when a title may have changed, since every sort breaks its ties by the title or else the file name and search matches titles, or a release date under the Release date sort or a released range, a loaded tile comparing its own, and an item not loaded counting as changed.
   - A favorite or blacklist on an item that is not loaded uses the event's previous values, and a rating change the event's rating and previous rating, which under Only unrated or a minimum rating reload only when the change takes a loaded tile out or brings an item in or takes it out, and under the Rating sort always.
@@ -1162,6 +1192,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the controller places the scroller's scrollbar in the tab's right margin and lays the rows out to the scroller's width less the right padding that keeps the tiles' width.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`
   - one item's grid tile element, changed in place only where it differs: the item's name, its title or else its file name without the extension, as the tile's tooltip and in its name bar, its image, the thumbnail and poster URL builders, filled favorite and blacklist badges, the playing icon every tile has, which shows only on the playing tile, the check icon beside the image, with its tooltip and selected mark, the shared `menu-surface` class every tile carries, and the class that rings the tile a menu acts on alone.
+  - the resume bar along a video's bottom, its width the place's share of the video, kept within 0 and 1 (`resumeShareOf`), added, resized, or removed in place.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridRows.ts`
   - the rows in view, kept by their place in the layout, with each item's tile kept by item id and moved into whichever row holds it, so scrolling, patches, further pages, reloads, and width changes create only the rows and tiles coming into view; an item loaded twice gets a tile in each place. The playing, selected, and menu marks change only the tiles whose mark differs, and tiles coming into view start marked. Each tile shows the image `shownPoster` picks.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryGridVirtualizer.ts`

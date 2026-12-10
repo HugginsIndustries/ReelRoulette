@@ -649,12 +649,7 @@ export function createLibrary(options: LibraryOptions): Library {
       if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
         return;
       }
-      const outcome = await requestPlayItem(
-        api,
-        itemId,
-        { clientId: store.identity.clientId, sessionId: store.identity.sessionId },
-        { recordPlayback: store.recordsPlays.peek() }
-      );
+      const outcome = await requestPlayItem(api, itemId);
 
       if (outcome.kind === "timedOut") {
         trace("warn", "library-play-timeout", { timeoutMs: PLAYBACK_REQUEST_TIMEOUT_MS });
@@ -691,7 +686,7 @@ export function createLibrary(options: LibraryOptions): Library {
       }
       panel.closeIfOverlay();
       trace("info", "library-play-success");
-      // The server recorded the play if plays count, and a file that can't play shows its message rather than being
+      // A library play resumes where the video was left, and a file that can't play shows its message rather than being
       // skipped.
       player.playCurrent({ origin: "library" });
     } catch (error) {
@@ -842,11 +837,14 @@ export function createLibrary(options: LibraryOptions): Library {
     return Array.isArray(listed) ? movieSourceIds(listed) : null;
   }
 
-  /** What a menu about to open knows of `ids`: the one item, read whole, or the summary of several. */
+  /**
+   * What a menu about to open knows of `ids`: the one item, read whole, with its summary, from its loaded tile or else
+   * from the server, whose single-item read carries no resume point, or the summary of several.
+   */
   async function readMenuFacts(ids: string[], abort: AbortSignal): Promise<MenuFacts | "unauthorized"> {
     if (ids.length === 1) {
-      const [item, movieSources] = await Promise.all([readMenuItem(ids[0]!, abort), readMovieSourceIds()]);
-      return item === "unauthorized" ? item : { summary: item && summarizeLoaded(ids, [item], movieSources), item };
+      const [item, summary] = await Promise.all([readMenuItem(ids[0]!, abort), readMenuSummary(ids, abort)]);
+      return item === "unauthorized" || summary === "unauthorized" ? "unauthorized" : { summary: item && summary, item };
     }
     const summary = await readMenuSummary(ids, abort);
     return summary === "unauthorized" ? summary : { summary, item: null };
@@ -1014,6 +1012,13 @@ export function createLibrary(options: LibraryOptions): Library {
   });
   connection.on("playbackRecorded", (payload) => {
     void session.applyPlayback(payload);
+  });
+  // A settling save's place, or a clear's, on this device or another, moves or drops the tile's bar.
+  connection.on("resumePositionChanged", (payload) => {
+    void session.applyResumePositions([payload]);
+  });
+  connection.on("resumePositionsCleared", (payload) => {
+    void session.applyResumePositions(payload.itemIds.map((itemId) => ({ itemId, position: null })));
   });
   // Under Only unrated, a minimum rating, or the rating sort, a rating change can take a tile out, bring an item in, or
   // move one.

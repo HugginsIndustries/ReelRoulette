@@ -27,6 +27,7 @@ public sealed class ThumbnailResponseTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, coreSettings, state, log),
+            new VideoProbeService(),
             _appData);
     }
 

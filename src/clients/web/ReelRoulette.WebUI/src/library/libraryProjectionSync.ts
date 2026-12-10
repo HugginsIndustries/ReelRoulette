@@ -1,8 +1,9 @@
 import type { ItemMetadataChange, ItemRatingChange, ItemStateChange, ServerEventPayloads } from "../types/serverContracts";
 import { METADATA_FIELDS, type ItemMetadata } from "./itemMetadata";
-import { parseUtcMs, type LibraryProjectionItem } from "./libraryProjectionModel";
+import { parseUtcMs, type LibraryProjectionItem, type ResumePosition } from "./libraryProjectionModel";
 
 export type PlaybackRecordedPayload = ServerEventPayloads["playbackRecorded"];
+export type ResumePositionChangedPayload = ServerEventPayloads["resumePositionChanged"];
 
 /** The loaded tiles by catalog id, built once per event so a batch looks each of its items up at once. */
 export type ProjectionItemIndex = ReadonlyMap<string, LibraryProjectionItem>;
@@ -73,4 +74,18 @@ export function applyPlaybackRecorded(index: ProjectionItemIndex, payload: Playb
   item.playCount = payload.playCount;
   item.lastPlayedUtcMs = lastPlayedUtcMs;
   return true;
+}
+
+/** Puts the event's place, or none once it was cleared, on the loaded tile with its id, saying whether it changed. */
+export function applyResumePositionChanged(index: ProjectionItemIndex, payload: ResumePositionChangedPayload): boolean {
+  const item = findProjectionItem(index, payload.itemId);
+  if (!item || sameResumePosition(item.resumePosition, payload.position)) {
+    return false;
+  }
+  item.resumePosition = payload.position ? { ...payload.position } : null;
+  return true;
+}
+
+function sameResumePosition(a: ResumePosition | null, b: ResumePosition | null): boolean {
+  return a === b || (a !== null && b !== null && a.positionSeconds === b.positionSeconds && a.durationSeconds === b.durationSeconds);
 }

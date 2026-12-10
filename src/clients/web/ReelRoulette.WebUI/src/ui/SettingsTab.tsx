@@ -856,7 +856,7 @@ function DeveloperSettings() {
       <Checkbox
         id="settings-dont-record-plays"
         label="Don't record plays in this profile"
-        hint="Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on."
+        hint="Plays in this profile leave play counts, last played times, and where videos were left as they were. The player shows Counts disabled while this is on."
         checked={store.dontRecordPlays.value}
         onChange={store.setDontRecordPlays}
       />

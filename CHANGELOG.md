@@ -9,12 +9,15 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 - **Pages follow updates:** after ReelRoulette updates, each open page reloads itself to load the new version, as soon as that would lose nothing, such as changes you haven't applied, an open dialog, or a save on its way, and brings back what was playing. Until then, the update notice shows as before.
 - **Reloads pick up where you were:** reloading the page brings back the video or photo that was playing, at the same place and without counting another play, and reopens the admin section on the page it showed. A new tab, or starting the installed app afresh, still opens with nothing playing.
+- **Pick up where you left off:** ReelRoulette remembers where you left each video, on every device. Playing it again from the library, or stepping back to it with Previous or Next, picks up there, while a random pick still starts from the beginning. Library tiles show how far into a video you got with a thin bar, filled orange over a dark gray track like the time bar. A video watched to its end starts over next time, **Clear resume points…** in the Library's menus makes chosen videos start over, apart from their play counts, and a new **Resume** card in the admin section sets how this works or turns it off.
 - **Stop:** the player's menu, the menu on the playing file's name in the top bar, and a new button beside Current file in the Info tab stop playback, leaving the player as it is when ReelRoulette opens, with your history starting over. Stop asks first while Current file's metadata has changes you haven't saved.
 
 ### Changed
 
 - **Selected file follows your selection:** the Info tab's Selected file now always shows what's selected in the Library, as you select, with or without Show info, and empties when the selection ends. Show info or Edit metadata… on a tile selects that tile, so a tap on another tile then adds it to the selection, and a new **Clear selection** button beside Selected file ends the selection from the Info tab.
 - **Nothing playing:** with nothing playing, the Info tab's Current file now says "Nothing is playing."
+- **Plays count once they start:** a video now counts as played once it starts playing, and a photo once it shows, so a file that fails to load no longer adds to its plays or its last played time.
+- **Probing videos:** a library refresh now reads each video's formats along with its length, and shows "Probing videos" where it showed "Scanning durations", and admin's Library refresh card offers Reprobe videos on the next refresh in place of Rescan durations on the next refresh. The first refresh after updating reads every video once, which takes several minutes on a large library, and later refreshes read only new or changed videos.
 
 ### Deprecated
 
@@ -23,6 +26,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 ### Fixed
 
 - **Backups while backups are off:** Importing or restoring a library while backups are turned off no longer deletes older backups. Only the ones taken before an import, a restore, or an upgrade are still trimmed, to the newest two.
+- **Replaced videos:** a video replaced by another file of the same name now gets the new file's length on the next library refresh, rather than keeping the old file's, and its new thumbnail's frame is picked from across that length.
 
 ### Security
 

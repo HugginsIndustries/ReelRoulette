@@ -189,6 +189,10 @@ function video(): HTMLVideoElement {
   return document.getElementById("video") as HTMLVideoElement;
 }
 
+function photo(): HTMLImageElement {
+  return screen.getByAltText("Photo") as HTMLImageElement;
+}
+
 /** Diagnostics' rows, by their labels. */
 function diagnostics(): Record<string, string> {
   const list = settingsPage().querySelector("dl.diag")!;
@@ -1017,6 +1021,8 @@ describe("Advance after", () => {
     fireEvent.click(playerButton("Autoplay"));
     fireEvent.click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await flush();
+    fireEvent.load(photo());
+    await flush();
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
     expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
 
@@ -1051,6 +1057,7 @@ describe("Advance after", () => {
     fireEvent.click(playerButton("Autoplay"));
     fireEvent.click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await flush();
+    fireEvent.load(photo());
     await vi.advanceTimersByTimeAsync(5_000);
 
     // The panel covers the player, so Auto-Pause holds the photo's timer.
@@ -1418,7 +1425,7 @@ describe("the Developer section", () => {
     const section = box.closest("section")!;
     expect(section.querySelector("h3")!.textContent).toBe("Developer");
     expect(box.checked).toBe(false);
-    expect(hintOf(box)).toBe("Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on.");
+    expect(hintOf(box)).toBe("Plays in this profile leave play counts, last played times, and where videos were left as they were. The player shows Counts disabled while this is on.");
     const measurements = checkbox(LAYOUT_MEASUREMENTS);
     expect(new Set(section.querySelectorAll("input, button"))).toEqual(new Set([box, measurements]));
     expect(measurements.checked).toBe(false);

@@ -17,10 +17,11 @@ import {
   applyItemRatingChanged,
   applyItemStateChanged,
   applyPlaybackRecorded,
+  applyResumePositionChanged,
   findProjectionItem,
   indexProjectionItems
 } from "./libraryProjectionSync";
-import type { PlaybackRecordedPayload } from "./libraryProjectionSync";
+import type { PlaybackRecordedPayload, ResumePositionChangedPayload } from "./libraryProjectionSync";
 
 export const LIBRARY_QUERY_WINDOW_SIZE = 200;
 /** The server's query limit, so a reload of up to this many loaded tiles is one request. */
@@ -148,6 +149,11 @@ export interface LibraryQuerySession {
    */
   applyFavorites(changes: readonly ItemStateChange[]): Promise<void>;
   applyPlayback(payload: PlaybackRecordedPayload): Promise<void>;
+  /**
+   * Puts each video's place, or none, on its loaded tile, one event's, a settling save's or a clear's. No filter or sort
+   * reads it, so only an open query, which may answer with the places from before, is replayed.
+   */
+  applyResumePositions(changes: readonly ResumePositionChangedPayload[]): Promise<void>;
   applyTags(payload: ItemTagsChange): Promise<void>;
   /** Applies one event's rating changes, one item's or a batch's, as `applyFavorites` does. */
   applyRatings(changes: readonly ItemRatingChange[]): Promise<void>;
@@ -619,6 +625,24 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         return;
       }
       if (applyPlaybackRecorded(index, payload)) {
+        notify({ scroll: "keep", statusMessage: null });
+      }
+    },
+    async applyResumePositions(changes) {
+      if (!hasResult && !inFlight) {
+        return;
+      }
+      const replay = libraryQueryReplayKind(inFlight, "patch");
+      if (replay) {
+        await run(replay);
+        return;
+      }
+      const index = indexProjectionItems(items);
+      let changed = false;
+      for (const change of changes) {
+        changed = applyResumePositionChanged(index, change) || changed;
+      }
+      if (changed) {
         notify({ scroll: "keep", statusMessage: null });
       }
     },

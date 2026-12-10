@@ -299,9 +299,10 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 
 ### Library catalog
 
-- The server opens `library.db` in the roaming directory, or the data folder override, at startup (`user_version` 14).
-- A `user_version` 2 or 3 catalog, from v0.14.x or earlier, 13, from v0.15.x, or 4 through 12, from a development build, is upgraded in place on that start in one transaction, one step per version, and `last.log` records how long it took; an interrupted upgrade leaves the older catalog as it was.
+- The server opens `library.db` in the roaming directory, or the data folder override, at startup (`user_version` 15).
+- A `user_version` 2 or 3 catalog, from v0.14.x or earlier, 13, from v0.15.x, 14, from v0.16.x, or 4 through 12, from a development build, is upgraded in place on that start in one transaction, one step per version, and `last.log` records how long it took; an interrupted upgrade leaves the older catalog as it was.
 - The upgrade from version 3 clears every stored peak, so the next refresh scans every video with audio again to measure its true peak, one video at a time, which takes hours for a large library on a network share.
+- The upgrade from version 14 adds no probe results, so the next refresh probes every video once, a few at a time: about 11 minutes for 20,319 videos on a network share (inferred from rates measured 2026-12-09 on a Ryzen 9 7950X, with the media on a NAS over SMB 3.0 and 2.5 GbE).
 - After a newer build has opened a data folder, do not run v0.14.0 against it: v0.14.0 moves a catalog it does not recognize aside and then deletes its backups.
 - Presets, profiles, and thumbnail revision, width, and height live in the catalog. Core settings stay in `core-settings.json`.
 - `GET /api/library/catalog-checkpoint` writes a standalone copy of `library.db`, with presets, profiles, and thumbnail metadata, which admin's Export Library downloads.

@@ -74,34 +74,17 @@ export function getDeviceName(): string {
   return `${prefix} (${platform}${ua ? `; ${ua.slice(0, 40)}` : ""})`;
 }
 
-export interface PlayItemOptions {
-  /**
-   * False counts no play and publishes no `playbackRecorded`: for a fresh media URL for an item already playing, or
-   * for any play while Don't record plays is on. Defaults to true, sending the default body.
-   */
-  recordPlayback?: boolean;
-}
-
 /**
  * Plays an item through `POST /api/play/{itemId}`, waiting at most `PLAYBACK_REQUEST_TIMEOUT_MS`, as `withTimeout`
- * waits. A refusal answers a `PlayItemFailure`, read as `refusalError` reads it. A request that couldn't reach the
- * server fails with a `ServerUnreachableError`, a 401 with the `UnauthorizedError` of `api.postJson`, and a success whose
- * body isn't JSON with an `UnexpectedResponseError`.
+ * waits. It records no play: the player records one once the item's media starts. A refusal answers a
+ * `PlayItemFailure`, read as `refusalError` reads it. A request that couldn't reach the server fails with a
+ * `ServerUnreachableError`, a 401 with the `UnauthorizedError` of `api.postJson`, and a success whose body isn't JSON
+ * with an `UnexpectedResponseError`.
  */
-export function requestPlayItem(
-  api: Pick<AppApi, "postJson">,
-  itemId: string,
-  identity: { clientId: string; sessionId: string },
-  options: PlayItemOptions = {}
-): Promise<TimedOutcome<PlayItemResult>> {
+export function requestPlayItem(api: Pick<AppApi, "postJson">, itemId: string): Promise<TimedOutcome<PlayItemResult>> {
   return withTimeout(async (signal): Promise<PlayItemResult> => {
-    const body = {
-      clientId: identity.clientId,
-      sessionId: identity.sessionId,
-      ...(options.recordPlayback === false ? { recordPlayback: false } : {})
-    };
     try {
-      return { ok: true, response: await api.postJson("/api/play/{itemId}", body, { params: { itemId }, signal }) };
+      return { ok: true, response: await api.postJson("/api/play/{itemId}", undefined, { params: { itemId }, signal }) };
     } catch (error) {
       if (error instanceof HttpStatusError && !(error instanceof UnauthorizedError)) {
         return { ok: false, refusal: error };

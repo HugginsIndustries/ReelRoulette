@@ -23,7 +23,7 @@ function activateAll(store: ReturnType<typeof setup>["store"]): void {
   store.libraryState.value = "newer";
   store.loading.hold("pick");
   vi.advanceTimersByTime(500);
-  store.refreshProgress.value = { stage: "Scanning durations", percent: 40, line: "16 of 40 videos" };
+  store.refreshProgress.value = { stage: "Probing videos", percent: 40, line: "16 of 40 videos" };
 }
 
 describe("lasting states", () => {
@@ -167,7 +167,7 @@ describe("lasting states", () => {
     store.reconnecting.value = true;
     store.libraryState.value = "newer";
     store.libraryMessage.value = "The library was saved by a newer version.";
-    store.refreshProgress.value = { stage: "Scanning durations", percent: 40, line: "16 of 40 videos" };
+    store.refreshProgress.value = { stage: "Probing videos", percent: 40, line: "16 of 40 videos" };
     expect(activeLastingStates(store).map((state) => state.detail)).toEqual([
       "The connection to the server was lost. ReelRoulette keeps trying.",
       "The library was saved by a newer version.",
@@ -207,10 +207,10 @@ describe("lasting states", () => {
     store.refreshProgress.value = { stage: "Refreshing sources", percent: 0, line: null };
     store.refreshProgress.value = { stage: "Refreshing sources", percent: 50, line: "Source 1 of 2" };
     store.refreshProgress.value = { stage: "Refreshing sources", percent: 75, line: "10 of 20 new files" };
-    store.refreshProgress.value = { stage: "Scanning durations", percent: 0, line: null };
-    store.refreshProgress.value = { stage: "Scanning durations", percent: 50, line: "20 of 40 videos" };
+    store.refreshProgress.value = { stage: "Probing videos", percent: 0, line: null };
+    store.refreshProgress.value = { stage: "Probing videos", percent: 50, line: "20 of 40 videos" };
     // The second line, which the indicator never shows, relays nothing either.
-    expect(relayed).toEqual(["status=Library refresh: Refreshing sources (0%)", "status=Library refresh: Scanning durations (0%)"]);
+    expect(relayed).toEqual(["status=Library refresh: Refreshing sources (0%)", "status=Library refresh: Probing videos (0%)"]);
   });
 
   it("words the server without a library's message and Play's notice", () => {

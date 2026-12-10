@@ -188,26 +188,4 @@ public sealed class LibraryCatalogSchema2Tests
         command.Parameters.AddWithValue("$fold", tagName.ToLowerInvariant());
         command.ExecuteNonQuery();
     }
-
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rr-schema2-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(Path, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-        }
-    }
 }

@@ -20,6 +20,7 @@ public static class LibraryRouteGate
         "/api/web-runtime/settings",
         "/api/backup/settings",
         "/api/refresh/settings",
+        "/api/resume/settings",
         "/api/logs/client",
         "/api/library/import",
         "/api/library/backups",

@@ -15,7 +15,7 @@ public sealed class ServerRuntimeOptions
     public bool AutoRefreshEnabled { get; set; } = true;
     public int AutoRefreshIntervalMinutes { get; set; } = 15;
     public bool ForceRescanLoudness { get; set; }
-    public bool ForceRescanDuration { get; set; }
+    public bool ForceReprobeVideos { get; set; }
     public int FingerprintScanMaxDegreeOfParallelism { get; set; } = 4;
     public bool BackupEnabled { get; set; } = true;
     public int MinimumBackupGapMinutes { get; set; } = 360;

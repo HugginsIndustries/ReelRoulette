@@ -124,6 +124,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     thumbnailWidth: null,
     thumbnailHeight: null,
     poster: null,
+    resumePosition: null,
     ...overrides
   };
 }

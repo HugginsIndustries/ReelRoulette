@@ -76,6 +76,7 @@ function item(id: string, overrides: Partial<LibraryProjectionItem> = {}): Libra
     thumbnailWidth: 160,
     thumbnailHeight: 90,
     poster: null,
+    resumePosition: null,
     ...overrides
   };
 }
@@ -476,6 +477,48 @@ describe("libraryQuerySession", () => {
     await session.applyPlayback(played("a", 4));
     expect(calls).toBe(afterSort + 1);
     expect(session.snapshot().scrollTop).toBe(0);
+  });
+
+  it("puts a video's place on its loaded tile and clears it under any sort without reading the window again", async () => {
+    let calls = 0;
+    const session = createLibraryQuerySession(async () => {
+      calls += 1;
+      return page([item("a"), item("b")], 2, 2);
+    });
+    await session.ensureLoaded(createDefaultFilterState(), controls({ sortMode: "LastPlayed", sortDescending: true }));
+    session.setOverlayVisible(false);
+    const places = () => session.snapshot().items.map((entry) => entry.resumePosition);
+
+    await session.applyResumePositions([{ itemId: "b", position: { positionSeconds: 30, durationSeconds: 120 } }]);
+    expect(places()).toEqual([null, { positionSeconds: 30, durationSeconds: 120 }]);
+    await session.applyResumePositions([{ itemId: "b", position: null }]);
+    await session.applyResumePositions([{ itemId: "other", position: { positionSeconds: 10, durationSeconds: 60 } }]);
+    expect(places()).toEqual([null, null]);
+    expect(calls).toBe(1);
+  });
+
+  it("reads the window again for a place that changes while a query is open, which may answer from before it", async () => {
+    let release: (page: LibraryQueryPage) => void = () => {};
+    const calls: number[] = [];
+    const place = { positionSeconds: 30, durationSeconds: 120 };
+    const session = createLibraryQuerySession(async (request) => {
+      calls.push(request.offset);
+      if (calls.length === 1) {
+        return await new Promise<LibraryQueryPage>((resolve) => {
+          release = resolve;
+        });
+      }
+      return page([item("a", { resumePosition: place })], 1, 1);
+    });
+    const loading = session.ensureLoaded(createDefaultFilterState(), controls());
+    await Promise.resolve();
+
+    const applying = session.applyResumePositions([{ itemId: "a", position: place }]);
+    release(page([item("a")], 1, 1));
+    await Promise.all([loading, applying]);
+
+    expect(calls).toHaveLength(2);
+    expect(session.snapshot().items[0]?.resumePosition).toEqual(place);
   });
 
   it("resync reloads the loaded window through list query", async () => {

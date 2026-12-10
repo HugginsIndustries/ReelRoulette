@@ -250,7 +250,7 @@ public enum LibraryCatalogVisibilityKind
 
 public static class LibraryCatalogStore
 {
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
 
     /// <summary>The default profile's fixed id. It always shows every source and can't be deleted.</summary>
     public const string DefaultProfileId = "default";
@@ -386,6 +386,13 @@ public static class LibraryCatalogStore
         ALTER TABLE items ADD COLUMN tmdb_poster_path TEXT NULL;
         """;
 
+    /// <summary>The probe result's columns, as the 14 to 15 step adds them. Adding a column rewrites no rows.</summary>
+    private const string Schema15ProbeSql = """
+        ALTER TABLE items ADD COLUMN probe TEXT NULL;
+        ALTER TABLE items ADD COLUMN probe_file_size_bytes INTEGER NULL;
+        ALTER TABLE items ADD COLUMN probe_last_write_time_utc INTEGER NULL;
+        """;
+
     /// <summary>
     /// The profile tables, which a new catalog gets and the 9 to 10 step adds, with the default profile. A later change
     /// to them needs a step and SQL of its own.
@@ -499,6 +506,20 @@ public static class LibraryCatalogStore
         ) WITHOUT ROWID;
         """;
 
+    /// <summary>
+    /// Where each video was left, which a new catalog gets and the 14 to 15 step adds: the place, the player's duration it
+    /// was saved against, and when it was saved, in ticks, one row per video, which the server's
+    /// <c>ResumePositionService</c> keeps by the resume settings. A later change to it needs a step and SQL of its own.
+    /// </summary>
+    private const string ResumePositionsSql = """
+        CREATE TABLE resume_positions (
+            item_id TEXT PRIMARY KEY,
+            position_ticks INTEGER NOT NULL,
+            duration_ticks INTEGER NOT NULL,
+            saved_utc INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        """;
+
     private static readonly string[] Schema2Tables =
     [
         "sources",
@@ -516,6 +537,8 @@ public static class LibraryCatalogStore
         [.. Schema10Tables, "tag_differing_profiles", "category_differing_profiles", "preset_differing_profiles"];
 
     private static readonly string[] Schema12Tables = [.. Schema11Tables, "profile_picks", "profile_recent_picks"];
+
+    private static readonly string[] Schema15Tables = [.. Schema12Tables, "resume_positions"];
 
     private static readonly string[] Schema2ItemColumns =
     [
@@ -546,6 +569,9 @@ public static class LibraryCatalogStore
         "tmdb_poster_path"
     ];
 
+    private static readonly string[] Schema15ItemColumns =
+        [.. Schema14ItemColumns, "probe", "probe_file_size_bytes", "probe_last_write_time_utc"];
+
     /// <summary>The tables and <c>items</c> columns a catalog at one schema version must have.</summary>
     private sealed record SchemaRequirements(string[] Tables, string[] ItemColumns);
 
@@ -564,7 +590,8 @@ public static class LibraryCatalogStore
         [11] = new(Schema11Tables, Schema9ItemColumns),
         [12] = new(Schema12Tables, Schema9ItemColumns),
         [13] = new(Schema12Tables, Schema9ItemColumns),
-        [14] = new(Schema12Tables, Schema14ItemColumns)
+        [14] = new(Schema12Tables, Schema14ItemColumns),
+        [15] = new(Schema15Tables, Schema15ItemColumns)
     };
 
     /// <summary>
@@ -585,7 +612,8 @@ public static class LibraryCatalogStore
         [10] = UpgradeSchema10To11,
         [11] = UpgradeSchema11To12,
         [12] = UpgradeSchema12To13,
-        [13] = UpgradeSchema13To14
+        [13] = UpgradeSchema13To14,
+        [14] = UpgradeSchema14To15
     };
 
     /// <summary>
@@ -934,6 +962,18 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, Schema14MetadataSql);
         KeyTagsById(connection, transaction);
         Execute(connection, transaction, Schema14MoviesSql);
+    }
+
+    /// <summary>
+    /// Schema version 14 to 15, v0.17.0's step: adds each video's probe result, none for every item, since the first
+    /// refresh after the upgrade probes every video (see <see cref="Playback.VideoProbe"/>): the result as compact JSON,
+    /// and the size and write time, in ticks, of the file it was read from. Then it adds where each video was left (see
+    /// <see cref="ResumePositionsSql"/>), none for every video.
+    /// </summary>
+    private static void UpgradeSchema14To15(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, Schema15ProbeSql);
+        Execute(connection, transaction, ResumePositionsSql);
     }
 
     /// <summary>
@@ -1560,7 +1600,10 @@ public static class LibraryCatalogStore
                 tmdb_id INTEGER NULL,
                 tmdb_edition TEXT NULL,
                 tmdb_fetched_utc INTEGER NULL,
-                tmdb_poster_path TEXT NULL
+                tmdb_poster_path TEXT NULL,
+                probe TEXT NULL,
+                probe_file_size_bytes INTEGER NULL,
+                probe_last_write_time_utc INTEGER NULL
             );
             CREATE TABLE categories (
                 id TEXT PRIMARY KEY,
@@ -1592,6 +1635,7 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, ProfileTablesSql);
         Execute(connection, transaction, CategoryAndPresetVisibilityTablesSql);
         Execute(connection, transaction, ProfileStateSql);
+        Execute(connection, transaction, ResumePositionsSql);
 
         Execute(
             connection,

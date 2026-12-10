@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Core.Randomization;
 using Xunit;
 
@@ -8,7 +9,7 @@ namespace ReelRoulette.Core.Tests;
 public sealed class LibraryCatalogSessionTests
 {
     [Fact]
-    public void FavoriteAndDurationUpdates_OnTwoConnections_BothRemain()
+    public void FavoriteAndProbeUpdates_OnTwoConnections_BothRemain()
     {
         using var dir = new TempDirectory();
         var opened = CatalogOpen.Open(dir.Path);
@@ -23,7 +24,11 @@ public sealed class LibraryCatalogSessionTests
 
         var second = new LibraryCatalogSession(first.DatabasePath);
         Assert.True(Assert.Single(first.SetItemsFlag(["item-1"], CatalogItemFlag.Favorite, true)).Changed);
-        Assert.True(second.SetDuration("item-1", TimeSpan.FromSeconds(90.5).Ticks));
+        // A first result replaces none.
+        Assert.False(second.SetVideoProbe(
+            "item-1",
+            new VideoProbe { Format = "mov,mp4,m4a,3gp,3g2,mj2", DurationSeconds = 90.5 },
+            new FileStamp(1000, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc))));
 
         var item = Assert.Single(LibraryCatalogStore.Read(first.DatabasePath).Items);
         Assert.True(item.IsFavorite);
@@ -983,26 +988,4 @@ public sealed class LibraryCatalogSessionTests
 
     /// <summary>A path as the item JSON writes it, with its backslashes escaped on Windows.</summary>
     private static string Escaped(string path) => System.Text.Json.JsonSerializer.Serialize(path)[1..^1];
-
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rr-catalog-session-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(Path, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-        }
-    }
 }

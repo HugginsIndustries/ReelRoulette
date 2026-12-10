@@ -51,7 +51,7 @@ export function refreshStatus(overrides: RefreshStatusOverrides = {}): RefreshSt
         failed: 0,
         ...stages.fingerprintScan
       },
-      durationScan: { ...mediaScan, ...stages.durationScan },
+      videoProbe: { ...mediaScan, ...stages.videoProbe },
       loudnessScan: { ...mediaScan, ...stages.loudnessScan },
       thumbnailGeneration: {
         percent: 0,

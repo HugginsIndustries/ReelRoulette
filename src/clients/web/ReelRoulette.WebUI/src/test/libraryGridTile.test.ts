@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
-import { buildThumbnailUrl, createGridTile, type GridTileView } from "../library/libraryGridTile";
+import { buildThumbnailUrl, createGridTile, resumeShareOf, type GridTileView } from "../library/libraryGridTile";
 
 const THUMBNAIL = "http://localhost:51301/api/thumbnail/item-1?v=1a-2b";
 
@@ -11,13 +11,19 @@ const view: GridTileView = {
   name: "clip.mp4",
   imageUrl: THUMBNAIL,
   isFavorite: false,
-  isBlacklisted: false
+  isBlacklisted: false,
+  resumeShare: null
 };
 
 function badgeIcons(element: HTMLElement): string[] {
   return Array.from(element.querySelectorAll(".library-grid-tile-badge .library-grid-tile-badge-icon")).map(
     (icon) => icon.textContent ?? ""
   );
+}
+
+/** The width the tile gives its resume bar, or null without one. */
+function resumeBarWidth(element: HTMLElement): string | null {
+  return element.querySelector<HTMLElement>(".library-grid-tile-resume")?.style.width ?? null;
 }
 
 /** What changing a tile wrote to its elements. */
@@ -40,6 +46,19 @@ describe("buildThumbnailUrl", () => {
       "http://localhost:51301/api/thumbnail/abc%2Fdef?v=1a-2b"
     );
     expect(buildThumbnailUrl("http://localhost:51301", "abc", null)).toBe("http://localhost:51301/api/thumbnail/abc");
+  });
+});
+
+describe("resumeShareOf", () => {
+  it("is how far through the video the place is, kept within 0 to 1", () => {
+    expect(resumeShareOf({ positionSeconds: 30, durationSeconds: 120 })).toBe(0.25);
+    expect(resumeShareOf({ positionSeconds: 130, durationSeconds: 120 })).toBe(1);
+    expect(resumeShareOf({ positionSeconds: -5, durationSeconds: 120 })).toBe(0);
+  });
+
+  it("is null without a place or a duration to measure it by", () => {
+    expect(resumeShareOf(null)).toBeNull();
+    expect(resumeShareOf({ positionSeconds: 30, durationSeconds: 0 })).toBeNull();
   });
 });
 
@@ -75,6 +94,12 @@ describe("grid tile", () => {
     const both = createGridTile("item-1", { ...view, isFavorite: true, isBlacklisted: true }, false).element;
     expect(badgeIcons(both)).toEqual(["favorite", "thumb_down"]);
     expect(createGridTile("item-1", view, false).element.querySelector(".library-grid-tile-badge")).toBeNull();
+  });
+
+  it("shows a saved place as a bar as long as its share of the video, on the playing tile too, and none without one", () => {
+    expect(resumeBarWidth(createGridTile("item-1", { ...view, resumeShare: 0.25 }, false).element)).toBe("25%");
+    expect(resumeBarWidth(createGridTile("item-1", { ...view, resumeShare: 0.6 }, true).element)).toBe("60%");
+    expect(resumeBarWidth(createGridTile("item-1", view, false).element)).toBeNull();
   });
 
   it("marks only the playing tile", () => {
@@ -119,9 +144,9 @@ describe("grid tile", () => {
 
 describe("grid tile update", () => {
   it("writes nothing when nothing changed", () => {
-    const tile = createGridTile("item-1", { ...view, isFavorite: true }, false);
+    const tile = createGridTile("item-1", { ...view, isFavorite: true, resumeShare: 0.5 }, false);
 
-    expect(changesBy(tile.element, () => tile.update({ ...view, isFavorite: true }))).toHaveLength(0);
+    expect(changesBy(tile.element, () => tile.update({ ...view, isFavorite: true, resumeShare: 0.5 }))).toHaveLength(0);
     expect(changesBy(tile.element, () => tile.setSelected(false))).toHaveLength(0);
     tile.setSelected(true);
     expect(changesBy(tile.element, () => tile.setSelected(true))).toHaveLength(0);
@@ -155,6 +180,25 @@ describe("grid tile update", () => {
     const cleared = changesBy(tile.element, () => tile.update(view));
     expect(tile.element.querySelector(".library-grid-tile-badge")).toBeNull();
     expect(cleared.map((record) => Array.from(record.removedNodes))).toEqual([[badge]]);
+    expect(tile.element.querySelector("img")).toBe(image);
+  });
+
+  it("adds, lengthens, and removes the resume bar in place as the video's place changes", () => {
+    const tile = createGridTile("item-1", view, false);
+    const image = tile.element.querySelector("img");
+
+    tile.update({ ...view, resumeShare: 0.25 });
+    const bar = tile.element.querySelector(".library-grid-tile-resume");
+    expect(resumeBarWidth(tile.element)).toBe("25%");
+
+    const moved = changesBy(tile.element, () => tile.update({ ...view, resumeShare: 0.5 }));
+    expect(resumeBarWidth(tile.element)).toBe("50%");
+    expect(moved.map((record) => [record.target, record.attributeName])).toEqual([[bar, "style"]]);
+
+    tile.update(view);
+    expect(resumeBarWidth(tile.element)).toBeNull();
+    // Its track goes with it, so a tile without a place shows no empty bar.
+    expect(tile.element.querySelector(".library-grid-tile-resume-track")).toBeNull();
     expect(tile.element.querySelector("img")).toBe(image);
   });
 

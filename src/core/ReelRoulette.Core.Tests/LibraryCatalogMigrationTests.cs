@@ -57,6 +57,10 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(version, opened.MigratedFromSchemaVersion);
         Assert.Equal(DescribeNewCatalog(), CatalogSeedTests.DescribeSchema(opened.Session!.DatabasePath));
         Assert.Equal(before, CatalogSeed.DescribeItems(opened.Session.DatabasePath));
+        // No video has a probe result until the first refresh after the upgrade probes it, and none has a place.
+        Assert.Null(opened.Session.ReadVideoProbe("a"));
+        Assert.All(opened.Session.ReadRefreshItems(), item => Assert.Null(item.ProbeStamp));
+        Assert.Empty(opened.Session.ReadResumePositions(["a", "b"], DateTime.MinValue));
         Assert.Equal(
             new Dictionary<string, DateTime?> { ["a"] = Modified, ["b"] = null },
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
@@ -121,7 +125,7 @@ public sealed class LibraryCatalogMigrationTests
         var state = new ServerStateService(log);
         var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
         var refresh = new RefreshPipelineService(
-            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), dir.Path);
+            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), new VideoProbeService(), dir.Path);
         var transfer = new LibraryCatalogTransferService(
             host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), coreSettings, log, TimeProvider.System);
 
@@ -897,24 +901,5 @@ public sealed class LibraryCatalogMigrationTests
         }.ToString());
         connection.Open();
         return connection;
-    }
-
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rr-catalog-migration-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            if (Directory.Exists(Path))
-            {
-                Directory.Delete(Path, recursive: true);
-            }
-        }
     }
 }

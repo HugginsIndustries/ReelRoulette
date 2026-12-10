@@ -337,6 +337,71 @@ public sealed class PlaybackItemResponse
     public bool IsBlacklisted { get; set; }
     /// <summary>The rating in stars, from 0.5 to 5 in half-star steps, or null for none.</summary>
     public double? Rating { get; set; }
+
+    /// <summary>
+    /// Where the video was left, for a play request to resume from. Null for a photo, a video without a saved place, and a
+    /// random pick, which starts from the beginning.
+    /// </summary>
+    public ResumePosition? ResumePosition { get; set; }
+}
+
+/// <summary>Where a video was left, and the player's duration the place was saved against.</summary>
+public sealed class ResumePosition
+{
+    public double PositionSeconds { get; set; }
+    public double DurationSeconds { get; set; }
+}
+
+public sealed class ResumePositionSaveRequest
+{
+    public string? ItemId { get; set; }
+    public double PositionSeconds { get; set; }
+
+    /// <summary>The video's duration as the player has it.</summary>
+    public double DurationSeconds { get; set; }
+
+    /// <summary>
+    /// Whether the place settles, as when the video is paused or left or the page goes, so other devices' Library tiles
+    /// follow it. The throttled saves while a video plays don't.
+    /// </summary>
+    public bool Settles { get; set; }
+}
+
+/// <summary>A playback session's start: the item, what the browser plays, and whether its direct playback of the item failed.</summary>
+public sealed class PlaybackSessionCreateRequest
+{
+    public string ItemId { get; set; } = string.Empty;
+    public PlaybackHints Hints { get; set; } = new();
+
+    /// <summary>
+    /// The browser failed to play the item directly, so the session transcodes it. Nothing remembers it: the next session
+    /// for the item tries direct playback again.
+    /// </summary>
+    public bool DirectPlaybackFailed { get; set; }
+}
+
+/// <summary>
+/// What the browser plays, by the fixed keys the server names containers and codecs by: the containers it plays as one
+/// file, and the video and audio codecs it decodes in MP4.
+/// </summary>
+public sealed class PlaybackHints
+{
+    public List<string> Containers { get; set; } = [];
+    public List<string> VideoCodecs { get; set; } = [];
+    public List<string> AudioCodecs { get; set; } = [];
+}
+
+/// <summary>A playback session: how its item plays, and why, and its stream.</summary>
+public sealed class PlaybackSessionResponse
+{
+    public string PlaybackSessionId { get; set; } = string.Empty;
+    public string ItemId { get; set; } = string.Empty;
+    public string Mode { get; set; } = string.Empty;
+    public string Delivery { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>The item's media URL for a direct session, or null for a remux or transcode, which the server can't stream yet.</summary>
+    public string? StreamUrl { get; set; }
 }
 
 public sealed class FavoriteRequest
@@ -375,18 +440,6 @@ public sealed class RecordPlaybackRequest
     public string? ClientId { get; set; }
     public string? SessionId { get; set; }
     public string ItemId { get; set; } = string.Empty;
-}
-
-public sealed class PlayItemRequest
-{
-    public string? ClientId { get; set; }
-    public string? SessionId { get; set; }
-
-    /// <summary>
-    /// Whether the play counts, recording it and publishing <c>playbackRecorded</c>. False gets a fresh media URL for an
-    /// item already playing, or plays an item without counting while Don't record plays is on.
-    /// </summary>
-    public bool RecordPlayback { get; set; } = true;
 }
 
 /// <summary>Names either every item, with <see cref="AllItems"/>, or the items in <see cref="ItemIds"/>, never both.</summary>
@@ -871,7 +924,7 @@ public sealed class RefreshSettingsSnapshot
     public bool AutoRefreshEnabled { get; set; } = true;
     public int AutoRefreshIntervalMinutes { get; set; } = 15;
     public bool ForceRescanLoudness { get; set; }
-    public bool ForceRescanDuration { get; set; }
+    public bool ForceReprobeVideos { get; set; }
 
     /// <summary>
     /// Max parallel fingerprint hash operations during refresh (clamped server-side).
@@ -885,7 +938,7 @@ public sealed class RefreshSettingsUpdateRequest
     public bool? AutoRefreshEnabled { get; set; }
     public int? AutoRefreshIntervalMinutes { get; set; }
     public bool? ForceRescanLoudness { get; set; }
-    public bool? ForceRescanDuration { get; set; }
+    public bool? ForceReprobeVideos { get; set; }
     public int? FingerprintScanMaxDegreeOfParallelism { get; set; }
 }
 
@@ -906,6 +959,38 @@ public sealed class BackupSettingsUpdateRequest
     public int? MinimumBackupGapMinutes { get; set; }
     public int? NumberOfBackups { get; set; }
     public int? DailyBackupDays { get; set; }
+}
+
+/// <summary>
+/// How the server keeps where each video was left. The windows and the minimum length default to Jellyfin's
+/// <c>MinResumePct</c> 5, <c>MaxResumePct</c> 90, and <c>MinResumeDurationSeconds</c> 300
+/// (https://raw.githubusercontent.com/jellyfin/jellyfin/master/MediaBrowser.Model/Configuration/ServerConfiguration.cs).
+/// </summary>
+public sealed class ResumeSettingsSnapshot
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The share of a video at its start, in percent, where a save changes nothing.</summary>
+    public int StartWindowPercent { get; set; } = 5;
+
+    /// <summary>The share of a video at its end, in percent, where a save counts the video as finished and clears its place.</summary>
+    public int EndWindowPercent { get; set; } = 10;
+
+    /// <summary>The length below which a video keeps no place, in minutes; 0 keeps one for every video.</summary>
+    public int MinimumLengthMinutes { get; set; } = 5;
+
+    /// <summary>How long a place is kept after it was last saved, in days.</summary>
+    public int RetentionDays { get; set; } = 365;
+}
+
+/// <summary>A resume settings save: each field left out or null keeps its stored value.</summary>
+public sealed class ResumeSettingsUpdateRequest
+{
+    public bool? Enabled { get; set; }
+    public int? StartWindowPercent { get; set; }
+    public int? EndWindowPercent { get; set; }
+    public int? MinimumLengthMinutes { get; set; }
+    public int? RetentionDays { get; set; }
 }
 
 public sealed class WebRuntimeSettingsSnapshot
@@ -1044,7 +1129,7 @@ public sealed class RefreshStages
     public RefreshNameSortKeysStage NameSortKeys { get; set; } = new();
     public RefreshTmdbMetadataStage TmdbMetadata { get; set; } = new();
     public RefreshFingerprintStage FingerprintScan { get; set; } = new();
-    public RefreshMediaScanStage DurationScan { get; set; } = new();
+    public RefreshMediaScanStage VideoProbe { get; set; } = new();
     public RefreshMediaScanStage LoudnessScan { get; set; } = new();
     public RefreshThumbnailStage ThumbnailGeneration { get; set; } = new();
 }
@@ -1280,6 +1365,33 @@ public sealed class PlaybackRecordedPayload
     public int PlayCount { get; set; }
     public DateTime LastPlayedUtc { get; set; }
     public DateTime? PreviousLastPlayedUtc { get; set; }
+}
+
+/// <summary>Clear resume points…: the items whose saved places to clear.</summary>
+public sealed class ResumeClearRequest
+{
+    public List<string>? ItemIds { get; set; }
+}
+
+/// <summary>A clear of saved places: how many of the named items are in the library, whether or not they had one.</summary>
+public sealed class ResumeClearResponse
+{
+    public int Count { get; set; }
+}
+
+/// <summary>The items whose saved places Clear resume points… cleared.</summary>
+public sealed class ResumePositionsClearedPayload
+{
+    public List<string> ItemIds { get; set; } = [];
+}
+
+/// <summary>Where a video was left, after a settling save saved it, or none after a save cleared it.</summary>
+public sealed class ResumePositionChangedPayload
+{
+    public string ItemId { get; set; } = string.Empty;
+
+    /// <summary>The place now saved, or null once it was cleared.</summary>
+    public ResumePosition? Position { get; set; }
 }
 
 /// <summary>The items whose posters a TMDB fetch saved or removed.</summary>
@@ -1588,6 +1700,9 @@ public sealed class LibraryItemSummaryResponse
 
     /// <summary>How many are in enabled sources of movies, where Fetch from TMDB finds its movies.</summary>
     public int InMovieSourceCount { get; set; }
+
+    /// <summary>How many have a resume point to clear: a saved place, while resume is on.</summary>
+    public int ResumeCount { get; set; }
 
     /// <summary>The items' figures together, when the request asked for them, or null.</summary>
     public LibraryItemSummaryDetails? Details { get; set; }

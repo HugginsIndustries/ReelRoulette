@@ -1,4 +1,5 @@
 import { MENU_TARGET_CLASS } from "../ui/menuModel";
+import type { ResumePosition } from "./libraryProjectionModel";
 
 export function buildThumbnailUrl(apiBaseUrl: string, itemId: string, version: string | null = null): string {
   return buildItemImageUrl(apiBaseUrl, "thumbnail", itemId, version);
@@ -36,6 +37,16 @@ export interface GridTileView {
   imageUrl: string | null;
   isFavorite: boolean;
   isBlacklisted: boolean;
+  /** How far through the video its saved place is, from 0 to 1, or null for an item without one. */
+  resumeShare: number | null;
+}
+
+/** How far through the video `position` is, from 0 to 1, or null without a place or a duration to measure it by. */
+export function resumeShareOf(position: ResumePosition | null): number | null {
+  if (!position || !(position.durationSeconds > 0)) {
+    return null;
+  }
+  return Math.min(1, Math.max(0, position.positionSeconds / position.durationSeconds));
 }
 
 /** One item's tile, kept while it stays in view and changed in place. */
@@ -81,7 +92,8 @@ function tileImage(url: string): HTMLImageElement {
  * without changing the tiles. The name is the whole tile's tooltip, and shows in the name bar with the Settings
  * tab's option. The check icon sits beside the image rather than on it, so a selected tile's image is inset
  * and dims on its own while the icon stays put; the stylesheet shows it while selecting or with the pointer over the
- * tile.
+ * tile. A video with a saved place has its resume bar along the bottom, a dark gray track with the orange fill as long as
+ * its share of the video, on the playing tile too.
  */
 export function createGridTile(itemId: string, view: GridTileView, playing: boolean, selected = false): GridTile {
   const element = block("library-grid-tile menu-surface");
@@ -99,6 +111,7 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
 
   let image: HTMLImageElement | null = null;
   let badge: HTMLDivElement | null = null;
+  let resumeBar: HTMLDivElement | null = null;
   let shown: GridTileView | null = null;
   let shownSelected: boolean | null = null;
 
@@ -122,6 +135,22 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     badge = block("library-grid-tile-badge");
     badge.append(...icons);
     media.insertBefore(badge, playingIcon);
+  }
+
+  /** The resume bar: its dark gray track along the bottom, and the orange fill in it up to the saved place. */
+  function showResumeBar(share: number | null): void {
+    if (share === null) {
+      resumeBar?.parentElement?.remove();
+      resumeBar = null;
+      return;
+    }
+    if (!resumeBar) {
+      const track = block("library-grid-tile-resume-track");
+      resumeBar = block("library-grid-tile-resume");
+      track.append(resumeBar);
+      media.append(track);
+    }
+    resumeBar.style.width = `${share * 100}%`;
   }
 
   function showImage(url: string | null): void {
@@ -152,6 +181,9 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     }
     if (shown?.isFavorite !== next.isFavorite || shown?.isBlacklisted !== next.isBlacklisted) {
       showBadge(next.isFavorite, next.isBlacklisted);
+    }
+    if (shown?.resumeShare !== next.resumeShare) {
+      showResumeBar(next.resumeShare);
     }
     shown = { ...next };
   }

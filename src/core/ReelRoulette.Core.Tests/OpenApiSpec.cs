@@ -13,6 +13,7 @@ internal static class OpenApiSpec
 {
     private static readonly Regex PathLine = new(@"^  (/\S*):\s*$", RegexOptions.Compiled);
     private static readonly Regex MethodLine = new(@"^    (get|post|put|patch|delete):\s*$", RegexOptions.Compiled);
+    private static readonly Regex SchemaNameLine = new(@"^    ([A-Za-z0-9_]+):\s*$", RegexOptions.Compiled);
     private static readonly Regex SchemaPropertyLine = new(@"^        ([A-Za-z0-9_]+):\s*$", RegexOptions.Compiled);
     private static readonly Regex ResponseCodeLine = new(@"^        ""(\d{3})"":\s*$", RegexOptions.Compiled);
     private static readonly Regex SchemaReference = new(@"\$ref: ""#/components/schemas/([A-Za-z0-9_]+)""", RegexOptions.Compiled);
@@ -290,17 +291,68 @@ internal static class OpenApiSpec
         return values;
     }
 
+    /// <summary>Returns the name of every schema under <c>components.schemas</c>.</summary>
+    public static SortedSet<string> ReadSchemaNames()
+    {
+        var lines = ReadLines();
+        var schemasIndex = SchemasIndex(lines);
+        return new SortedSet<string>(
+            lines.Skip(schemasIndex + 1)
+                .Where(line => line.Length > 0)
+                .TakeWhile(line => Indent(line) > 2)
+                .Select(line => SchemaNameLine.Match(line))
+                .Where(match => match.Success)
+                .Select(match => match.Groups[1].Value),
+            StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Returns the schema names that <c>components.schemas.{name}.properties.{property}.oneOf</c> refers to, in order.
+    /// </summary>
+    public static List<string> ReadSchemaPropertyOneOf(string schemaName, string propertyName)
+    {
+        var referred = new List<string>();
+        var inProperty = false;
+        var inOneOf = false;
+        foreach (var line in ReadSchemaLines(schemaName))
+        {
+            var indent = Indent(line);
+            if (indent <= 8)
+            {
+                inProperty = line == $"        {propertyName}:";
+                inOneOf = false;
+            }
+            else if (indent == 10)
+            {
+                inOneOf = inProperty && line == "          oneOf:";
+            }
+            else if (inOneOf && SchemaReference.Match(line) is { Success: true } reference)
+            {
+                referred.Add(reference.Groups[1].Value);
+            }
+        }
+
+        Assert.True(referred.Count > 0, $"openapi.yaml lists no oneOf schemas for {schemaName}.{propertyName}.");
+        return referred;
+    }
+
     /// <summary>The non-blank lines of <c>components.schemas.{name}</c> below its name.</summary>
     private static IEnumerable<string> ReadSchemaLines(string schemaName)
     {
         var lines = ReadLines();
-        var schemasIndex = Array.IndexOf(lines, "  schemas:");
-        Assert.True(schemasIndex >= 0, "openapi.yaml has no components.schemas section.");
+        var schemasIndex = SchemasIndex(lines);
 
         var start = Array.IndexOf(lines, $"    {schemaName}:", schemasIndex);
         Assert.True(start >= 0, $"openapi.yaml has no schema named {schemaName}.");
 
         return lines.Skip(start + 1).Where(line => line.Length > 0).TakeWhile(line => Indent(line) > 4);
+    }
+
+    private static int SchemasIndex(string[] lines)
+    {
+        var schemasIndex = Array.IndexOf(lines, "  schemas:");
+        Assert.True(schemasIndex >= 0, "openapi.yaml has no components.schemas section.");
+        return schemasIndex;
     }
 
     private static int Indent(string line) => line.Length - line.TrimStart().Length;

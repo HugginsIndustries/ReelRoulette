@@ -40,7 +40,8 @@ function makeItem(index: number): LibraryProjectionItem {
     thumbnailVersion: null,
     thumbnailWidth: index % 2 === 0 ? 480 : null,
     thumbnailHeight: index % 2 === 0 ? 270 : null,
-    poster: null
+    poster: null,
+    resumePosition: null
   };
 }
 

@@ -33,6 +33,8 @@ type RefreshSettingsSnapshot = Schemas["RefreshSettingsSnapshot"];
 type RefreshSettingsUpdateRequest = Schemas["RefreshSettingsUpdateRequest"];
 type BackupSettingsSnapshot = Schemas["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = Schemas["BackupSettingsUpdateRequest"];
+type ResumeSettingsSnapshot = Schemas["ResumeSettingsSnapshot"];
+type ResumeSettingsUpdateRequest = Schemas["ResumeSettingsUpdateRequest"];
 
 /** Admin's pages, its Admin and Activity tabs. */
 export const ADMIN_PAGES = ["admin", "activity"] as const;
@@ -56,6 +58,7 @@ export interface AdminData {
   refresh: RefreshStatusSnapshot | null;
   refreshSettings: RefreshSettingsSnapshot | null;
   backup: BackupSettingsSnapshot | null;
+  resume: ResumeSettingsSnapshot | null;
 }
 
 export interface WebAccessValues {
@@ -170,6 +173,8 @@ export interface Admin {
   clearAllPlaybackStats(): Promise<void>;
   /** Saves the backup settings `changes` names, the server keeping the rest, answering whether they were saved. */
   saveBackupSettings(changes: BackupSettingsUpdateRequest): Promise<boolean>;
+  /** Saves the resume settings `changes` names, the server keeping the rest, answering whether they were saved. */
+  saveResumeSettings(changes: ResumeSettingsUpdateRequest): Promise<boolean>;
 }
 
 export interface AdminOptions {
@@ -218,7 +223,8 @@ const EMPTY_DATA: AdminData = {
   library: null,
   refresh: null,
   refreshSettings: null,
-  backup: null
+  backup: null,
+  resume: null
 };
 
 export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax, tagCatalog }: AdminOptions): Admin {
@@ -329,6 +335,14 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     }
   }
 
+  async function loadResumeSettings(): Promise<void> {
+    try {
+      set({ resume: await control.get("/api/resume/settings") });
+    } catch (error) {
+      failed(OPEN_FAILED, error);
+    }
+  }
+
   // While admin shows with a library, the Server and Sources cards follow the changes to the sources' totals.
   for (const event of SOURCE_EVENTS) {
     connection.on(event, () => {
@@ -414,6 +428,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       loadSettings(),
       loadRefreshSettings(false),
       loadBackupSettings(),
+      loadResumeSettings(),
       transfer.loadBackups(false)
     ]);
   }
@@ -728,6 +743,13 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         async () => set({ backup: await control.post("/api/backup/settings", changes) }),
         "Saving backup settings failed",
         "Backup settings saved."
+      ),
+
+    saveResumeSettings: (changes) =>
+      saveSettings(
+        async () => set({ resume: await control.post("/api/resume/settings", changes) }),
+        "Saving resume settings failed",
+        "Resume settings saved."
       )
   };
 }

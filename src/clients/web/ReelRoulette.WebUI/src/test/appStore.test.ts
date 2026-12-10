@@ -262,7 +262,8 @@ describe("createAppStore", () => {
       mediaUrl: `/api/media/${itemId}`,
       isFavorite: false,
       isBlacklisted: false,
-      rating: null
+      rating: null,
+      resumePosition: null
     });
 
     store.appendHistory(item("a"));
@@ -292,7 +293,8 @@ describe("createAppStore", () => {
       mediaUrl: `/api/media/${itemId}`,
       isFavorite: false,
       isBlacklisted: false,
-      rating: null
+      rating: null,
+      resumePosition: null
     });
 
     store.insertHistory(item("a"));

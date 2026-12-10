@@ -6,6 +6,7 @@ import {
   applyItemRatingChanged,
   applyItemStateChanged,
   applyPlaybackRecorded,
+  applyResumePositionChanged,
   findProjectionItem,
   indexProjectionItems
 } from "../library/libraryProjectionSync";
@@ -36,6 +37,7 @@ function item(overrides: Partial<LibraryProjectionItem> = {}): LibraryProjection
     thumbnailWidth: null,
     thumbnailHeight: null,
     poster: null,
+    resumePosition: null,
     ...overrides
   };
 }
@@ -135,5 +137,23 @@ describe("libraryProjectionSync", () => {
     const items = [item({ playCount: 2, lastPlayedUtcMs: Date.parse(lastPlayedUtc) })];
     const changed = applyPlaybackRecorded(indexProjectionItems(items), { ...FIRST_PLAY, itemId: "i1", playCount: 2, lastPlayedUtc });
     expect(changed).toBe(false);
+  });
+
+  it("applyResumePositionChanged sets, changes, and clears the loaded tile's place, saying whether it changed", () => {
+    const items = [item(), item({ id: "i2" })];
+    const index = indexProjectionItems(items);
+    const place = { positionSeconds: 30, durationSeconds: 120 };
+
+    expect(applyResumePositionChanged(index, { itemId: "i1", position: place })).toBe(true);
+    expect(items.map((entry) => entry.resumePosition)).toEqual([place, null]);
+    expect(applyResumePositionChanged(index, { itemId: "i1", position: { ...place } })).toBe(false);
+
+    expect(applyResumePositionChanged(index, { itemId: "i1", position: { positionSeconds: 90, durationSeconds: 120 } })).toBe(true);
+    expect(items[0]?.resumePosition).toEqual({ positionSeconds: 90, durationSeconds: 120 });
+
+    expect(applyResumePositionChanged(index, { itemId: "i1", position: null })).toBe(true);
+    expect(items[0]?.resumePosition).toBeNull();
+    expect(applyResumePositionChanged(index, { itemId: "i1", position: null })).toBe(false);
+    expect(applyResumePositionChanged(index, { itemId: "missing", position: place })).toBe(false);
   });
 });

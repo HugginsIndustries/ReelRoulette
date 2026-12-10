@@ -2,9 +2,9 @@ import { parseUtcMs } from "../library/libraryProjectionModel";
 
 /**
  * When the playing item was last played before this play. Only a playback event carries it, so an event for the item
- * playing sets it, and one for an item that isn't playing yet, as a library play's can be, since the server sends its
- * event before it answers, is held until that item starts. Until an event says, the item's own last-played time
- * stands in.
+ * playing sets it. Every play's event comes once its media has started, after the item became the playing one, so an
+ * event for another item is another device's play and changes nothing. Until an event says, the item's own last-played
+ * time stands in.
  */
 export interface LastPlayedBeforePlay {
   /** The playing item changed, to `itemId` or to nothing. Playing the same item again keeps what an event said. */
@@ -28,7 +28,6 @@ function idKey(itemId: string | null | undefined): string {
 export function createLastPlayedBeforePlay(): LastPlayedBeforePlay {
   let playing = "";
   let shown: KnownTime | null = null;
-  let held: (KnownTime & { itemId: string }) | null = null;
 
   return {
     started(itemId) {
@@ -37,19 +36,12 @@ export function createLastPlayedBeforePlay(): LastPlayedBeforePlay {
         return;
       }
       playing = key;
-      shown = key && held?.itemId === key ? { utcMs: held.utcMs } : null;
-      held = null;
+      shown = null;
     },
     recorded(itemId, previousLastPlayedUtc) {
       const key = idKey(itemId);
-      if (!key) {
-        return;
-      }
-      const utcMs = parseUtcMs(previousLastPlayedUtc);
-      if (key === playing) {
-        shown = { utcMs };
-      } else {
-        held = { itemId: key, utcMs };
+      if (key && key === playing) {
+        shown = { utcMs: parseUtcMs(previousLastPlayedUtc) };
       }
     },
     shownFor(itemLastPlayedUtcMs) {

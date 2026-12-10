@@ -4,6 +4,28 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### M15b1 - Event Contract Fixes
+
+- The event envelope's payload `oneOf` lists every event payload, `ItemMetadataChangedPayload` included, and a Core contract test checks that every `*Payload` schema is in it; that payload's description names TMDB's fetch as a publisher, with a null `clientId` for a refresh's.
+- Built at the same time as Server Playback Decision Engine and Resume Position and Play Recording, as one group tested and landed together (the developer's: "running together is fine, but they should be renamed to M15b1, M15b2, and M15b3 then."), and the developer's test of the merged group on a copy of their data passed ("Test passed").
+
+### M15b2 - Server Playback Decision Engine
+
+- The server chooses direct, remux, or transcode for each playback session from the video's probe result kept in the catalog, its extension, and the browser's hints, through `POST /api/playback/sessions`, which records no play; a request saying direct playback failed always transcodes, nothing remembers the failure, and each decision is a `last.log` entry without file names or paths. `docs/design.md` gains "The server chooses how each video plays" (the developer's: "2 - ok").
+- An HEVC stream tagged `hev1` in an MP4 or MOV decides remux, since Apple's devices want `hvc1`, and the container is read by extension, with `.mov` its own key; an `.mkv` goes out untyped, so the cutover can't build its hint from `video/x-matroska` alone.
+- The refresh's durations stage becomes the probe stage, which the WebUI calls Probing videos (the developer's: "1 - fine"), probing each new or changed video and every video once after the upgrade, about 11 minutes on the developer's library, with a release check that playing and seeking during that first refresh works as usual (the developer's: "3 - ok").
+- A video replaced at the same path gets its new duration and its thumbnail's frames from across its new length, so `ISSUES.md`'s issue narrows to its loudness.
+- Part of the M15b group, tested together on a copy of the developer's data ("Test passed").
+
+### M15b3 - Resume Position and Play Recording
+
+- The server keeps where each video was left, shared by every device: Library plays and Next and Previous steps resume there, random picks start from the beginning, and Stop keeps the place as a pause does. Places in a video's first 5% or of a video under 5 minutes aren't kept, the last 10% clears it as finished, as Jellyfin's defaults do, and places last 365 days, all in the admin Resume card (the developer's: "2 - a sounds good").
+- The player saves the place every 10 s of playback, one save at a time with a time limit, and as playback settles; a looping video follows the same rules with no special case (the developer's: "the looping thing sounds weird, wouldn't it just save wherever it was when you pause/stop or play another item based on the normal rules without any special case needed?").
+- Clear resume points… is its own action beside Clear playback stats…, which leaves places alone (the developer's: "4 - add as it's own option, i likely would want to be able to clear it but not at the same time as clearing the playback stats."), and Don't record plays in this profile saves no places either.
+- A Library tile shows its video's place as a progress bar, orange over a dark gray track in the scrub bar's gray (the developer's: "it should have a dark grey bar going all the way across kind of like how the scrub bar is. orange up to the resume point and dark grey past it.").
+- A play counts once its media starts, so `POST /api/play/{itemId}` records none and a file that fails to load counts nothing; `TODO.md` and `docs/design.md`'s open question When a skipped play counts hold counting a play only after a share is watched (the developer's: "i definitely want to stop skipping through random plays recording playbacks for every skipped video").
+- Part of the M15b group, which the developer tested on a copy of their data through `run-server.ps1`: resuming a paused movie from its tile on another device, Clear resume points…, the first refresh's probe pass, and the tile's track ("Test passed").
+
 ### Docs: Group v0.17.0's next three milestones as M15b1 to M15b3
 
 - Event Contract Fixes, Server Playback Decision Engine, and Resume Position and Play Recording are built at the same time, so they become the group M15b1, M15b2, and M15b3, to be tested and landed together, and the milestones after them move up a letter, from M15c1 to M15e2 (the developer's: "running together is fine, but they should be renamed to M15b1, M15b2, and M15b3 then. slices that run together should be grouped. the rest move up a letter.").

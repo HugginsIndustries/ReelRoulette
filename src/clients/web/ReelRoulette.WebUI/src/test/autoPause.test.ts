@@ -23,7 +23,8 @@ const VIDEO: PlayingItem = {
   mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false,
-  rating: null
+  rating: null,
+  resumePosition: null
 };
 
 const PHOTO: PlayingItem = {
@@ -306,6 +307,7 @@ describe("Auto-Pause with the panel and the player", () => {
   it("holds a photo's timer as the overlay opens, and resumes it with the time it had left, without loading or recording it again", async () => {
     vi.useFakeTimers();
     const page = setup("responsive", PHONE, PHOTO);
+    page.player.photoLoaded();
     // Autoplay starts the photo's timer without showing it again.
     page.player.toggleAutoplay();
     expect(page.store.playAttemptId.value).toBe(1);

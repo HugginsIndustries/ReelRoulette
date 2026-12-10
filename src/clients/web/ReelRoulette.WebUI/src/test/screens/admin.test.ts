@@ -2,7 +2,14 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
-import { SOURCE_PATH_CHECK_MS, TMDB_SAVED_TOKEN_PLACEHOLDER } from "../../admin/adminModel";
+import {
+  resumeMinimumLengthProblem,
+  resumeRetentionDaysProblem,
+  resumeWindowProblem,
+  SOURCE_PATH_CHECK_MS,
+  TMDB_SAVED_TOKEN_PLACEHOLDER
+} from "../../admin/adminModel";
+import { RESUME_FIELD_NAMES } from "../../ui/AdminLibraryCards";
 import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
 import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
@@ -98,7 +105,8 @@ function controlStatus(overrides: Record<string, unknown> = {}) {
 const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
 const BACKUP_SETTINGS = { enabled: true, minimumBackupGapMinutes: 360, numberOfBackups: 8, dailyBackupDays: 0 };
-const REFRESH_SETTINGS = { autoRefreshEnabled: true, autoRefreshIntervalMinutes: 60, forceRescanLoudness: false, forceRescanDuration: false, fingerprintScanMaxDegreeOfParallelism: 4 };
+const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
+const REFRESH_SETTINGS = { autoRefreshEnabled: true, autoRefreshIntervalMinutes: 60, forceRescanLoudness: false, forceReprobeVideos: false, fingerprintScanMaxDegreeOfParallelism: 4 };
 
 function updateStatus(phase: string, targetVersion: string | null = null, velopackInstalled = true) {
   return { phase, runningVersion: "0.15.0", targetVersion, message: "", velopackInstalled };
@@ -162,6 +170,9 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /api/backup/settings": () => json(BACKUP_SETTINGS),
     // The route keeps each setting a save leaves out.
     "POST /api/backup/settings": (call) => json({ ...BACKUP_SETTINGS, ...call.body }),
+    "GET /api/resume/settings": () => json(RESUME_SETTINGS),
+    // The route keeps each setting a save leaves out.
+    "POST /api/resume/settings": (call) => json({ ...RESUME_SETTINGS, ...call.body }),
     "POST /api/library/import/upload": () => json({ sources: [] }),
     "POST /api/library/import": () => status(204),
     "POST /api/library/import/cancel": () => status(204),
@@ -758,7 +769,7 @@ describe("admin Library refresh", () => {
       byId<HTMLInputElement>("admin-refresh-auto").checked,
       byId<HTMLInputElement>("admin-refresh-interval").value,
       byId<HTMLInputElement>("admin-refresh-loudness").checked,
-      byId<HTMLInputElement>("admin-refresh-duration").checked,
+      byId<HTMLInputElement>("admin-refresh-reprobe").checked,
       byId<HTMLInputElement>("admin-refresh-parallelism").value
     ]).toEqual([true, "60", false, false, "4"]);
 
@@ -799,7 +810,7 @@ describe("admin Library refresh", () => {
   });
 
   it("unticks a forced rescan the server cleared once a refresh finishes, keeping the fields edited", async () => {
-    let settings = { ...REFRESH_SETTINGS, forceRescanLoudness: true, forceRescanDuration: true };
+    let settings = { ...REFRESH_SETTINGS, forceRescanLoudness: true, forceReprobeVideos: true };
     const server = serveAdmin(new FakeServer(), { "GET /api/refresh/settings": () => json(settings) });
     const page = mountPage({ server });
     await pageReady(server);
@@ -807,10 +818,10 @@ describe("admin Library refresh", () => {
     expect(byId<HTMLInputElement>("admin-refresh-loudness").checked).toBe(true);
 
     await type(byId("admin-refresh-interval"), "30");
-    settings = { ...REFRESH_SETTINGS, forceRescanLoudness: false, forceRescanDuration: false };
+    settings = { ...REFRESH_SETTINGS, forceRescanLoudness: false, forceReprobeVideos: false };
     emitEvent(page, "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: new Date().toISOString() }) });
     await waitFor(() => expect(byId<HTMLInputElement>("admin-refresh-loudness").checked).toBe(false));
-    expect(byId<HTMLInputElement>("admin-refresh-duration").checked).toBe(false);
+    expect(byId<HTMLInputElement>("admin-refresh-reprobe").checked).toBe(false);
     expect(byId<HTMLInputElement>("admin-refresh-interval").value).toBe("30");
   });
 
@@ -867,6 +878,50 @@ describe("admin Backups", () => {
     const save = byId<HTMLButtonElement>("admin-backup-save");
     await type(days, "");
     expect([save.disabled, problemOf(days)]).toEqual([true, null]);
+  });
+});
+
+describe("admin Resume", () => {
+  it("loads the resume settings and saves only the fields changed, which the server keeps the others beside", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+    const saves = () => server.requests("POST", "/api/resume/settings").map((call) => call.body);
+
+    expect([
+      byId<HTMLInputElement>("admin-resume-enabled").checked,
+      byId<HTMLInputElement>("admin-resume-start").value,
+      byId<HTMLInputElement>("admin-resume-end").value,
+      byId<HTMLInputElement>("admin-resume-minimum").value,
+      byId<HTMLInputElement>("admin-resume-retention").value
+    ]).toEqual([true, "5", "10", "5", "365"]);
+
+    await type(byId("admin-resume-end"), "15");
+    await click(byId("admin-resume-save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await click(byId("admin-resume-enabled"));
+    await type(byId("admin-resume-start"), "0");
+    await type(byId("admin-resume-retention"), "30");
+    await click(byId("admin-resume-save"));
+    expect(saves()).toEqual([{ endWindowPercent: 15 }, { enabled: false, startWindowPercent: 0, retentionDays: 30 }]);
+  });
+
+  it("flags each resume field outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+    const message = (problem: { message: string } | null) => problem!.message;
+
+    await expectRangeFields(server, "admin-resume-save", "/api/resume/settings", [
+      ["admin-resume-start", ["0", "50"], ["51", "-1", "2.5"], message(resumeWindowProblem("51")), RESUME_FIELD_NAMES.startWindow],
+      ["admin-resume-end", ["0", "50"], ["51", "x"], message(resumeWindowProblem("51")), RESUME_FIELD_NAMES.endWindow],
+      ["admin-resume-minimum", ["0", "600"], ["601", "-5"], message(resumeMinimumLengthProblem("601")), RESUME_FIELD_NAMES.minimumLength],
+      ["admin-resume-retention", ["1", "3650"], ["0", "3651", "1y"], message(resumeRetentionDaysProblem("0")), RESUME_FIELD_NAMES.retentionDays]
+    ]);
+
+    // An emptied field disables Save without a flag.
+    const retention = byId<HTMLInputElement>("admin-resume-retention");
+    const save = byId<HTMLButtonElement>("admin-resume-save");
+    await type(retention, "");
+    expect([save.disabled, problemOf(retention)]).toEqual([true, null]);
   });
 });
 
@@ -2823,9 +2878,9 @@ describe("admin Edit Layout", () => {
    * Each card's height as measured, each list card's with its list at its least: Sources' 210 px, which rounds up to 11
    * steps, 220 px, and Backups' 420 px, 21 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, sources: 210, tmdb: 260, duplicates: 240 };
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, resume: 380, sources: 210, tmdb: 260, duplicates: 240 };
   /** The cards in their default order. */
-  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"];
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"];
   // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
   const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
   const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
@@ -2963,14 +3018,14 @@ describe("admin Edit Layout", () => {
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    // TMDB, which the saved layout predates, takes its default place, after Sources.
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "tmdb"]]);
+    // Resume and TMDB, which the saved layout predates, take their default places, after Backups and Sources.
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "sources", "tmdb"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {

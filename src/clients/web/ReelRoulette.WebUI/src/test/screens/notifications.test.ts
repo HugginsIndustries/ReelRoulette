@@ -573,7 +573,7 @@ describe("the list", () => {
     store.libraryState.value = "missing";
     store.libraryMessage.value = "The library file is missing.";
     store.settingsMessage.value = "The server couldn't read core-settings.json.";
-    store.refreshProgress.value = { stage: "Scanning durations", percent: 42, line: "17 of 40 videos" };
+    store.refreshProgress.value = { stage: "Probing videos", percent: 42, line: "17 of 40 videos" };
     await flush();
 
     expect(part("now").hidden).toBe(false);
@@ -582,7 +582,7 @@ describe("the list", () => {
       { text: "Reconnecting…", time: "", detail: RECONNECTING_DETAIL, classes: [] },
       { text: "Running without a library", time: "", detail: "The library file is missing.", classes: ["is-warning"] },
       { text: "Running with default settings", time: "", detail: "The server couldn't read core-settings.json.", classes: ["is-warning"] },
-      { text: "Library refresh: Scanning durations (42%)", time: "", detail: "17 of 40 videos", classes: [] }
+      { text: "Library refresh: Probing videos (42%)", time: "", detail: "17 of 40 videos", classes: [] }
     ]);
 
     store.reconnecting.value = false;

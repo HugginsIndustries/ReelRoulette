@@ -62,6 +62,24 @@ public sealed class OpenApiRouteContractTests : IDisposable
             $"Read by the filter parser but missing from FilterState: [{string.Join(", ", missingFromSpec)}]. In FilterState but not read: [{string.Join(", ", notRead)}].");
     }
 
+    // Every event payload is a `*Payload` schema, and the event envelope's payload lists each, so the contract's
+    // envelope names every payload the stream can carry.
+    [Fact]
+    public void EventEnvelopePayload_ListsEveryEventPayload()
+    {
+        var payloads = new SortedSet<string>(
+            OpenApiSpec.ReadSchemaNames().Where(name => name.EndsWith("Payload", StringComparison.Ordinal)),
+            StringComparer.Ordinal);
+        Assert.Contains("ItemStateChangedPayload", payloads);
+
+        var listed = new SortedSet<string>(OpenApiSpec.ReadSchemaPropertyOneOf("ServerEventEnvelope", "payload"), StringComparer.Ordinal);
+        var missingFromEnvelope = payloads.Except(listed).ToList();
+        var notPayloads = listed.Except(payloads).ToList();
+        Assert.True(
+            missingFromEnvelope.Count == 0 && notPayloads.Count == 0,
+            $"Missing from ServerEventEnvelope.payload's oneOf: [{string.Join(", ", missingFromEnvelope)}]. In its oneOf but not a *Payload schema: [{string.Join(", ", notPayloads)}].");
+    }
+
     // The library query's sort modes in the spec are the server's, so a new mode can't go unlisted.
     [Fact]
     public void LibraryQuerySortModes_MatchTheServersSortModes()

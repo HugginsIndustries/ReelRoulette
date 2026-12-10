@@ -7,7 +7,7 @@ import { autoScrollStep, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { trackDrag, type DragPointer } from "./drag";
 import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TmdbCard, WebAccessCard, type CardRef } from "./AdminCards";
-import { BackupsCard, DuplicatesCard, RefreshCard, TransferCard } from "./AdminLibraryCards";
+import { BackupsCard, DuplicatesCard, RefreshCard, ResumeCard, TransferCard } from "./AdminLibraryCards";
 import { DuplicateReview } from "./DuplicateReview";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
@@ -111,6 +111,7 @@ function AdminTab({ shown }: { shown: boolean }) {
           <RefreshCard cardRef={cardLayout.card("refresh")} />
           <TransferCard cardRef={cardLayout.card("transfer")} />
           <BackupsCard cardRef={cardLayout.card("backups")} resizable={editing} />
+          <ResumeCard cardRef={cardLayout.card("resume")} />
           <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
           <TmdbCard cardRef={cardLayout.card("tmdb")} />
           <DuplicatesCard cardRef={cardLayout.card("duplicates")} />

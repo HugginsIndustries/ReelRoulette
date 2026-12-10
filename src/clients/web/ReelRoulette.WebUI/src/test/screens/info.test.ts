@@ -420,7 +420,7 @@ describe("Info tab", () => {
     expect(ratingStars()).not.toBeNull();
   });
 
-  it("shows the time before this play, from the play's event, also when it comes before the item plays", async () => {
+  it("shows the time before this play, from the play's event, and not from another device's play of another file", async () => {
     const { page } = await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO)], picks: [VIDEO, OTHER_VIDEO] });
     fireEvent.click(document.getElementById("now-playing-name")!);
     // Until the play's event comes, the item's own time stands in, which this play has already moved to now.
@@ -429,12 +429,9 @@ describe("Info tab", () => {
     emit(page, "playbackRecorded", { itemId: "item-video", playCount: 1, previousLastPlayedUtc: new Date(Date.now() - 3 * DAY).toISOString() });
     await waitFor(() => expect(rows()["Last played"]).toBe("3 days ago"));
 
-    // A library play's event comes before its answer, so before the item plays.
     emit(page, "playbackRecorded", { itemId: "item-other", playCount: 1, previousLastPlayedUtc: new Date(Date.now() - 2 * DAY).toISOString() });
     await settle();
-    await playNext(OTHER_VIDEO);
-    await waitFor(() => expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("beach day"));
-    await waitFor(() => expect(rows()["Last played"]).toBe("2 days ago"));
+    expect(rows()["Last played"]).toBe("3 days ago");
   });
 
   it("shows when the file was added and created, how long ago through months and years, or Unknown without them", async () => {

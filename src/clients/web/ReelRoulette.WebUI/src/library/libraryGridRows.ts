@@ -1,6 +1,6 @@
 import { shownName } from "./itemMetadata";
 import { shownPoster, type LibraryGridRowLayout } from "./libraryGridLayout";
-import { buildPosterUrl, buildThumbnailUrl, createGridTile, type GridTile, type GridTileView } from "./libraryGridTile";
+import { buildPosterUrl, buildThumbnailUrl, createGridTile, resumeShareOf, type GridTile, type GridTileView } from "./libraryGridTile";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 
 /** The grid's rows in view, kept while they stay in view, with each item's tile moved into whichever row holds it. */
@@ -84,7 +84,8 @@ export function createLibraryGridRows(container: HTMLElement, apiBaseUrl: string
       name: shownName(item.metadata.title, item.fileName),
       imageUrl: imageUrlOf(item),
       isFavorite: item.isFavorite,
-      isBlacklisted: item.isBlacklisted
+      isBlacklisted: item.isBlacklisted,
+      resumeShare: resumeShareOf(item.resumePosition)
     };
   }
 

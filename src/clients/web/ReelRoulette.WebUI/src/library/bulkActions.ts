@@ -25,8 +25,49 @@ export const BULK_POPUP_KEY = "bulk";
 /** Rate's tooltip while no rating is chosen. */
 export const CHOOSE_RATING_REASON = "Choose a rating first";
 
-/** Clear playback stats…' tooltip while none of the items it would act on has stats to clear. */
-export const NO_PLAYBACK_STATS_REASON = "No playback stats to clear";
+/**
+ * A clear action of the library's menus, which the player's menu shares: what it clears, which names it in its label,
+ * question, popup, and failure, its icon, its tooltip while none of the items has anything for it to clear, how many of
+ * them `count` says have something, and its route.
+ */
+export interface ClearAction {
+  label: string;
+  what: string;
+  icon: string;
+  nothingReason: string;
+  count: (summary: BulkSummary) => number;
+  route: "/api/playback/clear-stats" | "/api/resume/clear";
+}
+
+/** Clear playback stats…: the items' play counts and last played times. */
+export const CLEAR_PLAYBACK_STATS: ClearAction = {
+  label: "Clear playback stats…",
+  what: "playback stats",
+  icon: "delete_history",
+  nothingReason: "No playback stats to clear",
+  count: (summary) => summary.playedCount,
+  route: "/api/playback/clear-stats"
+};
+
+/** Clear resume points…: where the items were left, apart from their playback stats. */
+export const CLEAR_RESUME_POINTS: ClearAction = {
+  label: "Clear resume points…",
+  what: "resume points",
+  icon: "replay",
+  nothingReason: "No resume points to clear",
+  count: (summary) => summary.resumeCount,
+  route: "/api/resume/clear"
+};
+
+/** A clear action's question before it clears `count` items. */
+export function clearQuestion(action: ClearAction, count: number): string {
+  return `Clear ${action.what} for ${countText(count, "item")}?`;
+}
+
+/** A clear action's popup once the server says it cleared `count` items. */
+export function clearedText(action: ClearAction, count: number): string {
+  return `Cleared ${action.what} for ${countText(count, "item")}.`;
+}
 
 /** Show info, as the library's menus and the menus on the playing item show it. */
 export const SHOW_INFO = { label: "Show info", icon: "info" };
@@ -42,13 +83,15 @@ export type InfoTarget = { kind: "selection" } | { kind: "item"; item: LibraryPr
 
 /**
  * What the items a menu acts on are, as its items need: how many are in the library, and how many of them are
- * favorites, are blacklisted, have playback stats to clear, or are in enabled sources of movies.
+ * favorites, are blacklisted, have playback stats to clear, have a resume point to clear, or are in enabled sources of
+ * movies.
  */
 export interface BulkSummary {
   count: number;
   favoriteCount: number;
   blacklistedCount: number;
   playedCount: number;
+  resumeCount: number;
   /** Null while the sources of movies aren't known, as when the source list couldn't load. */
   inMovieSourceCount: number | null;
 }
@@ -122,7 +165,7 @@ export function summarizeLoaded(
 ): BulkSummary | null {
   const byId = new Map(loaded.map((item) => [item.id, item]));
   let inMovieSourceCount = 0;
-  const summary: BulkSummary = { count: 0, favoriteCount: 0, blacklistedCount: 0, playedCount: 0, inMovieSourceCount: null };
+  const summary: BulkSummary = { count: 0, favoriteCount: 0, blacklistedCount: 0, playedCount: 0, resumeCount: 0, inMovieSourceCount: null };
   for (const id of new Set(ids)) {
     const item = byId.get(id);
     if (!item) {
@@ -132,6 +175,7 @@ export function summarizeLoaded(
     summary.favoriteCount += item.isFavorite ? 1 : 0;
     summary.blacklistedCount += item.isBlacklisted ? 1 : 0;
     summary.playedCount += item.playCount > 0 || item.lastPlayedUtcMs !== null ? 1 : 0;
+    summary.resumeCount += item.resumePosition ? 1 : 0;
     inMovieSourceCount += movieSources?.has(item.sourceId.toLowerCase()) ? 1 : 0;
   }
   return movieSources ? { ...summary, inMovieSourceCount } : summary;
@@ -181,8 +225,8 @@ export interface BulkActions {
    * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
    * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Fetch from
-   * TMDB, while one of the items is in a source of movies, or while that can't be told; Clear playback stats…,
-   * disabled with its reason while none has stats to clear; Copy title, Copy name, Copy path, and Show in File Manager,
+   * TMDB, while one of the items is in a source of movies, or while that can't be told; Clear playback stats… and Clear
+   * resume points…, each disabled with its reason while none has anything for it to clear; Copy title, Copy name, Copy path, and Show in File Manager,
    * only on one item; and Delete files…, which names one file for one item.
    */
   menuGroups(target: BulkTarget, facts: MenuFacts): MenuGroups;
@@ -191,10 +235,11 @@ export interface BulkActions {
   /** Edit tags…, which the player's menu shares, on `target`. */
   editTagsItem(target: BulkTarget): MenuItem;
   /**
-   * Clear playback stats…, which the player's menu shares, on `target`: disabled with its reason while none of the
-   * items `summary` describes has stats to clear, and enabled while it is null, as when its read failed.
+   * A clear action on `target`, as Clear playback stats…, which the player's menu shares, and Clear resume points… are:
+   * disabled with its reason while none of the items `summary` describes has anything for it to clear, and enabled while
+   * it is null, as when its read failed.
    */
-  clearPlaybackStatsItem(target: BulkTarget, summary: BulkSummary | null): MenuItem;
+  clearItem(action: ClearAction, target: BulkTarget, summary: BulkSummary | null): MenuItem;
   /** Delete files…, which the player's menu shares, on `target`, reading Delete file… for one item. */
   deleteFilesItem(target: BulkTarget): MenuItem;
   setFlag(action: BulkFlagAction, target: BulkTarget): Promise<void>;
@@ -213,8 +258,8 @@ export interface BulkActions {
   /** Clear rating: clears the rating of every item the dialog opened for. */
   clearRating(): Promise<void>;
   cancelRate(): void;
-  /** Clear playback stats…: asks first. */
-  clearPlaybackStats(target: BulkTarget): Promise<void>;
+  /** A clear action: asks first, then clears what it clears of every item, and pops up how many the server counted. */
+  clear(action: ClearAction, target: BulkTarget): Promise<void>;
   /**
    * Delete files…: asks for the control token when the server wants it, then to confirm, then ends selection when it
    * acts on the selection, and deletes the files and removes their items. When the playing item is one of them, the
@@ -308,7 +353,8 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
               ]
             : []),
           ...actions.fetchFromTmdbItems(target, summary),
-          actions.clearPlaybackStatsItem(target, summary)
+          actions.clearItem(CLEAR_PLAYBACK_STATS, target, summary),
+          actions.clearItem(CLEAR_RESUME_POINTS, target, summary)
         ],
         file,
         [actions.deleteFilesItem(target)]
@@ -322,11 +368,11 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
         ? [{ ...FETCH_FROM_TMDB, onPick: () => void actions.fetchFromTmdb(target, summary?.inMovieSourceCount ?? null) }]
         : [],
 
-    clearPlaybackStatsItem: (target, summary) => ({
-      label: "Clear playback stats…",
-      icon: "delete_history",
-      disabledReason: summary && summary.playedCount === 0 ? NO_PLAYBACK_STATS_REASON : null,
-      onPick: () => void actions.clearPlaybackStats(target)
+    clearItem: (action, target, summary) => ({
+      label: action.label,
+      icon: action.icon,
+      disabledReason: summary && action.count(summary) === 0 ? action.nothingReason : null,
+      onPick: () => void actions.clear(action, target)
     }),
 
     deleteFilesItem: (target) => ({
@@ -392,19 +438,14 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       rateDialog.value = null;
     },
 
-    async clearPlaybackStats(target) {
+    async clear(action, target) {
       const itemIds = targetIds(target);
-      const confirmed = await dialogs.confirm({
-        message: `Clear playback stats for ${countText(itemIds.length, "item")}?`,
-        confirmLabel: "Clear",
-        danger: true
-      });
-      if (!confirmed) {
+      if (!(await dialogs.confirm({ message: clearQuestion(action, itemIds.length), confirmLabel: "Clear", danger: true }))) {
         return;
       }
-      const answer = await post("Clear playback stats failed", "/api/playback/clear-stats", { itemIds });
+      const answer = await post(`Clear ${action.what} failed`, action.route, { itemIds });
       if (answer) {
-        popup(`Cleared playback stats for ${countText(answer.count, "item")}.`);
+        popup(clearedText(action, answer.count));
       }
     },
 

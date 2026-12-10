@@ -1,0 +1,165 @@
+{
+  "hints": {
+    "basic": {"containers": ["mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"]},
+    "webm": {"containers": ["mp4", "webm"], "videoCodecs": ["h264", "vp8", "vp9", "av1"], "audioCodecs": ["aac", "mp3", "opus", "vorbis"]},
+    "wide": {"containers": ["mp4", "webm", "matroska"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"]},
+    "mp4AndMov": {"containers": ["mp4", "mov"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"]}
+  },
+  "probes": {
+    "mp4H264Aac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "bitRate": 375384, "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "avc1", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mp4H264High10Aac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "avc1", "profile": "High 10", "level": 13, "pixelFormat": "yuv420p10le", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mp4H264422Aac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "avc1", "profile": "High 4:2:2", "level": 13, "pixelFormat": "yuv422p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mp4Vp9Opus": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "vp9", "tag": "vp09", "profile": "Profile 0", "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "opus", "tag": "Opus", "channels": 1, "sampleRate": 48000}
+      ]
+    },
+    "matroskaVp9Opus": {
+      "format": "matroska,webm", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "vp9", "profile": "Profile 0", "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "opus", "channels": 1, "sampleRate": 48000}
+      ]
+    },
+    "matroskaH264Aac": {
+      "format": "matroska,webm", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "matroskaH264Ac3": {
+      "format": "matroska,webm", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "ac3", "channels": 6, "sampleRate": 48000}
+      ]
+    },
+    "matroskaVp9Aac": {
+      "format": "matroska,webm", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "vp9", "profile": "Profile 0", "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 2, "sampleRate": 48000}
+      ]
+    },
+    "aviMpeg4Mp3": {
+      "format": "avi", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "mpeg4", "tag": "FMP4", "profile": "Simple Profile", "level": 1, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "mp3", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "aviH264Mp3": {
+      "format": "avi", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "H264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "mp3", "channels": 2, "sampleRate": 44100}
+      ]
+    },
+    "asfWmv2Wmav2": {
+      "format": "asf", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "wmv2", "tag": "WMV2", "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "wmav2", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mp4H264Eac3ThenAac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "avc1", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "eac3", "tag": "ec-3", "channels": 6, "sampleRate": 48000},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 2, "sampleRate": 48000}
+      ]
+    },
+    "mp4H264NoAudio": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "tag": "avc1", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240}
+      ]
+    },
+    "flvH264Aac": {
+      "format": "flv", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 2, "sampleRate": 48000}
+      ]
+    },
+    "mp4HevcHev1Main10HdrAac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "hevc", "tag": "hev1", "profile": "Main 10", "level": 60, "pixelFormat": "yuv420p10le", "width": 320, "height": 240, "transfer": "smpte2084"},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mp4HevcHvc1Main10HdrAac": {
+      "format": "mov,mp4,m4a,3gp,3g2,mj2", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "hevc", "tag": "hvc1", "profile": "Main 10", "level": 60, "pixelFormat": "yuv420p10le", "width": 320, "height": 240, "transfer": "smpte2084"},
+        {"kind": "audio", "codec": "aac", "tag": "mp4a", "profile": "LC", "channels": 1, "sampleRate": 44100}
+      ]
+    },
+    "mpegH264Aac": {
+      "format": "mpeg", "durationSeconds": 1,
+      "streams": [
+        {"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240},
+        {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 2, "sampleRate": 48000}
+      ]
+    }
+  },
+  "cases": [
+    {"name": "a photo shows as it is", "mediaType": "photo", "probe": null, "extension": ".jpg", "hints": "basic", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "photo"},
+    {"name": "a photo shows as it is whatever the request says", "mediaType": "photo", "probe": null, "extension": ".jpg", "hints": "basic", "directPlaybackFailed": true, "mode": "direct", "delivery": "progressive", "reason": "photo"},
+    {"name": "a playable MP4 plays directly", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "an .m4v file is MP4", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".m4v", "hints": "basic", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "a .mov file remuxes for a browser without MOV", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mov", "hints": "basic", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "a .mov file plays directly for a browser with MOV", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mov", "hints": "mp4AndMov", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "an extension in capitals keys as in lower case", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".MOV", "hints": "mp4AndMov", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "a playable MP4 whose direct playback failed transcodes", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": true, "mode": "transcode", "delivery": "hls-fmp4", "reason": "directPlaybackFailed"},
+    {"name": "a video without a probe result plays directly", "mediaType": "video", "probe": null, "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "noProbeResult"},
+    {"name": "a video without a probe result whose direct playback failed transcodes", "mediaType": "video", "probe": null, "extension": ".mp4", "hints": "basic", "directPlaybackFailed": true, "mode": "transcode", "delivery": "hls-fmp4", "reason": "directPlaybackFailed"},
+    {"name": "10-bit H.264 transcodes for a browser without it", "mediaType": "video", "probe": "mp4H264High10Aac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "10-bit H.264 plays directly for a browser with it", "mediaType": "video", "probe": "mp4H264High10Aac", "extension": ".mp4", "hints": "wide", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "4:2:2 H.264 has no key, so it transcodes", "mediaType": "video", "probe": "mp4H264422Aac", "extension": ".mp4", "hints": "wide", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "10-bit HEVC transcodes for a browser without HEVC", "mediaType": "video", "probe": "mp4HevcHvc1Main10HdrAac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "10-bit HEVC tagged hvc1 plays directly for a browser with it", "mediaType": "video", "probe": "mp4HevcHvc1Main10HdrAac", "extension": ".mp4", "hints": "wide", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "HEVC tagged hev1 in an MP4 remuxes for a browser with HEVC", "mediaType": "video", "probe": "mp4HevcHev1Main10HdrAac", "extension": ".mp4", "hints": "wide", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "HEVC tagged hev1 transcodes for a browser without HEVC", "mediaType": "video", "probe": "mp4HevcHev1Main10HdrAac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "VP9 in MP4 plays directly for a browser with VP9", "mediaType": "video", "probe": "mp4Vp9Opus", "extension": ".mp4", "hints": "webm", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "VP9 in MP4 whose direct playback failed transcodes", "mediaType": "video", "probe": "mp4Vp9Opus", "extension": ".mp4", "hints": "webm", "directPlaybackFailed": true, "mode": "transcode", "delivery": "hls-fmp4", "reason": "directPlaybackFailed"},
+    {"name": "a .webm file with WebM codecs plays directly as WebM", "mediaType": "video", "probe": "matroskaVp9Opus", "extension": ".webm", "hints": "webm", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "an .mkv file with WebM codecs is Matroska, not WebM", "mediaType": "video", "probe": "matroskaVp9Opus", "extension": ".mkv", "hints": "webm", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "an .mkv file is Matroska", "mediaType": "video", "probe": "matroskaVp9Aac", "extension": ".mkv", "hints": "webm", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "WebM codecs transcode for a browser without them", "mediaType": "video", "probe": "matroskaVp9Opus", "extension": ".webm", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "playable codecs in MKV remux for a browser without Matroska", "mediaType": "video", "probe": "matroskaH264Aac", "extension": ".mkv", "hints": "basic", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "playable codecs in MKV play directly for a browser with Matroska", "mediaType": "video", "probe": "matroskaH264Aac", "extension": ".mkv", "hints": "wide", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "AC-3 audio transcodes for a browser without it", "mediaType": "video", "probe": "matroskaH264Ac3", "extension": ".mkv", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioCodecNotPlayable"},
+    {"name": "AC-3 audio plays directly for a browser with it", "mediaType": "video", "probe": "matroskaH264Ac3", "extension": ".mkv", "hints": "wide", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "MPEG-4 Part 2 has no key, so it transcodes", "mediaType": "video", "probe": "aviMpeg4Mp3", "extension": ".avi", "hints": "wide", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "playable codecs in AVI remux", "mediaType": "video", "probe": "aviH264Mp3", "extension": ".avi", "hints": "basic", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "WMV has no key, so it transcodes", "mediaType": "video", "probe": "asfWmv2Wmav2", "extension": ".wmv", "hints": "wide", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "videoCodecNotPlayable"},
+    {"name": "the first audio stream decides, not a later one", "mediaType": "video", "probe": "mp4H264Eac3ThenAac", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioCodecNotPlayable"},
+    {"name": "a video without audio plays directly", "mediaType": "video", "probe": "mp4H264NoAudio", "extension": ".mp4", "hints": "basic", "directPlaybackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "playable codecs in an MPEG program stream remux", "mediaType": "video", "probe": "mpegH264Aac", "extension": ".mpg", "hints": "wide", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"},
+    {"name": "playable codecs in a container without a key remux", "mediaType": "video", "probe": "flvH264Aac", "extension": ".flv", "hints": "wide", "directPlaybackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable"}
+  ]
+}

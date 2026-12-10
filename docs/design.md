@@ -78,12 +78,18 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 - **Stop ends playback.** Stop puts the player back as a fresh page has it: nothing playing, Tap to play…, and the Next and Previous history started over. It's how playback ends, now that a reload brings it back. The playing item's menus, the player's and the now-playing line's, offer it, and so does an icon button in the Info tab's Current file card, left of its Edit, which is disabled while nothing plays, with Nothing playing as its tooltip.
 - **A play counts once its media starts.** A video counts as played once it starts playing, and a photo once it shows, so a file that fails to load adds nothing to its plays, its last played, or the playback history. Picking the same play up again, as a loop, the player's recovery, a retry through the server's transcode, or a reload's reopen does, counts no new play.
+- **The server chooses how each video plays.** Each play asks the server, which plays the file directly when the browser says it plays its container and codecs, remuxes it into a stream the browser plays when only the container is the problem, and transcodes it when a codec is, or when the browser failed to play it directly, since a browser can reject a file whose codecs it claims to play. Nothing remembers that failure, so each play of the file tries direct playback first.
 - **Ctrl+wheel is reserved for the app's zoom.** The player cancels every wheel event over it, Ctrl+wheel and pinch included, so the browser never zooms the page there. Ctrl+wheel will drive the app's own zoom once that's built.
 
 ## Resuming
 
 - **A video played again resumes where it was left.** The server keeps where each video was left, so playing it again from the Library, or stepping back to it through Next and Previous, resumes it there, on any device. A random pick starts from the beginning, since a pick that lands mid-video would be odd, and a reload keeps its own place, as A reload picks up where the page was says.
-- **Library tiles show where a video was left.** A Library tile of a video with a saved place shows a thin bar along its bottom, in the app's orange, whose length is how far through the video the saved place is, so videos started and not finished stand out while browsing.
+- **Library tiles show where a video was left.** A Library tile of a video with a saved place shows a thin bar along its bottom that reads as a partly filled progress, as the scrub bar does: a dark gray track all the way across, in the scrub bar's own gray, filled in the app's orange up to how far through the video the saved place is, so videos started and not finished stand out while browsing.
+- **A place near either end isn't kept.** As A video played again resumes where it was left keeps places, one in a video's first part changes nothing, keeping any place already saved, one in its last part counts the video as finished and clears its place, and a video shorter than a few minutes keeps none, so a skipped clip or a finished film leaves no bar. The resume settings set each end's share and the minimum length, as The resume settings shape resuming says.
+- **The resume settings shape resuming.** The admin section's Resume settings set each end's share, 5% at the start and 10% at the end at first, and the minimum length, 5 minutes at first, as Jellyfin's defaults are, and how long a place is kept after it was last saved, a year at first. They can turn resuming off, which saves and resumes nothing and keeps the saved places for when it's back on.
+- **A place settles as playback does.** A video's place saves as it plays, and settles, telling every device's Library tiles, as it pauses, is left for another play, ends, or the page goes. Stop keeps the place, as a pause does, so a video stopped on one device picks up on another. A looping video saves by the same rules, with no case of its own: a pass through its end clears its place as a finish does, and it keeps a place again once past its start.
+- **Clear resume points is its own action.** Clear resume points… in the Library's selection menu and a tile's menu clears the chosen videos' saved places, asking first, and Clear playback stats… leaves them, so either can be cleared without the other.
+- **Don't record plays saves no places either.** While Don't record plays in this profile is on, playing leaves the saved places as they were, as it leaves play counts.
 
 ## Side panels
 
@@ -101,3 +107,7 @@ The product's lasting design decisions: what it does and why. How the code does 
 ## Keyboard
 
 - **Escape is the browser's.** The app gives Escape no job: it closes no dialog, menu, popover, or panel, ends no selection, and leaves no pseudo-fullscreen. Each closes by its own buttons, a press outside it where it has one, or Android's back gesture for a dialog. The browser's own Escape still leaves fullscreen and works in text fields, except while an in-app dialog is open: the dialog takes every Escape, its own text fields' included, so the browser can't close it.
+
+## Open questions
+
+- **When a skipped play counts.** A play counts once its media starts, as A play counts once its media starts says, so skipping through random picks records a play for each skipped video. A play could count only once a share of the video has played, as the resume windows do; the share, and how it applies to photos and short clips, are to settle.

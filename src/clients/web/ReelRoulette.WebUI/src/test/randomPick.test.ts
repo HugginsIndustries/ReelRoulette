@@ -41,7 +41,8 @@ function randomItem(id: string) {
     mediaUrl: `/api/media/${id}`,
     isFavorite: false,
     isBlacklisted: false,
-    rating: null
+    rating: null,
+    resumePosition: null
   };
 }
 

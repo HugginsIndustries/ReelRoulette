@@ -2111,10 +2111,8 @@ paths:
         Starts server-authoritative play for the item identified by its persisted library `id` (the same
         `id` field exposed in library projection). The route value must be that stable id — not `fullPath`
         (paths are not valid here). Blacklist state does not block this endpoint when the user explicitly
-        selects an item. On success, playback stats and last-played are updated and a `playbackRecorded`
-        SSE event is emitted (same as `POST /api/record-playback`); callers must not call `record-playback`
-        again for the same play start. With `recordPlayback: false` the answer is the same, but nothing is
-        recorded and no event is emitted.
+        selects an item. It records no play: the client records one through `POST /api/record-playback` once the
+        item's media starts, so a file that fails to load counts none.
       operationId: postPlayItem
       parameters:
         - name: itemId
@@ -2123,12 +2121,6 @@ paths:
           schema:
             type: string
           description: Persisted library item `id` (path-safe). Not a filesystem path.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PlayItemRequest"
       responses:
         "200":
           description: The item to play, as a random pick's `item` gives it
@@ -2155,8 +2147,7 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: >
-            Unknown item id (code play_item_not_found), including an item a refresh removed before its play
-            was counted, or media missing on disk (code play_media_missing).
+            Unknown item id (code play_item_not_found), or media missing on disk (code play_media_missing).
           content:
             application/json:
               schema:
@@ -2649,6 +2640,78 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
+  /api/resume/save:
+    post:
+      summary: Save where a video was left
+      description: |
+        Saves the place by the resume settings: a place in the video's start window, or of a video shorter than the
+        minimum length, changes nothing, keeping any place already saved; one in its end window counts the video as
+        finished and clears its place; any other replaces the video's place. While resume is off a save changes nothing,
+        and so does one for a photo or an id no item has. A save that cleared a place publishes `resumePositionChanged`
+        with no place, and a settling save that saved one publishes it with the place, while a save that doesn't settle,
+        as the throttled saves while a video plays, publishes nothing.
+      operationId: postResumeSave
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumePositionSaveRequest"
+      responses:
+        "204":
+          description: Saved, cleared, or left as it was, as the resume settings say
+        "400":
+          description: Missing item id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/resume/clear:
+    post:
+      summary: Clear the named items' resume points
+      description: |
+        Clear resume points…: clears where each of the named videos was left, apart from its playback stats, whatever the
+        resume settings. An id no item has is skipped. It answers how many of the named items are in the library, whether
+        or not they had a place, and publishes `resumePositionsCleared` for those whose place it cleared, or
+        `resyncRequired` in its place when it would list more than 1,000 items.
+      operationId: postResumeClear
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumeClearRequest"
+      responses:
+        "200":
+          description: How many of the named items are in the library
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeClearResponse"
+        "400":
+          description: No item ids
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
   /api/playback/clear-stats:
     post:
       summary: Clear playback stats
@@ -2680,6 +2743,105 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/playback/sessions:
+    post:
+      summary: Start a playback session for a library item
+      description: |
+        Decides how the item plays in this browser, from the video's formats, which the refresh's probe stage keeps in
+        the library, and the browser's `hints`: directly, through a remux into a container the browser plays, or through
+        a transcode. A video without a probe result, or whose file changed since its result was read, is probed first,
+        and its result is kept. With `directPlaybackFailed`, the session transcodes, since a file the browser rejected
+        can have a container and codecs like one it plays; nothing remembers it, so the next session for the item tries
+        direct playback again. The item is refused as `POST /api/play/{itemId}` refuses it, with the same codes. A
+        session records no play and publishes no event. Each decision is a `last.log` entry, without file names or
+        paths. Sessions are kept in memory until the server stops.
+      operationId: postPlaybackSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaybackSessionCreateRequest"
+      responses:
+        "200":
+          description: The session, with the server's decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackSessionResponse"
+        "400":
+          description: Missing or blank item id (code play_item_id_invalid).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Unknown item id (code play_item_not_found), or media missing on disk (code play_media_missing).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Item exists but its source is disabled (code play_source_disabled).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: File extension is not a supported playable type (code play_unsupported_media).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >
+            The server is running without a library, with `code` `library_newer`, `library_damaged`,
+            `library_missing`, or `library_unreadable` and an `error` that says why and what to do; or the item's
+            file exists but can't be read, such as on a stalled drive or share (code play_media_unreadable).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/playback/sessions/{playbackSessionId}:
+    get:
+      summary: Read a playback session
+      description: The session as it started. A session the server gave before it last started is no longer known.
+      operationId: getPlaybackSession
+      parameters:
+        - name: playbackSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackSessionResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No session has this id (code playback_session_not_found).
           content:
             application/json:
               schema:
@@ -3051,6 +3213,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BackupSettingsSnapshot"
+
+  /api/resume/settings:
+    get:
+      summary: Get the resume settings
+      operationId: getResumeSettings
+      responses:
+        "200":
+          description: Resume settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeSettingsSnapshot"
+    post:
+      summary: Update the resume settings
+      description: |
+        Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+        `startWindowPercent` and `endWindowPercent` to 0–50, `minimumLengthMinutes` to 0–600, and `retentionDays` to
+        1–3650, persists the result, and returns the stored snapshot. It publishes nothing, so another device's Library
+        shows the new settings' places on its next load.
+      operationId: postResumeSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumeSettingsUpdateRequest"
+      responses:
+        "200":
+          description: Stored resume settings after clamping
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeSettingsSnapshot"
 
   /api/duplicates/scan:
     post:
@@ -4381,6 +4576,7 @@ components:
         - blacklistedCount
         - playedCount
         - inMovieSourceCount
+        - resumeCount
         - details
       properties:
         count:
@@ -4403,6 +4599,10 @@ components:
           type: integer
           format: int32
           description: How many of them are in enabled sources of movies, where Fetch from TMDB finds its movies.
+        resumeCount:
+          type: integer
+          format: int32
+          description: How many of them have a resume point to clear, a saved place, while resume is on.
         details:
           allOf:
             - $ref: "#/components/schemas/LibraryItemSummaryDetails"
@@ -4617,7 +4817,7 @@ components:
 
     LibraryProjectionItem:
       type: object
-      description: One library item. List query adds thumbnail and poster layout fields at serve time. Those fields are not stored in the catalog and are not part of the single-item read.
+      description: One library item. List query adds thumbnail and poster layout fields, which are not stored in the catalog, and the video's resume position at serve time. None of them is part of the single-item read.
       required:
         - id
         - sourceId
@@ -4752,6 +4952,10 @@ components:
           type: integer
           format: int32
           description: The poster's height in pixels, present with `posterVersion`.
+        resumePosition:
+          allOf:
+            - $ref: "#/components/schemas/ResumePosition"
+          description: Where the video was left, present while it has a saved place and resume is on.
 
     RandomRequest:
       type: object
@@ -4882,20 +5086,6 @@ components:
             The device's active profile, whose shuffle cycle starts over. Omitted, null, or an id the library doesn't
             have is the default profile.
 
-    PlayItemRequest:
-      type: object
-      properties:
-        clientId:
-          type: string
-          nullable: true
-        sessionId:
-          type: string
-          nullable: true
-        recordPlayback:
-          type: boolean
-          default: true
-          description: Defaults to true; the WebUI sends false to get a fresh media URL for an item already playing, and while Don't record plays is on.
-
     PlaybackItemResponse:
       type: object
       required:
@@ -4907,6 +5097,7 @@ components:
         - isFavorite
         - isBlacklisted
         - rating
+        - resumePosition
       properties:
         id:
           type: string
@@ -4950,6 +5141,212 @@ components:
           format: double
           nullable: true
           description: The rating in stars, from 0.5 to 5 in half-star steps, or null for none.
+        resumePosition:
+          allOf:
+            - $ref: "#/components/schemas/ResumePosition"
+          nullable: true
+          description: >-
+            Where the video was left, for a play request to resume from. Null for a photo, a video without a saved place,
+            and a random pick, which starts from the beginning.
+
+    ResumePosition:
+      type: object
+      description: Where a video was left, and the player's duration the place was saved against.
+      required:
+        - positionSeconds
+        - durationSeconds
+      properties:
+        positionSeconds:
+          type: number
+          format: double
+        durationSeconds:
+          type: number
+          format: double
+
+    ResumeClearRequest:
+      type: object
+      required:
+        - itemIds
+      properties:
+        itemIds:
+          type: array
+          description: Catalog item ids. Ids match exactly, and an id no item has is skipped.
+          items:
+            type: string
+
+    ResumeClearResponse:
+      type: object
+      required:
+        - count
+      properties:
+        count:
+          type: integer
+          format: int32
+          description: How many of the named items are in the library, whether or not they had a place to clear.
+
+    ResumePositionSaveRequest:
+      type: object
+      required:
+        - itemId
+        - positionSeconds
+        - durationSeconds
+        - settles
+      properties:
+        itemId:
+          type: string
+          description: Catalog item id.
+        positionSeconds:
+          type: number
+          format: double
+        durationSeconds:
+          type: number
+          format: double
+          description: The video's duration as the player has it.
+        settles:
+          type: boolean
+          description: >-
+            Whether the place settles, as when the video is paused or left or the page goes, so other devices' Library
+            tiles follow it. The throttled saves while a video plays don't.
+
+    PlaybackSessionCreateRequest:
+      type: object
+      required:
+        - itemId
+        - hints
+      properties:
+        itemId:
+          type: string
+          description: Catalog item id. Not a filesystem path.
+        hints:
+          $ref: "#/components/schemas/PlaybackHints"
+        directPlaybackFailed:
+          type: boolean
+          default: false
+          description: The browser failed to play the item directly, so the session transcodes it.
+
+    PlaybackHints:
+      type: object
+      description: What the browser plays. A container or codec without a key is one the server counts no browser on to play.
+      required:
+        - containers
+        - videoCodecs
+        - audioCodecs
+      properties:
+        containers:
+          type: array
+          description: The containers the browser plays as one file, by each file's extension, which the media route types it by.
+          items:
+            $ref: "#/components/schemas/PlaybackContainerKey"
+        videoCodecs:
+          type: array
+          description: The video codecs the browser decodes in MP4.
+          items:
+            $ref: "#/components/schemas/PlaybackVideoCodecKey"
+        audioCodecs:
+          type: array
+          description: The audio codecs the browser decodes in MP4.
+          items:
+            $ref: "#/components/schemas/PlaybackAudioCodecKey"
+
+    PlaybackContainerKey:
+      type: string
+      description: >
+        A container, by the file's extension where ffprobe names two alike: `mp4` for MP4 and M4V; `mov` for MOV;
+        `webm` for WebM; `matroska` for MKV, which the media route serves untyped, as `application/octet-stream`; `asf`
+        for WMV; and `mpeg` for MPEG program and transport streams, such as MPG and TS. An MP4 or MOV whose HEVC is tagged
+        `hev1` has no key, so it remuxes.
+      enum:
+        - mp4
+        - mov
+        - webm
+        - matroska
+        - avi
+        - asf
+        - mpeg
+
+    PlaybackVideoCodecKey:
+      type: string
+      description: A video codec, for 4:2:0 video, 8-bit unless the key says 10-bit.
+      enum:
+        - h264
+        - h264-10bit
+        - hevc
+        - hevc-10bit
+        - vp8
+        - vp9
+        - vp9-10bit
+        - av1
+        - av1-10bit
+
+    PlaybackAudioCodecKey:
+      type: string
+      description: An audio codec.
+      enum:
+        - aac
+        - mp3
+        - opus
+        - vorbis
+        - flac
+        - ac3
+        - eac3
+
+    PlaybackSessionResponse:
+      type: object
+      required:
+        - playbackSessionId
+        - itemId
+        - mode
+        - delivery
+        - reason
+        - streamUrl
+      properties:
+        playbackSessionId:
+          type: string
+        itemId:
+          type: string
+          description: Catalog item id.
+        mode:
+          $ref: "#/components/schemas/PlaybackMode"
+        delivery:
+          $ref: "#/components/schemas/PlaybackDelivery"
+        reason:
+          $ref: "#/components/schemas/PlaybackDecisionReason"
+        streamUrl:
+          type: string
+          nullable: true
+          description: >
+            The item's media URL, streamed by `GET /api/media/{token}`, for a direct session; null for a remux or
+            transcode session, which the server can't stream yet.
+
+    PlaybackMode:
+      type: string
+      description: The file as it is (`direct`), its streams copied into a container the browser plays (`remux`), or encoded again (`transcode`).
+      enum:
+        - direct
+        - remux
+        - transcode
+
+    PlaybackDelivery:
+      type: string
+      description: One file read with range requests (`progressive`), or an HLS playlist of fragmented MP4 segments (`hls-fmp4`).
+      enum:
+        - progressive
+        - hls-fmp4
+
+    PlaybackDecisionReason:
+      type: string
+      description: >
+        Why the session plays as it does, for troubleshooting: a photo; the browser's direct playback failed; the video
+        couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but doesn't play their
+        container; or it plays the container and decodes the codecs.
+      enum:
+        - photo
+        - directPlaybackFailed
+        - noProbeResult
+        - videoCodecNotPlayable
+        - audioCodecNotPlayable
+        - containerNotPlayable
+        - directPlayable
 
     FavoriteRequest:
       type: object
@@ -5258,8 +5655,11 @@ components:
             - $ref: "#/components/schemas/BulkItemStateChangedPayload"
             - $ref: "#/components/schemas/ItemRatingChangedPayload"
             - $ref: "#/components/schemas/BulkItemRatingChangedPayload"
+            - $ref: "#/components/schemas/ItemMetadataChangedPayload"
             - $ref: "#/components/schemas/ItemsRemovedPayload"
             - $ref: "#/components/schemas/PlaybackRecordedPayload"
+            - $ref: "#/components/schemas/ResumePositionChangedPayload"
+            - $ref: "#/components/schemas/ResumePositionsClearedPayload"
             - $ref: "#/components/schemas/ResyncRequiredPayload"
             - $ref: "#/components/schemas/ItemTagsChangedPayload"
             - $ref: "#/components/schemas/ItemPostersChangedPayload"
@@ -5430,7 +5830,8 @@ components:
       type: object
       description: >
         Published by `POST /api/metadata` and `POST /api/bulk/metadata` for the items a write changed, when it lists
-        at most 1,000; past that, the bulk route publishes `resyncRequired` in its place.
+        at most 1,000; past that, the bulk route publishes `resyncRequired` in its place. TMDB's fetch, in a refresh or
+        from `POST /api/library/tmdb-fetch`, publishes one for each movie whose metadata it changed.
       required:
         - items
         - clientId
@@ -5443,7 +5844,9 @@ components:
         clientId:
           type: string
           nullable: true
-          description: The client that made the change, from its request, or null when the request named none.
+          description: >
+            The client that made the change, from its request, or null when the request named none or a refresh's TMDB
+            fetch made it.
 
     ItemMetadataChangedItem:
       type: object
@@ -5543,14 +5946,45 @@ components:
           nullable: true
           description: Last-played time from before this play. Null when the file had never been played.
 
+    ResumePositionChangedPayload:
+      type: object
+      description: >-
+        Where a video was left, after a settling save saved it, or none after a save cleared it, so every device's Library
+        tiles follow. Published by `POST /api/resume/save`.
+      required:
+        - itemId
+        - position
+      properties:
+        itemId:
+          type: string
+          description: Catalog item id.
+        position:
+          allOf:
+            - $ref: "#/components/schemas/ResumePosition"
+          nullable: true
+          description: The place now saved, or null once it was cleared.
+
+    ResumePositionsClearedPayload:
+      type: object
+      description: >-
+        The items whose saved places Clear resume points… cleared, so every device's Library tiles drop their bars.
+        Published by `POST /api/resume/clear`, or `resyncRequired` in its place for more than 1,000 items.
+      required:
+        - itemIds
+      properties:
+        itemIds:
+          type: array
+          items:
+            type: string
+
     ResyncRequiredPayload:
       type: object
       description: |
         Tells a client that events it needs were missed or not sent, so it reads its state again. Sent to one stream
         for a revision gap, and published to every stream when clear-stats clears stats, when an import replaces the
         library (reason `libraryReplaced`), when a source's folder moves (reason `sourceMoved`), or in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`,
-        `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`
-        that would list more than 1,000 items.
+        `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, `resumePositionsCleared`, or tag apply's or Auto Tag
+        apply's `itemTagsChanged` that would list more than 1,000 items.
       required:
         - reason
         - lastEventId
@@ -5560,8 +5994,8 @@ components:
           type: string
           description: |
             `revisionGap`, `playbackStatsCleared`, `libraryReplaced`, `sourceMoved`, or the type of the event it replaces:
-            `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or
-            `itemTagsChanged`.
+            `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`,
+            `resumePositionsCleared`, or `itemTagsChanged`.
           example: revisionGap
         lastEventId:
           type: integer
@@ -6243,7 +6677,7 @@ components:
 
     RefreshSettingsSnapshot:
       type: object
-      required: [autoRefreshEnabled, autoRefreshIntervalMinutes, forceRescanLoudness, forceRescanDuration, fingerprintScanMaxDegreeOfParallelism]
+      required: [autoRefreshEnabled, autoRefreshIntervalMinutes, forceRescanLoudness, forceReprobeVideos, fingerprintScanMaxDegreeOfParallelism]
       properties:
         autoRefreshEnabled:
           type: boolean
@@ -6253,9 +6687,9 @@ components:
         forceRescanLoudness:
           type: boolean
           description: Rescan loudness for every item on the next refresh. The server clears it once that loudness stage ends, unless the refresh is canceled.
-        forceRescanDuration:
+        forceReprobeVideos:
           type: boolean
-          description: Rescan duration for every item on the next refresh. The server clears it once that duration stage ends, unless the refresh is canceled.
+          description: Probe every video again on the next refresh. The server clears it once that probe stage ends, unless the refresh is canceled.
         fingerprintScanMaxDegreeOfParallelism:
           type: integer
           format: int32
@@ -6276,7 +6710,7 @@ components:
         forceRescanLoudness:
           type: boolean
           nullable: true
-        forceRescanDuration:
+        forceReprobeVideos:
           type: boolean
           nullable: true
         fingerprintScanMaxDegreeOfParallelism:
@@ -6329,6 +6763,58 @@ components:
           format: int32
           nullable: true
           description: Clamped to 0-365.
+
+    ResumeSettingsSnapshot:
+      type: object
+      required: [enabled, startWindowPercent, endWindowPercent, minimumLengthMinutes, retentionDays]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the server keeps where each video was left. While off, a save changes nothing and no place is read, and the saved places stay.
+        startWindowPercent:
+          type: integer
+          format: int32
+          description: The share of a video at its start, in percent (0-50), where a save changes nothing. 5 by default.
+        endWindowPercent:
+          type: integer
+          format: int32
+          description: The share of a video at its end, in percent (0-50), where a save counts the video as finished and clears its place. 10 by default.
+        minimumLengthMinutes:
+          type: integer
+          format: int32
+          description: The length below which a video keeps no place, in minutes (0-600). 5 by default, and 0 keeps one for every video.
+        retentionDays:
+          type: integer
+          format: int32
+          description: How long a place is kept after it was last saved, in days (1-3650). 365 by default.
+
+    ResumeSettingsUpdateRequest:
+      type: object
+      description: A resume settings save. Each field left out or null keeps its stored value.
+      properties:
+        enabled:
+          type: boolean
+          nullable: true
+        startWindowPercent:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 0-50.
+        endWindowPercent:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 0-50.
+        minimumLengthMinutes:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 0-600.
+        retentionDays:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 1-3650.
 
     WebRuntimeSettingsSnapshot:
       type: object
@@ -6832,7 +7318,7 @@ components:
         currentStage:
           type: string
           nullable: true
-          enum: [sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration]
+          enum: [sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, videoProbe, loudnessScan, thumbnailGeneration]
           description: >
             The stage the run is in, null before its first stage and once it finishes or is cancelled. A failed
             run keeps the stage it stopped in.
@@ -6846,7 +7332,7 @@ components:
           description: True when the run had videos to scan for loudness or to make thumbnails of, and ffmpeg wasn't found.
         ffprobeNotFound:
           type: boolean
-          description: True when the run had videos to scan for their duration, and ffprobe wasn't found.
+          description: True when the run had videos to probe, and ffprobe wasn't found.
         stages:
           $ref: "#/components/schemas/RefreshStages"
         keptSources:
@@ -6862,7 +7348,7 @@ components:
     RefreshStages:
       type: object
       description: Each stage's progress and counts, in the order the stages run. Every run starts them at 0.
-      required: [sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration]
+      required: [sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, videoProbe, loudnessScan, thumbnailGeneration]
       properties:
         sourceRefresh:
           $ref: "#/components/schemas/RefreshSourceStage"
@@ -6872,7 +7358,7 @@ components:
           $ref: "#/components/schemas/RefreshTmdbMetadataStage"
         fingerprintScan:
           $ref: "#/components/schemas/RefreshFingerprintStage"
-        durationScan:
+        videoProbe:
           $ref: "#/components/schemas/RefreshMediaScanStage"
         loudnessScan:
           $ref: "#/components/schemas/RefreshMediaScanStage"
@@ -7112,9 +7598,9 @@ components:
     RefreshMediaScanStage:
       type: object
       description: >
-        The duration stage, which probes with ffprobe, or the loudness stage, which scans with ffmpeg. Each scans
-        only the videos it still has to scan, or every video in a forced rescan, and `processed` and `total`
-        count those videos.
+        The probe stage, which reads each video's formats and duration with ffprobe, or the loudness stage, which
+        scans with ffmpeg. Each scans only the videos it still has to scan, or every video in a forced rescan, and
+        `processed` and `total` count those videos.
       required: [percent, isComplete, processed, total, changed, failed, forced]
       properties:
         percent:
@@ -7132,7 +7618,7 @@ components:
         changed:
           type: integer
           format: int32
-          description: Videos whose stored value the scan changed, apart from a first measurement.
+          description: Videos whose stored value the scan changed, apart from a first measurement. For the probe stage, a video whose stored probe result changed, its duration included.
         failed:
           type: integer
           format: int32

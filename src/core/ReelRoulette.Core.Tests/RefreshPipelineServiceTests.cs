@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Reflection;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
@@ -60,8 +61,9 @@ public sealed partial class RefreshPipelineServiceTests
         using var scope = new DataFolderScope();
         var videoPath = Path.Combine(scope.RootPath, "clip.mp4");
         await File.WriteAllBytesAsync(videoPath, [1, 2, 3]);
-        // A video with a duration has nothing for the duration stage, so the hold lands in the loudness stage's check.
-        CatalogSeed.Write(scope.RootPath, items: [new SeedItem("clip", videoPath) { Duration = ffprobe ? null : TimeSpan.FromSeconds(3) }]);
+        // A video with a current probe result has nothing for the probe stage, so the hold lands in the loudness stage's check.
+        var clip = new SeedItem("clip", videoPath);
+        CatalogSeed.Write(scope.RootPath, items: [ffprobe ? clip : WithCurrentProbe(clip, 3)]);
 
         var service = CreateService(new ServerStateService(), scope.RootPath);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -78,7 +80,7 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Null(final.CompletedUtc);
         Assert.False(final.FfmpegNotFound);
         Assert.False(final.FfprobeNotFound);
-        Assert.False((ffprobe ? final.Stages.DurationScan : final.Stages.LoudnessScan).IsComplete);
+        Assert.False((ffprobe ? final.Stages.VideoProbe : final.Stages.LoudnessScan).IsComplete);
     }
 
     [Fact]
@@ -92,11 +94,11 @@ public sealed partial class RefreshPipelineServiceTests
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15,
-            ForceRescanDuration = true,
+            ForceReprobeVideos = true,
             ForceRescanLoudness = true
         });
 
-        await RunCancelledOneShotAsync(service, "RunDurationStageWithOneShotAsync");
+        await RunCancelledOneShotAsync(service, "RunProbeStageWithOneShotAsync");
         await RunCancelledOneShotAsync(service, "RunLoudnessStageWithOneShotAsync");
         AssertForcedRescansStillPending(service);
 
@@ -258,7 +260,7 @@ public sealed partial class RefreshPipelineServiceTests
             final.Stages.NameSortKeys,
             final.Stages.TmdbMetadata,
             final.Stages.FingerprintScan,
-            final.Stages.DurationScan,
+            final.Stages.VideoProbe,
             final.Stages.LoudnessScan,
             final.Stages.ThumbnailGeneration
         ];
@@ -274,7 +276,7 @@ public sealed partial class RefreshPipelineServiceTests
             .Distinct()
             .ToArray();
         Assert.Equal(
-            ["sourceRefresh", "nameSortKeys", "tmdbMetadata", "fingerprintScan", "durationScan", "loudnessScan", "thumbnailGeneration"],
+            ["sourceRefresh", "nameSortKeys", "tmdbMetadata", "fingerprintScan", "videoProbe", "loudnessScan", "thumbnailGeneration"],
             stageOrder);
     }
 
@@ -286,26 +288,27 @@ public sealed partial class RefreshPipelineServiceTests
         await File.WriteAllBytesAsync(videoPath, [1, 2, 3]);
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("clip", videoPath)]);
         var state = new ServerStateService();
-        var service = CreateService(state, scope.RootPath);
+        var probes = new VideoProbeService();
+        var service = CreateService(state, scope.RootPath, probes: probes);
         service.SetMediaToolsAvailable();
-        service.SetDurationProbe((_, _) => throw new IOException("Cannot read /media/private/clip.mp4"));
+        probes.SetProbe((_, _) => throw new IOException("Cannot read /media/private/clip.mp4"));
 
         Assert.True(service.TryStartManual().Accepted);
         var final = await TestWait.ForRefreshToCompleteAsync(service);
 
         Assert.True(final.Failed);
-        Assert.Equal("durationScan", final.CurrentStage);
+        Assert.Equal("videoProbe", final.CurrentStage);
         var published = state.GetReplayAfter(0).Events
             .Select(e => e.Payload)
             .OfType<RefreshStatusChangedPayload>()
             .Last()
             .Snapshot;
         Assert.True(published.Failed);
-        Assert.Equal("durationScan", published.CurrentStage);
+        Assert.Equal("videoProbe", published.CurrentStage);
         Assert.DoesNotContain("/media/private", JsonSerializer.Serialize(published));
 
         var entry = Assert.Single(TestLog.Entries(scope.RootPath), entry => entry.Lvl == ServerLogLevel.Error);
-        Assert.Equal("Library refresh failed stage=durationScan.", entry.Msg);
+        Assert.Equal("Library refresh failed stage=videoProbe.", entry.Msg);
         Assert.Equal("IOException", (string?)entry.Data!["error"]!["type"]);
         Assert.DoesNotContain("/media/private", File.ReadAllText(Path.Combine(scope.RootPath, "last.log")));
     }
@@ -998,7 +1001,7 @@ public sealed partial class RefreshPipelineServiceTests
     }
 
     [Fact]
-    public async Task DurationForceRescan_ShouldBeOneShot_AndShowForcedHint()
+    public async Task ProbeForceRescan_ShouldBeOneShot_AndShowForcedHint()
     {
         using var scope = new DataFolderScope();
         CatalogSeed.Write(
@@ -1017,7 +1020,7 @@ public sealed partial class RefreshPipelineServiceTests
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15,
-            ForceRescanDuration = true,
+            ForceReprobeVideos = true,
             ForceRescanLoudness = false
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
@@ -1028,16 +1031,16 @@ public sealed partial class RefreshPipelineServiceTests
         var completed = await TestWait.ForRefreshToCompleteAsync(service);
 
         // A forced rescan counts the video that has a duration too.
-        Assert.True(completed.Stages.DurationScan.Forced);
-        AssertScanCounts(completed.Stages.DurationScan, processed: 1, total: 1, changed: 0, failed: 0);
+        Assert.True(completed.Stages.VideoProbe.Forced);
+        AssertScanCounts(completed.Stages.VideoProbe, processed: 1, total: 1, changed: 0, failed: 0);
         Assert.False(completed.Stages.LoudnessScan.Forced);
         var settingsAfterRun = coreSettings.GetRefreshSettings();
-        Assert.False(settingsAfterRun.ForceRescanDuration);
+        Assert.False(settingsAfterRun.ForceReprobeVideos);
         Assert.False(settingsAfterRun.ForceRescanLoudness);
     }
 
     [Theory]
-    [InlineData("RunDurationStageAsync", "durationScan")]
+    [InlineData("RunProbeStageAsync", "videoProbe")]
     [InlineData("RunLoudnessStageAsync", "loudnessScan")]
     public async Task ScanStage_PublishesItsStart_OneProgressEventPerInterval_AndItsCompletion(string methodName, string stage)
     {
@@ -1198,41 +1201,155 @@ public sealed partial class RefreshPipelineServiceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DurationStage_CountsOnlyTheVideosItScans_AFailedProbe_AndAChangedDurationApartFromAFirstOne(bool forced)
+    public async Task ProbeStage_ProbesEachVideoWithoutACurrentResultOnce_AndStoresItWithItsDuration(bool forced)
+    {
+        using var scope = new DataFolderScope();
+        // A changed video's result was read from its file before the file was replaced; the fingerprint stage has since
+        // read the new file's size and write time.
+        var changed = WithCurrentProbe(ExistingVideo(scope, "changed"), 3);
+        File.WriteAllBytes(changed.FullPath, [1, 2, 3, 4]);
+        var replaced = new FileInfo(changed.FullPath);
+        CatalogSeed.Write(
+            scope.RootPath,
+            items:
+            [
+                WithCurrentProbe(ExistingVideo(scope, "current"), 3),
+                ExistingVideo(scope, "new"),
+                // A video from before the catalog kept probe results, as every video is after the upgrade.
+                ExistingVideo(scope, "unprobed") with { Duration = TimeSpan.FromSeconds(3) },
+                changed with { FileSizeBytes = replaced.Length, LastWriteTimeUtc = replaced.LastWriteTimeUtc }
+            ]);
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
+        service.SetMediaToolsAvailable();
+        var probed = new List<string>();
+        probes.SetProbe((path, _) =>
+        {
+            lock (probed)
+            {
+                probed.Add(Path.GetFileNameWithoutExtension(path));
+            }
+
+            return Task.FromResult<VideoProbe?>(ProbeOf(7));
+        });
+
+        var method = typeof(RefreshPipelineService).GetMethod("RunProbeStageAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+        await (Task)method!.Invoke(service, [CancellationToken.None, forced])!;
+
+        Assert.Equal(forced ? ["changed", "current", "new", "unprobed"] : ["changed", "new", "unprobed"], probed.Order());
+        var session = CatalogOpen.Host(scope.RootPath).Session;
+        foreach (var id in probed)
+        {
+            var item = session.ReadRefreshItems().Single(item => item.Id == id);
+            Assert.True(item.HasCurrentProbe, id);
+            Assert.Equal(TimeSpan.FromSeconds(7).Ticks, item.DurationTicks);
+            Assert.Equal(ProbeOf(7).ToStoredJson(), session.ReadVideoProbe(id)!.Probe.ToStoredJson());
+        }
+
+        if (!forced)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(3).Ticks, session.ReadRefreshItems().Single(item => item.Id == "current").DurationTicks);
+        }
+    }
+
+    [Fact]
+    public async Task ProbeStage_CountsAVideoWhoseResultChanged_ButNotAFirstResultOrTheSameOneAgain()
     {
         using var scope = new DataFolderScope();
         CatalogSeed.Write(
             scope.RootPath,
             items:
             [
-                ExistingVideo(scope, "has") with { Duration = TimeSpan.FromSeconds(3) },
+                WithCurrentProbe(ExistingVideo(scope, "same"), 3),
+                WithCurrentProbe(ExistingVideo(scope, "longer"), 3),
+                WithCurrentProbe(ExistingVideo(scope, "reencoded"), 3),
+                ExistingVideo(scope, "first") with { Duration = TimeSpan.FromSeconds(3) }
+            ]);
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
+        service.SetMediaToolsAvailable();
+        probes.SetProbe((path, _) => Task.FromResult<VideoProbe?>(Path.GetFileNameWithoutExtension(path) switch
+        {
+            "longer" => ProbeOf(4),
+            // The same length, in another codec.
+            "reencoded" => ProbeOf(3) with
+            {
+                Streams = [new VideoProbeStream { Kind = VideoProbeStreamKind.Video, Codec = "hevc" }]
+            },
+            _ => ProbeOf(3)
+        }));
+
+        var method = typeof(RefreshPipelineService).GetMethod("RunProbeStageAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+        await (Task)method!.Invoke(service, [CancellationToken.None, true])!;
+
+        AssertScanCounts(service.GetStatus().Stages.VideoProbe, processed: 4, total: 4, changed: 2, failed: 0);
+    }
+
+    [Fact]
+    public async Task Refresh_GivesAVideoReplacedAtTheSamePath_ItsNewDuration()
+    {
+        using var scope = new DataFolderScope();
+        var video = WithCurrentProbe(ExistingVideo(scope, "clip"), 3) with
+        {
+            Fingerprint = "old-fingerprint",
+            FingerprintStatus = 1
+        };
+        CatalogSeed.Write(scope.RootPath, items: [video]);
+        File.WriteAllBytes(video.FullPath, [1, 2, 3, 4, 5]);
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
+        service.SetMediaToolsAvailable(ffmpeg: false);
+        probes.SetProbe((_, _) => Task.FromResult<VideoProbe?>(ProbeOf(7)));
+
+        Assert.True(service.TryStartManual().Accepted);
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
+
+        Assert.Equal(1, final.Stages.FingerprintScan.Changed);
+        Assert.Equal(1, final.Stages.VideoProbe.Changed);
+        var item = CatalogOpen.Host(scope.RootPath).Session.ReadRefreshItems().Single();
+        Assert.Equal(TimeSpan.FromSeconds(7).Ticks, item.DurationTicks);
+        Assert.True(item.HasCurrentProbe);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProbeStage_CountsOnlyTheVideosItScans_AFailedProbe_AndAChangedDurationApartFromAFirstOne(bool forced)
+    {
+        using var scope = new DataFolderScope();
+        CatalogSeed.Write(
+            scope.RootPath,
+            items:
+            [
+                WithCurrentProbe(ExistingVideo(scope, "has"), 3),
                 ExistingVideo(scope, "new"),
                 ExistingVideo(scope, "bad"),
                 new SeedItem("photo", Path.Combine(scope.RootPath, "photo.png")) { MediaType = 1 }
             ]);
         var state = new ServerStateService();
-        var service = CreateService(state, scope.RootPath);
+        var probes = new VideoProbeService();
+        var service = CreateService(state, scope.RootPath, probes: probes);
         // Each probe moves the clock on a second, so each video's progress is published.
         var now = DateTimeOffset.UtcNow;
         service.SetProgressClock(() => now);
         service.SetMediaToolsAvailable();
-        service.SetDurationProbe((path, _) =>
+        probes.SetProbe((path, _) =>
         {
             now = now.AddSeconds(1);
-            return Task.FromResult<TimeSpan?>(Path.GetFileNameWithoutExtension(path) switch
+            return Task.FromResult(Path.GetFileNameWithoutExtension(path) switch
             {
-                "has" => TimeSpan.FromSeconds(5),
-                "new" => TimeSpan.FromSeconds(2),
+                "has" => ProbeOf(5),
+                "new" => ProbeOf(2),
                 _ => null
             });
         });
         using var subscription = new CancellationTokenSource();
         var reader = state.Subscribe(subscription.Token);
 
-        var method = typeof(RefreshPipelineService).GetMethod("RunDurationStageAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+        var method = typeof(RefreshPipelineService).GetMethod("RunProbeStageAsync", BindingFlags.NonPublic | BindingFlags.Instance);
         await (Task)method!.Invoke(service, [CancellationToken.None, forced])!;
 
-        var scan = service.GetStatus().Stages.DurationScan;
+        var scan = service.GetStatus().Stages.VideoProbe;
         Assert.Equal(forced, scan.Forced);
         if (forced)
         {
@@ -1249,7 +1366,7 @@ public sealed partial class RefreshPipelineServiceTests
         var progress = new List<(int Processed, int Total, int Percent)>();
         while (reader.TryRead(out var envelope))
         {
-            var duration = Assert.IsType<RefreshStatusChangedPayload>(envelope.Payload).Snapshot.Stages.DurationScan;
+            var duration = Assert.IsType<RefreshStatusChangedPayload>(envelope.Payload).Snapshot.Stages.VideoProbe;
             if (!duration.IsComplete)
             {
                 progress.Add((duration.Processed, duration.Total, duration.Percent));
@@ -1316,12 +1433,13 @@ public sealed partial class RefreshPipelineServiceTests
         CatalogSeed.Write(
             scope.RootPath,
             items: [ExistingVideo(scope, "clip") with { Duration = TimeSpan.FromSeconds(1) }, ExistingVideo(scope, "other")]);
-        var service = CreateService(new ServerStateService(), scope.RootPath);
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         service.UpdateSettings(new RefreshSettingsUpdateRequest
         {
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15,
-            ForceRescanDuration = forced,
+            ForceReprobeVideos = forced,
             ForceRescanLoudness = forced
         });
         service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
@@ -1332,31 +1450,31 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.False(final.Failed);
         Assert.True(final.FfmpegNotFound);
         Assert.True(final.FfprobeNotFound);
-        AssertScanCounts(final.Stages.DurationScan, processed: 0, total: 0, changed: 0, failed: 0);
+        AssertScanCounts(final.Stages.VideoProbe, processed: 0, total: 0, changed: 0, failed: 0);
         AssertScanCounts(final.Stages.LoudnessScan, processed: 0, total: 0, changed: 0, failed: 0);
         Assert.Equal(0, final.Stages.ThumbnailGeneration.Failed);
-        Assert.All(new[] { final.Stages.DurationScan, final.Stages.LoudnessScan }, scan => Assert.True(scan.IsComplete));
+        Assert.All(new[] { final.Stages.VideoProbe, final.Stages.LoudnessScan }, scan => Assert.True(scan.IsComplete));
         if (!forced)
         {
             return;
         }
 
         // A forced rescan its tool wasn't found for didn't run, so it isn't reported and stays pending.
-        Assert.All(new[] { final.Stages.DurationScan, final.Stages.LoudnessScan }, scan => Assert.False(scan.Forced));
+        Assert.All(new[] { final.Stages.VideoProbe, final.Stages.LoudnessScan }, scan => Assert.False(scan.Forced));
         AssertForcedRescansStillPending(service);
 
         // Once the tools are there, the next refresh runs the rescans and clears them.
         service.SetMediaToolsAvailable();
-        service.SetDurationProbe((_, _) => Task.FromResult<TimeSpan?>(TimeSpan.FromSeconds(1)));
+        probes.SetProbe((_, _) => Task.FromResult<VideoProbe?>(ProbeOf(1)));
         service.SetLoudnessAnalyzer((_, _, _) => Measured(-20.0, -1.0));
         Assert.True(service.TryStartManual().Accepted);
         var next = await TestWait.ForRefreshToCompleteAsync(service);
 
-        Assert.True(next.Stages.DurationScan.Forced);
+        Assert.True(next.Stages.VideoProbe.Forced);
         Assert.True(next.Stages.LoudnessScan.Forced);
-        AssertScanCounts(next.Stages.DurationScan, processed: 2, total: 2, changed: 0, failed: 0);
+        AssertScanCounts(next.Stages.VideoProbe, processed: 2, total: 2, changed: 0, failed: 0);
         var settings = ReadRefreshSettings(service);
-        Assert.False(settings.ForceRescanDuration);
+        Assert.False(settings.ForceReprobeVideos);
         Assert.False(settings.ForceRescanLoudness);
     }
 
@@ -1452,7 +1570,7 @@ public sealed partial class RefreshPipelineServiceTests
         "nameSortKeys" => stages.NameSortKeys,
         "tmdbMetadata" => stages.TmdbMetadata,
         "fingerprintScan" => stages.FingerprintScan,
-        "durationScan" => stages.DurationScan,
+        "videoProbe" => stages.VideoProbe,
         "loudnessScan" => stages.LoudnessScan,
         "thumbnailGeneration" => stages.ThumbnailGeneration,
         _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, null)
@@ -1474,7 +1592,7 @@ public sealed partial class RefreshPipelineServiceTests
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("nameSortKeys"), "RefreshNameSortKeysStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("tmdbMetadata"), "RefreshTmdbMetadataStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("fingerprintScan"), "RefreshFingerprintStage");
-        OpenApiSpec.AssertMatchesSchema(stages.GetProperty("durationScan"), "RefreshMediaScanStage");
+        OpenApiSpec.AssertMatchesSchema(stages.GetProperty("videoProbe"), "RefreshMediaScanStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("loudnessScan"), "RefreshMediaScanStage");
         OpenApiSpec.AssertMatchesSchema(stages.GetProperty("thumbnailGeneration"), "RefreshThumbnailStage");
     }
@@ -1523,7 +1641,7 @@ public sealed partial class RefreshPipelineServiceTests
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task ForceRescan_ClearingItsFlag_KeepsFingerprintParallelism(bool forceDuration, bool forceLoudness)
+    public async Task ForceRescan_ClearingItsFlag_KeepsFingerprintParallelism(bool forceProbe, bool forceLoudness)
     {
         using var scope = new DataFolderScope();
         CatalogSeed.Write(scope.RootPath);
@@ -1531,7 +1649,7 @@ public sealed partial class RefreshPipelineServiceTests
         {
             AutoRefreshEnabled = false,
             AutoRefreshIntervalMinutes = 45,
-            ForceRescanDuration = forceDuration,
+            ForceReprobeVideos = forceProbe,
             ForceRescanLoudness = forceLoudness,
             FingerprintScanMaxDegreeOfParallelism = 8
         };
@@ -1546,7 +1664,7 @@ public sealed partial class RefreshPipelineServiceTests
         await TestWait.ForRefreshToCompleteAsync(service);
 
         var after = coreSettings.GetRefreshSettings();
-        Assert.False(after.ForceRescanDuration);
+        Assert.False(after.ForceReprobeVideos);
         Assert.False(after.ForceRescanLoudness);
         Assert.Equal(8, after.FingerprintScanMaxDegreeOfParallelism);
         Assert.False(after.AutoRefreshEnabled);
@@ -1971,16 +2089,17 @@ public sealed partial class RefreshPipelineServiceTests
             scope.RootPath,
             items: [new SeedItem("stored-duration", mediaPath) { Duration = TimeSpan.FromSeconds(1) }]);
 
-        var service = CreateService(new ServerStateService(), scope.RootPath);
-        var probes = 0;
-        service.SetDurationProbe((_, _) =>
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
+        var probeCount = 0;
+        probes.SetProbe((_, _) =>
         {
-            Interlocked.Increment(ref probes);
-            return Task.FromResult<TimeSpan?>(TimeSpan.FromSeconds(1));
+            Interlocked.Increment(ref probeCount);
+            return Task.FromResult<VideoProbe?>(ProbeOf(1));
         });
         await service.RunThumbnailStageAsync(CancellationToken.None);
 
-        Assert.Equal(0, Volatile.Read(ref probes));
+        Assert.Equal(0, Volatile.Read(ref probeCount));
         Assert.True(File.Exists(service.GetThumbnailPath("stored-duration")));
         Assert.Equal(0, service.GetStatus().Stages.ThumbnailGeneration.Failed);
     }
@@ -1993,16 +2112,17 @@ public sealed partial class RefreshPipelineServiceTests
         await GenerateTinyVideoAsync(mediaPath);
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("no-duration", mediaPath)]);
 
-        var service = CreateService(new ServerStateService(), scope.RootPath);
+        var probes = new VideoProbeService();
+        var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         var probedPaths = new List<string>();
-        service.SetDurationProbe((path, _) =>
+        probes.SetProbe((path, _) =>
         {
             lock (probedPaths)
             {
                 probedPaths.Add(path);
             }
 
-            return Task.FromResult<TimeSpan?>(TimeSpan.FromSeconds(1));
+            return Task.FromResult<VideoProbe?>(ProbeOf(1));
         });
         await service.RunThumbnailStageAsync(CancellationToken.None);
 
@@ -2295,7 +2415,7 @@ public sealed partial class RefreshPipelineServiceTests
     private static void AssertForcedRescansStillPending(RefreshPipelineService service)
     {
         var settings = ReadRefreshSettings(service);
-        Assert.True(settings.ForceRescanDuration);
+        Assert.True(settings.ForceReprobeVideos);
         Assert.True(settings.ForceRescanLoudness);
     }
 
@@ -2306,7 +2426,15 @@ public sealed partial class RefreshPipelineServiceTests
         return ((CoreSettingsService)field!.GetValue(service)!).GetRefreshSettings();
     }
 
-    private static RefreshPipelineService CreateService(ServerStateService state, string appDataPathOverride, LibraryCatalogHost? catalog = null)
+    /// <summary>
+    /// A refresh over the catalog in <paramref name="appDataPathOverride"/>, or <paramref name="catalog"/>, whose probes
+    /// run through <paramref name="probes"/>, or ffprobe when it's null.
+    /// </summary>
+    private static RefreshPipelineService CreateService(
+        ServerStateService state,
+        string appDataPathOverride,
+        LibraryCatalogHost? catalog = null,
+        VideoProbeService? probes = null)
     {
         var logger = TestLog.Logger<RefreshPipelineService>(appDataPathOverride);
         var options = new ServerRuntimeOptions
@@ -2315,7 +2443,7 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshIntervalMinutes = 15
         };
         var coreSettings = new CoreSettingsService(options, new ServerLogService(appDataPathOverride), appDataPathOverride);
-        return NewService(state, logger, coreSettings, appDataPathOverride, catalog);
+        return NewService(state, logger, coreSettings, appDataPathOverride, catalog, probes);
     }
 
     /// <summary>A refresh over the catalog in <paramref name="directory"/>, or <paramref name="catalog"/>, whose TMDB stage expects no request.</summary>
@@ -2324,11 +2452,13 @@ public sealed partial class RefreshPipelineServiceTests
         Microsoft.Extensions.Logging.ILogger<RefreshPipelineService> logger,
         CoreSettingsService coreSettings,
         string directory,
-        LibraryCatalogHost? catalog = null)
+        LibraryCatalogHost? catalog = null,
+        VideoProbeService? probes = null)
     {
         var host = catalog ?? CatalogOpen.Host(directory);
         var log = new ServerLogService(directory);
-        return new RefreshPipelineService(state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), directory);
+        return new RefreshPipelineService(
+            state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), probes ?? new VideoProbeService(), directory);
     }
 
     /// <summary>
@@ -2385,6 +2515,27 @@ public sealed partial class RefreshPipelineServiceTests
         var path = Path.Combine(scope.RootPath, id + ".mp4");
         File.WriteAllBytes(path, [0x01]);
         return new SeedItem(id, path);
+    }
+
+    /// <summary>A probe result for an MP4 video of <paramref name="seconds"/>, with no streams.</summary>
+    private static VideoProbe ProbeOf(double seconds) => new() { Format = "mov,mp4,m4a,3gp,3g2,mj2", DurationSeconds = seconds };
+
+    /// <summary>
+    /// <paramref name="item"/>, whose file exists, with its size and write time as the catalog would have read them, and a
+    /// probe result read from that file, of <paramref name="seconds"/>, with the duration it read.
+    /// </summary>
+    private static SeedItem WithCurrentProbe(SeedItem item, double seconds)
+    {
+        var file = new FileInfo(item.FullPath);
+        var stamp = new FileStamp(file.Length, file.LastWriteTimeUtc);
+        return item with
+        {
+            FileSizeBytes = stamp.SizeBytes,
+            LastWriteTimeUtc = stamp.LastWriteTimeUtc,
+            Duration = TimeSpan.FromSeconds(seconds),
+            Probe = ProbeOf(seconds),
+            ProbeStamp = stamp
+        };
     }
 
     private static Task<RefreshPipelineService.FileLoudnessInfo?> Measured(double integrated, double? peak) =>

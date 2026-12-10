@@ -60,6 +60,10 @@ public static class ServerHostComposition
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ServerMediaTokenStore>();
         services.AddSingleton<LibraryPlaybackService>();
+        services.AddSingleton<ResumePositionService>();
+        services.AddSingleton<VideoProbeService>();
+        services.AddSingleton<PlaybackDecisionService>();
+        services.AddSingleton<PlaybackSessionService>();
         services.AddSingleton<RefreshPipelineService>();
         services.AddSingleton<LibraryOperationsService>();
         services.AddSingleton<LibraryProfileService>();
@@ -329,7 +333,15 @@ public static class ServerHostComposition
 
         app.MapPost("/api/record-playback", RecordPlayback);
 
+        app.MapPost("/api/resume/save", SaveResumePosition);
+
+        app.MapPost("/api/resume/clear", ClearResumePositions);
+
         app.MapPost("/api/playback/clear-stats", ClearPlaybackStats);
+
+        app.MapPost("/api/playback/sessions", StartPlaybackSession);
+
+        app.MapGet("/api/playback/sessions/{playbackSessionId}", GetPlaybackSession);
 
         app.MapPost("/api/tag-editor/model", (TagEditorModelRequest request, LibraryOperationsService operations) =>
         {
@@ -383,6 +395,10 @@ public static class ServerHostComposition
         {
             return Results.Ok(settings.UpdateBackupSettings(request));
         });
+
+        app.MapGet("/api/resume/settings", GetResumeSettings);
+
+        app.MapPost("/api/resume/settings", UpdateResumeSettings);
 
         app.MapPost("/api/duplicates/scan", (DuplicateScanRequest request, LibraryOperationsService operations) =>
         {
@@ -531,40 +547,54 @@ public static class ServerHostComposition
         }
     }
 
-    internal static IResult PlayItem(
-        string itemId,
-        PlayItemRequest? body,
-        LibraryPlaybackService playback,
-        LibraryOperationsService operations,
-        ServerStateService state)
+    /// <summary>
+    /// Answers the item to play with a fresh media URL and where the video was left. It records no play: the WebUI records
+    /// one through <c>POST /api/record-playback</c> once the item's media starts, so a file that fails to load counts none.
+    /// </summary>
+    internal static IResult PlayItem(string itemId, LibraryPlaybackService playback, ResumePositionService resume)
     {
-        body ??= new PlayItemRequest();
-        body.ClientId = NormalizeOptionalIdentity(body.ClientId);
-        body.SessionId = NormalizeOptionalIdentity(body.SessionId);
-
         if (!playback.TryPlayItem(itemId, out var playResponse, out var statusCode, out var error, out var errorCode))
         {
             return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
         }
 
-        // A fresh media URL for an item already playing counts no second play, and nothing counts while Don't record
-        // plays is on.
-        if (!body.RecordPlayback)
-        {
-            return Results.Ok(playResponse);
-        }
-
-        // A refresh can remove the item after the play read it, so the play answers as for an item no longer there.
-        var recorded = operations.RecordPlayback(playResponse!.ItemId);
-        if (!recorded.Found)
-        {
-            return Results.Json(
-                new { error = ItemNotInLibrary, code = LibraryPlaybackService.PlayItemErrorNotFound },
-                statusCode: StatusCodes.Status404NotFound);
-        }
-
-        PublishPlaybackRecorded(state, recorded, body.ClientId, body.SessionId);
+        playResponse!.ResumePosition = resume.ReadPosition(playResponse.ItemId);
         return Results.Ok(playResponse);
+    }
+
+    internal const string PlaybackSessionNotFound = "This playback session has ended. The server may have restarted.";
+    internal const string PlaybackSessionNotFoundCode = "playback_session_not_found";
+
+    /// <summary>
+    /// Starts a playback session for an item that can play, refused as the play route refuses one that can't, with the
+    /// server's decision for the browser's hints. It records no play.
+    /// </summary>
+    internal static async Task<IResult> StartPlaybackSession(
+        PlaybackSessionCreateRequest request,
+        LibraryPlaybackService playback,
+        PlaybackSessionService sessions,
+        CancellationToken cancellationToken)
+    {
+        if (!playback.TryReadPlayableItem(request.ItemId, out var item, out var statusCode, out var error, out var errorCode))
+        {
+            return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
+        }
+
+        var session = await sessions.StartAsync(
+            item!,
+            ApiContractMapper.MapPlaybackHints(request.Hints),
+            request.DirectPlaybackFailed,
+            cancellationToken);
+        return Results.Ok(ApiContractMapper.MapPlaybackSession(session));
+    }
+
+    internal static IResult GetPlaybackSession(string playbackSessionId, PlaybackSessionService sessions)
+    {
+        return sessions.Find(playbackSessionId) is { } session
+            ? Results.Ok(ApiContractMapper.MapPlaybackSession(session))
+            : Results.Json(
+                new { error = PlaybackSessionNotFound, code = PlaybackSessionNotFoundCode },
+                statusCode: StatusCodes.Status404NotFound);
     }
 
     internal static IResult GetPresets(LibraryPresetService presets)
@@ -1409,6 +1439,7 @@ public static class ServerHostComposition
         LibraryOperationsService operations,
         RefreshPipelineService refresh,
         MoviePosterStore posters,
+        ResumePositionService resume,
         LibraryProfileService profiles)
     {
         var outcome = operations.QueryLibrary(
@@ -1417,6 +1448,7 @@ public static class ServerHostComposition
             {
                 refresh.EnrichListedItems(items);
                 posters.EnrichListedItems(items);
+                resume.EnrichListedItems(items);
             },
             profiles.ResolveView(request?.ProfileId));
         if (!outcome.Accepted || outcome.Body == null)
@@ -1513,11 +1545,13 @@ public static class ServerHostComposition
 
     /// <summary>
     /// How many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback
-    /// stats to clear, and are in sources of movies.
+    /// stats to clear, are in sources of movies, and have a resume point to clear, for the library menus.
     /// </summary>
-    internal static IResult SummarizeItems(LibraryItemSummaryRequest? request, LibraryOperationsService operations)
+    internal static IResult SummarizeItems(LibraryItemSummaryRequest? request, LibraryOperationsService operations, ResumePositionService resume)
     {
-        return Results.Ok(operations.SummarizeItems(request));
+        var summary = operations.SummarizeItems(request);
+        summary.ResumeCount = resume.Count(request?.ItemIds ?? []);
+        return Results.Ok(summary);
     }
 
     /// <summary>Whether the TMDB token is set. The token itself is never returned.</summary>
@@ -1648,6 +1682,64 @@ public static class ServerHostComposition
             LastPlayedUtc = recorded.LastPlayedUtc
         });
     }
+
+    /// <summary>
+    /// Saves where a video was left, by the resume settings, publishing <c>resumePositionChanged</c> for a save that cleared
+    /// the place, and for a settling save that saved it, so every device's tiles follow, while the throttled saves as a
+    /// video plays publish nothing, so they don't crowd the replay history.
+    /// </summary>
+    internal static IResult SaveResumePosition(ResumePositionSaveRequest request, ResumePositionService resume, ServerStateService state)
+    {
+        if (string.IsNullOrWhiteSpace(request.ItemId))
+        {
+            return Results.BadRequest(new { error = "itemId is required" });
+        }
+
+        var itemId = request.ItemId.Trim();
+        var outcome = resume.Save(itemId, TimeSpan.FromSeconds(request.PositionSeconds), TimeSpan.FromSeconds(request.DurationSeconds));
+        if (outcome == ResumePositionSaveOutcome.Cleared || (outcome == ResumePositionSaveOutcome.Saved && request.Settles))
+        {
+            state.PublishExternal("resumePositionChanged", new ResumePositionChangedPayload
+            {
+                ItemId = itemId,
+                Position = outcome == ResumePositionSaveOutcome.Saved
+                    ? new ResumePosition { PositionSeconds = request.PositionSeconds, DurationSeconds = request.DurationSeconds }
+                    : null
+            });
+        }
+
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Clear resume points…: clears the named items' saved places, apart from their playback stats, answering how many of
+    /// them are in the library, and publishes <c>resumePositionsCleared</c> for those it cleared, or <c>resyncRequired</c>
+    /// in its place for more than the events list.
+    /// </summary>
+    internal static IResult ClearResumePositions(ResumeClearRequest request, ResumePositionService resume, ServerStateService state)
+    {
+        if (!NamesAnyItem(request.ItemIds))
+        {
+            return Results.BadRequest(new { error = "itemIds is required" });
+        }
+
+        var cleared = resume.Clear(request.ItemIds!);
+        if (cleared.ClearedItemIds.Count > 0)
+        {
+            state.PublishListingItems(
+                "resumePositionsCleared",
+                cleared.ClearedItemIds.Count,
+                () => new ResumePositionsClearedPayload { ItemIds = [.. cleared.ClearedItemIds] });
+        }
+
+        return Results.Ok(new ResumeClearResponse { Count = cleared.Count });
+    }
+
+    internal static IResult GetResumeSettings(CoreSettingsService settings) => Results.Ok(settings.GetResumeSettings());
+
+    /// <summary>Saves the resume settings, publishing nothing, so another device's Library follows them on its next load.</summary>
+    internal static IResult UpdateResumeSettings(ResumeSettingsUpdateRequest request, CoreSettingsService settings) =>
+        Results.Ok(settings.UpdateResumeSettings(request));
 
     /// <summary>Publishes a recorded play to every client, naming the client and session that played it.</summary>
     private static ServerEventEnvelope PublishPlaybackRecorded(ServerStateService state, RecordPlaybackResult recorded, string? clientId, string? sessionId) =>

@@ -34,7 +34,7 @@ export const REFRESH_STAGE_LABELS: Readonly<Record<RefreshStageId, string>> = {
   nameSortKeys: "Sorting names",
   tmdbMetadata: "Fetching movie metadata",
   fingerprintScan: "Fingerprinting files",
-  durationScan: "Scanning durations",
+  videoProbe: "Probing videos",
   loudnessScan: "Scanning loudness",
   thumbnailGeneration: "Generating thumbnails"
 };
@@ -55,7 +55,7 @@ function countLine(done: number, total: number, noun: string, lead = ""): string
  * first stage and for a stage that hasn't counted its work.
  */
 function refreshProgressLine(snapshot: RefreshStatusSnapshot): string | null {
-  const { sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
+  const { sourceRefresh, nameSortKeys, tmdbMetadata, fingerprintScan, videoProbe, loudnessScan, thumbnailGeneration } = snapshot.stages;
   switch (snapshot.currentStage) {
     case "sourceRefresh":
       return (
@@ -68,8 +68,8 @@ function refreshProgressLine(snapshot: RefreshStatusSnapshot): string | null {
       return countLine(tmdbMetadata.processed, tmdbMetadata.total, "movie");
     case "fingerprintScan":
       return countLine(fingerprintScan.processed, fingerprintScan.total, "file", fingerprintScan.phase === "checking" ? "Checking " : "");
-    case "durationScan":
-      return countLine(durationScan.processed, durationScan.total, "video");
+    case "videoProbe":
+      return countLine(videoProbe.processed, videoProbe.total, "video");
     case "loudnessScan":
       return countLine(loudnessScan.processed, loudnessScan.total, "video");
     case "thumbnailGeneration":
@@ -95,12 +95,15 @@ function nonzeroCounts(counts: ReadonlyArray<readonly [number, string]>): string
   return counts.filter(([count]) => count > 0).map(([count, label]) => `${count.toLocaleString()} ${label}`);
 }
 
-/** A rescan's segment: how many values it changed, that it changed none in a forced rescan, or nothing otherwise. */
-function rescanSegment(name: string, stage: RefreshStages["durationScan"]): string | null {
+/**
+ * A rescan's segment, such as "Loudness rescanned: 3 changed": how many values it changed, that it changed none in a
+ * forced rescan, or nothing otherwise.
+ */
+function rescanSegment(name: string, done: string, stage: RefreshStages["videoProbe"]): string | null {
   if (stage.changed > 0) {
-    return `${name} rescanned: ${stage.changed.toLocaleString()} changed`;
+    return `${name} ${done}: ${stage.changed.toLocaleString()} changed`;
   }
-  return stage.forced ? `${name} rescanned: no changes` : null;
+  return stage.forced ? `${name} ${done}: no changes` : null;
 }
 
 /**
@@ -118,7 +121,7 @@ interface RefreshSummaryParts {
 }
 
 function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryParts {
-  const { sourceRefresh, tmdbMetadata, fingerprintScan, durationScan, loudnessScan, thumbnailGeneration } = snapshot.stages;
+  const { sourceRefresh, tmdbMetadata, fingerprintScan, videoProbe, loudnessScan, thumbnailGeneration } = snapshot.stages;
   const changes = nonzeroCounts([
     [sourceRefresh.added, "added"],
     [sourceRefresh.removed, "removed"],
@@ -127,10 +130,10 @@ function refreshSummaryParts(snapshot: RefreshStatusSnapshot): RefreshSummaryPar
     [fingerprintScan.changed, "changed"]
   ]);
   const tmdbUpdates = tmdbMetadata.changed > 0 ? `${countText(tmdbMetadata.changed, "movie")} updated from TMDB` : null;
-  const rescans = [rescanSegment("Durations", durationScan), rescanSegment("Loudness", loudnessScan)];
+  const rescans = [rescanSegment("Videos", "reprobed", videoProbe), rescanSegment("Loudness", "rescanned", loudnessScan)];
   const failures: ReadonlyArray<readonly [number, string]> = [
     [fingerprintScan.failed, "fingerprint"],
-    [durationScan.failed, "duration scan"],
+    [videoProbe.failed, "video probe"],
     [loudnessScan.failed, "loudness scan"],
     [thumbnailGeneration.failed, "thumbnail"]
   ];

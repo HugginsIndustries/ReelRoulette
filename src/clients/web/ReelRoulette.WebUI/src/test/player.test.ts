@@ -29,7 +29,8 @@ const VIDEO: PlayingItem = {
   mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false,
-  rating: null
+  rating: null,
+  resumePosition: null
 };
 
 const SECOND_VIDEO: PlayingItem = { ...VIDEO, id: "/media/other.mp4", itemId: "item-other", fileName: "other.mp4", mediaUrl: "/api/media/item-other?token=t" };
@@ -192,14 +193,14 @@ function setup(
   audioStandIn?: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause">,
   options: { frameTimings?: boolean; saved?: Record<string, string>; profileLoader?: Pick<ProfileLoader, "ensureLoaded"> } = {}
 ) {
-  const requests: Array<{ path: string; method: string; body: any; headers: Headers }> = [];
+  const requests: Array<{ path: string; method: string; body: any; headers: Headers; keepalive: boolean }> = [];
   /** Answers for a path, given the request's body. One that answers nothing leaves the request to the default answer. */
   const replies = new Map<string, (request: { body: any }) => Response | undefined>();
   const randomAnswers: unknown[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    requests.push({ path, method: (init?.method || "GET").toUpperCase(), body, headers: new Headers(init?.headers) });
+    requests.push({ path, method: (init?.method || "GET").toUpperCase(), body, headers: new Headers(init?.headers), keepalive: init?.keepalive === true });
     const reply = replies.get(path)?.({ body });
     if (reply) {
       return reply;
@@ -312,6 +313,8 @@ function setup(
     notified,
     replies,
     requests: (path: string) => requests.filter((request) => request.path === path),
+    /** Every request sent so far, in the order it went out. */
+    allRequests: () => [...requests],
     answerRandom: (...items: unknown[]) => randomAnswers.push(...items),
     emit: (event: keyof ServerConnectionEvents, payload: unknown) => listeners[event]?.forEach((listener) => listener(payload)),
     /** Plays `item` as the user starts a play from `origin`, forward unless it says otherwise. */
@@ -350,10 +353,11 @@ function holdReply(page: ReturnType<typeof setup>, path: string): (response: Res
 }
 
 describe("createPlayer", () => {
-  it("sets a video's source and shows it, then plays it with the saved mute, and records the play", async () => {
+  it("sets a video's source and shows it, then plays it with the saved mute, and records the play once it plays", async () => {
     const page = setup();
     page.audio.toggleMute();
     page.play(VIDEO);
+    page.player.videoPlaying();
 
     const { video, photo, emptyState } = page.elements;
     expect(video.plays).toEqual(["display=block muted=true src=http://server/api/media/item-video?token=t"]);
@@ -367,14 +371,6 @@ describe("createPlayer", () => {
       ])
     );
     expect(page.relayed).toContain("playback=start attempt=1 hasCurrent=true mediaType=video");
-  });
-
-  it("does not record a library play, which the server already recorded", async () => {
-    const page = setup();
-    page.store.appendHistory({ ...VIDEO });
-    page.player.playCurrent({ origin: "library" });
-    await Promise.resolve();
-    expect(page.requests("/api/record-playback")).toHaveLength(0);
   });
 
   it("shows a photo, keeps Mute as it was, and ignores the video's events until a video plays again", async () => {
@@ -717,6 +713,7 @@ describe("createPlayer", () => {
     const page = setup();
     page.player.toggleAutoplay();
     page.play(PHOTO);
+    page.player.photoLoaded();
     const attempt = page.store.playAttemptId.value;
     await vi.advanceTimersByTimeAsync(10_000);
 
@@ -867,6 +864,7 @@ describe("createPlayer", () => {
     const page = setup();
     page.player.toggleAutoplay();
     page.play(PHOTO);
+    page.player.photoLoaded();
     await vi.advanceTimersByTimeAsync(10_000);
 
     page.player.autoPause();
@@ -937,6 +935,7 @@ describe("createPlayer", () => {
     vi.useFakeTimers();
     const page = setup();
     page.play(VIDEO);
+    page.player.videoPlaying();
     const { video } = page.elements;
     page.player.autoPause();
 
@@ -949,7 +948,8 @@ describe("createPlayer", () => {
     expect(video.paused).toBe(true);
     expect(video.plays).toHaveLength(2);
     expect(page.store.playAttemptId.value).toBe(2);
-    expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video", "item-other"]);
+    // The second item never played, so only the first counts.
+    expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video"]);
   });
 
   it("starts a video a random pick answers with while Auto-Pause holds playback paused, ending Loading…, for Auto-Resume to play", async () => {
@@ -1224,6 +1224,7 @@ describe("createPlayer", () => {
     vi.useFakeTimers();
     const page = setup();
     page.play(PHOTO);
+    page.player.photoLoaded();
     const disabled = { play: { disabled: true, showsPause: false }, bar: { disabled: true, label: "Photo timer" }, time: "0:00 / 0:00" };
     const shown = () => ({ play: page.player.playButton.value, bar: page.player.seekBar.value, time: page.player.timeText.value });
     expect(shown()).toEqual(disabled);
@@ -2618,19 +2619,38 @@ function answerProbe(page: ReturnType<typeof setup>, item: PlayingItem, reply: (
 }
 
 /**
+ * Whether each of the play route's requests for `item` so far came right after a range request for its file, as the
+ * player's request for a fresh media URL after a 404 does, rather than at an attempt's start, as a history step's does.
+ */
+function playRequestsAfterProbe(page: ReturnType<typeof setup>, item: PlayingItem): boolean[] {
+  const playPath = `/api/play/${item.itemId}`;
+  let probed = false;
+  const afterProbe: boolean[] = [];
+  for (const request of page.allRequests()) {
+    if (request.path === mediaPath(item)) {
+      probed = true;
+    } else if (request.path === playPath) {
+      afterProbe.push(probed);
+      probed = false;
+    }
+  }
+  return afterProbe;
+}
+
+/**
  * Makes `item`'s file missing on the server: its range request answers 404, and so does the play route when the player
- * asks it for a fresh media URL that counts no play. Any other play request, such as a history step's, answers as before.
+ * asks it for a fresh media URL after that 404. Any other play request, such as a history step's, answers as before.
  */
 function answerMissing(page: ReturnType<typeof setup>, item: PlayingItem): void {
   answerProbe(page, item, () => json({ error: "Media not found" }, 404));
-  page.replies.set(`/api/play/${item.itemId}`, ({ body }) =>
-    body?.recordPlayback === false ? json({ error: "Media not found", code: "play_media_missing" }, 404) : undefined
+  page.replies.set(`/api/play/${item.itemId}`, () =>
+    playRequestsAfterProbe(page, item).at(-1) ? json({ error: "Media not found", code: "play_media_missing" }, 404) : undefined
   );
 }
 
-/** The play route's requests for a fresh media URL for `item`, which count no play. */
-function freshUrlRequestsFor(page: ReturnType<typeof setup>, item: PlayingItem) {
-  return page.requests(`/api/play/${item.itemId}`).filter((request) => request.body?.recordPlayback === false);
+/** The play route's requests for a fresh media URL for `item` after a range request for its file answered 404. */
+function freshUrlRequestsFor(page: ReturnType<typeof setup>, item: PlayingItem): number {
+  return playRequestsAfterProbe(page, item).filter(Boolean).length;
 }
 
 /** A media answer with a body, as the server streams one. */
@@ -2649,6 +2669,15 @@ function failMedia(page: ReturnType<typeof setup>): void {
     page.player.photoFailed();
   } else {
     page.player.videoFailed();
+  }
+}
+
+/** Starts the media of the attempt playing now, as its element's `playing` or `load` event does. */
+function startMedia(page: ReturnType<typeof setup>): void {
+  if (page.store.current.value?.mediaType === "photo") {
+    page.player.photoLoaded();
+  } else {
+    page.player.videoPlaying();
   }
 }
 
@@ -2689,7 +2718,7 @@ describe("a file that fails to load", () => {
     const probe = probesOf(page, item);
     expect(probe).toHaveLength(1);
     expect(probe[0]!.headers.get("Range")).toBe("bytes=0-0");
-    expect(freshUrlRequestsFor(page, item)).toHaveLength(answer === "404" ? 1 : 0);
+    expect(freshUrlRequestsFor(page, item)).toBe(answer === "404" ? 1 : 0);
     expect(page.notified).toEqual([]);
     expect(page.player.mediaFailed.value).toBe(true);
     expect(page.relayed).toContain(`playback=media-probe attempt=1 hasCurrent=true mediaType=${item.mediaType} ${logged}`);
@@ -2740,7 +2769,7 @@ describe("a file that fails to load", () => {
   it.each([
     ["a video", MKV],
     ["a photo", HEIC]
-  ])("plays %s on from a fresh media URL that counts no play when its 404 was for a media token the server dropped", async (_kind, item) => {
+  ])("plays %s on from a fresh media URL when its 404 was for a media token the server dropped, recording its one play once it starts", async (_kind, item) => {
     const page = setup();
     answerProbe(page, item, () => json({ error: "Media not found" }, 404));
     page.replies.set(`/api/play/${item.itemId}`, () => json({ ...item, mediaUrl: `${mediaPath(item)}?token=fresh` }));
@@ -2749,14 +2778,14 @@ describe("a file that fails to load", () => {
 
     const element = item.mediaType === "photo" ? page.elements.photo : page.elements.video;
     await vi.waitFor(() => expect(element.src).toBe(`http://server${mediaPath(item)}?token=fresh`));
-    expect(page.requests(`/api/play/${item.itemId}`).map((request) => request.body)).toEqual([
-      { clientId: "client-1", sessionId: "session-1", recordPlayback: false }
-    ]);
+    expect(freshUrlRequestsFor(page, item)).toBe(1);
     expect(page.store.history.value[0]!.mediaUrl).toBe(`${mediaPath(item)}?token=fresh`);
     expect(page.notices).toEqual([]);
     expect(page.notified).toEqual([]);
     expect(page.player.mediaFailed.value).toBe(false);
-    expect(page.requests("/api/record-playback")).toHaveLength(1);
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
+    startMedia(page);
+    await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     expect(page.relayed).toContain("playback=media-recheck attempt=1 hasCurrent=true");
     expect(leakedLines(page)).toEqual([]);
   });
@@ -2771,7 +2800,7 @@ describe("a file that fails to load", () => {
     page.player.videoFailed();
 
     await vi.waitFor(() => expect(page.notices).toEqual(["Video file not found."]));
-    expect(freshUrlRequestsFor(page, MKV)).toHaveLength(1);
+    expect(freshUrlRequestsFor(page, MKV)).toBe(1);
     expect(probesOf(page, MKV)).toHaveLength(2);
   });
 
@@ -3102,6 +3131,8 @@ describe("a play while the page doesn't hold the profile's values", () => {
     await page.loaded(dontRecordPlays);
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
     expect(page.requests("/api/random").map((request) => request.body.profileId)).toEqual([TRAVEL_PROFILE.id]);
+    page.player.videoPlaying();
+    await page.settle();
     expect(page.requests("/api/record-playback")).toHaveLength(dontRecordPlays ? 0 : 1);
 
     const step = unloaded();
@@ -3110,7 +3141,10 @@ describe("a play while the page doesn't hold the profile's values", () => {
     expect([step.loads.length, step.requests("/api/play/item-video").length]).toEqual([1, 0]);
     await step.loaded(dontRecordPlays);
     await vi.waitFor(() => expect(step.elements.video.src).toContain("item-video"));
-    expect(step.requests("/api/play/item-video").map((request) => request.body.recordPlayback)).toEqual([dontRecordPlays ? false : undefined]);
+    expect(step.requests("/api/play/item-video")).toHaveLength(1);
+    step.player.videoPlaying();
+    await step.settle();
+    expect(step.requests("/api/record-playback")).toHaveLength(dontRecordPlays ? 0 : 1);
   });
 
   it.each([FAILURE, null])("doesn't start when they can't be read, and says why, unless the server asks for pairing, %o", async (failure) => {
@@ -3139,17 +3173,21 @@ describe("a play while the page doesn't hold the profile's values", () => {
     page.play(VIDEO);
     await page.settle();
     expect(page.elements.video.src).toContain("item-video");
+    page.player.videoPlaying();
 
     // A load that says they came, though the page still doesn't hold them, lets a pick and a history step through.
     page.answerRandom(SECOND_VIDEO);
     void page.player.pickRandom();
     page.loads.at(-1)!({ loaded: true });
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    page.player.videoPlaying();
     page.player.previous();
     page.loads.at(-1)!({ loaded: true });
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    page.player.videoPlaying();
+    await page.settle();
 
-    expect(page.requests("/api/play/item-video").map((request) => request.body.recordPlayback)).toEqual([false]);
+    expect(page.requests("/api/play/item-video")).toHaveLength(1);
     expect(page.requests("/api/record-playback")).toEqual([]);
   });
 
@@ -3177,7 +3215,7 @@ describe("a play while the page doesn't hold the profile's values", () => {
 });
 
 describe("history steps", () => {
-  it("get a fresh media URL from the play route, which counts the step's one play, and play with it", async () => {
+  it("get a fresh media URL from the play route and play with it, counting the step's one play once its video plays", async () => {
     const page = setup();
     seedHistory(page, [VIDEO, SECOND_VIDEO], 1);
     page.replies.set("/api/play/item-video", () => json({ ...VIDEO, mediaUrl: "/api/media/item-video?token=fresh" }));
@@ -3186,15 +3224,18 @@ describe("history steps", () => {
     expect(page.elements.video.src).toBe("");
 
     await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-video?token=fresh"));
-    expect(page.requests("/api/play/item-video").map((request) => request.body)).toEqual([{ clientId: "client-1", sessionId: "session-1" }]);
+    expect(page.requests("/api/play/item-video")).toHaveLength(1);
     expect(page.store.history.value[0]!.mediaUrl).toBe("/api/media/item-video?token=fresh");
     await Promise.resolve();
     expect(page.requests("/api/record-playback")).toHaveLength(0);
+    page.player.videoPlaying();
+    await vi.waitFor(() => expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video"]));
 
     page.player.next();
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
     expect(page.requests("/api/play/item-other")).toHaveLength(1);
-    expect(page.requests("/api/record-playback")).toHaveLength(0);
+    page.player.videoPlaying();
+    await vi.waitFor(() => expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video", "item-other"]));
   });
 
   it("skip a file the play route says is missing, without asking about it again", async () => {
@@ -3376,6 +3417,287 @@ describe("history steps", () => {
   });
 });
 
+describe("counting a play", () => {
+  const ORIGINS = ["a library play", "a history step", "a random pick"] as const;
+
+  /** Plays `item` as `origin` starts a play, and waits until its media is loading. */
+  async function playFrom(page: ReturnType<typeof setup>, origin: (typeof ORIGINS)[number], item: PlayingItem): Promise<void> {
+    if (origin === "a library play") {
+      page.play(item, "library");
+    } else if (origin === "a history step") {
+      seedHistory(page, [item, SECOND_VIDEO], 1);
+      page.player.previous();
+    } else {
+      page.answerRandom(item);
+      await page.player.pickRandom();
+    }
+    const element = item.mediaType === "photo" ? page.elements.photo : page.elements.video;
+    await vi.waitFor(() => expect(element.src).toContain(item.itemId));
+  }
+
+  /** The items `/api/record-playback` was asked to count, once the requests already sent have gone out. */
+  async function recorded(page: ReturnType<typeof setup>): Promise<string[]> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return page.requests("/api/record-playback").map((request) => request.body.itemId);
+  }
+
+  it.each(ORIGINS.flatMap((origin) => [[origin, "a video", VIDEO] as const, [origin, "a photo", PHOTO] as const]))(
+    "for %s, records nothing until the media starts, and then one play for %s",
+    async (origin, _kind, item) => {
+      const page = setup();
+      await playFrom(page, origin, item);
+      expect(await recorded(page)).toEqual([]);
+
+      startMedia(page);
+      expect(await recorded(page)).toEqual([item.itemId]);
+    }
+  );
+
+  it.each(ORIGINS.flatMap((origin) => [[origin, "a video", MKV] as const, [origin, "a photo", HEIC] as const]))(
+    "for %s, records no play for %s that fails before it starts",
+    async (origin, _kind, item) => {
+      const page = setup();
+      answerProbe(page, item, () => media(206));
+      await playFrom(page, origin, item);
+      failMedia(page);
+
+      // Each stops on a message: a library play on the file's, the step at the oldest entry too, and the pick once its
+      // skip finds nothing else.
+      await vi.waitFor(() => expect(page.notices).toHaveLength(1));
+      expect(await recorded(page)).toEqual([]);
+    }
+  );
+
+  it.each(ORIGINS)("for %s, records no second play as a looping video plays again", async (origin) => {
+    const page = setup();
+    page.player.toggleLoop();
+    await playFrom(page, origin, VIDEO);
+    page.player.videoPlaying();
+    expect(await recorded(page)).toEqual(["item-video"]);
+
+    // The browser repeats a looping video itself, which fires `playing` again as it starts over.
+    page.elements.video.currentTime = 0;
+    page.player.videoPlaying();
+    expect(await recorded(page)).toEqual(["item-video"]);
+    expect(page.store.playAttemptId.value).toBe(1);
+  });
+});
+
+describe("where a video was left", () => {
+  const LEFT = { positionSeconds: 1800, durationSeconds: 3600 };
+
+  /** The places saved so far, each as `{ itemId, at, settles }`, with `keepalive` where it was sent to outlast the page. */
+  async function saved(page: ReturnType<typeof setup>) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return page.requests("/api/resume/save").map(({ body, keepalive }) => ({
+      itemId: body.itemId,
+      at: body.positionSeconds,
+      settles: body.settles,
+      ...(keepalive ? { keepalive } : {})
+    }));
+  }
+
+  /** The saves sent so far have been answered, so the next goes at once rather than waiting its turn. */
+  async function answered(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+
+  /** The video plays on to `seconds`, as its time updates. */
+  function playTo(page: ReturnType<typeof setup>, seconds: number): void {
+    page.elements.video.currentTime = seconds;
+    page.player.videoTimeUpdated();
+  }
+
+  /** The video's metadata loads, `seconds` long, where the player puts it at a place it resumes from. */
+  function metadata(page: ReturnType<typeof setup>, seconds: number): void {
+    page.elements.video.duration = seconds;
+    page.player.videoMetadataLoaded();
+  }
+
+  it("starts a library play of a video where it was left", () => {
+    const page = setup();
+    page.play({ ...VIDEO, resumePosition: LEFT }, "library");
+    metadata(page, 3600);
+
+    expect(page.elements.video.currentTime).toBe(1800);
+  });
+
+  it.each(["a library play", "a reload's reopen"] as const)(
+    "starts Timer mode's stretch where %s resumes, so the video plays on from there",
+    async (origin) => {
+      const page = setup();
+      page.store.setAdvanceAfter(10);
+      page.store.setAutoplayMode("timer");
+      page.store.setLoopStopsAutoplay(true);
+      page.player.toggleAutoplay();
+      page.player.toggleLoop();
+      if (origin === "a library play") {
+        page.play({ ...VIDEO, resumePosition: LEFT }, "library");
+      } else {
+        page.replies.set("/api/play/item-video", () => json({ ...VIDEO }));
+        await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false }, () => false);
+      }
+      expect(page.elements.video.src).toContain("item-video");
+      metadata(page, 3600);
+      page.player.videoPlaying();
+
+      playTo(page, 1805);
+
+      expect(page.elements.video.currentTime).toBe(1805);
+      playTo(page, 1810);
+      expect(page.elements.video.currentTime).toBe(1800);
+    }
+  );
+
+  it("starts a history step to a video where its play's answer says it was left", async () => {
+    const page = setup();
+    seedHistory(page, [VIDEO, SECOND_VIDEO], 1);
+    page.replies.set("/api/play/item-video", () => json({ ...VIDEO, resumePosition: LEFT }));
+
+    page.player.previous();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    metadata(page, 3600);
+
+    expect(page.elements.video.currentTime).toBe(1800);
+  });
+
+  it("starts any other play from the beginning, as a random pick does", () => {
+    const page = setup();
+    page.play({ ...VIDEO, resumePosition: LEFT });
+    metadata(page, 3600);
+
+    expect(page.elements.video.currentTime).toBe(0);
+  });
+
+  it("reopens a reload at its own place, not the one the server keeps", async () => {
+    const page = setup();
+    page.replies.set("/api/play/item-video", () => json({ ...VIDEO, resumePosition: LEFT }));
+
+    await page.player.reopen({ itemId: "item-video", position: 300, playing: true, autoPaused: false }, () => false);
+    metadata(page, 3600);
+
+    expect(page.elements.video.currentTime).toBe(300);
+  });
+
+  it("saves a playing video's place every 10 s of its time, and settles it as it pauses", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 3600);
+    playTo(page, 5);
+    playTo(page, 14.9);
+    expect(await saved(page)).toEqual([]);
+
+    playTo(page, 15);
+    playTo(page, 24);
+    await answered();
+    playTo(page, 25);
+    await answered();
+    page.elements.video.pause();
+    page.player.videoPlayStateChanged();
+
+    expect(await saved(page)).toEqual([
+      { itemId: "item-video", at: 15, settles: false },
+      { itemId: "item-video", at: 25, settles: false },
+      { itemId: "item-video", at: 25, settles: true }
+    ]);
+  });
+
+  it("saves nothing for a video until it has played", async () => {
+    const page = setup();
+    page.play(VIDEO);
+    metadata(page, 3600);
+    playTo(page, 30);
+    page.player.settlePlace();
+
+    expect(await saved(page)).toEqual([]);
+  });
+
+  it("settles the place of a video it leaves under that video's id, and a video's end as its end", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 3600);
+    playTo(page, 600);
+
+    page.playVideo(SECOND_VIDEO, 1200);
+    page.elements.video.currentTime = 1200;
+    page.elements.video.ended = true;
+    page.player.videoEnded();
+
+    expect(await saved(page)).toEqual([
+      { itemId: "item-video", at: 600, settles: true },
+      { itemId: "item-other", at: 1200, settles: true }
+    ]);
+  });
+
+  it("settles the playing video's place as the page goes, sent to outlast it", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 3600);
+    playTo(page, 100);
+
+    page.player.settlePlace();
+
+    expect(await saved(page)).toEqual([{ itemId: "item-video", at: 100, settles: true, keepalive: true }]);
+  });
+
+  it("sends a place still waiting behind a save on its way as the page goes, for a video it has left", async () => {
+    const page = setup();
+    holdReply(page, "/api/resume/save");
+    page.playVideo(VIDEO, 3600);
+    playTo(page, 0);
+    playTo(page, 15);
+    playTo(page, 600);
+    // Leaving the video settles its place, which waits for the save on its way; the next video hasn't played yet.
+    page.play(SECOND_VIDEO);
+
+    page.player.settlePlace();
+
+    expect(await saved(page)).toEqual([
+      { itemId: "item-video", at: 15, settles: false },
+      { itemId: "item-video", at: 600, settles: true, keepalive: true }
+    ]);
+  });
+
+  it("saves a looping video by the same rules, its saves after a loop recording its new place", async () => {
+    const page = setup();
+    page.player.toggleLoop();
+    page.playVideo(VIDEO, 3600);
+    expect(page.elements.video.loop).toBe(true);
+    playTo(page, 0);
+    playTo(page, 3595);
+    await answered();
+
+    // The browser repeats the video itself, back from its end to its start, and it plays on.
+    playTo(page, 0.2);
+    await answered();
+    playTo(page, 30);
+    await answered();
+    page.elements.video.pause();
+    page.player.videoPlayStateChanged();
+
+    expect(await saved(page)).toEqual([
+      { itemId: "item-video", at: 3595, settles: false },
+      { itemId: "item-video", at: 0.2, settles: false },
+      { itemId: "item-video", at: 30, settles: false },
+      { itemId: "item-video", at: 30, settles: true }
+    ]);
+  });
+
+  it("saves no place while Don't record plays is on, or while the server runs without a library", async () => {
+    const page = setup({ "developer.dontRecordPlays": true });
+    page.playVideo(VIDEO, 3600);
+    playTo(page, 0);
+    playTo(page, 60);
+    page.player.settlePlace();
+
+    const without = setup();
+    without.store.libraryState.value = "missing";
+    without.playVideo(VIDEO, 3600);
+    playTo(without, 0);
+    playTo(without, 60);
+    without.player.settlePlace();
+
+    expect([await saved(page), await saved(without)]).toEqual([[], []]);
+  });
+});
+
 describe("recovering a video that had played", () => {
   /** Plays VIDEO forward until it has played to `position`, answering the play route with a fresh URL. */
   function playedTo(position: number, options: { paused?: boolean } = {}) {
@@ -3389,20 +3711,19 @@ describe("recovering a video that had played", () => {
     return page;
   }
 
-  /** The play route's requests for a fresh media URL, which count no play. */
+  /** The play route's requests for a fresh media URL: VIDEO's own play was forward, which asks the play route nothing. */
   function freshUrlRequests(page: ReturnType<typeof setup>) {
-    return page.requests("/api/play/item-video").filter((request) => request.body?.recordPlayback === false);
+    return page.requests("/api/play/item-video");
   }
 
-  it("gets a fresh media URL that counts no play, and plays on from where it was, with no message", async () => {
+  it("gets a fresh media URL and plays on from where it was, with no message, recording no second play", async () => {
     const page = playedTo(30);
+    await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     const plays = page.elements.video.plays.length;
     page.player.videoFailed();
 
     await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-video?token=fresh"));
-    expect(page.requests("/api/play/item-video").map((request) => request.body)).toEqual([
-      { clientId: "client-1", sessionId: "session-1", recordPlayback: false }
-    ]);
+    expect(freshUrlRequests(page)).toHaveLength(1);
     expect(page.elements.video.plays.slice(plays)).toEqual(["display=block muted=false src=http://server/api/media/item-video?token=fresh"]);
     // The new source starts at its beginning; its metadata seeks it to where it was.
     page.elements.video.currentTime = 0;
@@ -3589,11 +3910,13 @@ describe("without a library", () => {
     const page = setup();
     page.store.libraryState.value = "newer";
     page.play(VIDEO);
+    page.player.videoPlaying();
     await Promise.resolve();
     expect(page.requests("/api/record-playback")).toHaveLength(0);
 
     page.store.libraryState.value = "ready";
     page.play(VIDEO);
+    page.player.videoPlaying();
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
   });
 });

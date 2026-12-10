@@ -25,22 +25,13 @@ describe("last played before this play", () => {
     expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBeNull();
   });
 
-  it("holds an event that comes before its item starts, as a library play's does, until that item starts", () => {
+  it("takes no event for another item, another device's play, even once that item starts", () => {
     const lastPlayed = createLastPlayedBeforePlay();
     lastPlayed.started("item-a");
     lastPlayed.recorded("item-b", EARLIER);
     expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBe(ITEM_NOW_MS);
 
     lastPlayed.started("item-b");
-    expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBe(EARLIER_MS);
-  });
-
-  it("drops a held event when another item starts first", () => {
-    const lastPlayed = createLastPlayedBeforePlay();
-    lastPlayed.recorded("item-b", EARLIER);
-    lastPlayed.started("item-c");
-    lastPlayed.started("item-b");
-
     expect(lastPlayed.shownFor(ITEM_NOW_MS)).toBe(ITEM_NOW_MS);
   });
 

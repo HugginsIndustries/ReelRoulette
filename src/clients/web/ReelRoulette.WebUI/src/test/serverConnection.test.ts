@@ -156,7 +156,7 @@ describe("createServerConnection", () => {
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
 
-  it("passes item, bulk item, metadata, removal, playback, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
+  it("passes item, bulk item, metadata, removal, playback, resume position, tag, tag catalog, and source events on, and a finished refresh once per run", async () => {
     const { connection, sources } = setup();
     const received: Array<[string, unknown]> = [];
     connection.on("itemStateChanged", (payload) => received.push(["itemStateChanged", payload]));
@@ -172,6 +172,7 @@ describe("createServerConnection", () => {
     connection.on("sourceUpdated", (payload) => received.push(["sourceUpdated", payload]));
     connection.on("sourceRemoved", (payload) => received.push(["sourceRemoved", payload]));
     connection.on("itemMetadataChanged", (payload) => received.push(["itemMetadataChanged", payload]));
+    connection.on("resumePositionChanged", (payload) => received.push(["resumePositionChanged", payload]));
     connection.start();
     await settle();
 
@@ -196,6 +197,8 @@ describe("createServerConnection", () => {
     stream.emit("sourceRemoved", 13, { sourceId: "source-2" });
     const metadata = { items: [{ itemId: "e", sourceId: "source-1", metadata: { title: "Rooftop", releaseDate: "2019-06-01" } }], clientId: null };
     stream.emit("itemMetadataChanged", 14, metadata);
+    const place = { itemId: "f", position: { positionSeconds: 30, durationSeconds: 120 } };
+    stream.emit("resumePositionChanged", 15, place);
 
     expect(received).toEqual([
       ["itemStateChanged", { itemId: "a" }],
@@ -210,7 +213,8 @@ describe("createServerConnection", () => {
       ["sourceAdded", added],
       ["sourceUpdated", renamed],
       ["sourceRemoved", { sourceId: "source-2" }],
-      ["itemMetadataChanged", metadata]
+      ["itemMetadataChanged", metadata],
+      ["resumePositionChanged", place]
     ]);
   });
 
@@ -226,7 +230,7 @@ describe("createServerConnection", () => {
       snapshot: refreshStatus({
         isRunning,
         runId,
-        currentStage: sourceDone ? "durationScan" : "sourceRefresh",
+        currentStage: sourceDone ? "videoProbe" : "sourceRefresh",
         keptSources,
         stages: { sourceRefresh: { percent: sourceDone ? 100 : 50, isComplete: sourceDone } }
       })
@@ -1009,11 +1013,11 @@ describe("createServerConnection", () => {
     sources[0]!.emit("refreshStatusChanged", 1, {
       snapshot: refreshStatus({
         isRunning: true,
-        currentStage: "durationScan",
-        stages: { durationScan: { percent: 30, processed: 12, total: 40 } }
+        currentStage: "videoProbe",
+        stages: { videoProbe: { percent: 30, processed: 12, total: 40 } }
       })
     });
-    expect(store.refreshProgress.value).toEqual({ stage: "Scanning durations", percent: 30, line: "12 of 40 videos" });
+    expect(store.refreshProgress.value).toEqual({ stage: "Probing videos", percent: 30, line: "12 of 40 videos" });
   });
 
   it("sends an automatic refresh with no library changes only to the list, even with problems, and pops up every other finished refresh", async () => {

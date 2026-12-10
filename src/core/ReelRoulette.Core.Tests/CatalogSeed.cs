@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.Core.Tests;
@@ -87,6 +88,11 @@ internal sealed record SeedItem(string Id, string FullPath)
     public string? TmdbEdition { get; init; }
     public DateTime? TmdbFetchedUtc { get; init; }
     public string? TmdbPosterPath { get; init; }
+
+    /// <summary>The video's stored probe result, written from schema version 15, with the stamp of the file it was read from.</summary>
+    public VideoProbe? Probe { get; init; }
+
+    public FileStamp ProbeStamp { get; init; }
 }
 
 /// <summary>
@@ -155,6 +161,7 @@ internal static class CatalogSeed
             12 => Schema12,
             13 => Schema13,
             14 => Schema14,
+            15 => Schema15,
             _ => throw new ArgumentOutOfRangeException(nameof(schemaVersion), schemaVersion, "The seed has no tables for this schema version.")
         };
 
@@ -258,12 +265,14 @@ internal static class CatalogSeed
                                    (schemaVersion >= 4 ? ", loudness_analysis_version" : string.Empty) +
                                    (schemaVersion >= 7 ? ", rating" : string.Empty) +
                                    (schemaVersion >= 9 ? ", date_added_utc" : string.Empty) +
-                                   (schemaVersion >= 14 ? ", title, title_fold, release_date, tmdb_id, tmdb_edition, tmdb_fetched_utc, tmdb_poster_path" : string.Empty);
+                                   (schemaVersion >= 14 ? ", title, title_fold, release_date, tmdb_id, tmdb_edition, tmdb_fetched_utc, tmdb_poster_path" : string.Empty) +
+                                   (schemaVersion >= 15 ? ", probe, probe_file_size_bytes, probe_last_write_time_utc" : string.Empty);
                 var laterValues = (schemaVersion >= 3 ? ", $nameKey" : string.Empty) +
                                   (schemaVersion >= 4 ? ", $loudnessVersion" : string.Empty) +
                                   (schemaVersion >= 7 ? ", $rating" : string.Empty) +
                                   (schemaVersion >= 9 ? ", $added" : string.Empty) +
-                                  (schemaVersion >= 14 ? ", $title, $titleFold, $releaseDate, $tmdbId, $tmdbEdition, $tmdbFetched, $tmdbPoster" : string.Empty);
+                                  (schemaVersion >= 14 ? ", $title, $titleFold, $releaseDate, $tmdbId, $tmdbEdition, $tmdbFetched, $tmdbPoster" : string.Empty) +
+                                  (schemaVersion >= 15 ? ", $probe, $probeSize, $probeWrite" : string.Empty);
                 var title = schemaVersion >= 14 ? item.Metadata.Title : null;
                 Execute(
                     connection,
@@ -321,7 +330,10 @@ internal static class CatalogSeed
                     ("$tmdbId", item.TmdbId),
                     ("$tmdbEdition", item.TmdbEdition),
                     ("$tmdbFetched", item.TmdbFetchedUtc?.ToUniversalTime().Ticks),
-                    ("$tmdbPoster", item.TmdbPosterPath));
+                    ("$tmdbPoster", item.TmdbPosterPath),
+                    ("$probe", item.Probe?.ToStoredJson()),
+                    ("$probeSize", item.Probe is null ? null : item.ProbeStamp.SizeBytes),
+                    ("$probeWrite", item.Probe is null ? null : item.ProbeStamp.LastWriteTimeUtc?.ToUniversalTime().Ticks));
 
                 if (schemaVersion >= 14)
                 {
@@ -841,6 +853,22 @@ internal static class CatalogSeed
         ALTER TABLE items ADD COLUMN tmdb_edition TEXT NULL;
         ALTER TABLE items ADD COLUMN tmdb_fetched_utc INTEGER NULL;
         ALTER TABLE items ADD COLUMN tmdb_poster_path TEXT NULL;
+        """;
+
+    /// <summary>
+    /// Schema version 15 added each video's probe result, as the last columns of its row, and where each video was left.
+    /// </summary>
+    private const string Schema15 = Schema14 + "\n" +
+        """
+        ALTER TABLE items ADD COLUMN probe TEXT NULL;
+        ALTER TABLE items ADD COLUMN probe_file_size_bytes INTEGER NULL;
+        ALTER TABLE items ADD COLUMN probe_last_write_time_utc INTEGER NULL;
+        CREATE TABLE resume_positions (
+            item_id TEXT PRIMARY KEY,
+            position_ticks INTEGER NOT NULL,
+            duration_ticks INTEGER NOT NULL,
+            saved_utc INTEGER NOT NULL
+        ) WITHOUT ROWID;
         """;
 
     private const string ProfileStateSchema =

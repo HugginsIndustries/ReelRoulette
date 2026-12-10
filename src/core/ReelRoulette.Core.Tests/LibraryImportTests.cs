@@ -785,7 +785,7 @@ public sealed class LibraryImportTests : IDisposable
         var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, log, new Random(1));
         var profiles = new LibraryProfileService(host, state, log);
         var refresh = new RefreshPipelineService(
-            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), _serverDir);
+            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), new VideoProbeService(), _serverDir);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
         var sources = new LibrarySourceService(host, state, profiles, refresh, log);
         var gate = new LibraryCatalogGate();

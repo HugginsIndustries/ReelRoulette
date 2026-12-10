@@ -29,6 +29,8 @@ interface ServerEventSchemas {
   itemMetadataChanged: "ItemMetadataChangedPayload";
   itemsRemoved: "ItemsRemovedPayload";
   playbackRecorded: "PlaybackRecordedPayload";
+  resumePositionChanged: "ResumePositionChangedPayload";
+  resumePositionsCleared: "ResumePositionsClearedPayload";
   itemTagsChanged: "ItemTagsChangedPayload";
   itemPostersChanged: "ItemPostersChangedPayload";
   tagCatalogChanged: "TagCatalogChangedPayload";

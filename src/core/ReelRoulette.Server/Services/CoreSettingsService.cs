@@ -32,6 +32,7 @@ public sealed class CoreSettingsService
     private readonly BackupSettingsSnapshot _backupSettings;
     private readonly WebRuntimeSettingsSnapshot _webRuntimeSettings;
     private readonly ControlRuntimeSettingsSnapshot _controlRuntimeSettings;
+    private readonly ResumeSettingsSnapshot _resumeSettings;
     private readonly TmdbSettings _tmdbSettings;
     public event Action<WebRuntimeSettingsSnapshot>? WebRuntimeSettingsChanged;
 
@@ -63,7 +64,7 @@ public sealed class CoreSettingsService
         _backupDirectory = Path.Combine(dataDirectory, "backups");
         _openForWrite = openForWrite;
         var loaded = LoadSettings(options);
-        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings, _tmdbSettings) = loaded.Settings;
+        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings, _resumeSettings, _tmdbSettings) = loaded.Settings;
         var needsPersist = loaded.NeedsStartupBackfillPersist;
         if (!string.Equals(_controlRuntimeSettings.AdminAuthMode, ControlAuthMode, StringComparison.Ordinal))
         {
@@ -94,7 +95,7 @@ public sealed class CoreSettingsService
                 AutoRefreshEnabled = _refreshSettings.AutoRefreshEnabled,
                 AutoRefreshIntervalMinutes = _refreshSettings.AutoRefreshIntervalMinutes,
                 ForceRescanLoudness = _refreshSettings.ForceRescanLoudness,
-                ForceRescanDuration = _refreshSettings.ForceRescanDuration,
+                ForceReprobeVideos = _refreshSettings.ForceReprobeVideos,
                 FingerprintScanMaxDegreeOfParallelism = _refreshSettings.FingerprintScanMaxDegreeOfParallelism
             };
         }
@@ -112,7 +113,7 @@ public sealed class CoreSettingsService
             }
 
             _refreshSettings.ForceRescanLoudness = request.ForceRescanLoudness ?? _refreshSettings.ForceRescanLoudness;
-            _refreshSettings.ForceRescanDuration = request.ForceRescanDuration ?? _refreshSettings.ForceRescanDuration;
+            _refreshSettings.ForceReprobeVideos = request.ForceReprobeVideos ?? _refreshSettings.ForceReprobeVideos;
             if (request.FingerprintScanMaxDegreeOfParallelism is { } parallelism)
             {
                 _refreshSettings.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(parallelism, 1, 16);
@@ -160,6 +161,60 @@ public sealed class CoreSettingsService
 
             PersistSettings();
             return GetBackupSettings();
+        }
+    }
+
+    public ResumeSettingsSnapshot GetResumeSettings()
+    {
+        lock (_lock)
+        {
+            return new ResumeSettingsSnapshot
+            {
+                Enabled = _resumeSettings.Enabled,
+                StartWindowPercent = _resumeSettings.StartWindowPercent,
+                EndWindowPercent = _resumeSettings.EndWindowPercent,
+                MinimumLengthMinutes = _resumeSettings.MinimumLengthMinutes,
+                RetentionDays = _resumeSettings.RetentionDays
+            };
+        }
+    }
+
+    /// <summary>Saves the fields the request sends, each one left out or null keeping its stored value.</summary>
+    public ResumeSettingsSnapshot UpdateResumeSettings(ResumeSettingsUpdateRequest request)
+    {
+        lock (_lock)
+        {
+            _resumeSettings.Enabled = request.Enabled ?? _resumeSettings.Enabled;
+            SetResumeValues(_resumeSettings, request.StartWindowPercent, request.EndWindowPercent, request.MinimumLengthMinutes, request.RetentionDays);
+            PersistSettings();
+            return GetResumeSettings();
+        }
+    }
+
+    /// <summary>
+    /// Sets each resume value given, kept within its limits: each window at most half a video, so the start window never
+    /// reaches past where the end window starts, a minimum length up to 10 hours, and a retention from a day to 10 years.
+    /// </summary>
+    private static void SetResumeValues(ResumeSettingsSnapshot settings, int? startWindowPercent, int? endWindowPercent, int? minimumLengthMinutes, int? retentionDays)
+    {
+        if (startWindowPercent is { } start)
+        {
+            settings.StartWindowPercent = Math.Clamp(start, 0, 50);
+        }
+
+        if (endWindowPercent is { } end)
+        {
+            settings.EndWindowPercent = Math.Clamp(end, 0, 50);
+        }
+
+        if (minimumLengthMinutes is { } length)
+        {
+            settings.MinimumLengthMinutes = Math.Clamp(length, 0, 600);
+        }
+
+        if (retentionDays is { } days)
+        {
+            settings.RetentionDays = Math.Clamp(days, 1, 3650);
         }
     }
 
@@ -317,14 +372,14 @@ public sealed class CoreSettingsService
 
     private static string? StoredToken(string? token) => string.IsNullOrWhiteSpace(token) ? null : token.Trim();
 
-    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime, TmdbSettings Tmdb) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
+    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime, ResumeSettingsSnapshot Resume, TmdbSettings Tmdb) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
     {
         var refresh = new RefreshSettingsSnapshot
         {
             AutoRefreshEnabled = options.AutoRefreshEnabled,
             AutoRefreshIntervalMinutes = options.AutoRefreshIntervalMinutes,
             ForceRescanLoudness = options.ForceRescanLoudness,
-            ForceRescanDuration = options.ForceRescanDuration,
+            ForceReprobeVideos = options.ForceReprobeVideos,
             FingerprintScanMaxDegreeOfParallelism = Math.Clamp(options.FingerprintScanMaxDegreeOfParallelism, 1, 16)
         };
         var backup = new BackupSettingsSnapshot
@@ -340,6 +395,7 @@ public sealed class CoreSettingsService
             AdminAuthMode = ControlAuthMode,
             AdminSharedToken = string.IsNullOrWhiteSpace(options.ControlAdminSharedToken) ? null : options.ControlAdminSharedToken.Trim()
         };
+        var resume = new ResumeSettingsSnapshot();
         var tmdb = new TmdbSettings();
         var needsStartupBackfillPersist = !File.Exists(_settingsPath);
         if (File.Exists(_settingsPath))
@@ -356,7 +412,7 @@ public sealed class CoreSettingsService
                     refresh.AutoRefreshEnabled = parsed.Refresh.AutoRefreshEnabled;
                     refresh.AutoRefreshIntervalMinutes = Math.Clamp(parsed.Refresh.AutoRefreshIntervalMinutes, 5, 1440);
                     refresh.ForceRescanLoudness = parsed.Refresh.ForceRescanLoudness;
-                    refresh.ForceRescanDuration = parsed.Refresh.ForceRescanDuration;
+                    refresh.ForceReprobeVideos = parsed.Refresh.ForceReprobeVideos;
                     refresh.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(
                         parsed.Refresh.FingerprintScanMaxDegreeOfParallelism > 0
                             ? parsed.Refresh.FingerprintScanMaxDegreeOfParallelism
@@ -394,9 +450,20 @@ public sealed class CoreSettingsService
                     controlRuntime.DevChannelEnabled = parsed.ControlRuntime.DevChannelEnabled ?? false;
                 }
 
+                if (parsed.Resume != null)
+                {
+                    resume.Enabled = parsed.Resume.Enabled;
+                    SetResumeValues(
+                        resume,
+                        parsed.Resume.StartWindowPercent,
+                        parsed.Resume.EndWindowPercent,
+                        parsed.Resume.MinimumLengthMinutes,
+                        parsed.Resume.RetentionDays);
+                }
+
                 tmdb.ApiReadAccessToken = StoredToken(parsed.Tmdb?.ApiReadAccessToken);
                 MinimumLogLevel = ReadMinimumLogLevel(parsed.Logging?.MinimumLevel);
-                return ((refresh, backup, webRuntime, controlRuntime, tmdb), needsStartupBackfillPersist);
+                return ((refresh, backup, webRuntime, controlRuntime, resume, tmdb), needsStartupBackfillPersist);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
@@ -406,7 +473,7 @@ public sealed class CoreSettingsService
             }
         }
 
-        return ((refresh, backup, webRuntime, controlRuntime, tmdb), needsStartupBackfillPersist);
+        return ((refresh, backup, webRuntime, controlRuntime, resume, tmdb), needsStartupBackfillPersist);
     }
 
     /// <summary>The level a setting names, ignoring case, or <c>info</c> without one or, with a warning, for an unknown name.</summary>
@@ -465,6 +532,7 @@ public sealed class CoreSettingsService
             Backup = _backupSettings,
             WebRuntime = _webRuntimeSettings,
             ControlRuntime = _controlRuntimeSettings,
+            Resume = _resumeSettings,
             Tmdb = _tmdbSettings,
             Logging = new LoggingSettings { MinimumLevel = MinimumLogLevel.ToString().ToLowerInvariant() }
         }, JsonOptions);
@@ -499,7 +567,7 @@ public sealed class CoreSettingsService
                 !HasObjectProperty(refresh, "autoRefreshEnabled") ||
                 !HasObjectProperty(refresh, "autoRefreshIntervalMinutes") ||
                 !HasObjectProperty(refresh, "forceRescanLoudness") ||
-                !HasObjectProperty(refresh, "forceRescanDuration") ||
+                !HasObjectProperty(refresh, "forceReprobeVideos") ||
                 !HasObjectProperty(refresh, "fingerprintScanMaxDegreeOfParallelism"))
             {
                 return true;
@@ -531,6 +599,16 @@ public sealed class CoreSettingsService
                 controlRuntime.ValueKind != JsonValueKind.Object ||
                 !HasObjectProperty(controlRuntime, "adminAuthMode") ||
                 !HasObjectProperty(controlRuntime, "adminSharedToken"))
+            {
+                return true;
+            }
+
+            if (!root.TryGetProperty("resume", out var resume) ||
+                !HasObjectProperty(resume, "enabled") ||
+                !HasObjectProperty(resume, "startWindowPercent") ||
+                !HasObjectProperty(resume, "endWindowPercent") ||
+                !HasObjectProperty(resume, "minimumLengthMinutes") ||
+                !HasObjectProperty(resume, "retentionDays"))
             {
                 return true;
             }
@@ -616,6 +694,7 @@ public sealed class CoreSettingsService
         public BackupSettingsSnapshot? Backup { get; set; }
         public WebRuntimeSettingsSnapshot? WebRuntime { get; set; }
         public ControlRuntimeSettingsSnapshot? ControlRuntime { get; set; }
+        public ResumeSettingsSnapshot? Resume { get; set; }
         public TmdbSettings? Tmdb { get; set; }
         public LoggingSettings? Logging { get; set; }
     }

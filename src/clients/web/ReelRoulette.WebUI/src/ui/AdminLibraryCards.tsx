@@ -12,8 +12,14 @@ import {
   refreshSettingsChanges,
   refreshStartReason,
   refreshValues,
+  resumeMinimumLengthProblem,
+  resumeRetentionDaysProblem,
+  resumeSettingsChanges,
+  resumeValues,
+  resumeWindowProblem,
   type BackupValues,
-  type RefreshValues
+  type RefreshValues,
+  type ResumeValues
 } from "../admin/adminModel";
 import type { DuplicateScope } from "../admin/duplicateReview";
 import { backupLabel, importLineText, importReason, type LibraryBackup } from "../admin/libraryTransfer";
@@ -26,7 +32,7 @@ import { HeldButton, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 
-// Admin's library cards: Library refresh, Library transfer, Backups, and Duplicates. Like the other cards, each always
+// Admin's library cards: Library refresh, Library transfer, Backups, Resume, and Duplicates. Like the other cards, each always
 // shows the same lines and controls.
 
 /**
@@ -126,7 +132,7 @@ function SettingsSave<F extends string>(props: {
 type RefreshField = "interval" | "parallelism";
 const REFRESH_FIELDS: readonly RefreshField[] = ["interval", "parallelism"];
 const REFRESH_FIELD_NAMES: Record<RefreshField, string> = { interval: "the interval", parallelism: "the fingerprint scan parallelism" };
-const NO_REFRESH_VALUES: RefreshValues = { autoRefresh: false, interval: "", rescanLoudness: false, rescanDuration: false, parallelism: "" };
+const NO_REFRESH_VALUES: RefreshValues = { autoRefresh: false, interval: "", rescanLoudness: false, reprobeVideos: false, parallelism: "" };
 
 /**
  * Library refresh: its one line, the running refresh's progress or how the last one ended; Refresh Now; the refresh
@@ -184,8 +190,8 @@ export function RefreshCard({ cardRef }: { cardRef: CardRef }) {
         <CheckSetting id="admin-refresh-loudness" checked={values.rescanLoudness} onChange={(rescanLoudness) => edit({ rescanLoudness })}>
           Rescan loudness on the next refresh
         </CheckSetting>
-        <CheckSetting id="admin-refresh-duration" checked={values.rescanDuration} onChange={(rescanDuration) => edit({ rescanDuration })}>
-          Rescan durations on the next refresh
+        <CheckSetting id="admin-refresh-reprobe" checked={values.reprobeVideos} onChange={(reprobeVideos) => edit({ reprobeVideos })}>
+          Reprobe videos on the next refresh
         </CheckSetting>
       </div>
       <NumberSetting
@@ -359,6 +365,99 @@ function BackupRow({ backup, label, reason }: { backup: LibraryBackup; label: st
         Restore…
       </ReasonButton>
     </div>
+  );
+}
+
+// ---- Resume ----
+
+type ResumeField = "startWindow" | "endWindow" | "minimumLength" | "retentionDays";
+const RESUME_FIELDS: readonly ResumeField[] = ["startWindow", "endWindow", "minimumLength", "retentionDays"];
+/** Each Resume field's name in Save's tooltip while it holds Save. */
+export const RESUME_FIELD_NAMES: Record<ResumeField, string> = {
+  startWindow: "the start window",
+  endWindow: "the end window",
+  minimumLength: "the minimum length",
+  retentionDays: "the days a place is kept"
+};
+const NO_RESUME_VALUES: ResumeValues = { enabled: false, startWindow: "", endWindow: "", minimumLength: "", retentionDays: "" };
+
+/**
+ * Resume: whether the server keeps where each video was left, the start and end windows, in percent of the video, where
+ * a place saves nothing or counts the video as finished, the length below which a video keeps no place, and how long a
+ * place is kept.
+ */
+export function ResumeCard({ cardRef }: { cardRef: CardRef }) {
+  const { admin } = useApp();
+  const resume = admin.data.value.resume;
+  const { values, edit, clear } = useSettingsEdits(resume ? resumeValues(resume) : null, NO_RESUME_VALUES);
+  const reveal = useMemo(() => createFieldReveal<ResumeField>(), []);
+  const problems: Record<ResumeField, FieldProblem | null> = {
+    startWindow: resumeWindowProblem(values.startWindow),
+    endWindow: resumeWindowProblem(values.endWindow),
+    minimumLength: resumeMinimumLengthProblem(values.minimumLength),
+    retentionDays: resumeRetentionDaysProblem(values.retentionDays)
+  };
+  async function save(): Promise<void> {
+    if (resume && (await admin.saveResumeSettings(resumeSettingsChanges(resume, values)))) clear();
+  }
+
+  return (
+    <section class="card" id="admin-card-resume" ref={cardRef}>
+      <h3>
+        <Icon name="resume" />
+        Resume
+      </h3>
+      <div class="setting">
+        <CheckSetting id="admin-resume-enabled" checked={values.enabled} onChange={(enabled) => edit({ enabled })}>
+          Resume videos where they were left
+        </CheckSetting>
+      </div>
+      <NumberSetting
+        id="admin-resume-start"
+        label="Start window"
+        unit="%"
+        hint="A place in a video's first part saves nothing."
+        field="startWindow"
+        reveal={reveal}
+        value={values.startWindow}
+        problem={problems.startWindow}
+        onInput={(startWindow) => edit({ startWindow })}
+      />
+      <NumberSetting
+        id="admin-resume-end"
+        label="End window"
+        unit="%"
+        hint="A place in a video's last part counts it as finished."
+        field="endWindow"
+        reveal={reveal}
+        value={values.endWindow}
+        problem={problems.endWindow}
+        onInput={(endWindow) => edit({ endWindow })}
+      />
+      <NumberSetting
+        id="admin-resume-minimum"
+        label="Minimum length"
+        unit="minutes"
+        hint="Shorter videos keep no place. 0 keeps one for every video."
+        field="minimumLength"
+        reveal={reveal}
+        value={values.minimumLength}
+        problem={problems.minimumLength}
+        onInput={(minimumLength) => edit({ minimumLength })}
+      />
+      <NumberSetting
+        id="admin-resume-retention"
+        label="Keep places for"
+        unit="days"
+        hint="A place not saved again in this time is forgotten."
+        field="retentionDays"
+        reveal={reveal}
+        value={values.retentionDays}
+        problem={problems.retentionDays}
+        onInput={(retentionDays) => edit({ retentionDays })}
+      />
+      <SettingsSave id="admin-resume-save" fields={RESUME_FIELDS} problems={problems} names={RESUME_FIELD_NAMES} reveal={reveal} loaded={resume !== null} onSave={() => void save()} />
+    </section>
   );
 }
 

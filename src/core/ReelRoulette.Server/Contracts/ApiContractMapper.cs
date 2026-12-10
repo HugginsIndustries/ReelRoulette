@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Core.Randomization;
 using ReelRoulette.Core.Storage;
 using ReelRoulette.Server.Services;
@@ -51,6 +52,26 @@ public static class ApiContractMapper
             IsFavorite = isFavorite,
             IsBlacklisted = isBlacklisted,
             Rating = ItemRating.ToStars(ratingHalfStars)
+        };
+    }
+
+    /// <summary>A session request's hints as the decision reads them.</summary>
+    public static PlaybackClientHints MapPlaybackHints(PlaybackHints hints)
+    {
+        static HashSet<string> Keys(List<string> keys) => new(keys, StringComparer.Ordinal);
+        return new PlaybackClientHints(Keys(hints.Containers), Keys(hints.VideoCodecs), Keys(hints.AudioCodecs));
+    }
+
+    public static PlaybackSessionResponse MapPlaybackSession(PlaybackSession session)
+    {
+        return new PlaybackSessionResponse
+        {
+            PlaybackSessionId = session.Id,
+            ItemId = session.ItemId,
+            Mode = session.Decision.Mode.Name(),
+            Delivery = session.Decision.Delivery.Name(),
+            Reason = session.Decision.Reason.Name(),
+            StreamUrl = session.StreamUrl
         };
     }
 

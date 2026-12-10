@@ -4,6 +4,8 @@
   --huggins-orange-hover: #f28a34;
   --huggins-orange-soft-border: #ef7f22aa;
   --huggins-orange-soft-inset: #ef7f2266;
+  /* A progress track's dark gray past its orange fill: the scrub bar's, and a Library tile's resume bar's. */
+  --progress-ahead: rgb(64 64 64 / 0.8);
   --lime-green: #22ef7f;
   --lime-green-soft-border: #22ef7faa;
   --lime-green-soft-inset: #22ef7f66;
@@ -918,7 +920,6 @@ html.theme-light .ambient canvas {
   --thumb-half: 8px;
   --slider-track: 4px;
   --slider-knob: 10px;
-  --slider-ahead: rgb(64 64 64 / 0.8);
   --slider-preview: #a6a6a6;
   display: flex;
   align-items: center;
@@ -966,7 +967,7 @@ html.theme-light .ambient canvas {
     var(--huggins-orange) calc(var(--fill, 0) * 100%),
     var(--slider-preview) calc(var(--fill, 0) * 100%),
     var(--slider-preview) calc(var(--preview, 0) * 100%),
-    var(--slider-ahead) calc(var(--preview, 0) * 100%)
+    var(--progress-ahead) calc(var(--preview, 0) * 100%)
   );
 }
 .player-slider {
@@ -2032,6 +2033,24 @@ body.sorting * {
   font-size: 40px;
   color: var(--huggins-orange);
   opacity: 0.8;
+}
+/* A video with a saved place has a thin orange bar along the bottom of its thumbnail, over its name bar, as long as how
+   far through the video the place is; the tile sets its width. */
+/* A video's resume bar reads as a partly filled progress, as the scrub bar does: a dark gray track the tile's width,
+   with the orange fill up to the saved place over it. */
+.library-grid-tile-resume-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--progress-ahead);
+  pointer-events: none;
+  z-index: 2;
+}
+.library-grid-tile-resume {
+  height: 100%;
+  background: var(--huggins-orange);
 }
 /* Names, each item's title or else its file's name without the extension, show on tiles only with the Settings tab's
    option; the tile's tooltip names it either way. */

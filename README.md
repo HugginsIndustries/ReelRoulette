@@ -195,6 +195,10 @@ reel.example.com {
   - On a touch screen, swipe right for previous and left for next.
 - **Play/Pause** pauses a video, or a photo's timer.
 - **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, leaving the player as it is when ReelRoulette opens. Your history starts over, and the next play picks at random.
+- **Resuming:** ReelRoulette remembers where you left each video, on every device. Playing it again from the library, or stepping back to it with Previous or Next, picks up there, on any device. A random pick starts from the beginning.
+  - A video you watch to its last part counts as finished and starts from the beginning next time. A place in a video's first part isn't kept, and short videos keep none. The admin section's **Resume** card sets these, or turns resuming off.
+  - A Library tile shows how far into a video you got with a thin bar along its bottom, filled orange up to where you left it over a dark gray track, as the time bar is.
+  - **Clear resume points…** in the Library's menus makes videos start from the beginning again.
 - Reloading the page brings back what was playing, at the same place, and the admin section if it was open. The browser may hold a video paused until you tap it. A new tab, or starting the installed app afresh, opens with nothing playing.
 - Drag the **time bar** to move through a video. On a photo, it shows the photo's timer.
 - Double-tap the left or right half of the player to jump back or forward by the **Seek step**.
@@ -271,6 +275,7 @@ reel.example.com {
   - **Edit metadata…** opens the Info tab on them, to change their metadata at once.
   - **Show info** opens the Info tab on them, showing them together.
   - **Clear playback stats…** forgets their plays.
+  - **Clear resume points…** forgets where you left them, so they start from the beginning, leaving their plays.
   - **Delete files…** deletes them from disk for good, after asking you. From another device it first asks for the control token.
 - Right-clicking or long-pressing one tile gives the same actions for that file, plus **Copy title**, **Copy name**, **Copy path**, and **Show in File Manager**.
   - **Show in File Manager** opens the file's folder on the server computer, so it appears only when you use ReelRoulette on the server computer itself.
@@ -344,7 +349,7 @@ reel.example.com {
   - **Panel:** Auto-Pause.
   - **Keyboard shortcuts:** the list of shortcuts.
   - **Diagnostics:** versions and connection details, to copy when reporting a problem.
-  - **Developer:** Don't record plays in this profile, which leaves play counts as they were, and Show layout measurements.
+  - **Developer:** Don't record plays in this profile, which leaves play counts and where videos were left as they were, and Show layout measurements.
 - The **bell** at the player's top left counts unread messages and lists them, under **Now** for what's going on and **Recent** for past messages.
 - Popups show short messages over the player for a few seconds. Swipe one sideways, or press its close button, to dismiss it.
 
@@ -399,6 +404,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
+- **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished and clears its place, the shortest video that keeps one, and how many days a place is kept.
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
 - **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, and **API events**, the server's recent incoming and outgoing events.
 

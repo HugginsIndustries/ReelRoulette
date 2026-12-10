@@ -230,6 +230,7 @@ public sealed partial class RefreshPipelineServiceTests
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log, tmdb, new TestClock(TmdbNow)),
+            new VideoProbeService(),
             scope.RootPath);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
         return refresh;

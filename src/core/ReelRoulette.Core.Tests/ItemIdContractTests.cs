@@ -102,27 +102,6 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     [Fact]
-    public void PlayItem_PublishesPlaybackRecordedWithTheItemId()
-    {
-        var mediaPath = Path.Combine(_tempDir, "clip.mp4");
-        File.WriteAllBytes(mediaPath, [0x01]);
-        CatalogSeed.Write(
-            _tempDir,
-            sources: [new SeedSource("s1", _tempDir)],
-            items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
-        var host = CatalogOpen.Host(_tempDir);
-        var state = new ServerStateService();
-
-        var result = ServerHostComposition.PlayItem("item-1", null, CreatePlayback(host), CreateOperations(host), state);
-
-        Assert.Equal("item-1", Assert.IsType<PlaybackItemResponse>(Value(result)).ItemId);
-        var payload = Assert.IsType<PlaybackRecordedPayload>(SingleEvent(state, "playbackRecorded").Payload);
-        Assert.Equal("item-1", payload.ItemId);
-        Assert.Equal(1, payload.PlayCount);
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "PlaybackRecordedPayload");
-    }
-
-    [Fact]
     public void RecordPlayback_ByItemId_RecordsThatItem_WhenTwoPathsDifferOnlyInCase()
     {
         var upperPath = Path.Combine(_tempDir, "Clip.mp4");
@@ -347,7 +326,7 @@ public sealed class ItemIdContractTests : IDisposable
             ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = "missing", IsFavorite = true }, state, operations),
             ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "missing", IsBlacklisted = true }, state, operations),
             ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations),
-            ServerHostComposition.PlayItem("missing", null, CreatePlayback(host), operations, state)
+            ServerHostComposition.PlayItem("missing", CreatePlayback(host), ResumeTestSupport.Service(host, _tempDir))
         };
 
         Assert.All(results, result => Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode));
@@ -751,7 +730,10 @@ public sealed class ItemIdContractTests : IDisposable
         var operations = CreateOperations(CatalogOpen.Host(_tempDir));
         var named = OpenApiSpec.ReadSchemaProperties("LibraryProjectionItem");
         var required = OpenApiSpec.ReadSchemaRequired("LibraryProjectionItem");
-        string[] pageOnly = ["hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight", "posterVersion", "posterWidth", "posterHeight"];
+        string[] pageOnly =
+        [
+            "hasThumbnail", "thumbnailVersion", "thumbnailWidth", "thumbnailHeight", "posterVersion", "posterWidth", "posterHeight", "resumePosition"
+        ];
 
         var full = operations.ReadLibraryItem("full")!;
         Assert.Equal("2030-01-02", full["releaseDate"]!.GetValue<string>());

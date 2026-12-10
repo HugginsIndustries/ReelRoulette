@@ -513,38 +513,4 @@ public sealed class LibraryCatalogStoreTests
         Assert.False(File.Exists(destination + "-shm"));
         Assert.False(File.Exists(destination + "-journal"));
     }
-
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rr-catalog-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            try
-            {
-                if (Directory.Exists(Path))
-                {
-                    foreach (var file in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
-                    {
-                        var attributes = File.GetAttributes(file);
-                        if ((attributes & FileAttributes.ReadOnly) != 0)
-                        {
-                            File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
-                        }
-                    }
-                }
-
-                Directory.Delete(Path, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-        }
-    }
 }

@@ -352,6 +352,28 @@ public sealed class LibraryPlaybackService
         out string? errorCode)
     {
         response = null;
+        if (!TryReadPlayableItem(itemId, out var item, out statusCode, out error, out errorCode))
+        {
+            return false;
+        }
+
+        response = PlaybackResponse(item!);
+        return true;
+    }
+
+    /// <summary>
+    /// The item with this catalog id when it can play: in the library, in an enabled source, with its file there and
+    /// readable, and of a type the server supports. Otherwise the refusal's status, reason, and code, which the play route
+    /// and a playback session's start answer with.
+    /// </summary>
+    public bool TryReadPlayableItem(
+        string itemId,
+        out CatalogPlaybackItem? item,
+        out int statusCode,
+        out string? error,
+        out string? errorCode)
+    {
+        item = null;
         error = null;
         errorCode = null;
         statusCode = StatusCodes.Status200OK;
@@ -408,9 +430,12 @@ public sealed class LibraryPlaybackService
             return false;
         }
 
-        response = PlaybackResponse(match);
+        item = match;
         return true;
     }
+
+    /// <summary>A new media URL for <paramref name="fullPath"/>, through a media token, which <c>GET /api/media/{token}</c> streams.</summary>
+    public string CreateMediaUrl(string fullPath) => $"/api/media/{_tokenStore.CreateToken(fullPath)}";
 
     /// <summary>The file a token from the random or play route names. An item id or a full path is not a token.</summary>
     public bool TryResolveMediaPath(string token, out string fullPath)
@@ -421,7 +446,6 @@ public sealed class LibraryPlaybackService
     /// <summary>A random pick's or a direct play's answer: the item, with a media token for its file.</summary>
     private PlaybackItemResponse PlaybackResponse(CatalogPlaybackItem item)
     {
-        var token = _tokenStore.CreateToken(item.FullPath);
         return ApiContractMapper.MapPlaybackItem(
             id: item.FullPath,
             itemId: item.Id,
@@ -431,7 +455,7 @@ public sealed class LibraryPlaybackService
             durationSeconds: DurationSeconds(item.DurationTicks),
             integratedLoudness: item.IntegratedLoudness,
             peakDb: item.PeakDb,
-            mediaUrl: $"/api/media/{token}",
+            mediaUrl: CreateMediaUrl(item.FullPath),
             isFavorite: item.IsFavorite,
             isBlacklisted: item.IsBlacklisted,
             ratingHalfStars: item.RatingHalfStars);

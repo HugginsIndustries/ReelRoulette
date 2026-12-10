@@ -1,12 +1,11 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ReelRoulette.Core.Fingerprints;
 using ReelRoulette.Core.Library;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Contracts;
 using SkiaSharp;
 
@@ -26,8 +25,6 @@ public sealed class RefreshPipelineService : BackgroundService
     /// </summary>
     internal const int LoudnessScanConcurrency = 1;
 
-    private static SemaphoreSlim? _ffprobeSemaphore;
-    private static readonly object FfprobeSemaphoreLock = new();
     private static readonly Regex IntegratedLufsRegex = new(
         @"(?:^|\s)I:\s*(?<value>-?\d+(?:\.\d+)?)\s*LUFS\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -40,7 +37,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private const string NameSortKeysStage = "nameSortKeys";
     private const string TmdbMetadataStage = "tmdbMetadata";
     private const string FingerprintScanStage = "fingerprintScan";
-    private const string DurationScanStage = "durationScan";
+    private const string VideoProbeStage = "videoProbe";
     private const string LoudnessScanStage = "loudnessScan";
     private const string ThumbnailGenerationStage = "thumbnailGeneration";
 
@@ -83,7 +80,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private Func<DateTimeOffset> _progressClock = () => DateTimeOffset.UtcNow;
     private (bool Ffmpeg, bool Ffprobe)? _toolAvailability;
     private Func<string, string, TimeSpan?, CancellationToken, Task<FileLoudnessInfo?>> _analyzeLoudness = AnalyzeLoudnessAsync;
-    private Func<string, CancellationToken, Task<TimeSpan?>> _probeDuration = GetVideoDurationAsync;
+    private readonly VideoProbeService _videoProbes;
     private Func<string, IEnumerable<string>> _listMediaFiles = EnumerateMediaFiles;
     private Func<string, FileFingerprintResult> _readCandidate;
 
@@ -94,6 +91,7 @@ public sealed class RefreshPipelineService : BackgroundService
         LibraryCatalogHost catalog,
         ServerLogService serverLog,
         TmdbMetadataService tmdb,
+        VideoProbeService videoProbes,
         string? appDataPathOverride = null)
     {
         _state = state;
@@ -103,6 +101,7 @@ public sealed class RefreshPipelineService : BackgroundService
         _coreSettings = coreSettings;
         _catalog = catalog;
         _readCandidate = _fingerprintService.ComputeFingerprint;
+        _videoProbes = videoProbes;
 
         _thumbnailDir = LibraryCatalogHost.LocalThumbnailDirectory(appDataPathOverride);
         Directory.CreateDirectory(Path.GetDirectoryName(_thumbnailDir)!);
@@ -344,15 +343,6 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// Probes a video's duration with <paramref name="probe"/>, given the file's path, in place of running
-    /// ffprobe: in the duration stage, and in the thumbnail stage for a video without a stored duration.
-    /// </summary>
-    internal void SetDurationProbe(Func<string, CancellationToken, Task<TimeSpan?>> probe)
-    {
-        _probeDuration = probe ?? throw new ArgumentNullException(nameof(probe));
-    }
-
-    /// <summary>
     /// Lists each source's media files in the source stage with <paramref name="list"/>, given the source's folder and
     /// the listing itself, so a test can change files between two listings.
     /// </summary>
@@ -548,7 +538,7 @@ public sealed class RefreshPipelineService : BackgroundService
             RunNameSortKeyStage(cancellationToken);
             await RunTmdbStageAsync(cancellationToken);
             await RunFingerprintStageAsync(cancellationToken);
-            await RunDurationStageWithOneShotAsync(cancellationToken);
+            await RunProbeStageWithOneShotAsync(cancellationToken);
             await RunLoudnessStageWithOneShotAsync(cancellationToken);
             await RunThumbnailStageAsync(cancellationToken);
 
@@ -993,7 +983,7 @@ public sealed class RefreshPipelineService : BackgroundService
             if (haveStat &&
                 !string.IsNullOrWhiteSpace(item.Fingerprint) &&
                 ((item.FileSizeBytes.HasValue && item.FileSizeBytes.Value != size) ||
-                 (item.LastWriteTimeUtc.HasValue && !SameUtc(item.LastWriteTimeUtc, write))))
+                 (item.LastWriteTimeUtc.HasValue && !FileStamp.SameTime(item.LastWriteTimeUtc, write))))
             {
                 item.FingerprintStatus = 3;
                 changedOnDisk.Add(item);
@@ -1144,34 +1134,40 @@ public sealed class RefreshPipelineService : BackgroundService
         return item.FingerprintStatus is 0 or 2 or 3;
     }
 
-    private async Task RunDurationStageWithOneShotAsync(CancellationToken cancellationToken)
+    private async Task RunProbeStageWithOneShotAsync(CancellationToken cancellationToken)
     {
         var settings = _coreSettings.GetRefreshSettings();
-        var forceFullRescan = settings.ForceRescanDuration;
+        var forceFullRescan = settings.ForceReprobeVideos;
         var stoppedForMissingTool = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            stoppedForMissingTool = !await RunDurationStageAsync(cancellationToken, forceFullRescan);
+            stoppedForMissingTool = !await RunProbeStageAsync(cancellationToken, forceFullRescan);
         }
         finally
         {
             // A forced rescan that ffprobe wasn't found for stays pending, so it runs once ffprobe is there.
             if (forceFullRescan && !stoppedForMissingTool && !cancellationToken.IsCancellationRequested)
             {
-                ConsumeRefreshRescanFlags(clearDuration: true, clearLoudness: false);
+                ConsumeRefreshRescanFlags(clearProbe: true, clearLoudness: false);
             }
         }
     }
 
-    /// <summary>Probes each video's duration that the stage has to scan. Returns false when it stopped because ffprobe wasn't found.</summary>
-    private async Task<bool> RunDurationStageAsync(CancellationToken cancellationToken, bool forceFullRescan)
+    /// <summary>
+    /// Probes each video without a current probe result, or every video in a forced rescan, and stores each result with
+    /// the duration it read, from one ffprobe call. A result is current while its file has the size and write time it was
+    /// read from, which the fingerprint stage has just read from disk, so a refresh probes each new or changed video, and
+    /// the first refresh after the catalog upgrade that added probe results probes every video once. Returns false when
+    /// it stopped because ffprobe wasn't found.
+    /// </summary>
+    private async Task<bool> RunProbeStageAsync(CancellationToken cancellationToken, bool forceFullRescan)
     {
-        StartStage(DurationScanStage);
+        StartStage(VideoProbeStage);
         var videos = DistinctRefreshItemsByPath(_catalog.Session.ReadRefreshItems().Where(item => item.MediaType == 0));
         var filesToScan = forceFullRescan
             ? videos
-            : videos.Where(item => item.DurationTicks is not long ticks || ticks <= 0).ToList();
+            : videos.Where(item => !item.HasCurrentProbe).ToList();
         var total = filesToScan.Count;
         var processed = 0;
         var changed = 0;
@@ -1181,17 +1177,17 @@ public sealed class RefreshPipelineService : BackgroundService
 
         if (total == 0)
         {
-            CompleteStage(DurationScanStage, status => status.Stages.DurationScan.Forced = forceFullRescan);
+            CompleteStage(VideoProbeStage, status => status.Stages.VideoProbe.Forced = forceFullRescan);
             return true;
         }
 
-        if (!await VerifyFfprobeAsync(ResolveTool("ffprobe"), cancellationToken))
+        if (!await VerifyFfprobeAsync(MediaTools.ResolveTool("ffprobe"), cancellationToken))
         {
-            CompleteStage(DurationScanStage, status => status.FfprobeNotFound = true);
+            CompleteStage(VideoProbeStage, status => status.FfprobeNotFound = true);
             return false;
         }
 
-        PublishMediaScanStart(DurationScanStage, progressThrottle, total, forceFullRescan);
+        PublishMediaScanStart(VideoProbeStage, progressThrottle, total, forceFullRescan);
 
         var scanTasks = filesToScan.Select(async item =>
         {
@@ -1202,28 +1198,24 @@ public sealed class RefreshPipelineService : BackgroundService
 
             if (File.Exists(item.FullPath))
             {
-                var duration = await _probeDuration(item.FullPath, cancellationToken);
-                if (duration.HasValue && duration.Value.TotalSeconds > 0)
+                var probe = await _videoProbes.ProbeForRefreshAsync(item.FullPath, cancellationToken);
+                if (probe is not null)
                 {
-                    var prior = item.DurationTicks;
-                    var hadDuration = prior is long existing && existing > 0;
-                    if (!hadDuration || Math.Abs((TimeSpan.FromTicks(prior!.Value) - duration.Value).TotalSeconds) > 0.1)
+                    bool replacedADifferentResult;
+                    lock (_catalogWriteLock)
                     {
-                        lock (_catalogWriteLock)
-                        {
-                            _catalog.Session.SetDuration(item.Id, duration.Value.Ticks);
-                        }
+                        replacedADifferentResult = _catalog.Session.SetVideoProbe(item.Id, probe, new FileStamp(item.FileSizeBytes, item.LastWriteTimeUtc));
+                    }
 
-                        // A first duration isn't a change.
-                        if (hadDuration)
-                        {
-                            Interlocked.Increment(ref changed);
-                        }
+                    // A first result isn't a change, and neither is the same result read again.
+                    if (replacedADifferentResult)
+                    {
+                        Interlocked.Increment(ref changed);
                     }
                 }
                 else
                 {
-                    // The duration stays empty, so the next refresh probes the video again.
+                    // Nothing is stored, so the next refresh probes the video again.
                     Interlocked.Increment(ref failed);
                 }
             }
@@ -1235,12 +1227,12 @@ public sealed class RefreshPipelineService : BackgroundService
                 currentProcessed = processed;
             }
 
-            TryUpdateMediaScanProgress(DurationScanStage, progressThrottle, currentProcessed, total, Volatile.Read(ref changed), Volatile.Read(ref failed));
+            TryUpdateMediaScanProgress(VideoProbeStage, progressThrottle, currentProcessed, total, Volatile.Read(ref changed), Volatile.Read(ref failed));
         });
 
         await Task.WhenAll(scanTasks);
-        CompleteStage(DurationScanStage, status =>
-            SetMediaScanCounts(status, DurationScanStage, Volatile.Read(ref processed), total, Volatile.Read(ref changed), Volatile.Read(ref failed)));
+        CompleteStage(VideoProbeStage, status =>
+            SetMediaScanCounts(status, VideoProbeStage, Volatile.Read(ref processed), total, Volatile.Read(ref changed), Volatile.Read(ref failed)));
         return true;
     }
 
@@ -1259,7 +1251,7 @@ public sealed class RefreshPipelineService : BackgroundService
             // A forced rescan that ffmpeg wasn't found for stays pending, so it runs once ffmpeg is there.
             if (forceFullRescan && !stoppedForMissingTool && !cancellationToken.IsCancellationRequested)
             {
-                ConsumeRefreshRescanFlags(clearDuration: false, clearLoudness: true);
+                ConsumeRefreshRescanFlags(clearProbe: false, clearLoudness: true);
             }
         }
     }
@@ -1285,7 +1277,7 @@ public sealed class RefreshPipelineService : BackgroundService
             return true;
         }
 
-        var ffmpegPath = ResolveTool("ffmpeg");
+        var ffmpegPath = MediaTools.ResolveTool("ffmpeg");
         if (!await VerifyFfmpegAsync(ffmpegPath, cancellationToken))
         {
             CompleteStage(LoudnessScanStage, status => status.FfmpegNotFound = true);
@@ -1340,7 +1332,7 @@ public sealed class RefreshPipelineService : BackgroundService
         var catalogIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int failed = 0;
         int total = items.Count;
-        var ffmpegPath = ResolveTool("ffmpeg");
+        var ffmpegPath = MediaTools.ResolveTool("ffmpeg");
         bool ffmpegChecked = false;
         bool ffmpegAvailable = false;
         var progressThrottle = new RefreshProgressThrottle(ScanProgressInterval, _progressClock);
@@ -1640,7 +1632,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private void PersistObservedFingerprint(CatalogRefreshItem item, long? size, DateTime? write, bool haveStat, bool defaultsChanged)
     {
         var sizeChanged = haveStat && item.FileSizeBytes != size;
-        var writeChanged = haveStat && !SameUtc(item.LastWriteTimeUtc, write);
+        var writeChanged = haveStat && !FileStamp.SameTime(item.LastWriteTimeUtc, write);
         if (!defaultsChanged && !sizeChanged && !writeChanged)
         {
             return;
@@ -1800,18 +1792,6 @@ public sealed class RefreshPipelineService : BackgroundService
         return $"{item.Fingerprint ?? string.Empty}|{size}|{utc.ToString("O", CultureInfo.InvariantCulture)}";
     }
 
-    private static bool SameUtc(DateTime? left, DateTime? right)
-    {
-        if (left is null || right is null)
-        {
-            return left is null && right is null;
-        }
-
-        var leftUtc = left.Value.Kind == DateTimeKind.Utc ? left.Value : left.Value.ToUniversalTime();
-        var rightUtc = right.Value.Kind == DateTimeKind.Utc ? right.Value : right.Value.ToUniversalTime();
-        return leftUtc.Ticks == rightUtc.Ticks;
-    }
-
     private static IEnumerable<string> EnumerateMediaFiles(string rootPath)
     {
         var all = Directory.EnumerateFiles(rootPath, "*", SearchOption.AllDirectories);
@@ -1853,7 +1833,7 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// The length a video's thumbnail frames are picked from: the duration the duration stage stored, so the
+    /// The length a video's thumbnail frames are picked from: the duration the probe stage stored, so the
     /// video isn't probed again, or a fresh probe when none is stored, such as after that stage's probe failed.
     /// </summary>
     private async Task<double> ThumbnailDurationSecondsAsync(
@@ -1866,8 +1846,8 @@ public sealed class RefreshPipelineService : BackgroundService
             return TimeSpan.FromTicks(ticks).TotalSeconds;
         }
 
-        var probed = await _probeDuration(sourcePath, cancellationToken);
-        return Math.Max(probed?.TotalSeconds ?? 0, 0);
+        var probe = await _videoProbes.ProbeForRefreshAsync(sourcePath, cancellationToken);
+        return probe?.DurationSeconds ?? 0;
     }
 
     private static async Task<ThumbnailGenerationResult?> TryGenerateVideoThumbnailAsync(
@@ -1922,57 +1902,20 @@ public sealed class RefreshPipelineService : BackgroundService
         var tempPath = thumbPath + ".tmp.jpg";
         try
         {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = ffmpegPath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            startInfo.ArgumentList.Add("-hide_banner");
-            startInfo.ArgumentList.Add("-loglevel");
-            startInfo.ArgumentList.Add("error");
-            startInfo.ArgumentList.Add("-y");
-            startInfo.ArgumentList.Add("-ss");
-            startInfo.ArgumentList.Add(offsetSeconds.ToString("0.###", CultureInfo.InvariantCulture));
-            startInfo.ArgumentList.Add("-i");
-            startInfo.ArgumentList.Add(sourcePath);
-            startInfo.ArgumentList.Add("-frames:v");
-            startInfo.ArgumentList.Add("1");
-            startInfo.ArgumentList.Add("-f");
-            startInfo.ArgumentList.Add("image2");
-            startInfo.ArgumentList.Add("-vcodec");
-            startInfo.ArgumentList.Add("mjpeg");
-            startInfo.ArgumentList.Add("-vf");
-            startInfo.ArgumentList.Add($"scale={ThumbnailMaxEdge}:{ThumbnailMaxEdge}:force_original_aspect_ratio=decrease:flags=lanczos");
-            startInfo.ArgumentList.Add("-q:v");
-            startInfo.ArgumentList.Add("2");
-            startInfo.ArgumentList.Add(tempPath);
-
-            using var process = new Process { StartInfo = startInfo };
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-            try
-            {
-                process.Start();
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
-                _ = process.StandardError.ReadToEndAsync(linkedCts.Token);
-                await process.WaitForExitAsync(linkedCts.Token);
-                await stdoutTask;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                await TryTerminateProcessAsync(process);
-                throw;
-            }
-            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
-            {
-                await TryTerminateProcessAsync(process);
-                return null;
-            }
-
-            if (process.ExitCode != 0 || !File.Exists(tempPath) || new FileInfo(tempPath).Length <= 0)
+            var run = await MediaTools.RunAsync(
+                ffmpegPath,
+                [
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", offsetSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                    "-i", sourcePath,
+                    "-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg",
+                    "-vf", $"scale={ThumbnailMaxEdge}:{ThumbnailMaxEdge}:force_original_aspect_ratio=decrease:flags=lanczos",
+                    "-q:v", "2",
+                    tempPath
+                ],
+                TimeSpan.FromSeconds(30),
+                cancellationToken);
+            if (run.TimedOut || run.ExitCode != 0 || !File.Exists(tempPath) || new FileInfo(tempPath).Length <= 0)
             {
                 return null;
             }
@@ -2118,7 +2061,7 @@ public sealed class RefreshPipelineService : BackgroundService
         NameSortKeysStage => stages.NameSortKeys,
         TmdbMetadataStage => stages.TmdbMetadata,
         FingerprintScanStage => stages.FingerprintScan,
-        DurationScanStage => stages.DurationScan,
+        VideoProbeStage => stages.VideoProbe,
         LoudnessScanStage => stages.LoudnessScan,
         ThumbnailGenerationStage => stages.ThumbnailGeneration,
         _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Not a refresh stage.")
@@ -2193,7 +2136,7 @@ public sealed class RefreshPipelineService : BackgroundService
                 NameSortKeys = source.Stages.NameSortKeys with { },
                 TmdbMetadata = source.Stages.TmdbMetadata with { },
                 FingerprintScan = source.Stages.FingerprintScan with { },
-                DurationScan = source.Stages.DurationScan with { },
+                VideoProbe = source.Stages.VideoProbe with { },
                 LoudnessScan = source.Stages.LoudnessScan with { },
                 ThumbnailGeneration = source.Stages.ThumbnailGeneration with { }
             },
@@ -2205,7 +2148,7 @@ public sealed class RefreshPipelineService : BackgroundService
         };
     }
 
-    /// <summary>Publishes a duration or loudness scan's progress and counts, at most once per interval.</summary>
+    /// <summary>Publishes a probe or loudness scan's progress and counts, at most once per interval.</summary>
     private void TryUpdateMediaScanProgress(
         string stage,
         RefreshProgressThrottle throttle,
@@ -2223,7 +2166,7 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     /// <summary>
-    /// Publishes a duration or loudness scan's start once its tool is found: 0 of the videos it scans, and whether the
+    /// Publishes a probe or loudness scan's start once its tool is found: 0 of the videos it scans, and whether the
     /// rescan is forced, so a slow first video doesn't leave the stage without its count. It starts the throttle's interval.
     /// </summary>
     private void PublishMediaScanStart(string stage, RefreshProgressThrottle throttle, int total, bool forced)
@@ -2245,160 +2188,22 @@ public sealed class RefreshPipelineService : BackgroundService
     }
 
     private static RefreshMediaScanStage MediaScanOf(RefreshStatusSnapshot status, string stage) =>
-        stage == DurationScanStage ? status.Stages.DurationScan : status.Stages.LoudnessScan;
+        stage == VideoProbeStage ? status.Stages.VideoProbe : status.Stages.LoudnessScan;
 
-    private void ConsumeRefreshRescanFlags(bool clearDuration, bool clearLoudness)
+    private void ConsumeRefreshRescanFlags(bool clearProbe, bool clearLoudness)
     {
         try
         {
             // Only the cleared flags are sent, so every other setting stays as saved, a save made since included.
             _coreSettings.UpdateRefreshSettings(new RefreshSettingsUpdateRequest
             {
-                ForceRescanDuration = clearDuration ? false : null,
+                ForceReprobeVideos = clearProbe ? false : null,
                 ForceRescanLoudness = clearLoudness ? false : null
             });
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to clear one-shot refresh rescan flags");
-        }
-    }
-
-    /// <summary>The path of the bundled tool, <c>ffmpeg</c> or <c>ffprobe</c>, or its name alone, which finds it on the PATH, when none is bundled.</summary>
-    private static string ResolveTool(string name)
-    {
-        var exeName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? name + ".exe" : name;
-        var rid = GetRuntimeIdentifier();
-        if (!string.IsNullOrWhiteSpace(rid))
-        {
-            var bundled = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", exeName);
-            if (File.Exists(bundled))
-            {
-                return bundled;
-            }
-        }
-
-        return exeName;
-    }
-
-    private static string GetRuntimeIdentifier()
-    {
-        return RuntimeInformation.ProcessArchitecture switch
-        {
-            Architecture.X64 => RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "win-x64" :
-                RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "linux-x64" :
-                RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "osx-x64" : string.Empty,
-            Architecture.Arm64 => RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "osx-arm64" : string.Empty,
-            _ => string.Empty
-        };
-    }
-
-    private static async Task<TimeSpan?> GetVideoDurationAsync(string filePath, CancellationToken cancellationToken)
-    {
-        if (_ffprobeSemaphore == null)
-        {
-            lock (FfprobeSemaphoreLock)
-            {
-                if (_ffprobeSemaphore == null)
-                {
-                    var maxConcurrency = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
-                    _ffprobeSemaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
-                }
-            }
-        }
-
-        bool semaphoreAcquired = false;
-        try
-        {
-            await _ffprobeSemaphore!.WaitAsync(cancellationToken);
-            semaphoreAcquired = true;
-
-            var ffprobePath = ResolveTool("ffprobe");
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = ffprobePath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-
-            startInfo.ArgumentList.Add("-v");
-            startInfo.ArgumentList.Add("error");
-            startInfo.ArgumentList.Add("-select_streams");
-            startInfo.ArgumentList.Add("v:0");
-            startInfo.ArgumentList.Add("-show_entries");
-            startInfo.ArgumentList.Add("format=duration,stream=duration");
-            startInfo.ArgumentList.Add("-of");
-            startInfo.ArgumentList.Add("json");
-            startInfo.ArgumentList.Add("-i");
-            startInfo.ArgumentList.Add(filePath);
-
-            using var process = new Process { StartInfo = startInfo };
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-            try
-            {
-                process.Start();
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
-                _ = process.StandardError.ReadToEndAsync(linkedCts.Token);
-                await process.WaitForExitAsync(linkedCts.Token);
-                var output = await stdoutTask;
-
-                if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
-                {
-                    return null;
-                }
-
-                using var doc = JsonDocument.Parse(output);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("format", out var format) &&
-                    format.TryGetProperty("duration", out var formatDuration) &&
-                    formatDuration.ValueKind == JsonValueKind.String &&
-                    double.TryParse(formatDuration.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var fmtSeconds) &&
-                    fmtSeconds > 0)
-                {
-                    return TimeSpan.FromSeconds(fmtSeconds);
-                }
-
-                if (root.TryGetProperty("streams", out var streams) &&
-                    streams.ValueKind == JsonValueKind.Array &&
-                    streams.GetArrayLength() > 0)
-                {
-                    var firstStream = streams[0];
-                    if (firstStream.TryGetProperty("duration", out var streamDuration) &&
-                        streamDuration.ValueKind == JsonValueKind.String &&
-                        double.TryParse(streamDuration.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var streamSeconds) &&
-                        streamSeconds > 0)
-                    {
-                        return TimeSpan.FromSeconds(streamSeconds);
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                await TryTerminateProcessAsync(process);
-                throw;
-            }
-            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
-            {
-                await TryTerminateProcessAsync(process);
-                return null;
-            }
-            catch
-            {
-                return null;
-            }
-
-            return null;
-        }
-        finally
-        {
-            if (semaphoreAcquired)
-            {
-                _ffprobeSemaphore!.Release();
-            }
         }
     }
 
@@ -2426,27 +2231,8 @@ public sealed class RefreshPipelineService : BackgroundService
                 return answer;
             }
 
-            var testStartInfo = new ProcessStartInfo
-            {
-                FileName = toolPath,
-                Arguments = "-version",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            using var process = new Process { StartInfo = testStartInfo };
-            try
-            {
-                process.Start();
-                await process.WaitForExitAsync(cancellationToken);
-                return process.ExitCode == 0;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                await TryTerminateProcessAsync(process);
-                throw;
-            }
+            var run = await MediaTools.RunAsync(toolPath, ["-version"], timeLimit: null, cancellationToken);
+            return run.ExitCode == 0;
         }
         catch (OperationCanceledException)
         {
@@ -2464,67 +2250,22 @@ public sealed class RefreshPipelineService : BackgroundService
         TimeSpan? knownDuration,
         CancellationToken cancellationToken)
     {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = ffmpegPath,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-
-        startInfo.ArgumentList.Add("-hide_banner");
-        startInfo.ArgumentList.Add("-nostats");
-        startInfo.ArgumentList.Add("-vn");
-        startInfo.ArgumentList.Add("-sn");
+        var arguments = new List<string> { "-hide_banner", "-nostats", "-vn", "-sn" };
         if (knownDuration.HasValue && knownDuration.Value >= TimeSpan.FromMinutes(60))
         {
             var seekSeconds = knownDuration.Value.TotalSeconds * 0.2;
-            startInfo.ArgumentList.Add("-ss");
-            startInfo.ArgumentList.Add(seekSeconds.ToString("0.###", CultureInfo.InvariantCulture));
-            startInfo.ArgumentList.Add("-t");
-            startInfo.ArgumentList.Add("600");
+            arguments.AddRange(["-ss", seekSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-t", "600"]);
         }
 
-        startInfo.ArgumentList.Add("-i");
-        startInfo.ArgumentList.Add(filePath);
-        startInfo.ArgumentList.Add("-filter:a");
-        startInfo.ArgumentList.Add("ebur128=framelog=verbose:peak=true");
-        startInfo.ArgumentList.Add("-f");
-        startInfo.ArgumentList.Add("null");
-        startInfo.ArgumentList.Add("-");
+        arguments.AddRange(["-i", filePath, "-filter:a", "ebur128=framelog=verbose:peak=true", "-f", "null", "-"]);
 
-        using var process = new Process { StartInfo = startInfo };
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-        int exitCode;
-        string output;
+        ToolRun run;
         try
         {
-            process.Start();
-            output = await process.StandardError.ReadToEndAsync(linkedCts.Token);
-            await process.WaitForExitAsync(linkedCts.Token);
-            exitCode = process.ExitCode;
+            run = await MediaTools.RunAsync(ffmpegPath, arguments, TimeSpan.FromMinutes(5), cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await TryTerminateProcessAsync(process);
-            throw;
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
-        {
-            await TryTerminateProcessAsync(process);
-            return new FileLoudnessInfo
-            {
-                HasAudio = true,
-                IsError = true,
-                ErrorMessage = "Loudness analysis timed out while running ffmpeg."
-            };
-        }
-        catch
-        {
-            await TryTerminateProcessAsync(process);
             return new FileLoudnessInfo
             {
                 HasAudio = true,
@@ -2533,7 +2274,17 @@ public sealed class RefreshPipelineService : BackgroundService
             };
         }
 
-        var parsed = ParseLoudnessFromFfmpegOutput(output, exitCode);
+        if (run.TimedOut)
+        {
+            return new FileLoudnessInfo
+            {
+                HasAudio = true,
+                IsError = true,
+                ErrorMessage = "Loudness analysis timed out while running ffmpeg."
+            };
+        }
+
+        var parsed = ParseLoudnessFromFfmpegOutput(run.StandardError, run.ExitCode);
         if (parsed != null)
         {
             return parsed;
@@ -2624,33 +2375,6 @@ public sealed class RefreshPipelineService : BackgroundService
             IntegratedLoudness = integratedLoudness,
             PeakDb = peakDb
         };
-    }
-
-    private static async Task TryTerminateProcessAsync(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch
-        {
-            // best effort cleanup for timed-out/canceled ffmpeg children
-        }
-
-        try
-        {
-            if (!process.HasExited)
-            {
-                await process.WaitForExitAsync(CancellationToken.None);
-            }
-        }
-        catch
-        {
-            // best effort cleanup for timed-out/canceled ffmpeg children
-        }
     }
 
     /// <summary>What one loudness scan found.</summary>

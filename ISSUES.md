@@ -152,21 +152,18 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 - **Since**: v0.9.0.
 - **Where**: `LibraryCatalogListQuery` in `src/core/ReelRoulette.Core/Library/LibraryCatalogListQuery.cs`.
 
-### A video replaced at the same path keeps its old duration and loudness
+### A video replaced at the same path keeps its old loudness
 
-- **What goes wrong**: When a video's file is replaced by a different one at the same path, refresh hashes the new file but keeps the old file's duration and loudness. The Filter tab's duration limits, the Info tab, and the frame the thumbnail stage picks use the old length, and Loudness normalization sets the new file's volume from the old file's loudness (inferred).
+- **What goes wrong**: When a video's file is replaced by a different one at the same path, refresh hashes the new file and probes it again, but keeps the old file's loudness, so Loudness normalization sets the new file's volume from the old file's loudness (inferred).
 - **How to make it happen**:
-  - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. Rescan durations on the next refresh and Rescan loudness on the next refresh, in admin's Library refresh card, correct it.
+  - Replace a video in a source folder with a different video under the same name, such as a re-encoded or trimmed copy, then refresh. Rescan loudness on the next refresh, in admin's Library refresh card, corrects it.
   - Copy a video into a source folder on the NAS while a refresh runs. The refresh adds the partly copied file, the fingerprint stage marks it unstable, and the loudness stage still scans it, since whether it has audio isn't known yet. Once the copy ends, its size changes and it is hashed again, but its loudness is never scanned again (inferred).
-- **How much it matters**: Low. Replacing a file in place is rare, a copy has to overlap a refresh's loudness stage, and the thumbnail still gets made when the old length is wrong (inferred), but the wrong values stay until a forced rescan, with nothing to show they're stale.
-- **Since**: v0.9.0 for the duration and loudness, when the server took over refresh: that release's duration stage already scanned only videos without a duration. The thumbnail's frame since v0.15.0, whose thumbnail stage picks frames from the stored duration instead of probing the video again.
+- **How much it matters**: Low. Replacing a file in place is rare, and a copy has to overlap a refresh's loudness stage (inferred), but the wrong loudness stays until a forced rescan, with nothing to show it's stale.
+- **Since**: v0.9.0, when the server took over refresh.
 - **Where**: In `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`:
-  - The fingerprint stage marks a changed file's fingerprint stale (`FingerprintStatus = 3`) and clears neither its duration nor its loudness.
-  - `RunDurationStageAsync` scans only videos without a stored duration, unless the rescan is forced.
+  - The fingerprint stage marks a changed file's fingerprint stale (`FingerprintStatus = 3`) and doesn't clear its loudness.
   - `NeedsLoudness` scans again only a video never scanned, scanned under an older analysis version, or with a recorded error.
   - The loudness stage scans an item whose `HasAudio` is null whatever its fingerprint's state, so it scans a file the fingerprint stage marked unstable (inferred).
-  - The thumbnail stage picks its frames from the stored duration.
-- **Intended fix**: Server Playback Decision Engine fixes the duration: its probe stage, the durations stage renamed, probes a video whose file changed since it was last probed, and that call reads the duration. The loudness and the thumbnail's frame stay open.
 
 ### Reading the tag model takes the catalog's write lock
 

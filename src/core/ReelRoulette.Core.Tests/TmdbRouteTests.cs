@@ -167,7 +167,8 @@ public sealed class TmdbRouteTests : IDisposable
     {
         var operations = new LibraryOperationsService(CatalogOpen.Host(_dir), _log);
 
-        var result = ServerHostComposition.SummarizeItems(new LibraryItemSummaryRequest { ItemIds = ["arrival", "poster", "home", "missing"] }, operations);
+        var result = ServerHostComposition.SummarizeItems(
+            new LibraryItemSummaryRequest { ItemIds = ["arrival", "poster", "home", "missing"] }, operations, ResumeTestSupport.Service(CatalogOpen.Host(_dir), _dir));
 
         var response = Assert.IsType<LibraryItemSummaryResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
         Assert.Equal((3, 2), (response.Count, response.InMovieSourceCount));

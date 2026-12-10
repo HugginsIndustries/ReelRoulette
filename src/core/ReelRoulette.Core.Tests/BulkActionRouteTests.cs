@@ -1029,14 +1029,14 @@ public sealed class BulkActionRouteTests : IDisposable
         var operations = CreateOperations();
         var request = new LibraryItemSummaryRequest { ItemIds = ["favorite", "blacklisted", "played", "plain", "PLAIN", "missing"] };
 
-        var response = Assert.IsType<LibraryItemSummaryResponse>(Value(ServerHostComposition.SummarizeItems(request, operations)));
+        var response = Assert.IsType<LibraryItemSummaryResponse>(Value(ServerHostComposition.SummarizeItems(request, operations, Resume())));
 
         Assert.Equal((4, 1, 1, 1), (response.Count, response.FavoriteCount, response.BlacklistedCount, response.PlayedCount));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "LibraryItemSummaryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "LibraryItemSummaryResponse");
 
         var empty = Assert.IsType<LibraryItemSummaryResponse>(
-            Value(ServerHostComposition.SummarizeItems(new LibraryItemSummaryRequest { ItemIds = [] }, operations)));
+            Value(ServerHostComposition.SummarizeItems(new LibraryItemSummaryRequest { ItemIds = [] }, operations, Resume())));
         Assert.Equal((0, 0, 0, 0), (empty.Count, empty.FavoriteCount, empty.BlacklistedCount, empty.PlayedCount));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(empty), "LibraryItemSummaryResponse");
 
@@ -1078,7 +1078,7 @@ public sealed class BulkActionRouteTests : IDisposable
         var operations = CreateOperations();
         var request = new LibraryItemSummaryRequest { ItemIds = ["first", "second"], Details = true };
 
-        var response = Assert.IsType<LibraryItemSummaryResponse>(Value(ServerHostComposition.SummarizeItems(request, operations)));
+        var response = Assert.IsType<LibraryItemSummaryResponse>(Value(ServerHostComposition.SummarizeItems(request, operations, Resume())));
 
         var details = Assert.IsType<LibraryItemSummaryDetails>(response.Details);
         Assert.Equal((3L, 2, 45.0), (details.PlayCount, details.VideoCount, details.DurationSeconds));
@@ -1292,6 +1292,8 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         return new LibraryOperationsService(CatalogOpen.Host(_dataDir), new ServerLogService(_dataDir));
     }
+
+    private ResumePositionService Resume() => ResumeTestSupport.Service(CatalogOpen.Host(_dataDir), _dataDir);
 
     private LibraryProfileService CreateProfiles(ServerStateService? state = null)
     {

@@ -114,7 +114,7 @@ Reconnect/resync behavior:
 - Optional `clientId` / `sessionId` hints support continuity and self-event suppression.
 - Server replays buffered events newer than last revision when available.
 - If replay gap exceeds retention, server emits `resyncRequired`. A last event ID ahead of the current revision, as after a server restart, also gets `resyncRequired` with reason `revisionGap`, carrying the client's last event ID as `lastEventId` and the server's revision as `currentRevision`.
-- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, after a source's folder moves, with reason `sourceMoved`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
+- The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, after a source's folder moves, with reason `sourceMoved`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
 - WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
@@ -136,7 +136,10 @@ Reconnect/resync behavior:
   - `playCount` and `lastPlayedUtc` are the play count and last-played time after this play.
   - `previousLastPlayedUtc` is the last-played time from before this play, and is null when the file had never been played.
   - Clients copy `playCount` and `lastPlayedUtc` onto a loaded tile.
-  - The WebUI's Info tab shows `previousLastPlayedUtc` on the current file, holding an event that comes before its item starts, as a library play's does, until it starts.
+  - The WebUI's Info tab shows `previousLastPlayedUtc` on the current file from an event for the playing item; an event for another item changes nothing.
+- `resumePositionChanged` includes `itemId` and `position`, where the video was left, `{ positionSeconds, durationSeconds }`, or null once its place was cleared.
+  - `POST /api/resume/save` publishes it for a settling save that saved a place and for any save that cleared one, and not for the throttled saves while a video plays, so they don't crowd the shared replay history.
+- `resumePositionsCleared` includes `itemIds`, the items whose places `POST /api/resume/clear` cleared, or `resyncRequired` comes in its place for more than 1,000 items.
 - `itemStateChanged` includes `itemId`, `path`, `title`, present only once the item has one, `sourceId`, the source the item is in, `isFavorite`, `isBlacklisted`, and `previousIsFavorite` and `previousIsBlacklisted`, the values from before this change, and `clientId`, the client that made the change, from its favorite or blacklist request, or null when the request named none.
   - The event goes to every client, the one that made the change too.
   - The WebUI uses the previous values for an item outside the loaded window, which reloads that window only when the change brings the item into the filter or takes it out.
@@ -178,7 +181,7 @@ Reconnect/resync behavior:
   - `library_damaged` (the catalog is not a database, is corrupt, or has another schema, and was moved aside to `library.db.refused`, or a refused file from an earlier start is still there).
   - `library_missing` (there is no catalog, but catalog backups exist).
   - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, or the backup before its upgrade couldn't be written, and it was left unchanged).
-- Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
+- Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/resume/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
 - Events, sources, and presets are refused too.
 - A caller that is not paired still gets **401** first.
 - `GET /api/version` and `GET /control/status` report the same state, and `/control/*` routes, including restart, stop, and update, keep working.
@@ -215,6 +218,9 @@ Reconnect/resync behavior:
 - `POST /api/random/cycle`
 - `POST /api/random/reset`
 - `POST /api/play/{itemId}`
+- `POST /api/resume/save`
+- `POST /api/playback/sessions`
+- `GET /api/playback/sessions/{playbackSessionId}`
 - `POST /api/show-in-file-manager/{itemId}`
 - `GET /api/sources`
 - `POST /api/sources/check-path`
@@ -459,18 +465,27 @@ Reconnect/resync behavior:
 
 - `POST /api/play/{itemId}` requests playback by persisted library **`id`** (the path segment is **not** `fullPath`).
 - The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
-- Optional JSON body `{ "clientId"?, "sessionId"?, "recordPlayback"? }`:
-  - the identity fields match identity propagation on other playback endpoints.
-  - `recordPlayback: false` answers the same without updating play count or last played or publishing `playbackRecorded`, which the WebUI sends to get a fresh media URL for the item playing now, whose play has already counted, as when a server restart dropped its media token, for a reload's reopen of the item the page was playing, and for a history step's or a library play while Don't record plays is on.
-- Without it, or with `true`, the play counts.
-- Success returns `PlaybackItemResponse`, the item a random pick's `item` carries (`id` is the full path, `itemId` the catalog item id, `fileName` the file's name, `title` the item's title, present only once set, which the WebUI shows in place of the file's name, and `integratedLoudness` and `peakDb` the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads, and `rating` the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows, also from a history step's answer) and updates play count / last-played server-side with a `playbackRecorded` SSE event—do **not** call `POST /api/record-playback` for the same play start.
+- It takes no body and records no play: a play counts once its media starts, when the WebUI posts `POST /api/record-playback`, so a file that fails to load counts none.
+- Success returns `PlaybackItemResponse`, the item a random pick's `item` carries (`id` is the full path, `itemId` the catalog item id, `fileName` the file's name, `title` the item's title, present only once set, which the WebUI shows in place of the file's name, and `integratedLoudness` and `peakDb` the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads, and `rating` the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows, also from a history step's answer).
 - Blacklist does **not** block this endpoint.
 - Errors use `ErrorResponse` with optional machine-readable `code` (for example `play_item_not_found`, `play_media_missing`, `play_source_disabled`, `play_unsupported_media`, `play_item_id_invalid`, `play_media_unreadable`) and HTTP statuses:
-  - **`404`** (unknown id or missing file, or, with `play_item_not_found`, an item a refresh removed before its play was counted).
+  - **`404`** (unknown id or missing file).
   - **`409`** (disabled source).
   - **`415`** (extension not in the server's supported list, `SupportedMediaExtensions`).
   - **`503`** (the file is there but can't be read, with `play_media_unreadable`, or the server has no library).
 - WebUI library tile activation and every step through the WebUI's history, by Next, Previous, autoplay, or a skip, use this endpoint.
+
+#### Playback sessions
+
+- `POST /api/playback/sessions` starts a playback session for `{ itemId, hints, directPlaybackFailed? }` and answers `PlaybackSessionResponse`: `playbackSessionId`, `itemId`, `mode`, `delivery`, `reason`, and `streamUrl`.
+  - `hints` says what the browser plays, as three lists of fixed keys: `containers` it plays as one file (`mp4` for MP4 and M4V, `mov`, `webm`, `matroska` for MKV, `avi`, `asf` for WMV, and `mpeg` for MPEG program and transport streams, told apart by the file's extension where ffprobe names two alike), and the `videoCodecs` (`h264`, `hevc`, `vp8`, `vp9`, `av1`, each 4:2:0, and `h264-10bit`, `hevc-10bit`, `vp9-10bit`, `av1-10bit`) and `audioCodecs` (`aac`, `mp3`, `opus`, `vorbis`, `flac`, `ac3`, `eac3`) it decodes in MP4.
+  - `mode` is `direct`, `remux`, or `transcode`, `delivery` is `progressive` for a direct session and `hls-fmp4` otherwise, and `reason` says why, for troubleshooting, by the rules in `docs/architecture.md`'s playback decisions.
+  - `directPlaybackFailed: true` says the browser failed to play the item directly, so the session transcodes it. Nothing remembers it: the next session for the item tries direct playback again.
+  - A video without a probe result, or whose file's size or write time changed since its result was read, is probed first, and its result and duration are kept.
+  - `streamUrl` is the item's media URL, which `GET /api/media/{token}` streams, for a direct session, and null for a remux or transcode session, which the server can't stream yet.
+  - The item is refused as `POST /api/play/{itemId}` refuses it, with the same statuses and codes.
+  - A session records no play and publishes no event. Each decision is a `last.log` entry (`playback.decision`, `Decide`) with the item id, the decision, and the format and codec names, never a file name or path.
+- `GET /api/playback/sessions/{playbackSessionId}` answers the session as it started, or **404** with `playback_session_not_found`. Sessions live only in the server's memory, so one given before the server last started is no longer known.
 
 #### Show in File Manager
 
@@ -513,6 +528,7 @@ Reconnect/resync behavior:
   - `hasThumbnail` is whether that item's JPEG exists.
   - `thumbnailVersion` is present when it does, is opaque, and changes whenever the JPEG is written again.
   - A movie's item also has `posterVersion`, `posterWidth`, and `posterHeight` while its TMDB poster is kept, read from the posters' folder's index rather than the catalog; `posterVersion` is opaque and changes whenever the poster is written again.
+  - A video's item also has `resumePosition`, `{ positionSeconds, durationSeconds }`, while it has a saved place and resume is on, for the Library tile's bar.
   - Missing files stay in the result.
   - Every page returns both counts.
   - The server caches them by catalog revision, search, the profile's sources, and filter, and every committed catalog write raises the revision, so a later page of the same query does not count again.
@@ -522,7 +538,7 @@ Reconnect/resync behavior:
   - With `itemIds`, only those of them that match, each once, for checking which selected items still do; ids match exactly, and an empty list answers none.
   - Each request writes one `Library ids query` line to `last.log` with the count, how many ids `itemIds` named when the request has it, and its elapsed time.
   - A non-object `filterState` returns **400**.
-- `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, and are in enabled sources of movies, as `{ count, favoriteCount, blacklistedCount, playedCount, inMovieSourceCount, details }`.
+- `POST /api/library/item-summary` — for `{ itemIds }`, how many of the named items are in the library, and how many of those are favorites, are blacklisted, have playback stats to clear, a play count or a last played time, as `POST /api/playback/clear-stats` counts them, are in enabled sources of movies, and have a resume point to clear, a saved place while resume is on, as `{ count, favoriteCount, blacklistedCount, playedCount, inMovieSourceCount, resumeCount, details }`.
   - With `details: true` it also answers `details`, the items' figures together, which the WebUI's Info tab shows for a selection: `playCount` added up, `lastPlayedUtc` the latest play, `videoCount`, `durationSeconds` the videos' known durations added up, `tagIds` the ids of the tags every one has, and for `dateAddedUtc`, `dateCreatedUtc`, `rating`, `hasAudio` (among the videos), `releaseDate`, and `title`, `{ mixed, value }`: the value every item has, null when none has one, or `mixed` with a null value when they differ, some having one and some not included.
   - Without it, `details` is null, and the menus' reads don't pay for the figures.
   - The WebUI's library menus ask it when they open on several items that reach items they haven't loaded, to show only the actions that would change something; a menu on one item reads that item with `POST /api/library/item` instead.
@@ -602,6 +618,30 @@ Reconnect/resync behavior:
   - Editing metadata never touches an item's file.
   - Name order uses the title, or else the file's name, and clearing the title goes back to the name; search matches the title as well as the file's name and path.
 
+### Resume positions
+
+- `POST /api/resume/save` (`{ itemId, positionSeconds, durationSeconds, settles }`) saves where a video was left, with the player's duration, and answers **204**; a blank `itemId` is **400**.
+  - The resume settings judge it: a place in the video's start window, or of a video shorter than the minimum length, changes nothing, keeping any place already saved; one in its end window counts the video as finished and clears its place; any other replaces the video's place.
+  - While resume is off, a save changes nothing, and so does one for a photo or an id no item has.
+  - `settles` says the place settles, as when the video is paused or left or the page goes. A settling save that saved a place publishes `resumePositionChanged` with it, and any save that cleared one publishes it with none, while the throttled saves as a video plays publish nothing.
+  - No route reads a place: the Library's items carry it, and a play's answer carries it.
+- `POST /api/resume/clear` (`{ itemIds }`), Clear resume points…, clears the named videos' places, apart from their playback stats, whatever the resume settings, and answers `{ count }`, how many of the named items are in the library, whether or not they had a place.
+  - An id no item has is skipped, and no item ids is **400**.
+  - It publishes `resumePositionsCleared` for the items whose place it cleared, when there are any, or `resyncRequired` in its place for more than 1,000.
+  - `POST /api/playback/clear-stats` leaves places alone.
+- `POST /api/play/{itemId}` answers with `resumePosition`, where the video was left, or null for a photo or a video without a saved place, and a random pick's item always has null, since it starts from the beginning.
+- A place saved longer ago than the retention isn't read, and each save that writes removes it; removing an item or its source removes its place.
+
+### Resume settings
+
+- `GET /api/resume/settings`
+- `POST /api/resume/settings`
+- Resume snapshot fields are `enabled` (default `true`), `startWindowPercent` (default 5, clamped to 0–50), `endWindowPercent` (default 10, clamped to 0–50), `minimumLengthMinutes` (default 5, clamped to 0–600, 0 keeping a place for every video), and `retentionDays` (default 365, clamped to 1–3650).
+  - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
+  - Settings persist in `core-settings.json`, and a change applies to the next save and read.
+  - A change publishes nothing, so another device's Library tiles follow it on their next load.
+  - While off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
+
 ### Web runtime settings
 
 - `GET /api/web-runtime/settings`
@@ -669,7 +709,7 @@ Reconnect/resync behavior:
 ### Refresh pipeline
 
 - Refresh runs as a unified core-owned pipeline with ordered stages.
-- The fingerprint, duration, and loudness stages write their own catalog columns as each file finishes.
+- The fingerprint, probe, and loudness stages write their own catalog columns as each file finishes.
 - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
   - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
@@ -704,7 +744,7 @@ Reconnect/resync behavior:
   - `isRunning`, `runId`, `trigger` (`manual` or `auto`), `startedUtc`, `completedUtc`, `failed`, and `keptSources`.
   - `currentStage`, the id of the stage the run is in, null before its first stage and once it finishes or is cancelled.
   - `ffmpegNotFound` and `ffprobeNotFound`, set once for the run when a stage had work for that tool and didn't find it.
-  - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `tmdbMetadata`, `fingerprintScan`, `durationScan`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
+  - `stages`, one object per stage, `sourceRefresh`, `nameSortKeys`, `tmdbMetadata`, `fingerprintScan`, `videoProbe`, `loudnessScan`, and `thumbnailGeneration`, each with its `percent` and `isComplete` and the counts below, as plain numbers with no wording, which the WebUI words. Every run starts them at 0.
 - The source stage lists every enabled source, matches missing files with new ones, within a source and between sources, and only then saves what changed.
   - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
   - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. The counts stay at N of N until it lists the sources again or the stage ends.
@@ -722,18 +762,19 @@ Reconnect/resync behavior:
     - `problem` is what stopped it, or null: `noToken` (no TMDB token while a movie needed fetching), `tokenRefused` (401), `unreachable` (no connection, a request past 15 seconds, or three server errors in a row, each before the third failing its movie), or `rateLimited` (a 429 three times for one movie, each after a 10-second wait). The movies it didn't reach wait for the next refresh, and the run goes on.
     - With no movie to fetch it completes at once, and it writes one `TMDB refresh stage` line to `last.log` with the counts and its elapsed time, and a warning naming the problem, with its status code or error type, when one stopped it.
   - `fingerprintScan` has `phase` `checking`, over every file, then `hashing`, over the files to hash, starting again at 0, and counts `changed`, files hashed again because their size or write time changed, apart from new files, and `failed` hashes.
-  - `durationScan` and `loudnessScan` count only the videos they still have to scan, or every video in a forced rescan, which `forced` marks once the stage's tool is found, and count `changed`, a stored value the scan changed apart from a first measurement, and `failed` scans, which the next refresh tries again.
+  - `videoProbe` and `loudnessScan` count only the videos they still have to scan, or every video in a forced rescan, which `forced` marks once the stage's tool is found, and count `changed`, a stored value the scan changed apart from a first measurement, and `failed` scans, which the next refresh tries again.
+    - `videoProbe` reads each video's formats and duration with one ffprobe call, for each video without a probe result or whose file's size or write time changed since its result was read, and its `changed` counts a video whose stored result changed, its duration included.
   - `thumbnailGeneration` has `phase` `generating`, over every file, then `cleanup`, over the thumbnails it removes, starting again at 0, and counts `failed` thumbnails, not counting videos while ffmpeg isn't found.
-- The duration stage checks for ffprobe and the loudness stage for ffmpeg only when they have a video to scan, and the thumbnail stage for ffmpeg when a video needs a thumbnail. A tool that isn't found sets its flag, and the stage skips that work without counting failures for it.
+- The probe stage checks for ffprobe and the loudness stage for ffmpeg only when they have a video to scan, and the thumbnail stage for ffmpeg when a video needs a thumbnail. A tool that isn't found sets its flag, and the stage skips that work without counting failures for it.
 - Thumbnails are generated by the server pipeline and served via API paths.
 
 - `POST /api/refresh/start`
 - `GET /api/refresh/status`
 - `GET /api/refresh/settings`
 - `POST /api/refresh/settings`
-- Refresh settings fields are `autoRefreshEnabled`, `autoRefreshIntervalMinutes` (clamped to 5–1440), `forceRescanLoudness`, `forceRescanDuration`, and `fingerprintScanMaxDegreeOfParallelism` (clamped to 1–16).
+- Refresh settings fields are `autoRefreshEnabled`, `autoRefreshIntervalMinutes` (clamped to 5–1440), `forceRescanLoudness`, `forceReprobeVideos`, and `fingerprintScanMaxDegreeOfParallelism` (clamped to 1–16).
   - `POST /api/refresh/settings` saves the fields its body sends, and each field it leaves out or sends as null keeps its stored value.
-  - Each force flag makes the next refresh rescan that stage for every item, and the server clears it once that stage ends, unless the refresh is canceled or the stage's tool isn't found.
+  - Each force flag makes the next refresh rescan, or reprobe, every video in that stage, and the server clears it once that stage ends, unless the refresh is canceled or the stage's tool isn't found.
   - Clearing a force flag leaves the other settings as saved.
   - `POST /api/refresh/settings` schedules the next automatic refresh one interval from when the settings are saved.
 

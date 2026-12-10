@@ -35,7 +35,12 @@ export interface LibraryProjectionItem {
   thumbnailHeight: number | null;
   /** A movie's TMDB poster, while the server keeps one, or null. */
   poster: MoviePoster | null;
+  /** Where the video was left, while it has a saved place and resume is on, or null. */
+  resumePosition: ResumePosition | null;
 }
+
+/** Where a video was left, and the player's duration the place was saved against, both in seconds. */
+export type ResumePosition = components["schemas"]["ResumePosition"];
 
 /** A movie's poster: its version, which changes whenever it's written again, and its size in pixels. */
 export interface MoviePoster {
@@ -90,7 +95,8 @@ export function projectionItemOf(row: ItemResponse): LibraryProjectionItem {
     thumbnailVersion: row.thumbnailVersion || null,
     thumbnailWidth: row.thumbnailWidth ?? null,
     thumbnailHeight: row.thumbnailHeight ?? null,
-    poster: row.posterVersion ? { version: row.posterVersion, width: row.posterWidth ?? 0, height: row.posterHeight ?? 0 } : null
+    poster: row.posterVersion ? { version: row.posterVersion, width: row.posterWidth ?? 0, height: row.posterHeight ?? 0 } : null,
+    resumePosition: row.resumePosition ?? null
   };
 }
 

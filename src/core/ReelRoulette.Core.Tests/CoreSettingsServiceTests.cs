@@ -22,11 +22,12 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var backup = service.GetBackupSettings();
         var web = service.GetWebRuntimeSettings();
         var control = service.GetControlRuntimeSettings();
+        var resume = service.GetResumeSettings();
 
         Assert.True(refresh.AutoRefreshEnabled);
         Assert.Equal(15, refresh.AutoRefreshIntervalMinutes);
         Assert.False(refresh.ForceRescanLoudness);
-        Assert.False(refresh.ForceRescanDuration);
+        Assert.False(refresh.ForceReprobeVideos);
         Assert.Equal(4, refresh.FingerprintScanMaxDegreeOfParallelism);
         Assert.True(backup.Enabled);
         Assert.Equal(360, backup.MinimumBackupGapMinutes);
@@ -41,6 +42,11 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal("TokenRequired", control.AdminAuthMode);
         Assert.False(string.IsNullOrWhiteSpace(control.AdminSharedToken));
         Assert.False(control.DevChannelEnabled.GetValueOrDefault());
+        Assert.True(resume.Enabled);
+        Assert.Equal(5, resume.StartWindowPercent);
+        Assert.Equal(10, resume.EndWindowPercent);
+        Assert.Equal(5, resume.MinimumLengthMinutes);
+        Assert.Equal(365, resume.RetentionDays);
     }
 
     // A post with every field saves each one as it always has: clamped, with blanks saved as their defaults.
@@ -51,7 +57,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var service = CreateService();
 
         Post(service, "refresh", """
-            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":2,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":40}
+            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":2,"forceRescanLoudness":true,"forceReprobeVideos":true,"fingerprintScanMaxDegreeOfParallelism":40}
             """);
         Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":0,"numberOfBackups":500,"dailyBackupDays":400}""");
         Post(service, "webRuntime", """
@@ -64,17 +70,19 @@ public sealed class CoreSettingsServiceTests : IDisposable
             DevChannelEnabled = true
         });
         Assert.True(controlApply.Result.Accepted);
+        Post(service, "resume", """{"enabled":false,"startWindowPercent":80,"endWindowPercent":-5,"minimumLengthMinutes":1000,"retentionDays":0}""");
 
         var reload = CreateService();
         var refresh = reload.GetRefreshSettings();
         var backup = reload.GetBackupSettings();
         var web = reload.GetWebRuntimeSettings();
         var control = reload.GetControlRuntimeSettings();
+        var resume = reload.GetResumeSettings();
 
         Assert.False(refresh.AutoRefreshEnabled);
         Assert.Equal(5, refresh.AutoRefreshIntervalMinutes);
         Assert.True(refresh.ForceRescanLoudness);
-        Assert.True(refresh.ForceRescanDuration);
+        Assert.True(refresh.ForceReprobeVideos);
         Assert.Equal(16, refresh.FingerprintScanMaxDegreeOfParallelism);
         Assert.False(backup.Enabled);
         Assert.Equal(1, backup.MinimumBackupGapMinutes);
@@ -89,6 +97,11 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal("TokenRequired", control.AdminAuthMode);
         Assert.Equal("admin-token", control.AdminSharedToken);
         Assert.True(control.DevChannelEnabled.GetValueOrDefault());
+        Assert.False(resume.Enabled);
+        Assert.Equal(50, resume.StartWindowPercent);
+        Assert.Equal(0, resume.EndWindowPercent);
+        Assert.Equal(600, resume.MinimumLengthMinutes);
+        Assert.Equal(1, resume.RetentionDays);
     }
 
     // A partial post changes the field it names and nothing else on disk: not the section's other fields, and not the
@@ -101,6 +114,8 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("backup", """{"dailyBackupDays":-1}""", "dailyBackupDays", "0")]
     [InlineData("webRuntime", """{"mdnsEnabled":true}""", "mdnsEnabled", "true")]
     [InlineData("webRuntime", """{"port":50000}""", "port", "50000")]
+    [InlineData("resume", """{"retentionDays":30}""", "retentionDays", "30")]
+    [InlineData("resume", """{"startWindowPercent":5}""", "startWindowPercent", "5")]
     public void PartialPost_ChangesOnlyTheFieldItNames_OnDisk(string section, string body, string field, string savedJson)
     {
         var service = CreateServiceWithEverySettingChanged();
@@ -118,6 +133,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("refresh")]
     [InlineData("backup")]
     [InlineData("webRuntime")]
+    [InlineData("resume")]
     public void EmptyPost_LeavesEverySettingUnchanged_OnDisk(string section)
     {
         var service = CreateServiceWithEverySettingChanged();
@@ -326,7 +342,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "autoRefreshEnabled": true,
     "autoRefreshIntervalMinutes": 15,
     "forceRescanLoudness": false,
-    "forceRescanDuration": false,
+    "forceReprobeVideos": false,
     "fingerprintScanMaxDegreeOfParallelism": 4
   },
   "backup": {
@@ -363,7 +379,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "autoRefreshEnabled": true,
     "autoRefreshIntervalMinutes": 15,
     "forceRescanLoudness": false,
-    "forceRescanDuration": false,
+    "forceReprobeVideos": false,
     "fingerprintScanMaxDegreeOfParallelism": 4
   },
   "backup": {
@@ -451,7 +467,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 22,
             ForceRescanLoudness = false,
-            ForceRescanDuration = false,
+            ForceReprobeVideos = false,
             FingerprintScanMaxDegreeOfParallelism = 4
         });
 
@@ -555,6 +571,30 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(1, writes);
     }
 
+    // A file an older version saved has no resume section, so the server adds it, at its defaults, once, when it starts.
+    [Fact]
+    public void Constructor_WithoutTheResumeSection_AddsItOnceOnStartup()
+    {
+        Directory.CreateDirectory(_tempDir);
+        _ = CreateService();
+        var saved = ReadSettingsFile().AsObject();
+        saved.Remove("resume");
+        File.WriteAllText(SettingsPath, saved.ToJsonString());
+        var writes = 0;
+        CoreSettingsService Start() => new(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path =>
+        {
+            writes++;
+            return new FileStream(path, FileMode.Create, FileAccess.Write);
+        });
+
+        Assert.Equal(365, Start().GetResumeSettings().RetentionDays);
+        Assert.Equal(1, writes);
+        Assert.Equal(365, ReadSettingsFile()["resume"]!["retentionDays"]!.GetValue<int>());
+
+        _ = Start();
+        Assert.Equal(1, writes);
+    }
+
     [Theory]
     [InlineData(0, 0, -1, 1, 1, 0)]
     [InlineData(20000, 500, 400, 10080, 100, 365)]
@@ -615,7 +655,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 23,
             ForceRescanLoudness = false,
-            ForceRescanDuration = false
+            ForceReprobeVideos = false
         });
 
         var after = Directory.GetFiles(backupDir, "core-settings.json.backup.*").OrderBy(path => path).ToArray();
@@ -645,7 +685,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 29,
             ForceRescanLoudness = false,
-            ForceRescanDuration = false
+            ForceReprobeVideos = false
         });
 
         var after = Directory.GetFiles(backupDir, "core-settings.json.backup.*").OrderBy(path => path).ToArray();
@@ -669,18 +709,19 @@ public sealed class CoreSettingsServiceTests : IDisposable
         return new CoreSettingsService(options, new ServerLogService(_tempDir), _tempDir);
     }
 
-    /// <summary>A service whose every refresh, backup, and web runtime setting is away from its default.</summary>
+    /// <summary>A service whose every refresh, backup, web runtime, and resume setting is away from its default.</summary>
     private CoreSettingsService CreateServiceWithEverySettingChanged()
     {
         Directory.CreateDirectory(_tempDir);
         var service = CreateService();
         Post(service, "refresh", """
-            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":45,"forceRescanLoudness":true,"forceRescanDuration":true,"fingerprintScanMaxDegreeOfParallelism":2}
+            {"autoRefreshEnabled":false,"autoRefreshIntervalMinutes":45,"forceRescanLoudness":true,"forceReprobeVideos":true,"fingerprintScanMaxDegreeOfParallelism":2}
             """);
         Post(service, "backup", """{"enabled":false,"minimumBackupGapMinutes":120,"numberOfBackups":3,"dailyBackupDays":7}""");
         Post(service, "webRuntime", """
             {"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
             """);
+        Post(service, "resume", """{"enabled":false,"startWindowPercent":2,"endWindowPercent":4,"minimumLengthMinutes":20,"retentionDays":90}""");
         return service;
     }
 
@@ -698,6 +739,9 @@ public sealed class CoreSettingsServiceTests : IDisposable
                 break;
             case "webRuntime":
                 service.UpdateWebRuntimeSettings(JsonSerializer.Deserialize<WebRuntimeSettingsUpdateRequest>(body, options)!);
+                break;
+            case "resume":
+                service.UpdateResumeSettings(JsonSerializer.Deserialize<ResumeSettingsUpdateRequest>(body, options)!);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(section), section, null);
@@ -731,7 +775,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     "autoRefreshEnabled": true,
     "autoRefreshIntervalMinutes": 15,
     "forceRescanLoudness": false,
-    "forceRescanDuration": false,
+    "forceReprobeVideos": false,
     "fingerprintScanMaxDegreeOfParallelism": 4
   },
   "backup": {

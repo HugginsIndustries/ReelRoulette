@@ -43,15 +43,32 @@ ReelRoulette is a thin-client, API-first system:
 - The server always serves the WebUI, since the admin section lives there; an `enabled` stored in `core-settings.json`'s web runtime settings by an earlier version is ignored.
 - mDNS LAN hostname advertisement for the WebUI while Allow remote connections and mDNS are on.
 - `REELROULETTE_DATA_DIR` moves the server's settings, catalog, backups, `last.log`, and thumbnails (`<folder>/thumbnails`) to one folder on every OS; unset, the server uses `ApplicationData/ReelRoulette` and `LocalApplicationData/ReelRoulette/thumbnails`. Server-starting verification scripts and the core test run set it to a temporary folder.
-- The server keeps its refresh, backup, web runtime, and control settings, the server owner's TMDB token, and the minimum log level, in `core-settings.json`.
+- The server keeps its refresh, backup, web runtime, control, and resume settings, the server owner's TMDB token, and the minimum log level, in `core-settings.json`.
   - The server app loads it once, before its host, to choose the listen URL, and the host serves that instance.
   - Catalog backups ask that instance for their settings at each check, so a change saved in admin applies at once, while a hand edit to the file needs a restart.
   - Each save writes a temporary file in the same folder and renames it over `core-settings.json`, so a crash during a save leaves the previous file or the new one.
   - A file the server can't read at its start is moved aside to `core-settings.json.unreadable`, then `.1`, `.2`, and so on, before anything is written, `last.log` gets a warning naming it, and the server starts with default settings.
   - For the rest of that run it takes no settings backups, so `backups/` keeps only copies of settings that were saved.
   - `/api/version` then reports `settingsMessage`, which says so and how to get the saved settings back, for that server run, and is null otherwise.
-  - The refresh, backup, and web runtime settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
+  - The refresh, backup, web runtime, and resume settings posts save only the fields their body sends, and each field left out or null keeps its stored value; a blank `sharedToken` clears the web runtime's token.
+  - The resume settings, `resume`, say whether the server keeps where each video was left, and by which rules: `enabled` (on), `startWindowPercent` (5, up to 50), `endWindowPercent` (10, up to 50), `minimumLengthMinutes` (5, up to 600), and `retentionDays` (365, from 1 to 3650). A file without them gets them at their defaults as the server starts.
   - The TMDB token, the owner's TMDB API Read Access Token, has routes of its own: `GET /control/tmdb-settings` answers only whether one is set, and no route returns it. `POST /control/tmdb-settings` checks it with TMDB as it saves it, refusing one TMDB refuses with 400 and keeping the one before, saving one TMDB can't check unchecked, which its answer says, and clearing it for a blank one.
+- The server keeps where each video was left, in the catalog by item id, shared by every device: the place, the player's duration, and when it was saved.
+  - A save in a video's start window changes nothing, keeping any place already saved, so a skipped play of a half-watched video keeps its place.
+  - A save in its end window counts the video as finished and clears its place.
+  - A video shorter than the minimum length keeps no place, and neither does a photo.
+  - A place saved longer ago than the retention isn't read, and each save that writes removes it.
+  - While resume is off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
+  - Removing an item, or its source, removes its place.
+  - `POST /api/resume/save` saves a place, and the Library's items and a play's answer carry it, while a random pick's answer has none, since it starts from the beginning. `docs/api.md` describes the routes.
+  - A settling save that saved a place, as when a video is paused or left, and any save that cleared one publish `resumePositionChanged`, so every device's Library tiles can follow, while the throttled saves as a video plays publish nothing.
+  - The resume settings have their own route pair, `/api/resume/settings`, open without a library as the other settings' are, and a change publishes nothing.
+  - `POST /api/resume/clear` clears the named videos' places, apart from their playback stats, which clear-stats clears without touching places, and publishes `resumePositionsCleared`, or `resyncRequired` past 1,000 items.
+- The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
+  - A library play and a history step of a video start at the place their play's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
+  - Once a video has played, the player saves its place every 10 s of its time, either way, so a seek saves at once, without settling, one save at a time, each video's latest place waiting its turn and a save unanswered after 10 s giving way, and saves it settling as it pauses, by the user or Auto-Pause, as it is left for another play or Stop, as it ends, at its end, and as the page goes or its tab hides, sent with `keepalive`.
+  - A looping video saves by the same rules: a save in its end window clears its place as a finish does, and after a loop its saves record where it is again.
+  - Nothing is saved for a photo, for a video of unknown length, while Don't record plays is on or the profile's values haven't loaded, or while the server runs without a library.
 - `last.log` holds structured entries, one JSON object per line, from the server and from `POST /api/logs/client` alike, all through one writer (`ServerLogService`). `docs/api.md` describes them.
   - Entries below `logging.minimumLevel`, `info` by default, aren't written. The server reads it only as it starts, so a change applies after a restart. From loggers outside the app, such as ASP.NET Core's, only warnings and errors are.
   - A restart keeps the log. At 25 MB, `last.log` becomes `last.log.1`, and the ten newest of those are kept.
@@ -78,7 +95,7 @@ ReelRoulette is a thin-client, API-first system:
 ### Domain execution (`src/core/ReelRoulette.Core` + server services)
 
 - API-authoritative library operations (sources, duplicates, auto-tag, playback stats, refresh pipeline).
-- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 14).
+- The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 15).
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
     - Version 3 to 4 adds each item's loudness analysis version, clears every stored peak, and marks every video as scanned under analysis version 1.
@@ -94,6 +111,7 @@ ReelRoulette is a thin-client, API-first system:
     - Version 13 to 14 renames the name sort key, keeping every stored key, since it now holds the key of the item's title or else its file's name, and adds each item's title and release date, none for every item, with the release date sort's indexes.
       - It then keys tags by id, giving every tag a new id.
       - Last, it adds each source's contents, `any` for every one, and each item's last TMDB fetch, none for every item: the TMDB id and edition its path named, when it was, and the movie's poster path.
+    - Version 14 to 15 adds each video's probe result, with the size and write time of the file it was read from, none for every item, so the first refresh after it probes every video once, and where each video was left, none for every video.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - Before an upgrade, the server backs up the catalog as it is, whatever the backup settings, as `library.db.backup.{stamp}.before-upgrade`, at its older version, so the release before can open the backup.
     - An imported or restored file, upgraded as it comes in, takes no such backup, since it's a copy of the upload or the backup, not the live library.
@@ -172,7 +190,7 @@ ReelRoulette is a thin-client, API-first system:
 - A tag-editor model read answers how many of the named items hold each tag, and how many of them are in the library, not each item's tags.
 - `POST /api/tag-editor/apply-item-tags` adds and removes tags, by id, on every named item in one write, creating none and refusing a tag id the catalog doesn't have, answers `count`, the named items in the library, and writes one `last.log` line with its counts and elapsed time.
   - Item-tag writes find an item's rows by its primary key, never by the tag's index, so a write to every item takes about as long as the other bulk writes.
-- `POST /api/library/item-summary` answers how many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback stats to clear, by the same rule clear-stats clears them by, and are in enabled sources of movies, for the library menus, and with `details` the items' figures together for the Info tab's Selected files: their plays and their videos' durations added up, their latest play, the tags every one has, and each compared field's shared value, or that they differ.
+- `POST /api/library/item-summary` answers how many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback stats to clear, by the same rule clear-stats clears them by, are in enabled sources of movies, and have a resume point to clear, for the library menus, and with `details` the items' figures together for the Info tab's Selected files: their plays and their videos' durations added up, their latest play, the tags every one has, and each compared field's shared value, or that they differ.
 - `POST /api/rating` sets an item's rating, in stars, a multiple of 0.5 from 0.5 to 5, or clears it with null, refusing any other rating with 400, and changes neither favorite nor blacklist.
 - Each item has metadata kept in the catalog: a title and a release date, each none until set. Editing it never touches the item's file.
   - `POST /api/metadata` changes one item's metadata and `POST /api/bulk/metadata` the same fields on many items in one write, skipping ids no item has. Each changes only the fields its `metadata` names, trimmed, clears a field named with null or blank text, and keeps the rest.
@@ -254,9 +272,11 @@ ReelRoulette is a thin-client, API-first system:
   - A tag's delete or merge changes its items, its visibility, and every preset's and profile's filter in one write.
   - A category's delete moves its tags to Uncategorized, merging each into a tag of its name there, and removes its id from stored filters' match modes and stored randomization settings, in one write.
   - Names compare by one fold, trimmed and lower-cased one character at a time, in the server and the WebUI alike, which `shared/fixtures/tag-name-fold.json` locks; tag and category names sort by it too.
-- `POST /api/play/{itemId}` (persisted library **id** only): returns `PlaybackItemResponse`, the item a random pick carries, records playback server-side, and emits `playbackRecorded` on SSE, unless its body's `recordPlayback` is false, which answers the same without either; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
+- `POST /api/play/{itemId}` (persisted library **id** only) returns `PlaybackItemResponse`, the item a random pick carries, with a fresh media URL, and records no play; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
   - The play read is that item and its source.
-  - Direct play does not block blacklisted items; callers must not double-call `record-playback` for the same start.
+  - Direct play does not block blacklisted items.
+- A play counts once its media starts: the WebUI records it through `POST /api/record-playback` as the video first plays or the photo loads, once per play, for a library play, a history step, a random pick, and an Insert pick alike, so a file that fails to load counts none.
+  - A loop, a repeat from the end, the player's recovery, the recheck after a `404`, and a reload's reopen count no further play.
 - `POST /api/play/{itemId}` and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on play), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
 - Filters can keep only files a browser can play: `onlyBrowserPlayable` keeps photos and the videos whose file name ends in `.mp4`, `.m4v`, or `.webm`, in the library query, its counts, and random selection. The scan adds `.m4v` and `.webm` files with the other supported video and photo types.
 - Filters can keep only unrated items, or items rated at or above a minimum: `onlyUnrated` keeps items with no rating, and `minRating`, in stars, keeps items rated at or above it, so it leaves unrated items out, in the library query, its counts, and random selection. The library query also sorts by `Rating`, with an unrated item as 0 stars.
@@ -310,18 +330,25 @@ ReelRoulette is a thin-client, API-first system:
   - Library items carry `durationSeconds` beside the `duration` string, and a rated item its `rating`, in stars from 0.5 to 5 in half-star steps.
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
-- Unified refresh pipeline: stage/status projection, a name sort key stage that fills missing keys and recomputes every key after a key version change, thumbnail generation, library **duration** / **loudness** via **ffmpeg**/**ffprobe**, and server-scheduled **auto-refresh**.
+- Unified refresh pipeline: stage/status projection, a name sort key stage that fills missing keys and recomputes every key after a key version change, thumbnail generation, a **probe** stage and a **loudness** scan via **ffprobe**/**ffmpeg**, and server-scheduled **auto-refresh**.
+  - The probe stage reads each video's formats and duration with one ffprobe call, and the catalog keeps the fields a playback decision needs with the duration: the container's format, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, transfer, channels, and sample rate, without cover art or any stream's tags.
+  - It probes each video without a probe result, or whose file's size or write time changed since its result was read, so a video replaced at the same path gets its new duration, and its new thumbnail's frames from it, and the first refresh after the upgrade that added probe results probes every video once.
   - The loudness scan measures integrated loudness and true peak with `ebur128`, one video at a time, stores no value where it measured none, counts a track it measures as digital silence, at the -70 LUFS floor with no peak, as no audio, the same as a file without an audio track, and records the loudness analysis version, so a video with audio scanned under an older version is scanned again.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
-  - A duration probe that fails leaves the duration empty, so the next refresh probes that video again.
-  - The duration and loudness stages scan only the videos they still have to scan, or every video in a forced rescan, and run ffprobe and ffmpeg only when they have a video to scan. While a tool isn't found, the stages that need it skip that work without counting failures, and the status says so once for the run.
+  - A probe that fails, or reads no duration, stores nothing, so the next refresh probes that video again.
+  - The probe and loudness stages scan only the videos they still have to scan, or every video in a forced rescan, and run ffprobe and ffmpeg only when they have a video to scan. While a tool isn't found, the stages that need it skip that work without counting failures, and the status says so once for the run.
   - The refresh status carries each stage's progress and counts as plain numbers, one typed object per stage, and the WebUI words them.
   - Each run has a cancellation of its own, linked to the server's shutdown.
   - Server shutdown cancels a manual or automatic refresh in progress and does not record that cancellation as a pipeline failure or a completed refresh; a source change's cancel ends a run the same way, and the new run starts only after it has stopped, so its end never writes over the new run's status.
     - Catalog updates that stage has already written stay.
-    - A forced duration or loudness rescan stays pending when shutdown cancels that stage, or when the stage's tool isn't found, so it runs once the tool is there.
+    - A forced probe or loudness rescan stays pending when shutdown cancels that stage, or when the stage's tool isn't found, so it runs once the tool is there.
   - Saving refresh settings schedules the next automatic refresh from the new interval, and clearing a forced rescan keeps the other refresh settings.
   - Clients send refresh **settings** (for example enable/interval) and consume library state via API/SSE only (no authoritative client-side refresh stages or local ffprobe for catalog duration).
+- The server decides how an item plays in a browser (`PlaybackDecisionService`): directly, through a remux, or through a transcode, with the delivery and a reason, from the video's probe result and the browser's hints, and logs each decision to `last.log` without file names or paths.
+  - A video without a probe result, or whose file's size or write time changed since its result was read, is probed when it plays, at once beside any refresh probes, and its result and duration are stored.
+  - A decision request that says direct playback failed decides a transcode, and nothing remembers it, so the next play of the file tries direct playback again.
+  - Its rules and the hints' keys are in `docs/architecture.md`.
+  - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, refused as a play is, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL; a remux or transcode session has none, since the server can't stream one yet. A session records no play, and sessions live in memory until the server stops.
 - Movies take their metadata from TMDB, in a refresh's `tmdbMetadata` stage, after the name sort keys, and through `POST /api/library/tmdb-fetch`, which fetches the named items' movies whatever their fetch state.
   - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`, so an extra in a subfolder of a movie's folder isn't one. Its edition is the `{edition-X}` in its file name.
   - A refresh fetches a movie never fetched, whose path now names another TMDB id or edition, or fetched more than six months ago.
@@ -339,11 +366,11 @@ ReelRoulette is a thin-client, API-first system:
   - `last.log` gets counts, status codes, error types, and elapsed times, never the token, a URL, an id, a path, a title, or a tag.
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
-  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, or `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
+  - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - A stream opened without a last event ID starts with a `streamOpened` event carrying the server's current revision, so a client that receives no other event still resumes from it, including from 0.
   - A last event ID ahead of the server's revision, as after a server restart, gets `resyncRequired`.
-  - Duration and loudness refresh progress is published at most every 500 ms, like fingerprint and thumbnail progress, plus each stage's completion.
+  - Probe and loudness refresh progress is published at most every 500 ms, like fingerprint and thumbnail progress, plus each stage's completion.
 
 ### WebUI client (`src/clients/web/ReelRoulette.WebUI`)
 
@@ -379,7 +406,7 @@ ReelRoulette is a thin-client, API-first system:
   - Fullscreen and Enhanced audio stay as they are.
 - A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from one `sessionStorage` entry, `rr_reload`, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
   - The page reads the entry once as it starts and drops it, so a restored tab reopens the place it kept as it hid, never an older one.
-  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through `POST /api/play/{itemId}` with `recordPlayback: false`, so it counts no play, and relays a `playback=reopen` line.
+  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through `POST /api/play/{itemId}`, counting no play, and relays a `playback=reopen` line.
   - The item starts the Next and Previous history, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
   - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
   - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves the player empty with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
@@ -395,7 +422,7 @@ ReelRoulette is a thin-client, API-first system:
   - The update notice, "ReelRoulette updated · Tap to reload" (`refresh`), while the server serves a different build, though not while Reconnecting… shows, since a reload while the server can't be reached lands on the browser's error page, which an installed iOS app can't leave.
   - Running without a library (`warning`, orange) while the last check reported a library state other than ready.
   - Loading… (`progress_activity`, spinning) once a random pick, a library play, or a media load has waited half a second, counted once from the first wait until every wait ends, so a quick load shows nothing.
-  - A running refresh, "Library refresh: {stage} ({percent}%)", with the stage's label ("Starting", "Refreshing sources", "Sorting names", "Fetching movie metadata", "Fingerprinting files", "Scanning durations", "Scanning loudness", "Generating thumbnails"), shown only while the player's controls show, and cleared when a refresh status isn't running and on `resyncRequired`.
+  - A running refresh, "Library refresh: {stage} ({percent}%)", with the stage's label ("Starting", "Refreshing sources", "Sorting names", "Fetching movie metadata", "Fingerprinting files", "Probing videos", "Scanning loudness", "Generating thumbnails"), shown only while the player's controls show, and cleared when a refresh status isn't running and on `resyncRequired`.
 - Reconnecting… ends once the stream is open and a check reaches the server, and Running without a library once a check reports the library ready.
 - Nothing shows while the server asks for pairing.
 - A media load's wait ends on its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, never by a timeout, and buffering partway through a video doesn't count.
@@ -410,7 +437,7 @@ ReelRoulette is a thin-client, API-first system:
   - A right-click or a long press on the notice opens no menu.
 - None of these states pops up; the list behind the bell shows each active one under Now.
 - A running refresh shows on the player's indicator, and how it ended is shown:
-  - "Library refresh finished" with its summary as the second line, naming only what changed: "No changes" when nothing did, and otherwise the library's nonzero changes (added, removed, renamed, moved, and files changed on disk), then the movies TMDB updated, such as "3 movies updated from TMDB", then each duration or loudness rescan's changes, then any problems (files left unmatched, failed fingerprints, duration and loudness scans, and thumbnails, a missing ffmpeg or ffprobe, movies TMDB couldn't fetch, and what stopped TMDB's fetch: "No TMDB token", "TMDB refused the token", "TMDB couldn't be reached", or "TMDB limited requests"), joined by " · ", such as "12 added, 3 removed · 2 thumbnails failed".
+  - "Library refresh finished" with its summary as the second line, naming only what changed: "No changes" when nothing did, and otherwise the library's nonzero changes (added, removed, renamed, moved, and files changed on disk), then the movies TMDB updated, such as "3 movies updated from TMDB", then each probe or loudness rescan's changes, such as "Videos reprobed: 3 changed", then any problems (files left unmatched, failed fingerprints, video probes, loudness scans, and thumbnails, a missing ffmpeg or ffprobe, movies TMDB couldn't fetch, and what stopped TMDB's fetch: "No TMDB token", "TMDB refused the token", "TMDB couldn't be reached", or "TMDB limited requests"), joined by " · ", such as "12 added, 3 removed · 2 thumbnails failed".
     - A forced rescan that changed nothing says so, such as "Loudness rescanned: no changes".
   - "Library refresh failed" with the stage it stopped in as the second line, such as "Refreshing sources failed.", a warning.
 - An automatic refresh whose summary names no library change, "No changes" or only problems, goes only to the list behind the bell, unmarked, and the badge doesn't count it, since its problems come back on every refresh until they're fixed.
@@ -480,7 +507,7 @@ ReelRoulette is a thin-client, API-first system:
 - The list, inside the fullscreen stage, shows:
   - Now, each active lasting state with its full text and, for Reconnecting…, the update notice, Running without a library, Running with default settings, and a running refresh, a second line.
     - Running with default settings, after Running without a library, holds the server's `settingsMessage` from `/api/version` while the server reports one, for that server run, with the warning icon.
-    - A running refresh's second line says how far its stage has got, its numbers grouped: "Source 2 of 3" while it lists the sources, and "120 of 400 new files" once it fingerprints new files, which can be in any source, until it lists the sources again or the stage ends; "1,234 of 49,455 files" while it sorts names; "12 of 50 movies" while it fetches movie metadata; "Checking 12,000 of 49,455 files", then "1,234 of 2,000 files" while it fingerprints; "12 of 40 videos" while it scans durations or loudness; and "12,000 of 49,455 files", then "Removing 120 of 5,000 old thumbnails" while it makes thumbnails.
+    - A running refresh's second line says how far its stage has got, its numbers grouped: "Source 2 of 3" while it lists the sources, and "120 of 400 new files" once it fingerprints new files, which can be in any source, until it lists the sources again or the stage ends; "1,234 of 49,455 files" while it sorts names; "12 of 50 movies" while it fetches movie metadata; "Checking 12,000 of 49,455 files", then "1,234 of 2,000 files" while it fingerprints; "12 of 40 videos" while it probes videos or scans loudness; and "12,000 of 49,455 files", then "Removing 120 of 5,000 old thumbnails" while it makes thumbnails.
     - A refresh before its first stage, or in a stage that hasn't counted any work, has no second line, so "0 of 0" never shows.
     - The update notice's second line reads "The server has a newer version. Reloading the page loads it.", and a tap on its row reloads the page as a tap on the indicator does, asking about unsaved changes as it does.
   - Recent, the last 50 messages, newest first, each with its time in 24-hour time: "HH:MM" for a message from today and "MM-DD HH:MM" for one from another day.
@@ -496,14 +523,14 @@ ReelRoulette is a thin-client, API-first system:
 
 #### A file whose media fails
 
-- A video that had played first gets a fresh media URL through `POST /api/play/{itemId}` with `recordPlayback: false`, counting no play, and plays on from where it was, paused if it was paused then or while it waited and playing otherwise, waiting for the connection when the server can't be reached.
+- A video that had played first gets a fresh media URL through `POST /api/play/{itemId}`, counting no play, and plays on from where it was, paused if it was paused then or while it waited and playing otherwise, waiting for the connection when the server can't be reached.
   - This recovers a video whose media token a server restart dropped, and again after the video has played since, while a fresh URL that fails before it plays goes on to the request below.
 - Otherwise the player keeps Loading… up and asks the server about the file with a `Range: bytes=0-0` request to its media URL, 10 s at most:
   - `200` or `206` means this browser can't play its format ("This video's format (.mkv) isn't supported in this browser."), `404` that it is missing ("Video file not found."), and any other answer or none that it couldn't load ("This video couldn't load. The server may be waiting on a slow or disconnected drive or share."), each with a photo form.
-  - The server answers a media token a restart dropped with `404` too, so a `404` for a media URL not renewed since the media last played first asks `POST /api/play/{itemId}` with `recordPlayback: false`: its `404` alone means missing, and a fresh URL plays on.
+  - The server answers a media token a restart dropped with `404` too, so a `404` for a media URL not renewed since the media last played first asks `POST /api/play/{itemId}`: its `404` alone means missing, and a fresh URL plays on.
 - Autoplay, Next, Previous, and random picks skip a file this browser can't play or a missing one in the same direction with a Skipped files popup, up to ten in a row.
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
-- Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, which counts the step's play in place of `record-playback` unless Don't record plays is on, except while the server runs without a library, when the step plays the entry's kept URL and counts nothing.
+- Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, and counts its play once its media starts, except while the server runs without a library, when the step plays the entry's kept URL and counts nothing.
 - The probe's `401` logs its route as `/api/media/{token}`.
 
 #### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
@@ -945,7 +972,7 @@ ReelRoulette is a thin-client, API-first system:
   - While a refresh runs, it shows the stage, percent, and progress line the player's indicator and the bell's Now show, such as "Generating thumbnails (24%) · 12,000 of 49,455 files".
   - Otherwise it reads "Last refresh finished {time} · {summary}" or "Last refresh failed {time} · {stage} failed.", with the time as the bell shows times, from `GET /api/refresh/status` as admin opens and each run's status as it finishes or fails, or "No refresh since the server started.", since the server keeps the status only in memory.
   - Refresh Now starts a refresh of the whole library, as Refresh sources does, both disabled with "A refresh is running." while one runs and with "Running without a library." without one, and its result pops up as the Library refresh popup.
-  - Its settings are Refresh sources automatically, with the hint "Turn this off while moving files around.", Every {n} minutes (5–1440), Rescan loudness and Rescan durations on the next refresh, and Fingerprint scan parallelism (1–16).
+  - Its settings are Refresh sources automatically, with the hint "Turn this off while moving files around.", Every {n} minutes (5–1440), Rescan loudness and Reprobe videos on the next refresh, and Fingerprint scan parallelism (1–16).
   - The fields hold only the user's edits over the settings as last read, and Save sends `POST /api/refresh/settings` with only the fields that differ from them, popping up "Refresh settings saved."
   - When a refresh finishes or fails while admin shows, it reads the refresh settings again, so a forced rescan the server cleared unticks while an edited field keeps its edit.
   - Clear All Playback Stats…, red, under Playback stats, asks "Clear the playback stats of every item in the library? Plays and last played go back to none." with a red Clear, sends `POST /api/playback/clear-stats` with `allItems`, and pops up "Cleared the library's playback stats."; it is disabled with "Running without a library." without one.
@@ -964,6 +991,7 @@ ReelRoulette is a thin-client, API-first system:
   - Under Restore it lists the backups from `GET /api/library/backups`, as admin opens, after an import or a restore, and on a resync, each named by when it was made, "HH:MM" today and "MM-DD HH:MM" for another day, followed by "(before import)", "(before restore)", "(before upgrade)", or "(daily)" where one applies, with Restore….
   - Restore…, on the row or in its menu by right-click or a long press, asks "Restore the backup from {label}? The current library is kept aside until the backup opens." with a red Restore, sends `POST /api/library/import` with the backup's name, and pops up "Restored the backup from {label}."; a failure shows "Restoring the backup from {label} failed: {reason}" in the notice.
   - Restore… works without a library, and is disabled as Import Library… is, with "A refresh is running.", "An import is running.", or "A restore is running.".
+- Resume holds Resume videos where they were left, Start window and End window (0–50 %), Minimum length (0–600 minutes), and Keep places for (1–3650 days), each flagged outside its range, and Save sends `POST /api/resume/settings` with only the fields that changed, popping up "Resume settings saved.".
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
 - Sources (`folder`), a list card placed after Backups and before TMDB, lists every source from the library's stats, in the Filter tab's order, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", followed by " · Videos only" or " · Photos only" when it takes only one type and " · Movies" when it holds movies, and Edit (`edit_note`, "Edit source").
   - The card's heading has two icon buttons: Refresh sources (`sync`), which starts a refresh of the whole library, which the player's indicator and the bell's list show, disabled as Refresh Now is; and Add source (`add`), which opens Add Source, disabled without a library. Each tooltip names it, or says why it's disabled.
@@ -1074,7 +1102,7 @@ ReelRoulette is a thin-client, API-first system:
 - Adjustment is what loudness normalization applies to the playing video, signed, such as "+6.0 dB" or "-4.5 dB", with "(limited by peak)" when its headroom held a boost back, "Off" while normalization or Enhanced audio is off, and "N/A" for a file without loudness data or while Automatic waits for the library's baseline.
   - It follows the settings as they change.
 - Current file's Last played is the time before this play, which comes with the play's `playbackRecorded` event as `previousLastPlayedUtc`, and Selected file's is its latest play.
-  - An event that comes before its item plays, as a library play's does, is held until it starts.
+  - Only an event for the playing item sets it; one for another item, another device's play, changes nothing.
   - Until an event says, the item's own time stands in.
 - Added and Created are the item's `dateAddedUtc` and `dateCreatedUtc`, its modified time, or "Unknown" without one, for photos too.
 - All three say how long ago: "Just now", then "{n} minutes ago", "{n} hours ago", and "{n} days ago", then "{n} months ago" once a whole calendar month has passed on the device and "{n} years ago" once a whole year has, each singular at 1, or "Never" for Last played.
@@ -1209,9 +1237,8 @@ ReelRoulette is a thin-client, API-first system:
 - The server's version is its `assetsVersion`, the release version.
 - The app's version is the repository's `.version` without its leading `v`, which the build reads, and the build output check fails unless the built scripts hold it.
 - Developer, the last section, is for testing, as in a profile of its own:
-  - Don't record plays in this profile, off by default and kept as `developer.dontRecordPlays`, with the hint "Plays in this profile leave play counts and last played times as they were. The player shows Counts disabled while this is on.", stops every play in the profile from counting:
-    - A random pick posts no `POST /api/record-playback`.
-    - A history step and a library tile's play send `recordPlayback: false`.
+  - Don't record plays in this profile, off by default and kept as `developer.dontRecordPlays`, with the hint "Plays in this profile leave play counts, last played times, and where videos were left as they were. The player shows Counts disabled while this is on.", stops every play in the profile from counting:
+    - No play posts `POST /api/record-playback`, a random pick, a history step, and a library tile's play alike, and the player saves no place.
     - A random pick still moves the profile's Shuffle cycle.
     - While it is on, the player shows Counts disabled with the `play_disabled` icon under the bell, or below the indicator on a narrow player, in the developer style (magenta on a dashed border, the `--dev` and `--dev-bg` tokens), showing and hiding with the player's controls, as the bell does, in fullscreen too, under any popups.
     - `last.log` gets a line each time it changes, as it does when a page loads with it on or a switch changes it.
@@ -1620,6 +1647,7 @@ ReelRoulette is a thin-client, API-first system:
   - A filled translucent `play_circle` in the middle of the playing tile only, moved as another item plays without rendering the tiles again.
   - `GET /api/thumbnail/{itemId}` with the page's thumbnail version when `hasThumbnail`, so the browser keeps a thumbnail until it changes.
   - A movie's poster in place of its thumbnail, from `GET /api/poster/{itemId}` with its version, at the poster's shape, while the Settings tab's Show movie posters is on and the item has one. Changing the setting lays the tiles out again at once, or once a hidden Library shows, with no request, the first item in view staying at the top and each tile still shown keeping its element.
+  - A video with a saved place shows a thin bar, 4 px high, along its bottom: a dark gray track the tile's width, in the scrub bar's gray (`--progress-ahead`), filled orange as far as the place's share of the video, the playing tile too, and none without one; `resumePositionChanged` and `resumePositionsCleared` from any device move or drop it on a loaded tile, whether the Library tab shows or not, without reading the library again.
 - The grid keeps the rows and tiles in view:
   - Scrolling adds and removes only the rows that come into or leave view.
   - A patch, a further page, a reload, or a width change keeps each tile's element and image by item, moving it into its new row.
@@ -1633,7 +1661,7 @@ ReelRoulette is a thin-client, API-first system:
 - Search/sort persist across close/reopen and sort across a page refresh.
 - A new query resets grid scroll to the top.
 - Playback continues while open.
-- A click on a tile outside selection calls `POST /api/play/{itemId}` (persisted item **id**), closes the panel as the overlay on success, and starts returned media in the WebUI player without duplicate client `record-playback`.
+- A click on a tile outside selection calls `POST /api/play/{itemId}` (persisted item **id**), closes the panel as the overlay on success, and starts returned media in the WebUI player, which counts the play once its media starts.
   - A refused play shows in the in-app notice, in its own words when it's about the file (404, 409, 415, or an unreadable file's 503).
   - A play the server doesn't answer within 10 seconds is cancelled with "Playback failed: The server didn't answer in time.", and a tile clicked while one waits does nothing.
 - Tile active state signed off in light/dark themes.
@@ -1663,6 +1691,7 @@ ReelRoulette is a thin-client, API-first system:
   - On one tile's menu, both make that tile the selection.
   - Fetch from TMDB (`movie`), shown while one of the items is in an enabled source of movies, by the loaded tiles' sources from the source list, which the menu loads when it hasn't, or by the item summary's `inMovieSourceCount` for a selection holding items not loaded, and while that can't be told, as after a failed read of the items or the source list, which logs. It pops up "Fetching {n} movies from TMDB…" as it's picked, sends the ids to `POST /api/library/tmdb-fetch` with the device's `clientId`, and pops up "Fetched {n} movies from TMDB." in that popup's place, or shows in the notice what stopped the fetch, such as "Fetch from TMDB stopped: No TMDB token. Save one in admin's TMDB card.", and how many movies it couldn't fetch.
   - Clear playback stats… (`delete_history`), disabled with "No playback stats to clear" while none of the items has any, which asks "Clear playback stats for {n} items?" with a red Clear and sends the ids to `POST /api/playback/clear-stats`.
+  - Clear resume points… (`replay`), disabled with "No resume points to clear" while none of the items has a saved place, which asks "Clear resume points for {n} items?" with a red Clear and sends the ids to `POST /api/resume/clear`, leaving their playback stats.
   - The file items, Copy title, Copy name, Copy path, and Show in File Manager, only while it acts on one item, a selected one whose tile isn't loaded included.
   - A red Delete files… (`delete_forever`), which reads Delete file… for one item, and after which the player moves on, as Next does, when the playing item was one of the files deleted.
 - Delete files… asks `GET /control/access` first, and on its 401 shows the control-token prompt (`src/api/controlAccess.ts`), titled "Control token", with a password field under the field validation pattern and Continue, which posts `POST /control/pair` and stays open with the server's reason in the field for a wrong token.

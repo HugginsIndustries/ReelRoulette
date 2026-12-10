@@ -40,10 +40,10 @@ describe("event helpers", () => {
 
   it("tells a failed refresh, by the stage it stopped in, from a run that ended without finishing", () => {
     const failed = refreshOutcome(
-      refreshStatus({ currentStage: "durationScan", failed: true, completedUtc: "2026-03-29T12:00:00Z" })
+      refreshStatus({ currentStage: "videoProbe", failed: true, completedUtc: "2026-03-29T12:00:00Z" })
     );
 
-    expect(failed).toEqual({ result: "failed", stage: "Scanning durations" });
+    expect(failed).toEqual({ result: "failed", stage: "Probing videos" });
     expect(refreshOutcome(refreshStatus())).toEqual({ result: "idle" });
   });
 
@@ -70,7 +70,7 @@ describe("event helpers", () => {
       { sourceRefresh: { renamed: 1 } },
       { sourceRefresh: { moved: 1 } },
       { fingerprintScan: { changed: 1 } },
-      { durationScan: { changed: 1 } },
+      { videoProbe: { changed: 1 } },
       { tmdbMetadata: { changed: 1 } },
       // A rescan the user turned on runs once, so its result is news even when it changed nothing.
       { loudnessScan: { forced: true } }
@@ -87,7 +87,7 @@ describe("event helpers", () => {
           sourceRefresh: { percent: 100, isComplete: true, sourceCount: 2, newFilesFingerprinted: 4, newFilesToFingerprint: 4 },
           nameSortKeys: { processed: 30, total: 30 },
           fingerprintScan: { phase: "hashing", processed: 5, total: 5 },
-          durationScan: { processed: 100, total: 100 },
+          videoProbe: { processed: 100, total: 100 },
           loudnessScan: { processed: 50, total: 50 },
           thumbnailGeneration: { phase: "cleanup", processed: 3, total: 3 }
         }
@@ -114,34 +114,34 @@ describe("event helpers", () => {
           stages: {
             sourceRefresh: { moved: 4, unmatched: 1 },
             fingerprintScan: { changed: 2, failed: 3 },
-            durationScan: { failed: 4 },
+            videoProbe: { failed: 4 },
             loudnessScan: { failed: 5 },
             thumbnailGeneration: { failed: 6 }
           }
         })
       )
     ).toBe(
-      "4 moved, 2 changed · 1 left unmatched, 3 fingerprints failed, 4 duration scans failed, 5 loudness scans failed, 6 thumbnails failed"
+      "4 moved, 2 changed · 1 left unmatched, 3 fingerprints failed, 4 video probes failed, 5 loudness scans failed, 6 thumbnails failed"
     );
   });
 
   it("names a rescan's changes, or that a forced rescan changed nothing", () => {
     expect(refreshSummary(refreshStatus({ stages: { loudnessScan: { changed: 3 } } }))).toBe("Loudness rescanned: 3 changed");
-    expect(refreshSummary(refreshStatus({ stages: { durationScan: { forced: true }, loudnessScan: { forced: true } } }))).toBe(
-      "Durations rescanned: no changes · Loudness rescanned: no changes"
+    expect(refreshSummary(refreshStatus({ stages: { videoProbe: { forced: true }, loudnessScan: { forced: true } } }))).toBe(
+      "Videos reprobed: no changes · Loudness rescanned: no changes"
     );
     expect(
       refreshSummary(
-        refreshStatus({ stages: { sourceRefresh: { added: 1 }, durationScan: { changed: 2, forced: true }, thumbnailGeneration: { failed: 1 } } })
+        refreshStatus({ stages: { sourceRefresh: { added: 1 }, videoProbe: { changed: 2, forced: true }, thumbnailGeneration: { failed: 1 } } })
       )
-    ).toBe("1 added · Durations rescanned: 2 changed · 1 thumbnail failed");
+    ).toBe("1 added · Videos reprobed: 2 changed · 1 thumbnail failed");
   });
 
   it("names the movies TMDB updated after the library's changes, and those it couldn't fetch and what stopped it among the problems", () => {
     const summary = (overrides: Parameters<typeof refreshStatus>[0]) => refreshSummary(refreshStatus(overrides));
     expect(summary({ stages: { tmdbMetadata: { changed: 3 } } })).toBe("3 movies updated from TMDB");
-    expect(summary({ stages: { sourceRefresh: { added: 1 }, tmdbMetadata: { changed: 1 }, durationScan: { changed: 2 } } })).toBe(
-      "1 added · 1 movie updated from TMDB · Durations rescanned: 2 changed"
+    expect(summary({ stages: { sourceRefresh: { added: 1 }, tmdbMetadata: { changed: 1 }, videoProbe: { changed: 2 } } })).toBe(
+      "1 added · 1 movie updated from TMDB · Videos reprobed: 2 changed"
     );
     expect(summary({ stages: { tmdbMetadata: { failed: 2 }, thumbnailGeneration: { failed: 1 } } })).toBe(
       "1 thumbnail failed, 2 movies couldn't be fetched from TMDB"
@@ -168,8 +168,8 @@ describe("event helpers", () => {
       "12 added · ffmpeg not found"
     );
     expect(refreshSummary(refreshStatus({ ffprobeNotFound: true }))).toBe("ffprobe not found");
-    expect(refreshSummary(refreshStatus({ ffmpegNotFound: true, ffprobeNotFound: true, stages: { durationScan: { failed: 1 } } }))).toBe(
-      "1 duration scan failed, ffmpeg and ffprobe not found"
+    expect(refreshSummary(refreshStatus({ ffmpegNotFound: true, ffprobeNotFound: true, stages: { videoProbe: { failed: 1 } } }))).toBe(
+      "1 video probe failed, ffmpeg and ffprobe not found"
     );
   });
 
@@ -197,7 +197,7 @@ describe("event helpers", () => {
     const status = (isRunning: boolean, sourceDone: boolean) =>
       refreshStatus({
         isRunning,
-        currentStage: isRunning ? (sourceDone ? "durationScan" : "sourceRefresh") : null,
+        currentStage: isRunning ? (sourceDone ? "videoProbe" : "sourceRefresh") : null,
         keptSources,
         stages: { sourceRefresh: { percent: sourceDone ? 100 : 40, isComplete: sourceDone } }
       });
@@ -215,7 +215,7 @@ describe("event helpers", () => {
       ["nameSortKeys", "Sorting names"],
       ["tmdbMetadata", "Fetching movie metadata"],
       ["fingerprintScan", "Fingerprinting files"],
-      ["durationScan", "Scanning durations"],
+      ["videoProbe", "Probing videos"],
       ["loudnessScan", "Scanning loudness"],
       ["thumbnailGeneration", "Generating thumbnails"]
     ] as const;
@@ -246,7 +246,7 @@ describe("event helpers", () => {
     expect(line({ currentStage: "fingerprintScan", stages: { fingerprintScan: { phase: "hashing", processed: 1234, total: 2000 } } })).toBe(
       `${n(1234)} of ${n(2000)} files`
     );
-    expect(line({ currentStage: "durationScan", stages: { durationScan: { processed: 12, total: 40 } } })).toBe("12 of 40 videos");
+    expect(line({ currentStage: "videoProbe", stages: { videoProbe: { processed: 12, total: 40 } } })).toBe("12 of 40 videos");
     expect(line({ currentStage: "loudnessScan", stages: { loudnessScan: { processed: 0, total: 1 } } })).toBe("0 of 1 video");
     expect(
       line({ currentStage: "thumbnailGeneration", stages: { thumbnailGeneration: { phase: "generating", processed: 12000, total: 49455 } } })
@@ -255,7 +255,7 @@ describe("event helpers", () => {
       `Removing 120 of ${n(5000)} old thumbnails`
     );
     // A stage with nothing to do.
-    expect(line({ currentStage: "durationScan", stages: { durationScan: { isComplete: true, percent: 100 } } })).toBeNull();
+    expect(line({ currentStage: "videoProbe", stages: { videoProbe: { isComplete: true, percent: 100 } } })).toBeNull();
     expect(line({ currentStage: "tmdbMetadata", stages: { tmdbMetadata: { isComplete: true, percent: 100 } } })).toBeNull();
     expect(line({ currentStage: "thumbnailGeneration", stages: { thumbnailGeneration: { phase: "cleanup" } } })).toBeNull();
   });

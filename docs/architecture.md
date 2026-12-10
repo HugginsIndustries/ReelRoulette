@@ -51,7 +51,7 @@ flowchart LR
 `src/core/ReelRoulette.Server` is a thin composition boundary.
 
 - Handles endpoint routing, auth middleware wiring, SSE/media transport, and DTO shaping.
-- Exposes `POST /api/play/{itemId}` for explicit item playback: it answers with the same item a random pick carries, with server-side stats update and `playbackRecorded` SSE (orchestration mirrors `record-playback` semantics), unless its body's `recordPlayback` is false, which only issues a fresh media URL.
+- Exposes `POST /api/play/{itemId}` for explicit item playback: it answers with the same item a random pick carries and a fresh media URL, and records no play, since `POST /api/record-playback`, which the WebUI posts once the media starts, is the one place a play counts.
 - Maps transport contracts to domain services.
 - Must not become the owner of business rules that belong in core services.
 
@@ -91,7 +91,8 @@ flowchart LR
 - WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, and the reordered rows. It starts a drag past 5 px, after a hold, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends. The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
 - WebUI reloads (`src/state/reloadPlace.ts`): the page keeps its place in one `sessionStorage` entry as it goes (`pagehide`) and as its tab hides, the playing item's id, its position, whether it played, and whether Auto-Pause held it, and the admin section's page, so a reload in the same tab picks it up while a new tab or a fresh start of the installed app doesn't.
   - The page reads the entry once and drops it, so a tab the browser discards and restores without `pagehide` reopens the place it kept as it hid, never an older one.
-  - Once the server is ready, the player reopens the item through `POST /api/play/{itemId}` with `recordPlayback: false`, so it counts no play, placed by the `resumeAt` the player's recovery uses, and held for Auto-Resume while Auto-Pause wants playback paused.
+  - The same moments settle the playing video's place on the server (`settlePlace`), sent with `keepalive`, so where a video was left survives the page going.
+  - Once the server is ready, the player reopens the item through `POST /api/play/{itemId}`, counting no play, placed by the `resumeAt` the player's recovery uses, and held for Auto-Resume while Auto-Pause wants playback paused.
   - Admin reopens from `App`'s mount, since `App` closes it as it unmounts.
   - The page reloads itself onto a new server build (`src/state/serverBuildReload.ts`), while `App` is mounted, once Reconnecting… doesn't show and a reload would lose nothing, sending its `last.log` line first, and both its reload and the update notice's keep the place before reloading.
   - What a reload would lose is one signal, `reloadLoses` in `src/state/appServices.ts`, which gathers the tabs' unsaved changes, each module's own `holdsReload` (the tag editor's, and the Filter, Settings, and Randomization tabs' through their preset drafts), the open dialogs and overlays, and the requests on their way.
@@ -106,7 +107,7 @@ flowchart LR
   - Tile JPEGs load from `GET /api/thumbnail/{itemId}` using that page's thumbnail fields, with the page's thumbnail version in the URL so the browser caches each JPEG until it is written again.
   - A movie's tile shows its poster from `GET /api/poster/{itemId}` instead, at the poster's shape, while Show movie posters is on and the item carries one: one rule (`shownPoster` in `libraryGridLayout.ts`) picks the shape the rows are laid out at and the image the tile shows, so they always agree. The setting lays the rows out again with no request, since the page already carries both pictures, keeping the first item in view at the top, as a zoom keeps the tile under the pointer, since tiles change shape.
   - A finished refresh run reloads the loaded window once. The first page loads after connect and stays loaded across hide and show. Header counts stay the current query totals after a change that finishes while the tab is hidden.
-  - Tile activation is server-authoritative via `POST /api/play/{itemId}` (the side panels close on success only as the full-screen overlay; no duplicate client `record-playback`).
+  - Tile activation is server-authoritative via `POST /api/play/{itemId}` (the side panels close on success only as the full-screen overlay), and the play counts once its media starts, as every play does.
   - Favorite, blacklist, playback, tag, rating, and metadata events patch or reload the loaded window whether the tab is shown or hidden, and the WebUI matches them to tiles and the playing item by item id. `resyncRequired` reloads that window and does not fetch the full catalog.
   - The WebUI names an item by its title, or else its file name without the extension, wherever it names one, and keeps the whole file name for Copy name, the other file items, and messages about the file, while Copy title copies the name shown; the playing item's title comes with its play answer and `itemMetadataChanged`, kept in place as its favorite and rating are.
   - Selecting tiles is the WebUI's own state; Select all asks `POST /api/library/query-ids` for every id the window's search and filter match, so a selection reaches items no tile shows.
@@ -165,7 +166,7 @@ Reconnect and recovery:
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
   - The Tags tab's save session stops waiting for item-tag events the resync may have replaced.
   - The player reads the playing item again (`POST /api/library/item`) for its favorite, blacklist, and rating.
-- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, after a source's folder moves, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
+- The server publishes `resyncRequired` too, to every stream and into the replay history, after clear-stats, after an import or a restore replaces the library, after a source's folder moves, and in place of an event that would list more than 1,000 items (`bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`), so no event lists more than 1,000 items, which keeps each but `itemMetadataChanged` under about 150 KB for every device and the history; that event's items carry the metadata's free text.
   - `ServerStateService` takes its revision and its `lastEventId` and `currentRevision` together.
 
 ## Auth and Access Model
@@ -195,13 +196,31 @@ Control-plane endpoints under `/control/*` provide:
 
 - Clients request random/playback targets through server-authoritative APIs.
 - Media fetch paths and missing-media error semantics are contract-defined.
+- The server keeps where each video was left in the catalog's `resume_positions` table, one row per video by item id, with the player's duration and when it was saved, so every device resumes from the same place until accounts exist (`ResumePositionService`).
+  - The WebUI throttles its saves, since it knows when a video plays, so each save is one catalog write: positions held in memory to write later wouldn't show in the Library's query.
+  - The resume settings judge each save before it reaches the catalog: a place in the start window or of a video shorter than the minimum length changes nothing, and one in the end window clears the place. They live in `core-settings.json`, as the other server settings groups do.
+  - Retention needs no timer: reads skip a place saved longer ago than it, and each save that writes removes those in the same write.
+  - A save keeps the player's duration with the place, so the rules and a share of the video don't need the catalog's duration, which a video added since the last refresh doesn't have yet.
+  - An item's removal deletes its place in the same write, as it does its tags and picks (`DeleteItemRows`).
+- Playback decisions choose how an item plays in a browser: a mode (`direct`, `remux`, or `transcode`), a delivery (`progressive` or `hls-fmp4`), and a reason for troubleshooting.
+  - `PlaybackDecisionEngine` (Core's `Playback/`) decides from the item's media type, its probe result, the browser's hints, and whether direct playback failed, and nothing else, so the same inputs always decide the same.
+  - Its rules, in order: a photo plays directly; a request saying direct playback failed transcodes, since a file a browser rejected can look like one it plays; a video without a probe result plays directly; a first video or audio stream whose codec isn't among the hints transcodes; a container that isn't among them remuxes; anything else plays directly. Direct playback is progressive, and a remux or transcode is HLS with fMP4 segments.
+  - The hints are three sets of fixed keys (`PlaybackMediaKeys`): containers played as one file, and video and audio codecs decoded in MP4. A video key is for 4:2:0 video, its 10-bit key read from the pixel format, since ffprobe gives a bit depth only for H.264. A codec or container without a key transcodes or remuxes. ffprobe names MP4 and MOV alike, and MKV and WebM alike, while the media route types each file by its extension, and an `.mkv`, which .NET's type table lacks, not at all, so the decision takes the file's extension too, never its path. An MP4 whose HEVC is tagged `hev1` has no container key, so it remuxes, since Apple asks for `hvc1` and a remux only retags the stream.
+  - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, and logs each decision at Info in a `ServerLogFields` scope (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.
+- Playback sessions (`PlaybackSessionService`) start through `POST /api/playback/sessions`, each with its decision and stream, and are kept in memory by id, with no expiry, until the server stops. The session start checks its item through the play route's own check (`LibraryPlaybackService.TryReadPlayableItem`), so both refuse alike, and records no play. A direct session's stream is a media token's URL; a remux or transcode session has none.
+- A video's probe result (`VideoProbe`) is kept in `items.probe` as compact JSON, with the size and write time of the file it was read from in `probe_file_size_bytes` and `probe_last_write_time_utc`.
+  - A result is current while the file has that size and write time.
+  - Storing a result also stores its duration in `duration_ticks`, so the duration is always the stored result's, and a probe that reads no duration stores nothing.
+  - It keeps only the fields a decision reads, and no stream's tags, which can name files, nor attached pictures such as cover art.
+- `VideoProbeService` runs ffprobe for a video's format and streams, with a 10 s limit. A refresh's probes wait on its gate, `Math.Clamp(ProcessorCount / 2, 2, 8)` at a time, and a play's run at once, so a play never waits behind a refresh. `MediaTools` finds ffmpeg and ffprobe for every stage and service.
 
 ## Refresh, Thumbnail, and Processing Pipeline
 
 - Refresh orchestration and scheduling are core/server-owned.
 - Refresh state is exposed through API and SSE projection updates.
 - The refresh pipeline includes a `nameSortKeys` stage after source refresh, which fills missing name sort keys and recomputes every key when the key version changes.
-  - A `fingerprintScan` stage (server-side full-file SHA-256 for items that need hashing) runs before duration/loudness/thumbnail work; fingerprint parallelism is configurable via core refresh settings.
+  - A `fingerprintScan` stage (server-side full-file SHA-256 for items that need hashing) runs before probe/loudness/thumbnail work; fingerprint parallelism is configurable via core refresh settings.
+  - The probe stage, `videoProbe`, probes each video without a current probe result, by the size and write time the fingerprint stage has just read, or every video in a forced rescan. The thumbnail stage after it picks a video's frames from the stored duration.
   - The loudness stage scans one video at a time and scans a video with audio again when it was scanned under an older loudness analysis version.
   - Each stage after the source stage writes the columns it owns as each file finishes.
   - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.

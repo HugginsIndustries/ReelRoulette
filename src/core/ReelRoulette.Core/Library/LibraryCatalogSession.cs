@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Filtering;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Core.Randomization;
 using ReelRoulette.Core.Storage;
 using ReelRoulette.Core.Tags;
@@ -808,7 +809,8 @@ public sealed class LibraryCatalogSession
                    file_size_bytes, last_write_time_utc, fingerprint_last_utc,
                    fingerprint_status, loudness_error,
                    thumbnail_revision, thumbnail_width, thumbnail_height,
-                   loudness_analysis_version
+                   loudness_analysis_version,
+                   probe IS NOT NULL, probe_file_size_bytes, probe_last_write_time_utc
             FROM items
             ORDER BY position;
             """;
@@ -838,7 +840,8 @@ public sealed class LibraryCatalogSession
                 ThumbnailRevision = reader.IsDBNull(16) ? null : reader.GetString(16),
                 ThumbnailWidth = reader.IsDBNull(17) ? null : reader.GetInt32(17),
                 ThumbnailHeight = reader.IsDBNull(18) ? null : reader.GetInt32(18),
-                LoudnessAnalysisVersion = reader.GetInt32(19)
+                LoudnessAnalysisVersion = reader.GetInt32(19),
+                ProbeStamp = reader.GetInt32(20) != 0 ? ReadProbeStamp(reader, 21) : null
             });
         }
 
@@ -2169,10 +2172,14 @@ public sealed class LibraryCatalogSession
         return removal;
     }
 
-    /// <summary>Deletes the items with these ids, which are distinct, with their tags and every profile's picks of them.</summary>
+    /// <summary>
+    /// Deletes the items with these ids, which are distinct, with their tags, every profile's picks of them, and where each
+    /// was left.
+    /// </summary>
     private static void DeleteItemRows(SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> ids)
     {
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
+        ForEachIdChunk(connection, transaction, ids, "DELETE FROM resume_positions WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         // Naming the profiles too finds the picks by their key.
         ForEachIdChunk(
             connection,
@@ -2752,6 +2759,132 @@ public sealed class LibraryCatalogSession
         return new CatalogPlaybackStatsClear(count, cleared);
     }
 
+    /// <summary>
+    /// Saves where the video with this id was left, replacing the place it had, with the player's duration and when it was
+    /// saved. False when no video has the id, as for a photo, which keeps no place.
+    /// </summary>
+    public bool SaveResumePosition(string itemId, TimeSpan position, TimeSpan duration, DateTime savedUtc)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        // The SELECT's WHERE keeps SQLite from reading ON CONFLICT as a join (https://www.sqlite.org/lang_upsert.html).
+        return Commit((connection, transaction) => LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            """
+            INSERT INTO resume_positions (item_id, position_ticks, duration_ticks, saved_utc)
+            SELECT id, $position, $duration, $saved FROM items WHERE id = $id AND media_type = $video
+            ON CONFLICT (item_id) DO UPDATE SET
+                position_ticks = excluded.position_ticks,
+                duration_ticks = excluded.duration_ticks,
+                saved_utc = excluded.saved_utc;
+            """,
+            ("$id", itemId.Trim()),
+            ("$position", position.Ticks),
+            ("$duration", duration.Ticks),
+            ("$saved", savedUtc.ToUniversalTime().Ticks),
+            ("$video", (int)MediaTypeValue.Video)) > 0);
+    }
+
+    /// <summary>Clears where the video with this id was left. False when it had no place saved.</summary>
+    public bool ClearResumePosition(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        return Commit((connection, transaction) => LibraryCatalogStore.Execute(
+            connection,
+            transaction,
+            "DELETE FROM resume_positions WHERE item_id = $id;",
+            ("$id", itemId.Trim())) > 0);
+    }
+
+    /// <summary>
+    /// Clears where each of the named videos was left, in one write, and answers how many of them are in the library and
+    /// the ids of those that had a place to clear. An id no item has is skipped.
+    /// </summary>
+    public CatalogResumePositionsClear ClearResumePositions(IReadOnlyCollection<string> itemIds)
+    {
+        var requested = DistinctIds(itemIds);
+        if (requested.Count == 0)
+        {
+            return new CatalogResumePositionsClear(0, []);
+        }
+
+        var count = 0;
+        var cleared = new List<string>();
+        Commit((connection, transaction) =>
+        {
+            count = CountItems(connection, transaction, requested);
+            cleared.Clear();
+            ForEachIdChunk(connection, transaction, requested, "DELETE FROM resume_positions WHERE item_id IN ({0}) RETURNING item_id;", command =>
+            {
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    cleared.Add(reader.GetString(0));
+                }
+            });
+            return cleared.Count > 0;
+        });
+        return new CatalogResumePositionsClear(count, cleared);
+    }
+
+    /// <summary>Removes every place saved before <paramref name="cutoffUtc"/>, and answers how many it removed.</summary>
+    public int RemoveResumePositionsSavedBefore(DateTime cutoffUtc)
+    {
+        var removed = 0;
+        Commit((connection, transaction) =>
+        {
+            removed = LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "DELETE FROM resume_positions WHERE saved_utc < $cutoff;",
+                ("$cutoff", cutoffUtc.ToUniversalTime().Ticks));
+            return removed > 0;
+        });
+        return removed;
+    }
+
+    /// <summary>
+    /// Where each of the named videos was left, by item id, for those with a place saved at or after
+    /// <paramref name="savedSinceUtc"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, CatalogResumePosition> ReadResumePositions(IReadOnlyCollection<string> itemIds, DateTime savedSinceUtc)
+    {
+        var positions = new Dictionary<string, CatalogResumePosition>(StringComparer.Ordinal);
+        var requested = DistinctIds(itemIds);
+        if (requested.Count == 0)
+        {
+            return positions;
+        }
+
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        ForEachIdChunk(
+            connection,
+            transaction: null,
+            requested,
+            "SELECT item_id, position_ticks, duration_ticks, saved_utc FROM resume_positions WHERE item_id IN ({0}) AND saved_utc >= $since;",
+            command =>
+            {
+                command.Parameters.AddWithValue("$since", savedSinceUtc.ToUniversalTime().Ticks);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    positions[reader.GetString(0)] = new CatalogResumePosition(
+                        TimeSpan.FromTicks(reader.GetInt64(1)),
+                        TimeSpan.FromTicks(reader.GetInt64(2)),
+                        new DateTime(reader.GetInt64(3), DateTimeKind.Utc));
+                }
+            });
+        return positions;
+    }
+
     public CatalogItemState? ReadItemState(string identifier)
     {
         if (string.IsNullOrWhiteSpace(identifier))
@@ -2832,16 +2965,60 @@ public sealed class LibraryCatalogSession
                 ("$last", fingerprintLastUtc is null ? DBNull.Value : fingerprintLastUtc.Value.ToUniversalTime().Ticks)) > 0);
     }
 
-    public bool SetDuration(string id, long? durationTicks)
+    /// <summary>
+    /// Stores a video's probe result, with the size and write time of the file it was read from, and the duration it read,
+    /// in one update, so the duration is always the stored result's. Answers whether it replaced a stored result that
+    /// differed, which a first result and the same result read again don't.
+    /// </summary>
+    public bool SetVideoProbe(string id, VideoProbe probe, FileStamp stamp)
     {
-        return Commit((connection, transaction) =>
-            LibraryCatalogStore.Execute(
+        var json = probe.ToStoredJson();
+        var replacedADifferentResult = false;
+        Commit((connection, transaction) =>
+        {
+            using var read = connection.CreateCommand();
+            read.Transaction = transaction;
+            read.CommandText = "SELECT probe FROM items WHERE id = $id;";
+            read.Parameters.AddWithValue("$id", id);
+            var prior = read.ExecuteScalar() as string;
+            var updated = LibraryCatalogStore.Execute(
                 connection,
                 transaction,
-                "UPDATE items SET duration_ticks = $duration WHERE id = $id;",
+                """
+                UPDATE items
+                SET probe = $probe, probe_file_size_bytes = $size, probe_last_write_time_utc = $write, duration_ticks = $duration
+                WHERE id = $id;
+                """,
                 ("$id", id),
-                ("$duration", (object?)durationTicks ?? DBNull.Value)) > 0);
+                ("$probe", json),
+                ("$size", (object?)stamp.SizeBytes ?? DBNull.Value),
+                ("$write", stamp.LastWriteTimeUtc is { } write ? write.ToUniversalTime().Ticks : DBNull.Value),
+                ("$duration", probe.DurationTicks)) > 0;
+            replacedADifferentResult = updated && prior is not null && prior != json;
+            return updated;
+        });
+        return replacedADifferentResult;
     }
+
+    /// <summary>The item's stored probe result with the stamp of the file it was read from, or null when it has none.</summary>
+    public StoredVideoProbe? ReadVideoProbe(string id)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT probe, probe_file_size_bytes, probe_last_write_time_utc FROM items WHERE id = $id LIMIT 1;";
+        command.Parameters.AddWithValue("$id", id);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read() || reader.IsDBNull(0) || VideoProbe.FromStoredJson(reader.GetString(0)) is not { } probe)
+        {
+            return null;
+        }
+
+        return new StoredVideoProbe(probe, ReadProbeStamp(reader, 1));
+    }
+
+    /// <summary>The stamp of the file a stored probe result was read from, in its two columns from <paramref name="ordinal"/>.</summary>
+    private static FileStamp ReadProbeStamp(SqliteDataReader reader, int ordinal) =>
+        new(reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal), LibraryCatalogStore.ReadUtc(reader, ordinal + 1));
 
     public bool SetLoudness(
         string id,
@@ -4236,6 +4413,12 @@ public sealed class CatalogItemState
     public int? RatingHalfStars { get; init; }
 }
 
+/// <summary>Where a video was left: the place, the player's duration it was saved against, and when it was saved.</summary>
+public sealed record CatalogResumePosition(TimeSpan Position, TimeSpan Duration, DateTime SavedUtc);
+
+/// <summary>A clear of places: how many of the named items are in the library, and the ids of those whose place it cleared.</summary>
+public sealed record CatalogResumePositionsClear(int Count, IReadOnlyList<string> ClearedItemIds);
+
 /// <summary>
 /// A playback stats clear: how many of the named items, or with every item, how many items, are in the library, and how
 /// many of them had stats to clear.
@@ -4516,7 +4699,19 @@ public sealed class CatalogRefreshItem
 
     /// <summary>Whether its fingerprint is known to be its file's, so that a file elsewhere can be matched with it.</summary>
     public bool HasReadyFingerprint => FingerprintStatus == 1 && !string.IsNullOrWhiteSpace(Fingerprint);
+
+    /// <summary>The stamp of the file its stored probe result was read from, or null when it has no result.</summary>
+    public FileStamp? ProbeStamp { get; set; }
+
+    /// <summary>
+    /// Whether its stored probe result was read from its file as the catalog last saw it, by its size and write time,
+    /// which the refresh's fingerprint stage reads from disk.
+    /// </summary>
+    public bool HasCurrentProbe => ProbeStamp is { } stamp && stamp.Matches(FileSizeBytes, LastWriteTimeUtc);
 }
+
+/// <summary>An item's stored probe result, and the stamp of the file it was read from.</summary>
+public sealed record StoredVideoProbe(VideoProbe Probe, FileStamp Stamp);
 
 /// <summary>An item a refresh matched with a file, and what its row takes from that file.</summary>
 public sealed record CatalogItemMove(

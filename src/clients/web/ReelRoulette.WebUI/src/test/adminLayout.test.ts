@@ -20,9 +20,9 @@ describe("admin layout", () => {
     expect(layout.editing.value).toBe(false);
   });
 
-  it("places Sources, TMDB, and Library transfer, in a layout saved before them, after the card before each in the default order, each list card at its default height", () => {
+  it("places Sources, TMDB, Library transfer, and Resume, in a layout saved before them, after the card before each in the default order, each list card at its default height", () => {
     const { layout } = setup({ columns: [["server", "web"], ["control", "refresh", "backups", "duplicates"]], heights: { backups: 22 } });
-    expect(layout.columns.value).toEqual([["server", "web"], ["control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]]);
+    expect(layout.columns.value).toEqual([["server", "web"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]]);
     expect(layout.heights.value).toEqual({ backups: 22, sources: 25 });
   });
 
@@ -32,17 +32,17 @@ describe("admin layout", () => {
     ["alone in its column", [["web", "server"], ["testing"], ["control", "refresh", "transfer"], ["backups", "sources", "duplicates"]]]
   ])("loads a saved layout with a card admin no longer has %s, its other cards as they were arranged and sized", (_, columns) => {
     const { layout } = setup({ columns, heights: { backups: 40, sources: 12, testing: 22 } });
-    expect(layout.columns.value).toEqual([["web", "server"], ["control", "refresh", "transfer"], ["backups", "sources", "tmdb", "duplicates"]]);
+    expect(layout.columns.value).toEqual([["web", "server"], ["control", "refresh", "transfer"], ["backups", "resume", "sources", "tmdb", "duplicates"]]);
     expect(layout.heights.value).toEqual({ backups: 40, sources: 12 });
   });
 
   it("keeps the columns and heights it saves on the device, which the next page load reads", () => {
     const { storage, device, dialogs, layout } = setup();
-    layout.save([["web", "server"], ["control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]], { sources: 22 });
-    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]], heights: { sources: 22 } });
+    layout.save([["web", "server"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]], { sources: 22 });
+    expect(JSON.parse(storage.values.get(KEY)!)).toEqual({ columns: [["web", "server"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]], heights: { sources: 22 } });
 
     const again = createAdminLayout({ device, dialogs });
-    expect(again.columns.value).toEqual([["web", "server"], ["control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]]);
+    expect(again.columns.value).toEqual([["web", "server"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]]);
     expect(again.heights.value).toEqual({ backups: 31, sources: 22 });
   });
 
@@ -60,8 +60,8 @@ describe("admin layout", () => {
   });
 
   it("keeps the layout when Reset Layout is cancelled", async () => {
-    const { layout } = setup({ columns: [["server", "web", "control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]] }, false);
+    const { layout } = setup({ columns: [["server", "web", "control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]] }, false);
     await layout.reset();
-    expect(layout.columns.value).toEqual([["server", "web", "control", "refresh", "transfer", "backups", "sources", "tmdb", "duplicates"]]);
+    expect(layout.columns.value).toEqual([["server", "web", "control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"]]);
   });
 });

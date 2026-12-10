@@ -50,6 +50,8 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 
 These need a person, real devices, or the Windows VM.
 
+- [ ] Play and seek a video during the first refresh after installing, and it plays as usual.
+
 ## Release Flow
 
 During the pass, on the release's dev build:

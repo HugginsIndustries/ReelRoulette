@@ -27,12 +27,15 @@ export interface ReloadPlace {
   /** Picks up the kept place and keeps the page's place as it goes, from the page's start. */
   start(): void;
   stop(): void;
-  /** Keeps the page's place now, as the page does as it goes, for a reload the page makes itself. */
+  /**
+   * Keeps the page's place now, as the page does as it goes, for a reload the page makes itself, and settles the playing
+   * video's place on the server, which every device resumes from.
+   */
   keep(): void;
 }
 
 export interface ReloadPlaceOptions {
-  player: Pick<Player, "place" | "reopen">;
+  player: Pick<Player, "place" | "reopen" | "settlePlace">;
   /** Auto-Pause wants playback paused now, which a reopened item Auto-Pause held waits for. */
   autoPauseWants: () => boolean;
   admin: Pick<Admin, "open" | "page" | "show" | "showPage">;
@@ -79,6 +82,7 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
   }
 
   function keep(): void {
+    player.settlePlace();
     const place: KeptPlace = {
       playing: player.place() ?? pending,
       admin: admin.open.peek() ? admin.page.peek() : null

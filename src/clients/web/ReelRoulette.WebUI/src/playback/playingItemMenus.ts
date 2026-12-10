@@ -1,4 +1,4 @@
-import { BULK_FLAG_ACTIONS, EDIT_METADATA, SHOW_INFO, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
+import { BULK_FLAG_ACTIONS, CLEAR_PLAYBACK_STATS, EDIT_METADATA, SHOW_INFO, summarizeLoaded, type BulkTarget } from "../library/bulkActions";
 import type { FileLocation } from "../library/fileLocation";
 import type { Library } from "../library/library";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
@@ -139,7 +139,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
         ...(known ? [{ ...EDIT_METADATA, onPick: () => void options.editMetadata(known) }] : []),
         showInfo,
         ...bulk.fetchFromTmdbItems(target, summary),
-        bulk.clearPlaybackStatsItem(target, summary)
+        bulk.clearItem(CLEAR_PLAYBACK_STATS, target, summary)
       ],
       fileItems(item),
       [bulk.deleteFilesItem(target)]

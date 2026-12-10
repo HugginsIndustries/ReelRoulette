@@ -58,6 +58,10 @@ export interface ServerConnectionEvents {
   itemsRemoved: EventListener<"itemsRemoved">;
   /** An item's play was recorded, on this device or another. */
   playbackRecorded: EventListener<"playbackRecorded">;
+  /** Where a video was left was saved or cleared, on this device or another, once the place settled. */
+  resumePositionChanged: EventListener<"resumePositionChanged">;
+  /** Clear resume points… cleared videos' places, on this device or another. */
+  resumePositionsCleared: EventListener<"resumePositionsCleared">;
   /** Items gained or lost tags, as a tag edit, a tag apply, or Auto Tag changed them. */
   itemTagsChanged: EventListener<"itemTagsChanged">;
   /** A fetch from TMDB saved or removed movies' posters. */
@@ -165,6 +169,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     itemMetadataChanged: [],
     itemsRemoved: [],
     playbackRecorded: [],
+    resumePositionChanged: [],
+    resumePositionsCleared: [],
     itemTagsChanged: [],
     itemPostersChanged: [],
     tagCatalogChanged: [],
@@ -551,6 +557,12 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         playbackRecorded(payload) {
           emit("playbackRecorded", payload);
+        },
+        resumePositionChanged(payload) {
+          emit("resumePositionChanged", payload);
+        },
+        resumePositionsCleared(payload) {
+          emit("resumePositionsCleared", payload);
         },
         itemTagsChanged(payload) {
           emit("itemTagsChanged", payload);

@@ -18,6 +18,7 @@ public sealed class PosterRouteTests : IDisposable
 {
     private readonly string _appData = Path.Combine(Path.GetTempPath(), "reelroulette-poster-route-tests", Guid.NewGuid().ToString("N"));
     private readonly MoviePosterStore _posters;
+    private readonly ResumePositionService _resume;
     private readonly LibraryOperationsService _operations;
     private readonly LibraryProfileService _profiles;
     private readonly RefreshPipelineService _refresh;
@@ -39,6 +40,7 @@ public sealed class PosterRouteTests : IDisposable
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, _appData);
         _posters = new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(_appData));
         _operations = new LibraryOperationsService(host, log);
+        _resume = ResumeTestSupport.Service(host, _appData);
         _profiles = new LibraryProfileService(host, state);
         _refresh = new RefreshPipelineService(
             state,
@@ -47,6 +49,7 @@ public sealed class PosterRouteTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log, posters: _posters),
+            new VideoProbeService(),
             _appData);
     }
 
@@ -154,7 +157,7 @@ public sealed class PosterRouteTests : IDisposable
     /// <summary>The first page of the library query, each item by its id.</summary>
     private Dictionary<string, JsonObject> QueryItems()
     {
-        var result = ServerHostComposition.QueryLibrary(new LibraryQueryRequest(), _operations, _refresh, _posters, _profiles);
+        var result = ServerHostComposition.QueryLibrary(new LibraryQueryRequest(), _operations, _refresh, _posters, _resume, _profiles);
         var body = Assert.IsType<JsonObject>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
         return body["items"]!.AsArray().Cast<JsonObject>().ToDictionary(item => item["id"]!.GetValue<string>());
     }

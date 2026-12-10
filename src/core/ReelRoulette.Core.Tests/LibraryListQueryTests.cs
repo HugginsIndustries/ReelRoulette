@@ -1335,6 +1335,7 @@ public sealed class LibraryListQueryTests
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log),
+            new VideoProbeService(),
             appData);
     }
 
@@ -1384,25 +1385,6 @@ public sealed class LibraryListQueryTests
         if (tags is { Count: > 0 })
         {
             Assert.True(session.ApplyItemTagEdits([id], Ids(session, [.. tags]), []));
-        }
-    }
-
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "reelroulette-list-query", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Dispose()
-        {
-            if (Directory.Exists(Path))
-            {
-                Directory.Delete(Path, recursive: true);
-            }
         }
     }
 }

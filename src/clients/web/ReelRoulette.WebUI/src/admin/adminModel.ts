@@ -12,6 +12,8 @@ type RefreshSettingsSnapshot = components["schemas"]["RefreshSettingsSnapshot"];
 type RefreshSettingsUpdateRequest = components["schemas"]["RefreshSettingsUpdateRequest"];
 type BackupSettingsSnapshot = components["schemas"]["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = components["schemas"]["BackupSettingsUpdateRequest"];
+type ResumeSettingsSnapshot = components["schemas"]["ResumeSettingsSnapshot"];
+type ResumeSettingsUpdateRequest = components["schemas"]["ResumeSettingsUpdateRequest"];
 type ServerUpdateStatusResponse = components["schemas"]["ServerUpdateStatusResponse"];
 type ServerUpdatePhase = components["schemas"]["ServerUpdatePhase"];
 type SseClientInfoSnapshot = components["schemas"]["SseClientInfoSnapshot"];
@@ -184,7 +186,7 @@ export interface RefreshValues {
   autoRefresh: boolean;
   interval: string;
   rescanLoudness: boolean;
-  rescanDuration: boolean;
+  reprobeVideos: boolean;
   parallelism: string;
 }
 
@@ -193,7 +195,7 @@ export function refreshValues(settings: RefreshSettingsSnapshot): RefreshValues 
     autoRefresh: settings.autoRefreshEnabled,
     interval: String(settings.autoRefreshIntervalMinutes),
     rescanLoudness: settings.forceRescanLoudness,
-    rescanDuration: settings.forceRescanDuration,
+    reprobeVideos: settings.forceReprobeVideos,
     parallelism: String(settings.fingerprintScanMaxDegreeOfParallelism)
   };
 }
@@ -219,7 +221,7 @@ export function refreshSettingsChanges(loaded: RefreshSettingsSnapshot, values: 
   if (values.autoRefresh !== loaded.autoRefreshEnabled) changes.autoRefreshEnabled = values.autoRefresh;
   if (interval !== loaded.autoRefreshIntervalMinutes) changes.autoRefreshIntervalMinutes = interval;
   if (values.rescanLoudness !== loaded.forceRescanLoudness) changes.forceRescanLoudness = values.rescanLoudness;
-  if (values.rescanDuration !== loaded.forceRescanDuration) changes.forceRescanDuration = values.rescanDuration;
+  if (values.reprobeVideos !== loaded.forceReprobeVideos) changes.forceReprobeVideos = values.reprobeVideos;
   if (parallelism !== loaded.fingerprintScanMaxDegreeOfParallelism) changes.fingerprintScanMaxDegreeOfParallelism = parallelism;
   return changes;
 }
@@ -268,6 +270,57 @@ export function backupSettingsChanges(loaded: BackupSettingsSnapshot, values: Ba
   if (gap !== loaded.minimumBackupGapMinutes) changes.minimumBackupGapMinutes = gap;
   if (count !== loaded.numberOfBackups) changes.numberOfBackups = count;
   if (dailyDays !== loaded.dailyBackupDays) changes.dailyBackupDays = dailyDays;
+  return changes;
+}
+
+// ---- Resume ----
+
+/** The resume settings as the Resume card's fields hold them, the numbers as typed. */
+export interface ResumeValues {
+  enabled: boolean;
+  startWindow: string;
+  endWindow: string;
+  minimumLength: string;
+  retentionDays: string;
+}
+
+export function resumeValues(settings: ResumeSettingsSnapshot): ResumeValues {
+  return {
+    enabled: settings.enabled,
+    startWindow: String(settings.startWindowPercent),
+    endWindow: String(settings.endWindowPercent),
+    minimumLength: String(settings.minimumLengthMinutes),
+    retentionDays: String(settings.retentionDays)
+  };
+}
+
+/** The start or the end window, in percent of the video, within the range the server clamps both to. */
+export function resumeWindowProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 0, 50, "percent");
+}
+
+/** The length below which a video keeps no place, in minutes, within the range the server clamps it to; 0 keeps one for every video. */
+export function resumeMinimumLengthProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 0, 600, "minutes");
+}
+
+/** How long a place is kept after it was last saved, in days, within the range the server clamps it to. */
+export function resumeRetentionDaysProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1, 3650, "days");
+}
+
+/** The resume settings save for `values`: only the fields whose value differs from the settings as loaded. */
+export function resumeSettingsChanges(loaded: ResumeSettingsSnapshot, values: ResumeValues): ResumeSettingsUpdateRequest {
+  const changes: ResumeSettingsUpdateRequest = {};
+  const startWindow = Number(values.startWindow.trim());
+  const endWindow = Number(values.endWindow.trim());
+  const minimumLength = Number(values.minimumLength.trim());
+  const retentionDays = Number(values.retentionDays.trim());
+  if (values.enabled !== loaded.enabled) changes.enabled = values.enabled;
+  if (startWindow !== loaded.startWindowPercent) changes.startWindowPercent = startWindow;
+  if (endWindow !== loaded.endWindowPercent) changes.endWindowPercent = endWindow;
+  if (minimumLength !== loaded.minimumLengthMinutes) changes.minimumLengthMinutes = minimumLength;
+  if (retentionDays !== loaded.retentionDays) changes.retentionDays = retentionDays;
   return changes;
 }
 

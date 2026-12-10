@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, clearQuestion, clearedText } from "../../library/bulkActions";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -217,6 +218,7 @@ function serveLibrary(server: FakeServer, items: LibraryRow[]): FakeLibrary {
       blacklistedCount: named.filter((item) => item.isBlacklisted).length,
       playedCount: named.filter((item) => item.playCount > 0 || (item as Record<string, unknown>).lastPlayedUtc != null).length,
       inMovieSourceCount: named.filter((item) => movieSources.has(item.sourceId)).length,
+      resumeCount: named.filter((item) => (item as Record<string, unknown>).resumePosition != null).length,
       details: null
     });
   });
@@ -1318,6 +1320,55 @@ describe("tile patching", () => {
     expect(after).toHaveLength(tiles.length);
     after.forEach((element, index) => expect(element).toBe(tiles[index]));
   });
+
+  it("a resume position event adds, changes, and removes only that tile's bar, reading nothing again, and the tile follows it while the Library tab is closed", async () => {
+    const { page, library } = await mountLibrary([
+      libraryItem(1, { resumePosition: { positionSeconds: 15, durationSeconds: 60 } }),
+      libraryItem(2),
+      libraryItem(3)
+    ]);
+    await openLibrary();
+    const queries = library.queries().length;
+    const barWidth = (itemId: string) => tile(itemId)!.querySelector<HTMLElement>(".library-grid-tile-resume")?.style.width ?? null;
+    expect([barWidth("item-1"), barWidth("item-2"), barWidth("item-3")]).toEqual(["25%", null, null]);
+    const onlyIn = (records: MutationRecord[], itemId: string) =>
+      records.length > 0 && records.every((record) => tile(itemId)!.contains(record.target));
+
+    const added = await gridChangesBy(() =>
+      page.stream().emit("resumePositionChanged", 2, { itemId: "item-2", position: { positionSeconds: 30, durationSeconds: 60 } })
+    );
+    expect(onlyIn(added, "item-2")).toBe(true);
+    const changed = await gridChangesBy(() =>
+      page.stream().emit("resumePositionChanged", 3, { itemId: "item-1", position: { positionSeconds: 45, durationSeconds: 60 } })
+    );
+    expect(onlyIn(changed, "item-1")).toBe(true);
+    expect([barWidth("item-1"), barWidth("item-2"), barWidth("item-3")]).toEqual(["75%", "50%", null]);
+
+    await closeLibrary();
+    page.stream().emit("resumePositionChanged", 4, { itemId: "item-1", position: null });
+    await flush();
+    await openLibrary();
+    expect([barWidth("item-1"), barWidth("item-2"), barWidth("item-3")]).toEqual([null, "50%", null]);
+    expect(library.queries()).toHaveLength(queries);
+  });
+
+  it("Clear resume points… on any device drops the cleared tiles' bars, reading nothing again", async () => {
+    const place = { positionSeconds: 15, durationSeconds: 60 };
+    const { page, library } = await mountLibrary([
+      libraryItem(1, { resumePosition: place }),
+      libraryItem(2, { resumePosition: place }),
+      libraryItem(3, { resumePosition: place })
+    ]);
+    await openLibrary();
+    const queries = library.queries().length;
+    const bars = () => ["item-1", "item-2", "item-3"].map((itemId) => tile(itemId)!.querySelector(".library-grid-tile-resume") !== null);
+
+    page.stream().emit("resumePositionsCleared", 2, { itemIds: ["item-1", "item-3", "item-9"] });
+    await flush();
+
+    expect(bars()).toEqual([false, true, false]);
+    expect(library.queries()).toHaveLength(queries);
+  });
 });
 
 describe("playing a tile", () => {
@@ -2350,7 +2401,7 @@ function itemsInEveryState(count: number): LibraryRow[] {
   const items = libraryItems(count);
   items[count - 3] = { ...items[count - 3]!, isFavorite: true };
   items[count - 2] = { ...items[count - 2]!, isBlacklisted: true };
-  items[count - 1] = { ...items[count - 1]!, playCount: 2 };
+  items[count - 1] = libraryItem(count, { playCount: 2, resumePosition: { positionSeconds: 30, durationSeconds: 120 } });
   return items;
 }
 
@@ -2368,6 +2419,7 @@ async function selectAllItems(
     server.on("POST", "/api/bulk/item-state", () => json({ count: ANSWERED }));
     server.on("POST", "/api/bulk/rating", () => json({ count: ANSWERED }));
     server.on("POST", "/api/playback/clear-stats", () => json({ count: ANSWERED }));
+    server.on("POST", "/api/resume/clear", () => json({ count: ANSWERED }));
     setup(server);
   });
   await openLibrary();
@@ -2457,7 +2509,7 @@ type SummaryDetails = components["schemas"]["LibraryItemSummaryDetails"];
 function summaryAnswer(
   request: SummaryRequest,
   details: Partial<SummaryDetails> = {},
-  counts: { favoriteCount?: number; playedCount?: number } = {}
+  counts: { favoriteCount?: number; playedCount?: number; resumeCount?: number } = {}
 ): Response {
   const none = { mixed: false, value: null };
   return json({
@@ -2465,6 +2517,7 @@ function summaryAnswer(
     favoriteCount: 0,
     blacklistedCount: 0,
     playedCount: 0,
+    resumeCount: 0,
     ...counts,
     details: request.details
       ? {
@@ -2507,7 +2560,7 @@ function otherDevicePopups(): string[] {
 
 describe("bulk actions", () => {
   it("Selection actions lists its actions, each enabled", async () => {
-    // A favorite, a blacklisted item, and a played one, so every action applies to them.
+    // A favorite, a blacklisted item, and a played one with a resume point, so every action applies to them.
     await mountLibrary(itemsInEveryState(3));
     await openLibrary();
     await click(check("item-1"));
@@ -2527,6 +2580,7 @@ describe("bulk actions", () => {
         "Edit metadata…",
         "Show info",
         "Clear playback stats…",
+        "Clear resume points…",
         "Delete files…"
       ])
     );
@@ -2868,7 +2922,7 @@ describe("bulk actions", () => {
     await selectAllItems();
     await pickAction("Clear playback stats…");
     expect(selectionMenu().hidden).toBe(true);
-    expect(findDialog(`Clear playback stats for ${grouped(MATCHING)} items?`)).not.toBeNull();
+    expect(findDialog(clearQuestion(CLEAR_PLAYBACK_STATS, MATCHING))).not.toBeNull();
   });
 
   it("favorites and the blacklist each send one request for every selected item, loaded or not, and say so with the count the server answered", async () => {
@@ -2991,16 +3045,32 @@ describe("bulk actions", () => {
   it("Clear playback stats… asks first, with Cancel focused and a red Clear, then clears every selected item's stats", async () => {
     const { server, ids } = await selectAllItems();
     await pickAction("Clear playback stats…");
-    let confirm = dialogWith(`Clear playback stats for ${grouped(MATCHING)} items?`);
+    let confirm = dialogWith(clearQuestion(CLEAR_PLAYBACK_STATS, MATCHING));
     expect(document.activeElement).toBe(buttonIn(confirm, "Cancel"));
     await click(buttonIn(confirm, "Cancel"));
     expect(server.requests("POST", "/api/playback/clear-stats")).toEqual([]);
 
     await pickAction("Clear playback stats…");
-    confirm = dialogWith(`Clear playback stats for ${grouped(MATCHING)} items?`);
+    confirm = dialogWith(clearQuestion(CLEAR_PLAYBACK_STATS, MATCHING));
     await click(buttonIn(confirm, "Clear"));
     expect(server.requests("POST", "/api/playback/clear-stats").map((call) => call.body)).toEqual([{ itemIds: ids }]);
-    await waitFor(() => expect(popupsShown()).toEqual([`Cleared playback stats for ${grouped(ANSWERED)} items.`]));
+    await waitFor(() => expect(popupsShown()).toEqual([clearedText(CLEAR_PLAYBACK_STATS, ANSWERED)]));
+  });
+
+  it("Clear resume points… asks first, with Cancel focused and a red Clear, then clears every selected item's resume point, apart from its stats", async () => {
+    const { server, ids } = await selectAllItems();
+    await pickAction("Clear resume points…");
+    let confirm = dialogWith(clearQuestion(CLEAR_RESUME_POINTS, MATCHING));
+    expect(document.activeElement).toBe(buttonIn(confirm, "Cancel"));
+    await click(buttonIn(confirm, "Cancel"));
+    expect(server.requests("POST", "/api/resume/clear")).toEqual([]);
+
+    await pickAction("Clear resume points…");
+    confirm = dialogWith(clearQuestion(CLEAR_RESUME_POINTS, MATCHING));
+    await click(buttonIn(confirm, "Clear"));
+    expect(server.requests("POST", "/api/resume/clear").map((call) => call.body)).toEqual([{ itemIds: ids }]);
+    expect(server.requests("POST", "/api/playback/clear-stats")).toEqual([]);
+    await waitFor(() => expect(popupsShown()).toEqual([clearedText(CLEAR_RESUME_POINTS, ANSWERED)]));
   });
 
   it("names a failed action in plain words with the server's reason", async () => {
@@ -3021,7 +3091,7 @@ describe("bulk actions", () => {
     expect(openNotices()).toEqual([`Rating update failed: ${reason}`]);
     await closeNotices();
     await pickAction("Clear playback stats…");
-    await click(buttonIn(dialogWith(`Clear playback stats for ${grouped(MATCHING)} items?`), "Clear"));
+    await click(buttonIn(dialogWith(clearQuestion(CLEAR_PLAYBACK_STATS, MATCHING)), "Clear"));
     expect(openNotices()).toEqual([`Clear playback stats failed: ${reason}`]);
     await closeNotices();
     expect(popupsShown()).toEqual([]);
@@ -3568,9 +3638,9 @@ describe("a tile's menu", () => {
     expect([currentStyle(host).position, currentStyle(host).zIndex]).toEqual(["fixed", "1500"]);
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(
-      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy title", "Copy name", "Copy path", "Delete file…"])
+      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Copy title", "Copy name", "Copy path", "Delete file…"])
     );
-    expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, "No playback stats to clear"]);
+    expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, CLEAR_PLAYBACK_STATS.nothingReason]);
     expect(ringed("item-1")).toBe(true);
     expect(stylesheetText()).toMatch(/\.library-grid-tile\.is-menu-target::after \{[^}]*border:/);
     // Its items come from the loaded tile, so it asks the server nothing.
@@ -3745,9 +3815,9 @@ describe("a tile's menu", () => {
     await flush();
     expect(server.requests("POST", "/api/library/item-summary").map((call) => call.body)).toEqual([{ itemIds: ids }]);
     expect(menuLabels(contextMenuShown()!)).toEqual(
-      new Set(["Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Delete files…"])
+      new Set(["Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Delete files…"])
     );
-    expect(menuItemIn(contextMenuShown()!, "Clear playback stats…").title).toBe("No playback stats to clear");
+    expect(menuItemIn(contextMenuShown()!, "Clear playback stats…").title).toBe(CLEAR_PLAYBACK_STATS.nothingReason);
   });
 });
 
@@ -3816,9 +3886,30 @@ describe("a menu on one item's file", () => {
 
     expect(fileItems(await selectionActions())).toEqual(["Copy title", "Copy name", "Copy path", "Show in File Manager", "Delete file…"]);
     expect(server.requests("POST", "/api/library/item").map((call) => call.body)).toEqual([{ id: "item-1" }]);
-    expect(server.requests("POST", "/api/library/item-summary")).toEqual([]);
+    expect(server.requests("POST", "/api/library/item-summary").map((call) => call.body)).toEqual([{ itemIds: ["item-1"] }]);
     await click(menuItemIn(selectionMenu(), "Copy title"));
     await waitFor(() => expect(writeText.mock.calls).toEqual([["Rooftop at sunset"]]));
+  });
+
+  it("Selection actions on one selected item whose tile isn't loaded offers Clear resume points… while the server says it has a place", async () => {
+    const items = [libraryItem(1, { resumePosition: { positionSeconds: 30, durationSeconds: 120 } }), ...libraryItems(MATCHING).slice(1)];
+    const { library } = await mountLibrary(items, (fake, served) => {
+      // The single-item read carries no resume point, as the server's doesn't: only the list query adds one.
+      fake.on("POST", "/api/library/item", (call) => {
+        const { resumePosition: _place, ...read } = served.items.find((item) => item.id === call.body?.id) as Record<string, unknown>;
+        return json(read);
+      });
+    });
+    await openLibrary();
+    await click(check("item-1"));
+    library.items = [...library.items].reverse();
+    await click(directionButton());
+    await waitFor(() => expect(tile(`item-${MATCHING}`)).not.toBeNull());
+    expect(tile("item-1")).toBeNull();
+
+    await selectionActions();
+
+    expect(menuItemIn(selectionMenu(), "Clear resume points…").disabled).toBe(false);
   });
 
   it("Selection actions on one selected item whose read fails has every add and remove, Fetch from TMDB, and no file items, and logs it", async () => {
@@ -3846,6 +3937,7 @@ describe("a menu on one item's file", () => {
         // Whether the item is in a source of movies is unknown, so the menu offers it, as it does every add and remove.
         "Fetch from TMDB",
         "Clear playback stats…",
+        "Clear resume points…",
         "Delete file…"
       ])
     );

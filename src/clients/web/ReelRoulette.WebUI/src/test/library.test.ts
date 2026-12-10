@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PLAYBACK_REQUEST_TIMEOUT_MS, unauthorizedLogText } from "../api/serverRequest";
 import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
-import type { BulkTarget, InfoTarget } from "../library/bulkActions";
+import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, type BulkTarget, type ClearAction, type InfoTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
 import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
@@ -24,6 +24,11 @@ import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 import type { components } from "../types/openapi.generated";
 import { testItemResponse, testSource } from "./contractFixtures";
 
+/** A clear action as a menu lists it while it is disabled, with its reason. */
+function disabledLabel(action: ClearAction): string {
+  return `${action.label} (${action.nothingReason})`;
+}
+
 const PLAYED: PlayingItem = {
   id: "/media/clip 1.mp4",
   itemId: "item-1",
@@ -33,7 +38,8 @@ const PLAYED: PlayingItem = {
   mediaUrl: "/api/media/item-1?token=t",
   isFavorite: false,
   isBlacklisted: false,
-  rating: null
+  rating: null,
+  resumePosition: null
 };
 
 function json(body: unknown, status = 200): Response {
@@ -821,7 +827,7 @@ describe("search and sort", () => {
 const PLAIN = { onCheck: false, shiftKey: false, ctrlKey: false, metaKey: false };
 
 describe("play", () => {
-  it("a tile's play waits for the profile's values and counts as they say, and starts nothing when they can't be read, saying why", async () => {
+  it("a tile's play waits for the profile's values and plays as they say, and starts nothing when they can't be read, saying why", async () => {
     const loads: ((load: ProfileLoad) => void)[] = [];
     const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => new Promise((resolve) => loads.push(resolve)) } });
     t.replies.set("/api/play/item-1", () => json(PLAYED));
@@ -837,31 +843,23 @@ describe("play", () => {
     t.library.clickTile("item-1", PLAIN);
     await settle();
     expect([loads.length, t.requests("/api/play/item-1")]).toEqual([3, []]);
-    enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "developer.dontRecordPlays": true, "playback.playBehavior": "jump" } }));
+    enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "playback.playBehavior": "jump" } }));
     t.store.history.value = [{ ...PLAYED, itemId: "item-9" }, { ...PLAYED, itemId: "item-8" }];
     t.store.historyIndex.value = 0;
     loads.at(-1)!({ loaded: true });
     await settle();
-    expect(t.requests("/api/play/item-1").map((request) => request.body.recordPlayback)).toEqual([false]);
+    expect(t.requests("/api/play/item-1")).toHaveLength(1);
     expect(t.store.history.value.map((item) => item.itemId)).toEqual(["item-9", "item-8", PLAYED.itemId]);
   });
 
-  it("counts no tile's play that doesn't wait for the profile's values", async () => {
-    // The load says they came, though the page still doesn't hold them.
-    const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => Promise.resolve({ loaded: true }) } });
-    t.replies.set("/api/play/item-1", () => json(PLAYED));
-    await t.library.clickTile("item-1", PLAIN);
-    expect(t.requests("/api/play/item-1").map((request) => request.body.recordPlayback)).toEqual([false]);
-  });
-
-  it("joins history, closes the panel as the overlay, and then plays as a library choice, which records no play again", async () => {
+  it("joins history, closes the panel as the overlay, and then plays as a library choice", async () => {
     const t = setup();
     t.replies.set("/api/play/item-1", () => json(PLAYED));
     t.showTab();
 
     await t.library.clickTile("item-1", PLAIN);
 
-    expect(t.requests("/api/play/item-1")[0]!.body).toEqual({ clientId: "client-1", sessionId: "session-1" });
+    expect(t.requests("/api/play/item-1")).toHaveLength(1);
     expect(t.playCalls).toEqual(["current=item-1 closeIfOverlay=1 origin=library"]);
     expect(t.store.history.peek()).toHaveLength(1);
     expect(t.relayed.filter((line) => line.startsWith("playback="))).toEqual([
@@ -1613,7 +1611,21 @@ describe("menus", () => {
 
     await t.library.openTileMenu("item-3", POINT);
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
-    expect(tileMenuItems(t)).toEqual(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Copy title", "Copy name", "Copy path", "Delete file…"]);
+    expect(tileMenuItems(t)).toEqual([
+      "Select",
+      "Remove from favorites",
+      "Add to blacklist",
+      "Rate…",
+      "Edit tags…",
+      "Edit metadata…",
+      "Show info",
+      "Clear playback stats…",
+      disabledLabel(CLEAR_RESUME_POINTS),
+      "Copy title",
+      "Copy name",
+      "Copy path",
+      "Delete file…"
+    ]);
     expect(t.grid.ringed.at(-1)).toBe("item-3");
     expect(t.requests("/api/library/item-summary")).toEqual([]);
 
@@ -1631,7 +1643,8 @@ describe("menus", () => {
       "Edit tags…",
       "Edit metadata…",
       "Show info",
-      "Clear playback stats… (No playback stats to clear)",
+      disabledLabel(CLEAR_PLAYBACK_STATS),
+      disabledLabel(CLEAR_RESUME_POINTS),
       "Copy title",
       "Copy name",
       "Copy path",
@@ -1787,7 +1800,7 @@ describe("menus", () => {
     };
   }
 
-  const ALL_FAVORITES = { count: 250, favoriteCount: 250, blacklistedCount: 0, playedCount: 0, inMovieSourceCount: 0 };
+  const ALL_FAVORITES = { count: 250, favoriteCount: 250, blacklistedCount: 0, playedCount: 0, resumeCount: 0, inMovieSourceCount: 0 };
 
   it("asks the server once what a selection past the loaded tiles is, and opens only with its answer", async () => {
     const t = await selectedPastLoaded();
@@ -1808,7 +1821,8 @@ describe("menus", () => {
       "Edit tags…",
       "Edit metadata…",
       "Show info",
-      "Clear playback stats… (No playback stats to clear)",
+      disabledLabel(CLEAR_PLAYBACK_STATS),
+      disabledLabel(CLEAR_RESUME_POINTS),
       "Delete files…"
     ]);
     expect(t.requests("/api/library/item-summary")).toHaveLength(1);
@@ -1891,7 +1905,8 @@ describe("menus", () => {
         "Edit metadata…",
         "Show info",
         "Fetch from TMDB",
-        "Clear playback stats… (No playback stats to clear)",
+        disabledLabel(CLEAR_PLAYBACK_STATS),
+        disabledLabel(CLEAR_RESUME_POINTS),
         "Copy title",
         "Copy name",
         "Copy path",
@@ -2020,6 +2035,7 @@ describe("menus", () => {
       // Whether the items are in a source of movies is unknown, so the menu offers it, as it does every add and remove.
       "Fetch from TMDB",
       "Clear playback stats…",
+      "Clear resume points…",
       "Delete files…"
     ]);
     expect(t.relayed).toContain("library=item-summary-failed status=503");
