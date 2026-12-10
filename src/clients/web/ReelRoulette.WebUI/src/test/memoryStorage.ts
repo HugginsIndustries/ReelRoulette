@@ -22,6 +22,9 @@ export function memoryStorage(initial: Record<string, string> | Map<string, stri
     setItem(key, value) {
       writtenKeys.push(key);
       values.set(key, value);
+    },
+    removeItem(key) {
+      values.delete(key);
     }
   };
 }

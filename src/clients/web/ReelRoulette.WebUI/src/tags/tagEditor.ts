@@ -1,4 +1,4 @@
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { BulkTarget } from "../library/bulkActions";
@@ -173,6 +173,11 @@ export interface TagEditor {
   readonly isOpen: ReadonlySignal<boolean>;
   /** Null before the editor first opens. */
   readonly view: ReadonlySignal<TagEditorView | null>;
+  /**
+   * A reload would lose what the editor holds beyond its unsaved changes: a new tag's name typed, or Edit Tag, Edit
+   * Category, or New Category open.
+   */
+  readonly holdsReload: ReadonlySignal<boolean>;
   /** Moves to the footer's new tag name, which New tag in this category does. */
   readonly reveal: FieldReveal<"newTag">;
 
@@ -280,7 +285,7 @@ export interface TagEditorOptions {
   api: AppApi;
   connection: Pick<ServerConnection, "on">;
   /** The library's tiles, which a save changes, and its selection, which Edit tags… can point the tab at. */
-  library: Pick<Library, "session" | "selection">;
+  library: Pick<Library, "session" | "selection" | "loadedItem">;
   /** This device's memory, for the categories expanded. */
   device: DeviceStore;
   /** The in-app dialogs, for the confirmations and the notices of what failed. */
@@ -885,6 +890,10 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   const editor: TagEditor = {
     isOpen,
     view,
+    holdsReload: computed(() => {
+      const shown = view.value;
+      return shown !== null && (shown.newTagName.trim() !== "" || shown.editing || shown.categoryEdit !== null || shown.newCategory !== null);
+    }),
     reveal,
 
     open() {
@@ -917,7 +926,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
         update({ itemTagChanges: new Map() });
       }
       const itemIds = several ? library.selection.ids() : [bulk.itemId];
-      const tile = several ? undefined : library.session.snapshot().items.find((item) => item.id === bulk.itemId);
+      const tile = several ? null : library.loadedItem(bulk.itemId);
       const change: Partial<TagEditorState> = {
         target: several ? { kind: "selection", live: true } : { kind: "item" },
         itemIds,

@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### M15a - Seamless Reloads with Stop and Clear Selection
+
+- Stop ends playback from the playing item's menus and an icon button on the Info tab's Current file card, putting the player back as a fresh page has it, and Current file then says "Nothing is playing.", on a fresh page too (the developer's: "Nothing is playing.").
+- Selected file follows the Library's selection, with Clear selection on its card, and Show info or Edit metadata… on a tile makes that tile the selection: a selection of one shows and edits as that file, and after Show info a tap on another tile adds it to the selection (the developer's: "Both as built").
+- A reload in the same tab or app window reopens what was playing at its place, counting no play, and the admin section on its page. A video Auto-Pause held stays held until what covers the player goes, and the place is read once and kept as the tab hides, so a restored Android tab doesn't reopen an old place.
+- A page reloads itself onto a new server build once a reload would lose nothing, a playing video included, and shows the update notice while unsaved changes, typed text, an open dialog, or a request on its way hold it.
+- The WebUI's bundle passed Vite's 500 kB chunk-size warning, 499.33 kB on main and 504.61 kB after (measured 2026-12-09 on the CachyOS desktop), and `TODO.md` records splitting it.
+- The developer tested the branch on a copy of their data through `run-server.ps1`: Stop, the selection with Show info, reloading mid-video on the desktop and the iPad, and the page's own reload onto the installed build ("Test passed").
+
 ### Docs: Rework v0.17.0's plan: seamless reloads first, session routes with the decision engine, resume positions on tiles, and a probe stage
 
 - A check of v0.17.0's plan against the code reworked the release. Seamless Reloads with Stop and Clear Selection moves to the front as M15a, since its traps describe today's play request, which later milestones change (the developer's: "1 - First"), and drops its release check, since its spot check on a copy covers a page reloading across an update (the developer's: "1 - Drop the check"). The rest renumber after it, from M15b to M15f2.

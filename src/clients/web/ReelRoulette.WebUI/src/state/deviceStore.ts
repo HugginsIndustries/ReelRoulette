@@ -1,3 +1,5 @@
+import { readStoredJson, writeStoredJson } from "./storedJson";
+
 /** Where each setting is kept in the browser's storage: this prefix, then the setting's key. */
 const KEY_PREFIX = "rr_device.";
 
@@ -24,7 +26,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** The parts of the browser's storage the WebUI uses. */
-export type DeviceStorage = Pick<Storage, "getItem" | "setItem">;
+export type DeviceStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /**
  * The browser's `localStorage` or `sessionStorage`, or null where the page can't reach it, as when the browser blocks
@@ -33,7 +35,9 @@ export type DeviceStorage = Pick<Storage, "getItem" | "setItem">;
 export function browserStorage(name: "localStorage" | "sessionStorage"): DeviceStorage | null {
   try {
     const candidate = (globalThis as Record<string, unknown>)[name] as Partial<DeviceStorage> | null | undefined;
-    return candidate && typeof candidate.getItem === "function" && typeof candidate.setItem === "function" ? (candidate as DeviceStorage) : null;
+    return candidate && typeof candidate.getItem === "function" && typeof candidate.setItem === "function" && typeof candidate.removeItem === "function"
+      ? (candidate as DeviceStorage)
+      : null;
   } catch {
     return null;
   }
@@ -41,25 +45,8 @@ export function browserStorage(name: "localStorage" | "sessionStorage"): DeviceS
 
 export function createDeviceStore(storage: DeviceStorage | null): DeviceStore {
   return {
-    read(key, fallback, accept) {
-      try {
-        const raw = storage?.getItem(KEY_PREFIX + key);
-        if (raw === null || raw === undefined) {
-          return fallback;
-        }
-        const value: unknown = JSON.parse(raw);
-        return accept(value) ? value : fallback;
-      } catch {
-        return fallback;
-      }
-    },
-
-    write(key, value) {
-      try {
-        storage?.setItem(KEY_PREFIX + key, JSON.stringify(value));
-      } catch {
-        // Storage can be full, or refused in a private window; the setting then lasts until the page closes.
-      }
-    }
+    read: (key, fallback, accept) => readStoredJson(storage, KEY_PREFIX + key, fallback, accept),
+    // A setting the browser refuses to store lasts until the page closes.
+    write: (key, value) => writeStoredJson(storage, KEY_PREFIX + key, value)
   };
 }

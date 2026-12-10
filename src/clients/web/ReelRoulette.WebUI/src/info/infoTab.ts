@@ -8,6 +8,7 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import type { LibrarySelection } from "../library/librarySelection";
 import type { LoudnessNormalization } from "../playback/loudnessNormalization";
 import { playingFileName, playingName } from "../playback/nowPlaying";
+import type { Player } from "../playback/player";
 import type { PlayingDetails } from "../playback/playingDetails";
 import { showsSource } from "../profiles/profileModel";
 import type { ItemRatings } from "../rating/itemRatings";
@@ -43,12 +44,6 @@ import type { EditedItems, EditedSection, MetadataEditor } from "./metadataEdito
 /** An item an item or bulk event names, with its source. */
 type ItemInSource = Pick<ServerEventPayloads["itemStateChanged"], "itemId" | "sourceId">;
 
-/**
- * What Selected file shows: one file, which Show info or Edit metadata… on a tile chose, as it gave it and then as each
- * load reads it, or the items Show info or Edit metadata… on the selection chose, `live` while it follows the selection.
- */
-type SelectedTarget = { kind: "item"; item: LibraryProjectionItem } | { kind: "several"; itemIds: readonly string[]; live: boolean };
-
 /** What an editor opened on `item` edits: the item, named and with its values as they are now. */
 function itemEdit(item: LibraryProjectionItem): EditedItems {
   return {
@@ -62,14 +57,14 @@ function itemEdit(item: LibraryProjectionItem): EditedItems {
 }
 
 /**
- * The panel's Info tab: the playing file's info, that of the selected file, which Show info in the library's menus
- * chose, and the library's stats. It loads only while it shows: showing it loads once, and while it shows, a new playing
- * item, a new selected file, and the server's events load again, a burst of them once. A failed load keeps what the tab
- * showed; with nothing loaded yet, the Library section says why. Nothing loads while the server runs without a
- * library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was
- * waiting. Under a file's name and path, its rating shows and is set once its info loads. The selected
- * file stays until another is selected, the profile is switched, or a load finds it has left the library. Show exact
- * times, which this device remembers, shows both files' times themselves in place of how long ago they were.
+ * The panel's Info tab: the playing file's info, that of the Library tab's selection, and the library's stats. It loads
+ * only while it shows: showing it loads once, and while it shows, a new playing item, a change to the selection, and the
+ * server's events load again, a burst of them once. A failed load keeps what the tab showed; with nothing loaded yet,
+ * the Library section says why. Nothing loads while the server runs without a library or asks for pairing, nor once the
+ * connection stops, as when the app unmounts, not even a load that was waiting. Under a file's name and path, its
+ * rating shows and is set once its info loads. Selected file follows the selection as it changes, whether or not the
+ * tab shows, and shows nothing once it ends. Show exact times, which this device remembers, shows both files' times
+ * themselves in place of how long ago they were.
  */
 export interface InfoTab {
   readonly view: ReadonlySignal<InfoView>;
@@ -82,17 +77,16 @@ export interface InfoTab {
   /** The tab hides: nothing loads until it shows again. */
   close(): void;
   /**
-   * Show info on the selection or a tile's item, once the tab shows: makes it what Selected file shows, after asking to
-   * discard the changes its editor holds for other items, and scrolls to it. A selection is followed while it lasts and
-   * kept once it ends.
+   * Show info on the selection or a tile's item, once the tab shows: after asking to discard the changes Selected file's
+   * editor holds for other items, makes a tile's item the Library's selection, and scrolls to Selected file.
    */
   select(target: InfoTarget): Promise<void>;
   /** Edit on a section: opens its metadata editor on what it shows, once its info has loaded. */
   edit(section: EditedSection): void;
   /**
-   * Edit metadata… on the selection or a tile's item, once the tab shows: makes it what Selected file shows, after
-   * asking to discard the changes its editor holds for other items, opens the editor on it, and scrolls to it. A
-   * selection is followed while it lasts and kept once it ends.
+   * Edit metadata… on the selection or a tile's item, once the tab shows: after asking to discard the changes Selected
+   * file's editor holds for other items, makes a tile's item the Library's selection, opens the editor on it, and
+   * scrolls to Selected file. An editor on the selection follows it while it lasts and keeps its items once it ends.
    */
   editSelected(target: InfoTarget): Promise<void>;
   /**
@@ -100,6 +94,16 @@ export interface InfoTab {
    * menu's read gives it, after asking to discard changes held for another item.
    */
   editPlaying(read: LibraryProjectionItem): Promise<void>;
+  /**
+   * Stop, from Current file or the playing item's menus: stops playback after asking to discard the changes Current
+   * file's editor holds, and closes the editor, so Current file says nothing is playing.
+   */
+  stop(): Promise<void>;
+  /**
+   * Clear selection, on Selected file: ends the Library's selection after asking to discard the changes Selected file's
+   * editor holds, and closes the editor.
+   */
+  clearSelection(): Promise<void>;
   /** Sets the rating of a file the tab shows, or clears it with null. */
   setRating(file: InfoFileView, rating: number | null): void;
   /** Turns Show exact times on or off, which this device remembers. */
@@ -124,38 +128,51 @@ export interface InfoTabOptions {
   device: DeviceStore;
   /** The metadata editors in Current file and Selected file. */
   editor: MetadataEditor;
-  /** The Library tab's selection, which Selected file follows while Edit metadata… on it is what it shows. */
-  selection: Pick<LibrarySelection, "active" | "ids" | "version">;
+  /** The Library tab's selection, which Selected file shows, and which Show info on a tile and Clear selection change. */
+  selection: Pick<LibrarySelection, "active" | "ids" | "version" | "only" | "remove" | "clear">;
+  /** The Library's loaded tile of an item, which a selection of one shows until the tab reads it. */
+  loadedItem: (itemId: string) => LibraryProjectionItem | null;
   /** Asks before an editor's changes are dropped. */
   dialogs: Pick<Dialogs, "confirm">;
+  /** The player, which Stop stops. */
+  player: Pick<Player, "stop">;
 }
 
 const EXACT_TIMES_KEY = "info.exactTimes";
 
-interface LoadedItem {
+/** Current file's read: the playing item's id, and its read, null once it has left the library. */
+interface CurrentRead {
   itemId: string;
   item: LibraryProjectionItem | null;
 }
 
 export function createInfoTab(options: InfoTabOptions): InfoTab {
-  const { store, api, connection, tagCatalog, normalization, enhanced, ratings, playingDetails, device, editor, selection, dialogs } = options;
+  const { store, api, connection, tagCatalog, normalization, enhanced, ratings, playingDetails, device, editor, selection, loadedItem, dialogs, player } =
+    options;
   const isOpen = signal(false);
   const stats = signal<LibraryStats | null>(null);
-  const loadedItem = signal<LoadedItem | null>(null);
-  /** What Selected file shows, or null for nothing. */
-  const selected = signal<SelectedTarget | null>(null);
+  const currentRead = signal<CurrentRead | null>(null);
+  /** The items Selected file shows: the Library tab's selection, or none while nothing is selected. */
+  const selectedIds = signal<readonly string[]>(selectedNow());
+  /**
+   * The item a selection of one shows, as a menu gave it, the Library loaded it, or the tab last read it, or null while
+   * none of them has it. It counts only while it is the one selected item.
+   */
+  const selectedItem = signal<LibraryProjectionItem | null>(null);
   /**
    * The server's summary of the selection Selected file shows, as its last load read it, kept while the selection
    * changes until the next load lands, or null before the first.
    */
   const selectedSummary = signal<ItemSummary | null>(null);
   /**
-   * Counts what Selected file has been made to show, so a summary only lands on the selection its load read: a live
-   * selection that only changes keeps its count.
+   * Counts the selections Selected file has shown, each from its start to its end, so a summary only lands on the
+   * selection its load read: one that only changes keeps its count.
    */
   let selectedChoice = 0;
   /** The selection's ids as a set, for the events that name items, made again when they change. */
   let selectedIdSet: { ids: readonly string[]; set: ReadonlySet<string> } | null = null;
+  /** Selected file's editor edits the selection, so it follows its changes while it lasts. */
+  let editorFollows = false;
   const selectedRequest = signal(0);
   /** Why the last load failed, while the library has never loaded. */
   const failure = signal<string | null>(null);
@@ -195,7 +212,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     void lastPlayedChanged.value;
     let file: InfoView["file"] = null;
     if (playing) {
-      const loaded = loadedItem.value;
+      const loaded = currentRead.value;
       const item = !unavailable && loaded?.itemId === playing.itemId ? loaded.item : null;
       file = {
         itemId: playing.itemId,
@@ -209,8 +226,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
           (item ? null : loaded?.itemId === playing.itemId ? INFO_GONE_REASON : loadFailed.value ? INFO_FAILED_REASON : INFO_LOADING_REASON)
       };
     }
-    const target = selected.value;
-    const chosen = target?.kind === "item" ? target.item : null;
+    const ids = selectedIds.value;
+    const chosen = onlySelected(ids, selectedItem.value);
     const selectedFile = chosen && {
       itemId: chosen.id,
       name: shownName(chosen.metadata.title, chosen.fileName),
@@ -218,7 +235,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       path: chosen.fullPath ?? "",
       // Its own latest play, and no adjustment, which is the playing file's.
       ...fileInfo(unavailable ? null : chosen, (utcMs) => utcMs, null),
-      // Show info gave its info, so only the server's state hides it.
+      // The menu, the Library, or a read gave its info, so only the server's state hides it.
       infoReason: unavailableReason
     };
     let library: InfoLibraryView = { kind: "none" };
@@ -233,10 +250,11 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       library = { kind: "message", text: failure.value };
     }
     let selectedSeveral: InfoSeveralView | null = null;
-    if (target?.kind === "several") {
-      const summary = unavailable ? null : selectedSummary.value;
+    if (ids.length > 0 && !chosen) {
+      // One item not yet read shows as one item, without a summary, which a selection of one doesn't load.
+      const summary = unavailable || ids.length === 1 ? null : selectedSummary.value;
       selectedSeveral = {
-        count: summary?.count ?? target.itemIds.length,
+        count: summary?.count ?? ids.length,
         rows: summary && summaryRows(summary, Date.now(), exactTimes.value),
         tagGroups: summary ? tagGroupsOf(summary.details.tagIds, tagCatalog.catalog.value, store.profileHidden.value) : []
       };
@@ -250,18 +268,18 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     }
     loadFailed.value = false;
     const itemId = store.current.peek()?.itemId || null;
-    const target = selected.peek();
-    const chosen = target?.kind === "item" ? target.item : null;
-    const several = target?.kind === "several" ? target.itemIds : null;
+    const ids = selectedIds.peek();
+    const one = ids.length === 1 ? ids[0]! : null;
+    const several = ids.length > 1 ? ids : null;
     const choice = selectedChoice;
     try {
-      const [loadedStats, item, chosenItem, summary] = await Promise.all([
+      const [loadedStats, item, oneItem, summary] = await Promise.all([
         // The library stats, whose totals count the active profile's sources, or every source for the default profile.
         api.getJson("/api/library/stats", { query: { profileId: store.activeProfileId.peek() ?? undefined } }),
         // An item that has left the library reads as null, so the library still loads: the playing file shows only its
         // name and path, and the selected file none.
         itemId ? readLibraryItem(api, itemId) : null,
-        chosen ? readLibraryItem(api, chosen.id) : null,
+        one ? readLibraryItem(api, one) : null,
         // The selection's figures together, which the server works out, since the selection can hold items this device
         // hasn't loaded.
         several ? api.postJson("/api/library/item-summary", { itemIds: [...several], details: true }) : null,
@@ -271,19 +289,21 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       ]);
       batch(() => {
         stats.value = loadedStats;
-        loadedItem.value = itemId ? { itemId, item } : null;
-        // A file selected, or a profile switched, since the load started keeps its own. A file that has left the
-        // library leaves Selected file.
-        if (chosen && selected.peek() === target) {
-          selected.value = chosenItem && { kind: "item", item: chosenItem };
+        currentRead.value = itemId ? { itemId, item } : null;
+        if (oneItem && onlySelected(selectedIds.peek(), oneItem)) {
+          selectedItem.value = oneItem;
         }
-        // A selection chosen since the load started drops this summary, and waits for its own; one that has only
+        // A selection started since the load started drops this summary, and waits for its own; one that has only
         // changed takes it until the next lands.
-        if (summary?.details && selectedChoice === choice && selected.peek()?.kind === "several") {
+        if (summary?.details && selectedChoice === choice && selectedIds.peek().length > 0) {
           selectedSummary.value = { ...summary, details: summary.details };
         }
         failure.value = null;
       });
+      // A selected item that has left the library leaves the selection, so the Library and Selected file agree.
+      if (one && !oneItem && selectedIds.peek().includes(one)) {
+        selection.remove([one]);
+      }
     } catch (error) {
       // A 401's pairing prompt is the only thing to act on.
       if (error instanceof UnauthorizedError) {
@@ -315,10 +335,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   // An item in a source the active profile hides changes neither its totals nor, unless it plays or is selected, a file
   // the tab shows.
   const affects = (item: ItemInSource) =>
-    showsSource(store.profileSourceIds.peek(), item.sourceId) ||
-    item.itemId === store.current.peek()?.itemId ||
-    item.itemId === selectedItem()?.id ||
-    inSelection(item.itemId);
+    showsSource(store.profileSourceIds.peek(), item.sourceId) || item.itemId === store.current.peek()?.itemId || inSelection(item.itemId);
   const requestFor = (payload: ItemInSource) => {
     if (affects(payload)) request();
   };
@@ -334,76 +351,89 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
   // The library totals count only enabled sources, and of those only the active profile's, so a change to what the
   // profile shows loads them again; the files' tags follow what it hides without a load.
   connection.on("sourceStateChanged", request);
+  // The Library drops its selection on a profile switch itself, which empties Selected file.
   store.on("profileSwitched", () => {
-    choose(null);
     editor.cancel("current");
     editor.cancel("selected");
     request();
   });
-  // While Selected file shows the selection, it follows its changes, loading its summary again while the tab shows, as
-  // it can beside the Library, and once selection ends it keeps its items.
+  // Selected file follows the selection's changes, loading again while the tab shows, as it can beside the Library. An
+  // editor on the selection follows it while it lasts, and keeps its items once it ends.
   selection.version.subscribe(() => {
-    const target = selected.peek();
-    if (target?.kind !== "several" || !target.live) {
-      return;
-    }
-    if (selection.active.peek()) {
-      const itemIds = selection.ids();
-      selected.value = { ...target, itemIds };
-      editor.follow(itemIds);
-      request();
+    const ids = selectedNow();
+    if (ids.length === 0) {
+      selectedChoice += 1;
+      editorFollows = false;
+      batch(() => {
+        selectedIds.value = ids;
+        selectedSummary.value = null;
+      });
     } else {
-      selected.value = { ...target, live: false };
+      if (editorFollows) {
+        editor.follow(ids);
+      }
+      // A selection of one shows the item as the Library has it at once, until the tab reads it.
+      const only = ids.length === 1 && !onlySelected(ids, selectedItem.peek()) ? loadedItem(ids[0]!) : null;
+      batch(() => {
+        if (only) {
+          selectedItem.value = only;
+        }
+        selectedIds.value = ids;
+      });
     }
+    request();
   });
 
-  /** Makes `next` what Selected file shows, dropping the last selection's summary. */
-  function choose(next: SelectedTarget | null): void {
-    selectedChoice += 1;
-    batch(() => {
-      selected.value = next;
-      selectedSummary.value = null;
-    });
-  }
-
-  /** What Selected file shows for a menu's `target`: the item as the menu read it, or the selection, followed. */
-  function targetOf(target: InfoTarget): SelectedTarget {
-    return target.kind === "selection" ? { kind: "several", itemIds: selection.ids(), live: true } : { kind: "item", item: target.item };
-  }
-
-  /** What Selected file's editor edits while it shows `target`. */
-  function editedOf(target: SelectedTarget): EditedItems {
-    return target.kind === "item" ? itemEdit(target.item) : { kind: "several", itemIds: target.itemIds };
+  /** The Library's selection as it is now: its items, or none while nothing is selected. */
+  function selectedNow(): readonly string[] {
+    return selection.active.peek() ? selection.ids() : [];
   }
 
   /**
-   * Makes a menu's `next` what Selected file shows: the selection it already follows keeps its summary while it loads
-   * again, and anything else is chosen anew.
+   * What Selected file's editor edits for a menu's `target`: the item as the menu read it, or the selection.
    */
-  function show(next: SelectedTarget): void {
-    const target = selected.peek();
-    if (next.kind === "several" && target?.kind === "several" && target.live) {
-      selected.value = next;
-    } else {
-      choose(next);
+  function editedOf(target: InfoTarget): EditedItems {
+    return target.kind === "item" ? itemEdit(target.item) : selectionEdit(selection.ids());
+  }
+
+  /**
+   * What Selected file's editor edits for the selection's `ids`: a selection of one as that item, as Selected file shows
+   * it, once the tab or the Library has it, and otherwise the items by their ids.
+   */
+  function selectionEdit(ids: readonly string[]): EditedItems {
+    const one = ids.length === 1 ? (onlySelected(ids, selectedItem.peek()) ?? loadedItem(ids[0]!)) : null;
+    return one ? itemEdit(one) : { kind: "several", itemIds: ids };
+  }
+
+  /** `item`, when it is the selection's one item, which Selected file then shows as a file. */
+  function onlySelected(ids: readonly string[], item: LibraryProjectionItem | null): LibraryProjectionItem | null {
+    return ids.length === 1 && item?.id === ids[0] ? item : null;
+  }
+
+  /**
+   * A menu's `target` becomes what Selected file shows: a tile's item becomes the Library's selection on its own, shown
+   * as the menu read it.
+   */
+  function selectTarget(target: InfoTarget): void {
+    if (target.kind === "item") {
+      selectedItem.value = target.item;
+      selection.only(target.item.id);
     }
+  }
+
+  /** Opens Selected file's editor on `items`, following the selection while they are the selection's. */
+  function openSelectedEditor(items: EditedItems): void {
+    editor.open("selected", items);
+    editorFollows = items.kind === "several";
   }
 
   /** Whether the selection Selected file shows holds `itemId`. */
   function inSelection(itemId: string): boolean {
-    const target = selected.peek();
-    if (target?.kind !== "several") {
-      return false;
-    }
-    if (selectedIdSet?.ids !== target.itemIds) {
-      selectedIdSet = { ids: target.itemIds, set: new Set(target.itemIds) };
+    const ids = selectedIds.peek();
+    if (selectedIdSet?.ids !== ids) {
+      selectedIdSet = { ids, set: new Set(ids) };
     }
     return selectedIdSet.set.has(itemId);
-  }
-
-  function selectedItem(): LibraryProjectionItem | null {
-    const target = selected.peek();
-    return target?.kind === "item" ? target.item : null;
   }
 
   /**
@@ -418,8 +448,7 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     if (editing.kind === "item") {
       return items.kind === "item" && items.itemId === editing.itemId;
     }
-    const target = selected.peek();
-    return items.kind === "several" && target?.kind === "several" && target.live;
+    return items.kind === "several" && section === "selected" && editorFollows;
   }
 
   /** Whether an editor may leave what it edits for `next`: it holds no changes, already edits it, or the user lets them go. */
@@ -457,44 +486,43 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       isOpen.value = false;
     },
     async select(target) {
-      const next = targetOf(target);
-      const items = editedOf(next);
+      const items = editedOf(target);
       if (!(await mayLeave("selected", items))) {
         return;
       }
       // An editor already on these items stays open, with what was typed.
       if (!editsSame("selected", items)) {
         editor.cancel("selected");
+        editorFollows = false;
       }
-      show(next);
+      selectTarget(target);
       await scrollToSelected();
     },
     edit(section) {
       if (section === "current") {
         const playing = store.current.peek();
-        const loaded = loadedItem.peek();
+        const loaded = currentRead.peek();
         if (playing && loaded?.itemId === playing.itemId && loaded.item) {
           editor.open("current", itemEdit(loaded.item));
         }
         return;
       }
-      const target = selected.peek();
-      if (target) {
-        editor.open("selected", editedOf(target));
+      const ids = selectedIds.peek();
+      if (ids.length > 0) {
+        openSelectedEditor(selectionEdit(ids));
       }
     },
     async editSelected(target) {
-      const next = targetOf(target);
-      const items = editedOf(next);
+      const items = editedOf(target);
       if (!(await mayLeave("selected", items))) {
         return;
       }
       // An editor already on these items keeps what was typed; it is checked against what Selected file showed.
       const same = editsSame("selected", items);
-      show(next);
       if (!same) {
-        editor.open("selected", items);
+        openSelectedEditor(items);
       }
+      selectTarget(target);
       await scrollToSelected();
     },
     async editPlaying(read) {
@@ -508,6 +536,21 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       if (!editsSame("current", itemEdit(read))) {
         editor.open("current", itemEdit(read));
       }
+    },
+    async stop() {
+      if (!store.current.peek() || (editor.current.peek()?.unsaved && !(await dialogs.confirm(DISCARD_CHANGES)))) {
+        return;
+      }
+      editor.cancel("current");
+      player.stop();
+    },
+    async clearSelection() {
+      if (!selection.active.peek() || (editor.selected.peek()?.unsaved && !(await dialogs.confirm(DISCARD_CHANGES)))) {
+        return;
+      }
+      editor.cancel("selected");
+      editorFollows = false;
+      selection.clear();
     },
     setRating(file, rating) {
       ratings.set({ itemId: file.itemId, name: file.name, shown: file.rating }, rating, { byKey: false });

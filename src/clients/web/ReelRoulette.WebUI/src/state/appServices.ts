@@ -48,6 +48,8 @@ import { browserStorage, createDeviceStore } from "./deviceStore";
 import { createPlayerIndicator, type LastingState } from "./lastingStates";
 import { createProfileSaves } from "./profileSaves";
 import { createProfileValues, followChanges, type ProfileValues } from "./profileValues";
+import { createReloadPlace, type ReloadPlace } from "./reloadPlace";
+import { followServerBuild } from "./serverBuildReload";
 import { createServerConnection, type ServerConnection } from "./serverConnection";
 import { createSourceList } from "./sourceList";
 import { webUiBuildOf } from "./webUiBuild";
@@ -116,6 +118,17 @@ export interface AppServices {
   valuesTabs: { settings: ValuesTab; randomization: ValuesTab };
   /** Whether each tab holds unsaved changes, which the tabs' dots show, and each panel button's dot for its own panel's tabs. */
   unsaved: ReadonlySignal<UnsavedTabs>;
+  /**
+   * A reload would lose something the user made or is doing: a tab's unsaved changes, text typed and not yet added or
+   * taken, an open dialog or overlay, whatever it holds, or a request on its way. It holds the page's own reload onto the
+   * server's build.
+   */
+  reloadLoses: ReadonlySignal<boolean>;
+  /**
+   * Starts the page's own reload onto the server's build, as `serverBuildReload.ts` describes, from the page's start,
+   * and returns the function that stops it as the page unmounts.
+   */
+  followServerBuild(): () => void;
   /** The lasting state the player's indicator shows, or null. */
   indicator: ReadonlySignal<LastingState | null>;
   /**
@@ -137,6 +150,8 @@ export interface AppServices {
   fileLocation: FileLocation;
   /** The menus on the playing item, such as the player's picture's, which close when another item plays. */
   playingMenus: PlayingItemMenus;
+  /** The page's place across a reload in the same tab: the playing item at its place, and the admin section. */
+  reloadPlace: ReloadPlace;
   /** The menus on tags: the Tags tab's tags' and categories', and the Info tab's tags'. */
   tagMenus: TagMenus;
   /** The menus on the Filter tab's preset rows and sources. */
@@ -368,7 +383,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     device,
     editor: metadataEditor,
     selection: library.selection,
-    dialogs
+    loadedItem: (itemId) => library.loadedItem(itemId),
+    dialogs,
+    player
   });
   const playingMenus = createPlayingItemMenus({
     store,
@@ -382,10 +399,41 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     async editMetadata(read) {
       panel.showTab("info");
       await infoTab.editPlaying(read);
-    }
+    },
+    stop: () => infoTab.stop()
   });
+  // Auto-Pause, created after it, says whether a reopened item it held waits for its resume.
+  const reloadPlace = createReloadPlace({ player, admin, connection, autoPauseWants: () => autoPause.wants.peek() });
   const tagSelection = createTagSelection({ store, tagEditor, connection });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
+  /**
+   * A tab holds what a reload would lose beyond its unsaved changes, as it says itself: text typed and not yet added or
+   * taken, or a dialog of its own open.
+   */
+  const tabsHold = computed(() => [tagEditor, filterDialog, valuesTabs.settings, valuesTabs.randomization].some((tab) => tab.holdsReload.value));
+  /** A dialog or overlay outside the tabs is open, whatever it holds: admin's own dialogs and cards are inside it. */
+  const overlayOpen = computed(
+    () =>
+      dialogs.open.value.length > 0 ||
+      profiles.dialog.value !== null ||
+      tagsEdit.view.value !== null ||
+      library.bulk.rateDialog.value !== null ||
+      controlAccess.prompt.value !== null ||
+      store.pairingRequired.value ||
+      admin.open.value ||
+      autoTag.isOpen.value
+  );
+  /**
+   * A request is on its way: a POST, every write's, an update download's and Fetch from TMDB's included, a profile save
+   * waiting for its turn, or an import or restore, whose upload goes around `AppApi` and so around the POSTs' count.
+   */
+  const sending = computed(() => api.postsInFlight.value > 0 || saves.pending.value || admin.transfer.busy.value !== null);
+  /** Reloads the page, keeping its place first, so the reload picks up where the page was, as `pagehide` would. */
+  function reloadKeepingPlace(): void {
+    reloadPlace.keep();
+    reloadPage();
+  }
+  const reloadLoses = computed(() => anyUnsaved(unsaved.value) || tabsHold.value || overlayOpen.value || sending.value);
   const tagMenus = createTagMenus({ tagEditor, tagSelection, tagsEdit, filterDialog, fileLocation, copyText });
   const filterMenus = createFilterMenus({ filterDialog, store, copyText });
   const notificationMenus = createNotificationMenus({ notifications, copyText });
@@ -402,7 +450,13 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     failed: player.mediaFailed
   });
   // Auto Tag and admin each cover the whole page, the player with it.
-  createAutoPause({ mode: settings.autoPauseMode, ready: store.profileReady, panel, overPage: computed(() => autoTag.isOpen.value || admin.open.value), player });
+  const autoPause = createAutoPause({
+    mode: settings.autoPauseMode,
+    ready: store.profileReady,
+    panel,
+    overPage: computed(() => autoTag.isOpen.value || admin.open.value),
+    player
+  });
   // A tab that shows or uses what the profile keeps tries a failed read of it again as it opens.
   panel.connectTabs({
     library: {
@@ -484,18 +538,21 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     valuesTabs,
     profiles,
     unsaved,
+    reloadLoses,
+    followServerBuild: () => followServerBuild({ store, holds: reloadLoses, api, reload: reloadKeepingPlace }),
     indicator: createPlayerIndicator(store),
     async reloadForUpdate() {
       if (anyUnsaved(unsaved.peek()) && !(await dialogs.confirm(DISCARD_CHANGES))) {
         return;
       }
-      reloadPage();
+      reloadKeepingPlace();
     },
     notifications,
     contextMenu,
     copyText,
     fileLocation,
     playingMenus,
+    reloadPlace,
     tagMenus,
     filterMenus,
     notificationMenus,

@@ -374,6 +374,8 @@ export interface AppStore {
   insertHistory(item: PlayingItem): void;
   /** Makes the previous or next history entry the playing item. Returns false at either end of history. */
   stepHistory(step: -1 | 1): boolean;
+  /** Empties the history, so nothing plays, as on a fresh page, as Stop leaves it. */
+  clearHistory(): void;
   on<K extends keyof AppStoreEvents>(event: K, listener: AppStoreEvents[K]): void;
 }
 
@@ -776,6 +778,14 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       store.historyIndex.value = index;
       store.current.value = history[index]!;
       return true;
+    },
+
+    clearHistory() {
+      batch(() => {
+        store.current.value = null;
+        store.history.value = [];
+        store.historyIndex.value = -1;
+      });
     },
 
     on(event, listener) {

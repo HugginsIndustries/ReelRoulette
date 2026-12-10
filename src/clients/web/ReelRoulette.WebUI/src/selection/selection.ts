@@ -17,6 +17,11 @@ export interface Selection {
   /** Picks `id`, or takes it out when it is picked, and starts a range from it. */
   toggle(id: string): void;
   /**
+   * Picks only `id`, taking out every other one in the same change, so what follows the selection never sees it end,
+   * and starts a range from it.
+   */
+  only(id: string): void;
+  /**
    * Picks every one of `order` from where the last range started to `id`, or only `id` when that one isn't in `order`
    * or there is none, and starts the next range from `id`.
    */
@@ -58,6 +63,13 @@ export function createSelection(): Selection {
       if (!picked.delete(id)) {
         picked.add(id);
       }
+      anchor = id;
+      changed();
+    },
+
+    only(id) {
+      picked.clear();
+      picked.add(id);
       anchor = id;
       changed();
     },

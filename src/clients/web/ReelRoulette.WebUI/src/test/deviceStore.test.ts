@@ -33,6 +33,9 @@ describe("device store", () => {
       },
       setItem(): void {
         throw new Error("QuotaExceededError");
+      },
+      removeItem(): void {
+        throw new Error("SecurityError");
       }
     };
     const device = createDeviceStore(refusing);

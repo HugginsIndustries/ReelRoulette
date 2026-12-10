@@ -28,6 +28,7 @@ import {
   menuItemIn,
   menuLabels,
   mountPage,
+  mountWithServices,
   nextFrame,
   openNotices,
   pageReady,
@@ -253,6 +254,111 @@ async function openAdmin(): Promise<void> {
 
 beforeEach(() => {
   resetPage();
+});
+
+describe("admin section after a reload", () => {
+  const PLAYED_VIDEO = {
+    id: "C:\\media\\holiday clip.mp4",
+    itemId: "item-video",
+    fileName: "holiday clip.mp4",
+    mediaType: "video",
+    durationSeconds: 65,
+    mediaUrl: "/api/media/item-video?token=t",
+    isFavorite: false,
+    isBlacklisted: false
+  };
+  const PLAYED_PHOTO = { ...PLAYED_VIDEO, id: "C:\\media\\beach.jpg", itemId: "item-photo", fileName: "beach.jpg", mediaType: "photo", durationSeconds: null, mediaUrl: "/api/media/item-photo?token=t" };
+
+  function playPauseIcon(): string {
+    return screen.getByRole("button", { name: "Play/Pause", hidden: true }).textContent ?? "";
+  }
+
+  /** Reloads the page in the same tab: the page goes, as `pagehide` says, and mounts again, with the tab's session storage. */
+  async function reload(page: MountedPage, server: FakeServer): Promise<MountedPage> {
+    window.dispatchEvent(new Event("pagehide"));
+    page.unmount();
+    const next = mountPage({ server });
+    await settle();
+    return next;
+  }
+
+  function activityShown(): boolean {
+    return screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected") === "true";
+  }
+
+  it("opens again on the page it showed, and not once it was closed", async () => {
+    const server = serveAdmin(new FakeServer());
+    const page = mountPage({ server });
+    await pageReady(server);
+    await openAdmin();
+    await click(screen.getByRole("tab", { name: "Activity" }));
+
+    const reloaded = await reload(page, server);
+    await waitFor(() => expect(adminView()).not.toBeNull());
+    expect(activityShown()).toBe(true);
+
+    await click(byId("admin-close"));
+    await reload(reloaded, server);
+    expect(adminView()).toBeNull();
+  });
+
+  it.each([
+    ["a video", PLAYED_VIDEO],
+    ["a photo's timer", PLAYED_PHOTO]
+  ])("holds %s Auto-Pause held while it showed, as the reload opens both again, until it closes", async (_, item) => {
+    const server = serveAdmin(new FakeServer().playsItems(item));
+    server.on("POST", "/api/random", () => randomAnswer(item));
+    const page = mountPage({ server });
+    await pageReady(server);
+    // Autoplay runs a photo's timer, which Play/Pause shows running as pause and held as play.
+    await click(screen.getByRole("button", { name: "Autoplay" }));
+    await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
+    await openAdmin();
+
+    await reload(page, server);
+    await waitFor(() => expect(adminView()).not.toBeNull());
+    await waitFor(() => expect(server.requests("POST", `/api/play/${item.itemId}`)).toHaveLength(1));
+    await settle();
+    expect(playPauseIcon()).toBe("play_arrow");
+
+    await click(byId("admin-close"));
+    expect(playPauseIcon()).toBe("pause");
+  });
+
+  it("holds the page's own reload onto the server's build while it shows, and lets it go once it closes", async () => {
+    const reloadPage = vi.fn<() => void>();
+    const server = serveAdmin(new FakeServer());
+    const { store } = await mountWithServices(server, { reloadPage, connect: true });
+    await pageReady(server);
+    await openAdmin();
+
+    store.differentBuild.value = true;
+    await settle();
+    expect(reloadPage).not.toHaveBeenCalled();
+
+    await click(byId("admin-close"));
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+  });
+
+  it("asks for the control token again where the server needs it, as opening admin does", async () => {
+    const server = serveAdmin(new FakeServer());
+    serveControlFromAnotherMachine(server);
+    const page = mountPage({ server });
+    await pageReady(server);
+    await click(byId("admin-btn"));
+    await typeToken(CONTROL_TOKEN);
+    await click(continueButton());
+    await waitFor(() => expect(adminView()).not.toBeNull());
+
+    // A server restart forgets the control session.
+    serveControlFromAnotherMachine(server);
+    await reload(page, server);
+    await waitFor(() => expect(tokenPrompt()).not.toBeNull());
+    expect(adminView()).toBeNull();
+    await typeToken(CONTROL_TOKEN);
+    await click(continueButton());
+    await waitFor(() => expect(adminView()).not.toBeNull());
+  });
 });
 
 describe("admin section", () => {

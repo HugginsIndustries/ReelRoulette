@@ -1,4 +1,4 @@
-import { batch, signal, type ReadonlySignal } from "@preact/signals";
+import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Library } from "../library/library";
@@ -161,6 +161,8 @@ export interface FilterDialog extends PresetActions {
   readonly tab: ReadonlySignal<FilterDialogTab | null>;
   /** The working copy, or null before the dialog first opens. It stays while the dialog is closed. */
   readonly view: ReadonlySignal<FilterDialogView | null>;
+  /** A reload would lose what the tab holds beyond its unsaved changes: a new preset's name typed, or Edit Preset open. */
+  readonly holdsReload: ReadonlySignal<boolean>;
   /** Moves to a field, showing its section and focusing it, when a held action is pressed. */
   readonly reveal: FieldReveal<FilterField>;
 
@@ -741,6 +743,10 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     isOpen,
     tab,
     view,
+    holdsReload: computed(() => {
+      const shown = view.value;
+      return shown !== null && drafts.holdsReload(shown);
+    }),
     reveal,
 
     // Without unsaved changes it starts over at once, so a filter applied elsewhere shows while it loads again. The

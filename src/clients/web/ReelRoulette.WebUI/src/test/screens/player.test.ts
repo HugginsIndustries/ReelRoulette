@@ -5,6 +5,7 @@ import { statusLogLine } from "../../logging/relayLogLines";
 import { DOUBLE_TAP_MS } from "../../playback/mediaGestures";
 import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
+import { RELOAD_PLACE_KEY } from "../../state/reloadPlace";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
   API_BASE_URL,
@@ -20,6 +21,7 @@ import {
   dialogWith,
   type FakeGain,
   FakeServer,
+  holdReload,
   FakeWebAudio,
   findDialog,
   flagAnswer,
@@ -3786,8 +3788,10 @@ describe("the player's indicator", () => {
     hideControlsOnClick();
     const reloadPage = vi.fn<() => void>();
     const server = serverPicking(VIDEO_ITEM);
-    const { store } = await mountWithServices(server, { reloadPage, connect: true });
+    const services = await mountWithServices(server, { reloadPage, connect: true });
+    const { store } = services;
     await pageReady(server);
+    holdReload(services, server);
     store.differentBuild.value = true;
     await flush();
     expect(indicatorState()).toBe("update");
@@ -4217,6 +4221,7 @@ describe("the player's menu", () => {
   const DELETE_ONE = "Permanently delete 1 file from disk and remove it from the library? This can't be undone.";
   const OTHER_ROW_ID = "item-other";
   const PLAYING_ITEM_ACTIONS = new Set([
+    "Stop",
     "Add to favorites",
     "Add to blacklist",
     "Rate…",
@@ -4362,13 +4367,14 @@ describe("the player's menu", () => {
     const server = serverPicking({ ...VIDEO_ITEM, isFavorite: true });
     server.on("POST", "/api/library/item", () => json(libraryRow(VIDEO_ITEM, { isFavorite: true })));
     await mountAndPlay(server);
-    expect(menuIcons(await openMenu()).slice(0, 2)).toEqual(["heart_minus Remove from favorites", "thumb_down Add to blacklist"]);
+    const flagIcons = (menu: HTMLElement) => menuIcons(menu).filter((entry) => / (Add to|Remove from) (favorites|blacklist)$/.test(entry));
+    expect(flagIcons(await openMenu())).toEqual(["heart_minus Remove from favorites", "thumb_down Add to blacklist"]);
 
     resetPage();
     const blacklisted = serverPicking({ ...VIDEO_ITEM, isBlacklisted: true });
     blacklisted.on("POST", "/api/library/item", () => json(libraryRow(VIDEO_ITEM, { isBlacklisted: true })));
     await mountAndPlay(blacklisted);
-    expect(menuIcons(await openMenu()).slice(0, 2)).toEqual(["heart_plus Add to favorites", "thumb_up Remove from blacklist"]);
+    expect(flagIcons(await openMenu())).toEqual(["heart_plus Add to favorites", "thumb_up Remove from blacklist"]);
   });
 
   it("opens none at a right-click on a control, the seek row, or the open rating's stars, nor with nothing playing", async () => {
@@ -4832,5 +4838,392 @@ describe("the player's menu", () => {
       await flush();
       expect([contextMenuShown(), controlsShown()]).toEqual([null, true]);
     });
+  });
+});
+
+describe("Stop", () => {
+  /** Picks Stop in the player's menu, opened with a right-click on the picture. */
+  async function stopFromMenu(target: Element = video()): Promise<void> {
+    rightClick(target, 120, 140);
+    await flush();
+    await click(menuItemIn(contextMenuShown()!, "Stop"));
+  }
+
+  function loopMarkers(): string[] {
+    return screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => marker.title);
+  }
+
+  it("puts the player back to Tap to play…, with no item, history, loop markers, or Loading…, counting no play, and Next then picks", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
+    const { store } = await mountWithServices(server);
+    await click(emptyState());
+    await click(button("Next"));
+    Object.defineProperty(video(), "duration", { configurable: true, value: 125 });
+    fireEvent.loadedMetadata(video());
+    fireEvent.playing(video());
+    video().currentTime = 25;
+    fireEvent.keyDown(document.body, { key: "i" });
+    fireEvent.keyUp(document.body, { key: "i" });
+    await flush();
+    expect(loopMarkers()).toEqual(["Loop start"]);
+    const counted = playsCounted(server);
+
+    await stopFromMenu();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(emptyState().style.display).not.toBe("none");
+    expect([video().style.display, video().paused]).toEqual(["none", true]);
+    expect([store.current.value, store.history.value, store.historyIndex.value]).toEqual([null, [], -1]);
+    expect([loopMarkers(), timeDisplay(), iconOf("Play/Pause"), indicatorState()]).toEqual([[], "0:00 / 0:00", "play_arrow", null]);
+    expect(playsCounted(server)).toBe(counted);
+    expect(server.logLines()).toContain("playback=stop attempt=2 hasCurrent=true");
+
+    // Nothing is left to step back to, and Next picks, as on a fresh page.
+    await click(button("Previous"));
+    expect([randomPicks(server), emptyState().style.display]).toEqual([2, ""]);
+    await click(button("Next"));
+    expect(randomPicks(server)).toBe(3);
+    expect(photo().src).toBe(PHOTO_URL);
+    expect(store.history.value.map((item) => item.itemId)).toEqual([PHOTO_ITEM.itemId]);
+  });
+
+  it("ends a photo's timer, so Autoplay moves on to nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = serverPicking(PHOTO_ITEM, VIDEO_ITEM);
+    await mount(server);
+    await click(button("Autoplay"));
+    await click(emptyState());
+
+    await stopFromMenu(photo());
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(randomPicks(server)).toBe(1);
+    expect([photo().style.display, emptyState().style.display]).toEqual(["none", ""]);
+  });
+
+  it("plays nothing for a random pick answered after it, and Play then picks again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = serverPicking(VIDEO_ITEM);
+    const { store } = await mountWithServices(server);
+    await click(emptyState());
+    const held: Array<() => void> = [];
+    server.on("POST", "/api/random", () => new Promise<Response>((resolve) => held.push(() => resolve(randomAnswer(SECOND_VIDEO)))));
+    await click(button("Next"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(indicatorState()).toBe("loading");
+
+    await stopFromMenu();
+    expect(indicatorState()).toBeNull();
+    held.splice(0).forEach((answer) => answer());
+    await flush();
+
+    expect([store.current.value, video().style.display, emptyState().style.display]).toEqual([null, "none", ""]);
+    answerRandom(server, PHOTO_ITEM);
+    await click(button("Play/Pause"));
+    expect(randomPicks(server)).toBe(3);
+    expect(photo().src).toBe(PHOTO_URL);
+  });
+
+  it("shows Loading… again for Play while a pick from before it still waits, and plays that pick's answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = serverPicking(VIDEO_ITEM);
+    await mount(server);
+    await click(emptyState());
+    const held: Array<() => void> = [];
+    server.on("POST", "/api/random", () => new Promise<Response>((resolve) => held.push(() => resolve(randomAnswer(SECOND_VIDEO)))));
+    await click(button("Next"));
+    await stopFromMenu();
+
+    await click(button("Play/Pause"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect([randomPicks(server), indicatorState()]).toEqual([2, "loading"]);
+    held.splice(0).forEach((answer) => answer());
+    await flush();
+    expect([video().src, video().style.display]).toEqual([SECOND_VIDEO_URL, "block"]);
+  });
+
+  it("plays nothing for a history step answered after it", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
+    const { store } = await mountWithServices(server);
+    await click(emptyState());
+    await click(button("Next"));
+    const held: Array<() => void> = [];
+    server.on("POST", "/api/play/item-video", () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    await click(button("Previous"));
+    expect(held).toHaveLength(1);
+
+    await stopFromMenu();
+    held.splice(0).forEach((answer) => answer());
+    await flush();
+
+    expect([store.current.value, video().src === VIDEO_URL, video().style.display, emptyState().style.display]).toEqual([null, false, "none", ""]);
+  });
+});
+
+describe("a reload", () => {
+  /** Reloads the page in the same tab: the page goes, as `pagehide` says, and mounts again, with the tab's session storage. */
+  async function reload(page: MountedPage, server: FakeServer): Promise<MountedPage> {
+    window.dispatchEvent(new Event("pagehide"));
+    page.unmount();
+    const next = mountPage({ server });
+    for (let round = 0; round < 5; round++) {
+      await flush();
+    }
+    return next;
+  }
+
+  /** The play requests for `itemId` that count no play, as the reopen's does. */
+  function uncountedPlays(server: FakeServer, itemId: string): number {
+    return server.requests("POST", `/api/play/${itemId}`).filter((call) => call.body?.recordPlayback === false).length;
+  }
+
+  /** Gives the playing video its length, as its metadata does. */
+  function loadLength(seconds: number): void {
+    Object.defineProperty(video(), "duration", { configurable: true, value: seconds });
+    fireEvent.loadedMetadata(video());
+  }
+
+  it("reopens a playing video at its place, playing, counting no play, and starts the history with it", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
+    const page = await mountAndPlay(server);
+    loadLength(125);
+    fireEvent.playing(video());
+    video().currentTime = 42;
+    await flush();
+    const counted = playsCounted(server);
+
+    await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    loadLength(125);
+    await flush();
+
+    expect([video().currentTime, video().paused, video().style.display]).toEqual([42, false, "block"]);
+    expect([uncountedPlays(server, VIDEO_ITEM.itemId), playsCounted(server), randomPicks(server)]).toEqual([1, counted, 1]);
+    expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
+    expect(server.logLines()).toContain("playback=reopen attempt=0 hasCurrent=false mediaType=video");
+    // The reopened video is where the history starts: Next picks, and Previous goes back to it.
+    await click(button("Next"));
+    expect(video().src).toBe(SECOND_VIDEO_URL);
+    await click(button("Previous"));
+    expect(video().src).toBe(VIDEO_URL);
+  });
+
+  it("reopens a paused video paused at its place, without holding Loading…", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    loadLength(125);
+    video().currentTime = 30;
+    await click(button("Play/Pause"));
+    expect(video().paused).toBe(true);
+
+    await reload(page, server);
+    expect(video().src).toBe(VIDEO_URL);
+    loadLength(125);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect([video().currentTime, video().paused, iconOf("Play/Pause"), indicatorState()]).toEqual([30, true, "play_arrow", null]);
+    await click(button("Play/Pause"));
+    expect(video().paused).toBe(false);
+  });
+
+  it("reopens a photo, counting no play", async () => {
+    const server = serverPicking(PHOTO_ITEM);
+    const page = await mountAndPlay(server);
+    expect(photo().src).toBe(PHOTO_URL);
+    const counted = playsCounted(server);
+
+    await reload(page, server);
+
+    await waitFor(() => expect(photo().src).toBe(PHOTO_URL));
+    expect([photo().style.display, uncountedPlays(server, PHOTO_ITEM.itemId), playsCounted(server)]).toEqual(["block", 1, counted]);
+  });
+
+  it("opens empty after Stop, and with nothing playing", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    const reopened = await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    rightClick(video(), 120, 140);
+    await flush();
+    await click(menuItemIn(contextMenuShown()!, "Stop"));
+
+    const stopped = await reload(reopened, server);
+    expect([emptyState().style.display, uncountedPlays(server, VIDEO_ITEM.itemId)]).toEqual(["", 1]);
+
+    await reload(stopped, server);
+    expect([emptyState().style.display, uncountedPlays(server, VIDEO_ITEM.itemId)]).toEqual(["", 1]);
+  });
+
+  it("leaves the player empty, with a line and no notice, for an item that can't be reopened", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => json({ error: "The file is no longer in the library." }, 404));
+
+    await reload(page, server);
+
+    await waitFor(() => expect(server.logLines()).toContain("playback=reopen-failed attempt=0 hasCurrent=false statusCode=404"));
+    expect([emptyState().style.display, video().style.display, openNotices()]).toEqual(["", "none", []]);
+  });
+
+  it("empties the player without a notice when the reopened video fails before it plays", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    server.on("GET", "/api/media/item-video", () => status(404));
+    const page = await mountAndPlay(server);
+    const held: Array<() => void> = [];
+    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+
+    await reload(page, server);
+    await waitFor(() => expect(held).toHaveLength(1));
+    // A source that fails never plays, though happy-dom's play() fires playing at once.
+    video().play = async () => {};
+    held.splice(0).forEach((answer) => answer());
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    // Its fresh media URL, which a 404 for a URL not renewed asks for, fails too.
+    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => json(VIDEO_ITEM));
+    fireEvent.error(video());
+    await waitFor(() => expect(server.requests("POST", `/api/play/${VIDEO_ITEM.itemId}`)).toHaveLength(2));
+    await flush();
+    fireEvent.error(video());
+
+    await waitFor(() => expect(server.logLines()).toContain("playback=reopen-failed attempt=1 hasCurrent=true failure=missing"));
+    expect([emptyState().style.display, video().style.display, openNotices(), popups()]).toEqual(["", "none", [], []]);
+  });
+
+  it("holds a video Auto-Pause held behind the overlay panel the reload opens again, and plays it as the panel closes", async () => {
+    setViewport(PHONE_VIEWPORT);
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    await openPanel("Library");
+    expect(video().paused).toBe(true);
+
+    await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    expect([isShowing("Library"), video().paused]).toEqual([true, true]);
+
+    await closePanel();
+    expect(video().paused).toBe(false);
+  });
+
+  it("holds a photo's timer Auto-Pause held behind the overlay panel the reload opens again, and runs it as the panel closes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    setViewport(PHONE_VIEWPORT);
+    const server = serverPicking(PHOTO_ITEM, VIDEO_ITEM);
+    const page = await mount(server);
+    await click(button("Autoplay"));
+    await click(emptyState());
+    await openPanel("Library");
+
+    await reload(page, server);
+    expect([photo().src, isShowing("Library")]).toEqual([PHOTO_URL, true]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(randomPicks(server)).toBe(1);
+
+    await closePanel();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(randomPicks(server)).toBe(2);
+  });
+
+  it("reads its place once, so a page the browser restores without going reopens nothing older", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    const reopened = await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    expect(sessionStorage.getItem(RELOAD_PLACE_KEY)).toBeNull();
+
+    // The browser discards the page without its pagehide, and restores the tab later.
+    reopened.unmount();
+    mountPage({ server });
+    for (let round = 0; round < 5; round++) {
+      await flush();
+    }
+
+    expect([emptyState().style.display, uncountedPlays(server, VIDEO_ITEM.itemId)]).toEqual(["", 1]);
+  });
+
+  it("keeps its place as its tab hides, so a page the browser restores without going reopens it", async () => {
+    const setHidden = stubTabHidden(false);
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    loadLength(125);
+    video().currentTime = 42;
+    setHidden(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    // The browser discards the hidden page without its pagehide, and restores the tab later.
+    page.unmount();
+    setHidden(false);
+    mountPage({ server });
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    loadLength(125);
+    await flush();
+
+    expect([video().currentTime, uncountedPlays(server, VIDEO_ITEM.itemId)]).toEqual([42, 1]);
+  });
+
+  /** Holds the reopen's play requests for the video until the test answers them, and answers the ones held. */
+  function holdReopens(server: FakeServer): () => void {
+    const held: Array<() => void> = [];
+    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    return () => held.splice(0).forEach((answer) => answer());
+  }
+
+  it("keeps the place through a second reload before the reopen answers, and the next page reopens it there", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    loadLength(125);
+    fireEvent.playing(video());
+    video().currentTime = 42;
+    await flush();
+    const answerReopens = holdReopens(server);
+
+    const second = await reload(page, server);
+    await waitFor(() => expect(uncountedPlays(server, VIDEO_ITEM.itemId)).toBe(1));
+    await reload(second, server);
+    await waitFor(() => expect(uncountedPlays(server, VIDEO_ITEM.itemId)).toBe(2));
+    answerReopens();
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    loadLength(125);
+    await flush();
+
+    expect([video().currentTime, video().paused]).toEqual([42, false]);
+  });
+
+  it("keeps a place Auto-Pause held through a second reload before the reopen answers, held behind the overlay panel", async () => {
+    setViewport(PHONE_VIEWPORT);
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    await openPanel("Library");
+    expect(video().paused).toBe(true);
+    const answerReopens = holdReopens(server);
+
+    const second = await reload(page, server);
+    await waitFor(() => expect(uncountedPlays(server, VIDEO_ITEM.itemId)).toBe(1));
+    await reload(second, server);
+    await waitFor(() => expect(uncountedPlays(server, VIDEO_ITEM.itemId)).toBe(2));
+    answerReopens();
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    expect([isShowing("Library"), video().paused]).toEqual([true, true]);
+
+    await closePanel();
+    expect(video().paused).toBe(false);
+  });
+
+  it("gives way to a play the user starts before it answers", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
+    const page = await mountAndPlay(server);
+    const held: Array<() => void> = [];
+    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+
+    await reload(page, server);
+    await waitFor(() => expect(held).toHaveLength(1));
+    await click(emptyState());
+    expect(video().src).toBe(SECOND_VIDEO_URL);
+    held.splice(0).forEach((answer) => answer());
+    await flush();
+
+    expect(video().src).toBe(SECOND_VIDEO_URL);
+    expect(server.logLines()).toContain("playback=reopen-stale attempt=1 hasCurrent=true");
   });
 });

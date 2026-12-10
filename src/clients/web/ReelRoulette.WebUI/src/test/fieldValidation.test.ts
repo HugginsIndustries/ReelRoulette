@@ -12,6 +12,25 @@ afterEach(() => {
 });
 
 describe("field validation", () => {
+  it("says a setting's field holds text it refuses while it's typed, until it's left or shows the value in use again", () => {
+    const field = createSettingField({
+      inUse: () => "10",
+      problemOf: (text) => (/^\d+$/.test(text) ? null : { message: "Use a whole number." }),
+      take: () => {}
+    });
+    expect(field.refused.value).toBe(false);
+    field.input("1x");
+    expect([field.refused.value, field.typed.value]).toEqual([true, false]);
+    field.input("12");
+    expect([field.refused.value, field.typed.value]).toEqual([false, true]);
+    field.input("x");
+    field.leave();
+    expect(field.refused.value).toBe(false);
+    field.input("x");
+    field.show();
+    expect(field.refused.value).toBe(false);
+  });
+
   it("flags a problem, but never a field that may sit empty while it is empty", () => {
     expect(isFlagged(null)).toBe(false);
     expect(isFlagged({ message: "Use MM:SS, HH:MM:SS, or seconds." })).toBe(true);

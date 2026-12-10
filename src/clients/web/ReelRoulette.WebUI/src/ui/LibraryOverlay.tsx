@@ -3,6 +3,7 @@ import { FILTER_SUMMARY_LABEL, FILTER_SUMMARY_SEPARATOR } from "../filter/filter
 import { CHOOSE_RATING_REASON, type RateDialogView } from "../library/bulkActions";
 import { ALL_SELECTED_REASON } from "../library/library";
 import { formatSelectionCount, getSortLabel, LIBRARY_SORT_MODES } from "../library/libraryBrowseModel";
+import { CLEAR_SELECTION } from "../library/librarySelection";
 import { TILE_CHECK_CLASS } from "../library/libraryGridTile";
 import type { LibraryOverlayMessage } from "../library/libraryOverlayModel";
 import { RANDOM_LINE_LABEL } from "../random/randomOptions";
@@ -135,11 +136,11 @@ function SelectionBar() {
         id="library-clear-selection"
         class="icon-btn"
         type="button"
-        aria-label="Clear selection"
-        title="Clear selection"
+        aria-label={CLEAR_SELECTION.label}
+        title={CLEAR_SELECTION.label}
         onClick={selection.clear}
       >
-        <Icon name="deselect" />
+        <Icon name={CLEAR_SELECTION.icon} />
       </button>
       <span id="library-selection-count" class="library-selection-count">{formatSelectionCount(selection.count.value, library.matchCount.value)}</span>
       <div class="library-selection-actions" ref={actions}>

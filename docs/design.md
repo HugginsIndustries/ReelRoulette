@@ -8,7 +8,7 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 ## Reloads
 
-- **A reload picks up where the page was.** A reload, the page's own or one the user starts, reopens the item that was playing at its place, playing on when it played and the browser allows it, or else paused there until a tap, and counts no new play. It reopens the admin section too, on the page it showed.
+- **A reload picks up where the page was.** A reload, the page's own or one the user starts, reopens the item that was playing at its place, playing on when it played and the browser allows it, or else paused there until a tap, and counts no new play. One Auto-Pause held stays held while what covers the player shows again, and plays once it goes. It reopens the admin section too, on the page it showed.
   - This holds within the browser tab or app window that reloads: a new tab or a fresh start of the installed app starts empty, as a page always has.
   - The library's search, selection, and scroll position, and the Next and Previous history, start over.
 - **An open page follows the server's build.** When the server starts serving another build of ReelRoulette, as after an update, each open page reloads itself to load it, so no page goes on running its old build against the new server. It reloads while a video plays too, since the user starts an update and the reload reopens the video.
@@ -62,8 +62,8 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 ## Info tab
 
-- **Selected file is the Library's selection.** Selected file shows the Library tab's selection, following it as it changes, with or without Show info, and Show info or Edit metadata… on a tile makes that tile the selection. Its card offers Clear selection, an icon button left of its Edit, which clears the Library's selection too, so a selection ends from either tab, and is disabled while nothing is selected, with Nothing selected as its tooltip.
-- **A selection shows together.** Selected files shows several selected files as one summary: each row the value every file shares, or Mixed where they differ, and a total where values add up, such as plays and duration. The server works it out, so a selection of items this device hasn't loaded, such as the whole library's, shows the same, and quickly. A selection of one shows the same way, its own values. Show info on a selection shows it there, as Show info on one file shows that file.
+- **Selected file is the Library's selection.** Selected file shows the Library tab's selection, following it as it changes, with or without Show info, and Show info or Edit metadata… on a tile makes that tile the selection, so the Library is selecting afterwards, and a tap on another tile adds it to the selection until the selection ends. Its card offers Clear selection, an icon button left of its Edit, which clears the Library's selection too, so a selection ends from either tab, and is disabled while nothing is selected, with Nothing selected as its tooltip.
+- **A selection shows together.** Selected files shows several selected files as one summary: each row the value every file shares, or Mixed where they differ, and a total where values add up, such as plays and duration. The server works it out, so a selection of items this device hasn't loaded, such as the whole library's, shows the same, and quickly. A selection of one shows as that file, as Current file shows the playing one, with its path, rating, and menus, and edits as that file, starting at its values.
 
 ## Filter tab
 

@@ -279,6 +279,7 @@ export function SettingTextField(props: SettingTextFieldProps) {
         problem: field.problem,
         heldReason: (ending) => `Correct ${latest.current.named} ${ending}.`,
         typed: field.typed,
+        refused: field.refused,
         commit: () => field.commit()
       }),
     [fields, id]

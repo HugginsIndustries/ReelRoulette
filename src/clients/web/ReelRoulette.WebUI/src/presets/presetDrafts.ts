@@ -182,6 +182,8 @@ export interface PresetDrafts<R extends PresetBase> {
   view(state: PresetDraftState<R>): PresetDraftView<R>;
   /** Whether the active profile shows the preset with this id, as its held Show in says until Apply saves it. */
   shown(state: PresetDraftState<R>, id: string): boolean;
+  /** A reload would lose what the presets hold beyond their changes: a new preset's name typed, or Edit Preset open. */
+  holdsReload(state: PresetDraftState<R>): boolean;
   /** Choose Preset starts over on the preset the heading names, its base while starred. */
   startChoiceOver(): void;
   /**
@@ -499,6 +501,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
     start: (presets) => ({ presets, savedPresets: presets, newPresetName: "", presetEdit: null, showIn: {} }),
     view,
     shown,
+    holdsReload: (state) => state.newPresetName.trim() !== "" || state.presetEdit !== null,
     taking,
     takeLoaded,
     save,

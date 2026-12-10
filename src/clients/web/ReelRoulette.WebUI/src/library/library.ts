@@ -216,6 +216,8 @@ export interface Library {
    * leaves the grid, the tab hides, or a selection it acts on ends.
    */
   openTileMenu(itemId: string, point: WindowPoint): Promise<void>;
+  /** An item's tile as the grid has loaded it, or null while it isn't loaded. */
+  loadedItem(itemId: string): LibraryProjectionItem | null;
   /**
    * The item a menu on it alone acts on, for a menu about to open, as the player's is: its tile while it is loaded, and
    * otherwise the server's read of it. Null when the read failed, which only logs, and "unauthorized" for a 401, whose
@@ -623,7 +625,7 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /** The media type of the loaded tile with `itemId`, which a refusal's message names. */
   function tileMediaType(itemId: string): "video" | "photo" {
-    return session.snapshot().items.find((item) => item.id === itemId)?.mediaType === "photo" ? "photo" : "video";
+    return loadedItem(itemId)?.mediaType === "photo" ? "photo" : "video";
   }
 
   async function play(itemId: string): Promise<void> {
@@ -805,8 +807,12 @@ export function createLibrary(options: LibraryOptions): Library {
     }
   }
 
+  function loadedItem(itemId: string): LibraryProjectionItem | null {
+    return session.snapshot().items.find((item) => item.id === itemId) ?? null;
+  }
+
   async function readMenuItem(itemId: string, abort: AbortSignal): Promise<LibraryProjectionItem | null | "unauthorized"> {
-    const loaded = session.snapshot().items.find((item) => item.id === itemId);
+    const loaded = loadedItem(itemId);
     if (loaded) {
       return loaded;
     }
@@ -1207,6 +1213,7 @@ export function createLibrary(options: LibraryOptions): Library {
     selectAll,
     toggleSelectionMenu,
     openTileMenu,
+    loadedItem,
     readMenuItem,
     readMovieSourceIds
   };

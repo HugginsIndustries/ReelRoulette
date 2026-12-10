@@ -89,6 +89,14 @@ flowchart LR
   - The host shows a page before its tab's `enter` and hides it with its `leave`, so a tab measures itself shown, and two tabs run at once while two panels show; no tab can refuse to hide, so showing and closing are synchronous.
   - Dragging tab icons and panel grips (`src/ui/panelDrag.ts`) measures the rows once as a drag starts, slides icons by transforms, and changes the layout only on the drop, through the host.
 - WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, and the reordered rows. It starts a drag past 5 px, after a hold, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends. The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
+- WebUI reloads (`src/state/reloadPlace.ts`): the page keeps its place in one `sessionStorage` entry as it goes (`pagehide`) and as its tab hides, the playing item's id, its position, whether it played, and whether Auto-Pause held it, and the admin section's page, so a reload in the same tab picks it up while a new tab or a fresh start of the installed app doesn't.
+  - The page reads the entry once and drops it, so a tab the browser discards and restores without `pagehide` reopens the place it kept as it hid, never an older one.
+  - Once the server is ready, the player reopens the item through `POST /api/play/{itemId}` with `recordPlayback: false`, so it counts no play, placed by the `resumeAt` the player's recovery uses, and held for Auto-Resume while Auto-Pause wants playback paused.
+  - Admin reopens from `App`'s mount, since `App` closes it as it unmounts.
+  - The page reloads itself onto a new server build (`src/state/serverBuildReload.ts`), while `App` is mounted, once Reconnecting… doesn't show and a reload would lose nothing, sending its `last.log` line first, and both its reload and the update notice's keep the place before reloading.
+  - What a reload would lose is one signal, `reloadLoses` in `src/state/appServices.ts`, which gathers the tabs' unsaved changes, each module's own `holdsReload` (the tag editor's, and the Filter, Settings, and Randomization tabs' through their preset drafts), the open dialogs and overlays, and the requests on their way.
+    - `postsInFlight` counts the POSTs sent through `AppApi`, leaving out the `last.log` lines, so every write holds a reload, as do reads that send a body.
+    - Anything that goes around `AppApi` joins `reloadLoses` itself, as the import upload's `XMLHttpRequest` does through `transfer.busy`.
 - WebUI Auto Tag's matching runs only on the server: a tag matches a file whose name, or path inside its source, contains the tag's name.
   - The web client sends `scanFullLibrary` and applies selected suggestions via API without client-local tag-matching authority.
 - Auto-tag scan and duplicate scan read catalog rows. A full-library auto-tag scan reads every item in the profile's sources, and any other only those in enabled ones. A duplicate scan reads one source, every enabled source, or every item.
@@ -109,8 +117,9 @@ flowchart LR
   - The menus show only the add and remove actions that apply, from the loaded tiles, or, as they open, for one item not loaded from `POST /api/library/item`, and for several that reach items not loaded from `POST /api/library/item-summary`.
   - Fetch from TMDB shows only while the items include one in an enabled source of movies, which the menus tell from the source list the store keeps, loading it as a menu opens when it hasn't, since an item carries only its source's id, or from the item summary's count for items not loaded.
   - The app has one context menu at a time (`src/ui/menuModel.ts`), drawn in the fullscreen stage so a panel never clips it.
-- WebUI Info tab reads library stats from `GET /api/library/stats`, the playing item and the selected file, the one Show info or Edit metadata… on one tile chose, from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
-  - It loads only while it shows, coalescing a burst of events into one load, and loads again as the selection Selected files follows changes, as it can beside the Library.
+- WebUI Info tab reads library stats from `GET /api/library/stats`, the playing item and a selection of one item from `POST /api/library/item`, and the time before this play from the `playbackRecorded` event's `previousLastPlayedUtc`.
+  - Selected file is the Library's selection, which the Info tab follows rather than copying, so the two never disagree; Show info on a tile selects it with `Selection.only`, one change, since the Tags tab follows the selection too.
+  - It loads only while it shows, coalescing a burst of events into one load, and loads again as the selection changes, as it can beside the Library.
   - Each file's name and path have menus whose Show in File Manager sends `POST /api/show-in-file-manager/{itemId}` while the server lists `api.showInFileManager`, and whose Copy title, Copy name, and Copy path copy on the device everywhere.
   - Each file's stars set its rating with `POST /api/rating`, a key's change to the playing file's once the keys pause or another file is rated, and show another device's change from `itemRatingChanged`, which also loads the tab again.
   - The player's star, the stars it opens, and the rating keys set the playing file's rating the same way, sharing the Info tab's one change waiting to be sent.
@@ -128,7 +137,7 @@ flowchart LR
 ## Contracts
 
 - OpenAPI (`shared/api/openapi.yaml`) is the source of truth for endpoint and schema contracts.
-- `/api/version` gives the server's version, its library state, and its capabilities. The WebUI doesn't compare versions, since the server always serves the WebUI that talks to it, and the update notice covers a page left open while the server is updated.
+- `/api/version` gives the server's version, its library state, and its capabilities. The WebUI doesn't compare versions, since the server always serves the WebUI that talks to it, and a page left open while the server is updated reloads itself onto the new build, showing the update notice only while a reload would lose something.
 - Capabilities are worked out per request: `api.showInFileManager`, the only one, is listed only for a direct request from the server machine while the server has a desktop session, so the list can't be cached or shared between callers.
 - Generated client contracts should stay in sync with OpenAPI and be verified in normal gates.
 - The WebUI's requests name their route as the generated `paths` type names it, such as `/api/profiles/{profileId}/state`, with the values that fill its path and query, and `src/api/routes.ts` builds the path they request from it.

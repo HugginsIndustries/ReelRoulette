@@ -647,6 +647,8 @@ describe("pairing", () => {
     expect((screen.getByLabelText("Pairing token") as HTMLInputElement).value).toBe("config-token");
     await waitFor(() => expect(server.requests("POST", "/api/pair")).toHaveLength(1));
     expect(server.requests("POST", "/api/pair")[0]!.body).toEqual({ token: "config-token" });
+    // The page checks the version and connects once paired, so nothing it sends outlasts the test.
+    await pageReady(server);
   });
 
   it("pops nothing up and adds nothing to the list when it pairs on startup with the config's token, and only relays it", async () => {

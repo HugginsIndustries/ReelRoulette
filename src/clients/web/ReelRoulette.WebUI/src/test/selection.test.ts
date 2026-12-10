@@ -72,6 +72,24 @@ describe("selection", () => {
     expect([selection.active.value, selection.count.value]).toEqual([false, 0]);
   });
 
+  it("picks only one in a single change that never ends selection, and starts the next range from it", () => {
+    const selection = createSelection();
+    selection.toggle("a");
+    selection.toggle("f");
+    const seen: boolean[] = [];
+    selection.active.subscribe((active) => seen.push(active));
+    const version = selection.version.value;
+
+    selection.only("c");
+    expect([selection.ids(), selection.version.value - version, seen]).toEqual([["c"], 1, [true]]);
+    selection.addRange("e", ORDER);
+    expect(selection.ids().sort()).toEqual(["c", "d", "e"]);
+
+    selection.clear();
+    selection.only("b");
+    expect([selection.active.value, selection.ids()]).toEqual([true, ["b"]]);
+  });
+
   it("clearing ends selection, and forgets where a range starts", () => {
     const selection = createSelection();
     selection.toggle("b");

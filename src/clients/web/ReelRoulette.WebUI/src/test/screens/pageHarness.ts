@@ -1486,6 +1486,15 @@ export async function mountWithServices(server = new FakeServer(), options: Serv
 }
 
 /**
+ * Sends a POST the server never answers, which holds the page's own reload onto a new build, so a test of the update
+ * notice itself keeps the notice showing.
+ */
+export function holdReload(services: Pick<AppServices, "api">, server: FakeServer): void {
+  server.on("POST", "/api/library/tmdb-fetch", () => new Promise<Response>(() => {}));
+  void services.api.post("/api/library/tmdb-fetch", { itemIds: [] });
+}
+
+/**
  * Waits until the page has found the server ready, which its relayed "Server ready" line shows, since nothing on the
  * page says so. The "Ready" line comes earlier, as the page starts connecting.
  */

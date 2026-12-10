@@ -9,6 +9,8 @@ export interface TabField {
   heldReason(ending: string): string;
   /** For a field that keeps its text until Enter or it's left: a valid change is typed in it and not taken yet. */
   readonly typed?: ReadonlySignal<boolean>;
+  /** For such a field: text it refuses is typed in it. */
+  readonly refused?: ReadonlySignal<boolean>;
   /** Takes a valid value typed in such a field, as Enter does. */
   commit?(): void;
 }
@@ -22,6 +24,8 @@ export interface TabFields {
   readonly problems: ReadonlySignal<Readonly<Record<string, FieldProblem | null>>>;
   /** A valid change is typed in a field and not taken yet. */
   readonly typed: ReadonlySignal<boolean>;
+  /** Text a field refuses is typed in it, which a reload would lose. */
+  readonly refused: ReadonlySignal<boolean>;
   /** Moves to a field when an action it holds is pressed. */
   readonly reveal: FieldReveal;
   /** Adds a field, and returns its removal. */
@@ -37,6 +41,7 @@ export function createTabFields(): TabFields {
   return {
     problems: computed(() => Object.fromEntries(Array.from(fields.value, ([id, field]) => [id, field.problem.value]))),
     typed: computed(() => Array.from(fields.value.values()).some((field) => field.typed?.value)),
+    refused: computed(() => Array.from(fields.value.values()).some((field) => field.refused?.value)),
     reveal: createFieldReveal(),
     add(id, field) {
       fields.value = new Map(fields.peek()).set(id, field);

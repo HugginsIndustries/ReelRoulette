@@ -130,10 +130,22 @@ export interface FrameScheduler {
 export type PlayOrigin = "library" | "forward" | "back";
 
 /**
- * Where a play attempt came from: a play's origin, or inserted, a Random pick that Insert put right after the playing
- * item, which skips a file that can't play by picking again with Insert.
+ * Where a play attempt came from: a play's origin; inserted, a Random pick that Insert put right after the playing
+ * item, which skips a file that can't play by picking again with Insert; or reopened, a reload's reopen of the item the
+ * page was playing, which stops on a failure's message as a library choice does once its media has played.
  */
-type AttemptOrigin = PlayOrigin | "inserted";
+type AttemptOrigin = PlayOrigin | "inserted" | "reopened";
+
+/** What a reload keeps of playback: the playing item, where in it playback was, and whether it played. */
+export interface PlayingPlace {
+  itemId: string;
+  /** The video's position, in seconds, or 0 for a photo. */
+  position: number;
+  /** It played, or would once Auto-Pause resumed it. */
+  playing: boolean;
+  /** Auto-Pause held it, so it plays once what covers the player goes. */
+  autoPaused: boolean;
+}
 
 export interface PlayOptions {
   /**
@@ -236,6 +248,26 @@ export interface Player {
   /** Steps forward in history, or picks at its end. */
   next(): void;
   previous(): void;
+  /**
+   * Stop: puts the player back as a fresh page has it. The playing item stops as a new play stops the last one, without
+   * Loading… or a play recorded, the history empties, and a random pick or history step still waiting plays nothing.
+   * Nothing happens with nothing playing.
+   */
+  stop(): void;
+  /**
+   * What a reload keeps of playback: the playing item, the video's position, whether it plays, Auto-Pause's hold counting
+   * as playing, since its resume would play it, and whether Auto-Pause holds it. A photo keeps position 0. Null while
+   * nothing plays, or once its media failed for good.
+   */
+  place(): PlayingPlace | null;
+  /**
+   * A reload's reopen of `place`, with nothing playing: once the profile's values have loaded, gets the item a fresh
+   * media URL that counts no play, starts the history with it, and plays it from its position, or shows it paused there.
+   * One Auto-Pause held loads held by Auto-Pause while `autoPauseWants` says it wants playback paused as the media loads,
+   * for Auto-Resume to play once the cover goes. An item that can't be reopened, refused, unanswered, or failing before its
+   * media plays, leaves the player empty, with a `last.log` line and no notice. A play the user starts first drops it.
+   */
+  reopen(place: PlayingPlace, autoPauseWants: () => boolean): Promise<void>;
   toggleLoop(): void;
   toggleAutoplay(): void;
   toggleFavorite(): Promise<void>;
@@ -437,6 +469,8 @@ export function createPlayer(options: PlayerOptions): Player {
   let resumeAt: number | null = null;
   /** Where the video was, and whether it played, when a new element was asked for. */
   let renewal: { position: number; playing: boolean } | null = null;
+  /** The attempt playing now is a reload's reopen whose media hasn't played yet, so a failure empties the player. */
+  let reopening = false;
 
   /**
    * Records the play on start, so random picks and filters use fresh play counts. Nothing is recorded while the server
@@ -929,7 +963,6 @@ export function createPlayer(options: PlayerOptions): Player {
    * fails, and the play is recorded unless the server already recorded it. The media loads with `loadMedia`.
    */
   function beginAttempt(item: PlayingItem, origin: AttemptOrigin, recordPlayback: boolean): number {
-    const { video, photo, emptyState } = elements!;
     store.playAttemptId.value += 1;
     const attemptId = store.playAttemptId.peek();
     attemptOrigin = origin;
@@ -939,7 +972,18 @@ export function createPlayer(options: PlayerOptions): Player {
     if (recordPlayback) {
       notifyPlaybackStarted(item);
     }
+    unload();
+    elements!.emptyState.style.display = "none";
+    showPlayState();
+    return attemptId;
+  }
 
+  /**
+   * Stops the last item at once and lets go of everything it had: its timers, its loop markers and stretch, its
+   * failure's handling, what Auto-Pause held of it, and its media, so its elements hide and the bar shows nothing.
+   */
+  function unload(): void {
+    const { video, photo } = elements!;
     photoTimer.clear();
     videoTimer.clear();
     videoStarted = false;
@@ -962,12 +1006,12 @@ export function createPlayer(options: PlayerOptions): Player {
     armed = null;
     mediaFailed.value = false;
     resumeAt = null;
+    reopening = false;
     // The last item hides before it stops, so its video's pause, however soon its event comes, finds nothing shown and
     // doesn't wait for the user.
     video.style.display = "none";
     photo.style.display = "none";
-    emptyState.style.display = "none";
-    // A new item stops the last at once, so a pause still fading out has nothing left to do.
+    // The last item stops at once, so a pause still fading out has nothing left to do.
     audio.cancelPause();
     video.pause();
     video.src = "";
@@ -975,16 +1019,14 @@ export function createPlayer(options: PlayerOptions): Player {
     // The bar starts empty, so it never shows the last item's time, nor the last item's stretch or loop markers.
     setSeekBar("0");
     showStretch();
-    showPlayState();
-    return attemptId;
   }
 
   /**
    * Shows the attempt's photo, or loads and plays its video, from the item's media URL. While Auto-Pause holds playback,
    * the video loads paused and the photo's timer holds, for Auto-Resume to play, and Loading… ends, as Auto-Pause ends a
-   * media load's wait.
+   * media load's wait. `paused` loads it paused the same way, as the user left it, for the user's own play.
    */
-  function loadMedia(item: PlayingItem, attemptId: number): void {
+  function loadMedia(item: PlayingItem, attemptId: number, { paused = false }: { paused?: boolean } = {}): void {
     const { video, photo } = elements!;
     const mediaUrl = api.url(item.mediaUrl);
 
@@ -994,9 +1036,9 @@ export function createPlayer(options: PlayerOptions): Player {
       photo.style.display = "block";
       if (photoTimerRuns()) {
         photoTimer.start(advanceAfterMs());
-        if (autoPauseHolds) {
+        if (autoPauseHolds || paused) {
           photoTimer.hold();
-          autoHeldPhoto = true;
+          autoHeldPhoto = autoPauseHolds && !paused;
         }
       }
       showStretch();
@@ -1013,13 +1055,13 @@ export function createPlayer(options: PlayerOptions): Player {
       stretching = stretchApplies();
       syncVideo();
       if (autoPauseHolds) {
-        autoPausedVideo = true;
-      } else {
+        autoPausedVideo = !paused;
+      } else if (!paused) {
         void audio.play(video).catch(() => playRefused(attemptId));
       }
     }
 
-    if (autoPauseHolds) {
+    if (autoPauseHolds || paused) {
       mediaSettled();
       if (autoPausedVideo || autoHeldPhoto) {
         trace("info", "auto-pause", { mediaType: item.mediaType });
@@ -1054,9 +1096,9 @@ export function createPlayer(options: PlayerOptions): Player {
     return true;
   }
 
-  /** What the server answered a play request for the current item. */
+  /** What the server answered a play request for an item: played, the item as the answer gives it, with its media URL. */
   type PlayAnswer =
-    | { kind: "played"; mediaUrl: string; read: ItemRead }
+    | { kind: "played"; item: PlayingItem }
     | { kind: "refused"; result: PlayItemFailure }
     | { kind: "unauthorized" }
     | { kind: "unreachable" }
@@ -1064,12 +1106,12 @@ export function createPlayer(options: PlayerOptions): Player {
     | { kind: "error"; error: string };
 
   /**
-   * Asks the server for a fresh media URL through `POST /api/play/{itemId}`, which counts a play unless
+   * Asks the server for a fresh media URL for an item through `POST /api/play/{itemId}`, which counts a play unless
    * `recordPlayback` is false, with the same time limit as the probe.
    */
-  async function requestPlay(item: PlayingItem, recordPlayback: boolean): Promise<PlayAnswer> {
+  async function requestPlay(itemId: string, recordPlayback: boolean): Promise<PlayAnswer> {
     const identity = { clientId: store.identity.clientId, sessionId: store.identity.sessionId };
-    const outcome = await requestPlayItem(api, item.itemId, identity, { recordPlayback });
+    const outcome = await requestPlayItem(api, itemId, identity, { recordPlayback });
     if (outcome.kind === "timedOut") return { kind: "timedOut" };
     if (outcome.kind === "failed") {
       if (outcome.error instanceof UnauthorizedError) return { kind: "unauthorized" };
@@ -1078,19 +1120,18 @@ export function createPlayer(options: PlayerOptions): Player {
     }
     const result = outcome.value;
     if (!result.ok) return { kind: "refused", result };
-    return result.response?.mediaUrl
-      ? {
-          kind: "played",
-          mediaUrl: result.response.mediaUrl,
-          read: {
-            isFavorite: result.response.isFavorite === true,
-            isBlacklisted: result.response.isBlacklisted === true,
-            rating: result.response.rating ?? null,
-            title: result.response.title ?? null,
-            path: result.response.id
-          }
-        }
-      : { kind: "error", error: "NoMediaUrl" };
+    return result.response?.mediaUrl ? { kind: "played", item: result.response } : { kind: "error", error: "NoMediaUrl" };
+  }
+
+  /** The favorite, blacklist, rating, title, and path a play answer gives its item. */
+  function answerRead(answered: PlayingItem): ItemRead {
+    return {
+      isFavorite: answered.isFavorite === true,
+      isBlacklisted: answered.isBlacklisted === true,
+      rating: answered.rating ?? null,
+      title: answered.title ?? null,
+      path: answered.id
+    };
   }
 
   /**
@@ -1155,7 +1196,7 @@ export function createPlayer(options: PlayerOptions): Player {
         return;
       }
     }
-    const answer = await requestPlay(item, store.recordsPlays.peek());
+    const answer = await requestPlay(item.itemId, store.recordsPlays.peek());
     if (!isStale(attempt)) {
       stepWaiting = false;
     }
@@ -1166,8 +1207,8 @@ export function createPlayer(options: PlayerOptions): Player {
       playRequestFailed(attempt, answer, "step-play-failed");
       return;
     }
-    item.mediaUrl = answer.mediaUrl;
-    takeItemRead(item.itemId, answer.read);
+    item.mediaUrl = answer.item.mediaUrl;
+    takeItemRead(item.itemId, answerRead(answer.item));
     loadMedia(item, attemptId);
   }
 
@@ -1223,7 +1264,7 @@ export function createPlayer(options: PlayerOptions): Player {
           return;
         }
       }
-      answer = await requestPlay(item, false);
+      answer = await requestPlay(item.itemId, false);
       if (!elements || isStale(attempt)) {
         trace("info", "recover-stale", { expectedPlayAttemptId: attempt.attemptId });
         return;
@@ -1241,8 +1282,8 @@ export function createPlayer(options: PlayerOptions): Player {
       return;
     }
     trace("info", "recover");
-    takeItemRead(item.itemId, answer.read);
-    playFreshUrl(attempt, item, answer.mediaUrl, position);
+    takeItemRead(item.itemId, answerRead(answer.item));
+    playFreshUrl(attempt, item, answer.item.mediaUrl, position);
   }
 
   /**
@@ -1313,7 +1354,7 @@ export function createPlayer(options: PlayerOptions): Player {
   async function recheck(attempt: ArmedAttempt, item: PlayingItem): Promise<void> {
     recovered = true;
     const position = elements!.video.currentTime;
-    const answer = await requestPlay(item, false);
+    const answer = await requestPlay(item.itemId, false);
     if (!elements || isStale(attempt)) {
       trace("info", "media-recheck-stale", { expectedPlayAttemptId: attempt.attemptId });
       return;
@@ -1323,8 +1364,8 @@ export function createPlayer(options: PlayerOptions): Player {
       return;
     }
     trace("info", "media-recheck");
-    takeItemRead(item.itemId, answer.read);
-    playFreshUrl(attempt, item, answer.mediaUrl, position);
+    takeItemRead(item.itemId, answerRead(answer.item));
+    playFreshUrl(attempt, item, answer.item.mediaUrl, position);
   }
 
   /**
@@ -1355,10 +1396,16 @@ export function createPlayer(options: PlayerOptions): Player {
    * its message.
    */
   function failed(attempt: ArmedAttempt, failure: MediaFailure): void {
+    if (reopening) {
+      trace("warn", "reopen-failed", { failure });
+      empty();
+      return;
+    }
     failurePhase = "failing";
     const fileName = playingFileName(store.current.peek()!);
     const atOldest = attemptOrigin === "back" && store.historyIndex.peek() <= 0;
-    if (failure === "unreadable" || attemptOrigin === "library" || skips >= SKIP_LIMIT || atOldest) {
+    const chosen = attemptOrigin === "library" || attemptOrigin === "reopened";
+    if (failure === "unreadable" || chosen || skips >= SKIP_LIMIT || atOldest) {
       stopOn(mediaFailureMessage(attempt.mediaType, failure, fileName));
       return;
     }
@@ -1371,6 +1418,21 @@ export function createPlayer(options: PlayerOptions): Player {
     } else {
       advance();
     }
+  }
+
+  /**
+   * Puts the player back as a fresh page has it, as Stop does: the playing item unloads, the player's own waits for
+   * Loading… end, the history empties, and Tap to play… shows. A library play still waiting holds Loading… until it
+   * answers, and plays.
+   */
+  function empty(): void {
+    unload();
+    store.loading.release("media");
+    store.loading.release("pick");
+    store.clearHistory();
+    timeText.value = NO_TIME;
+    elements!.emptyState.style.display = "";
+    showPlayState();
   }
 
   /** Stops on a failure's notice: the photo's timer and the video's hold, so autoplay goes no further, and Loading… ends. */
@@ -1433,12 +1495,13 @@ export function createPlayer(options: PlayerOptions): Player {
     }
 
     pickAskedAt = userPlays;
-    // A press while a pick is waiting sends nothing and holds nothing more; the pick that waits shows Loading….
+    // A press while a pick is waiting sends nothing, and that pick shows Loading…, held again for a press after a Stop
+    // let go of it.
+    store.loading.hold("pick");
     if (pickWaiting) {
       return;
     }
     pickWaiting = true;
-    store.loading.hold("pick");
     if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
       pickWaiting = false;
       store.loading.release("pick");
@@ -1694,6 +1757,73 @@ export function createPlayer(options: PlayerOptions): Player {
       }
     },
 
+    stop() {
+      if (!store.current.peek() || !elements) return;
+      trace("info", "stop");
+      // The user's own choice, which ends Auto-Pause's hold, and which a pick waiting since gives way to, as to a play
+      // they started. A history step waiting, or a failed item still recovering or asking about its file, finds nothing
+      // playing and stops.
+      userPressed();
+      empty();
+    },
+
+    place() {
+      const item = store.current.peek();
+      if (!item?.itemId || !elements || mediaFailed.peek() || failurePhase === "failing" || failurePhase === "stopped") {
+        return null;
+      }
+      if (item.mediaType === "photo") {
+        return { itemId: item.itemId, position: 0, playing: !photoTimer.active || photoTimer.running || autoHeldPhoto, autoPaused: autoHeldPhoto };
+      }
+      // A history step waiting for its media plays once it comes, and a reopen not yet at its place is still headed
+      // there.
+      return {
+        itemId: item.itemId,
+        position: resumeAt ?? elements.video.currentTime,
+        playing: stepWaiting || !videoPaused() || autoPausedVideo,
+        autoPaused: autoPausedVideo
+      };
+    },
+
+    async reopen(place, autoPauseWants) {
+      if (store.current.peek() || !elements) return;
+      const asked = userPlays;
+      const dropped = () => {
+        if (elements && !store.current.peek() && userPlays === asked) {
+          return false;
+        }
+        trace("info", "reopen-stale");
+        return true;
+      };
+      if (!store.profileReady.peek()) {
+        const load = await profileLoader.ensureLoaded();
+        if (dropped()) return;
+        if (!load.loaded) {
+          trace("warn", "reopen-failed", { error: "ProfileNotLoaded" });
+          return;
+        }
+      }
+      const answer = await requestPlay(place.itemId, false);
+      if (dropped()) return;
+      if (answer.kind !== "played") {
+        const { kind } = answer;
+        trace("warn", "reopen-failed", kind === "refused" ? { statusCode: answer.result.refusal.status } : { error: kind });
+        return;
+      }
+      trace("info", "reopen", { mediaType: answer.item.mediaType });
+      store.appendHistory(answer.item);
+      const attemptId = beginAttempt(answer.item, "reopened", false);
+      reopening = true;
+      if (answer.item.mediaType === "video" && place.position > 0) {
+        resumeAt = place.position;
+      }
+      // What Auto-Pause held stays held while it still wants playback paused, as the panel or admin a reload reopens does.
+      if (place.autoPaused && autoPauseWants()) {
+        autoPauseHolds = true;
+      }
+      loadMedia(answer.item, attemptId, { paused: !place.playing });
+    },
+
     toggleLoop() {
       setLoop(!store.loop.peek());
     },
@@ -1841,8 +1971,9 @@ export function createPlayer(options: PlayerOptions): Player {
       if (!repeat) {
         store.relayStatus("Playing");
       }
-      // A file loaded, so the files skipped before it no longer count as in a row.
+      // A file loaded, so the files skipped before it no longer count as in a row, and a reopen has played.
       skips = 0;
+      reopening = false;
       videoStarted = true;
       // Once it plays again after a recovery, a later failure, such as another server restart, recovers too.
       recovered = false;
@@ -1910,6 +2041,7 @@ export function createPlayer(options: PlayerOptions): Player {
       mediaSettled();
       store.relayStatus("Playing");
       skips = 0;
+      reopening = false;
     },
 
     photoFailed() {

@@ -11,6 +11,11 @@ import { playingFileName, playingName } from "./nowPlaying";
 import type { Player } from "./player";
 import type { PlayerControls } from "./playerControls";
 
+/** Stop, in the playing item's menus and on Current file's card. */
+export const STOP = { label: "Stop", icon: "stop" };
+/** Why Current file's Stop is disabled. */
+export const NOTHING_PLAYING_REASON = "Nothing playing";
+
 /**
  * The menus on the playing item: the player's picture's and its scrub bar's, the header's now-playing name's, and
  * those on the file's name and path in the Info tab's Current file. Each works as the controls it repeats do, and
@@ -18,7 +23,7 @@ import type { PlayerControls } from "./playerControls";
  */
 export interface PlayingItemMenus {
   /**
-   * The player's picture's menu, at `point`, once the playing item's playback stats are known: Add to or Remove from
+   * The player's picture's menu, at `point`, once the playing item's playback stats are known: Stop; Add to or Remove from
    * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
    * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the
    * item's read worked, Show info, Fetch from TMDB, while the item is in a source of movies or that can't be told, and
@@ -34,8 +39,8 @@ export interface PlayingItemMenus {
    */
   showOverPlayer(point: WindowPoint, groups: MenuGroups): void;
   /**
-   * The header's now-playing name's menu: Show info, then Copy title, Copy name, Copy path, and Show in File Manager,
-   * or null while nothing plays.
+   * The header's now-playing name's menu: Stop, then Show info, then Copy title, Copy name, Copy path, and Show in File
+   * Manager, or null while nothing plays.
    */
   nameGroups(): MenuGroups | null;
   /**
@@ -58,6 +63,8 @@ export interface PlayingItemMenusOptions {
   library: Pick<Library, "bulk" | "readMenuItem" | "readMovieSourceIds">;
   /** Edit metadata…: shows the Info tab with Current file ready to edit, at the playing item as the menu read it. */
   editMetadata: (read: LibraryProjectionItem) => Promise<void>;
+  /** Stop: stops playback, after asking to discard the changes Current file's editor holds. */
+  stop: () => Promise<void>;
   fileLocation: Pick<FileLocation, "menuItems">;
   contextMenu: ContextMenu;
 }
@@ -95,6 +102,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
   }
 
   const showInfo: MenuItem = { ...SHOW_INFO, onPick: () => panel.showTab("info") };
+  const stop: MenuItem = { ...STOP, onPick: () => void options.stop() };
 
   function fileItems(item: PlayingItem): MenuItem[] {
     return fileLocation.menuItems({
@@ -120,6 +128,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     const { bulk } = library;
     const summary = known && summarizeLoaded([known.id], [known], movieSources);
     return [
+      [stop],
       [
         flagItem("favorite", player.favorite.peek(), player.toggleFavorite),
         flagItem("blacklist", player.blacklisted.peek(), player.toggleBlacklist)
@@ -179,7 +188,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
 
     nameGroups() {
       const item = store.current.peek();
-      return item ? [[showInfo], fileItems(item)] : null;
+      return item ? [[stop], [showInfo], fileItems(item)] : null;
     },
 
     show

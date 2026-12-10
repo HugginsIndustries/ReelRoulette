@@ -8,9 +8,10 @@ import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { MIXED } from "../../info/infoModel";
 import { NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
 import { METADATA_FIELDS, NO_METADATA } from "../../library/itemMetadata";
+import { NOTHING_SELECTED_REASON } from "../../library/librarySelection";
 import { readLayout } from "../../panel/panelLayout";
 import { countText } from "../../text/countText";
-import { SELECTED_FILES_HEADING } from "../../ui/InfoTab";
+import { NOTHING_SELECTED_TEXT, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { CLEARED, KEEP_CURRENT } from "../../ui/MetadataFields";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
@@ -2696,6 +2697,104 @@ describe("bulk actions", () => {
 
     held[1]!.answer();
     await waitFor(() => expect(releaseDate()).toBe("2002-02-02"));
+  });
+
+  describe("Selected file and the selection", () => {
+    /** Mounts the library with Info in a left panel beside it, reading an item as the grid has it. */
+    async function mountBeside(count = 3): Promise<LibraryPage> {
+      setViewport({ width: 1400, height: 900 });
+      keepPanelLayout(readLayout({ left: { tabs: ["info"] } }));
+      const page = await mountLibrary(libraryItems(count), (server, served) => {
+        server.on("POST", "/api/library/item", (call) => json(served.items.find((item) => item.id === call.body?.id)));
+        server.on("POST", "/api/library/item-summary", (call) => summaryAnswer(call.body as SummaryRequest));
+      });
+      await click(document.getElementById("panel-tab-library")!);
+      return page;
+    }
+
+    /** Selected file's section, under either of its headings. */
+    function card(): HTMLElement {
+      return [...document.querySelectorAll<HTMLElement>(".info-section")].find((part) => /^Selected files?$/.test(part.querySelector("h3")?.textContent ?? ""))!;
+    }
+
+    /** The card's heading, and its file's name or its count of items, or its placeholder. */
+    function cardShows(): [string, string] {
+      return [card().querySelector("h3")!.textContent ?? "", (card().querySelector(".info-file-name") ?? card().querySelector(".filter-hint"))?.textContent ?? ""];
+    }
+
+    function cardClearSelection(): HTMLButtonElement {
+      return within(card()).getByRole("button", { name: "Clear selection", hidden: true }) as HTMLButtonElement;
+    }
+
+    async function onTileMenu(itemId: string, label: string): Promise<void> {
+      rightClick(tile(itemId)!);
+      await flush();
+      await click(menuItemIn(contextMenuShown()!, label));
+    }
+
+    it("follows the selection without Show info, one tile as its file and more as their summary, and shows nothing once it ends", async () => {
+      await mountBeside();
+      expect(cardShows()).toEqual(["Selected file", NOTHING_SELECTED_TEXT]);
+
+      await click(check("item-1"));
+      await waitFor(() => expect(cardShows()).toEqual(["Selected file", "clip 1"]));
+      expect(card().querySelector(".info-path")!.textContent).toBe("C:\\media\\clip 1.mp4");
+      await click(tile("item-2")!);
+      await waitFor(() => expect(cardShows()).toEqual([SELECTED_FILES_HEADING, countText(2, "item")]));
+      await click(tile("item-1")!);
+      await waitFor(() => expect(cardShows()).toEqual(["Selected file", "clip 2"]));
+
+      await click(barButton("Clear selection"));
+      expect(cardShows()).toEqual(["Selected file", NOTHING_SELECTED_TEXT]);
+    });
+
+    it("Show info and Edit metadata… on a tile make it the selection, in place of the one there", async () => {
+      await mountBeside();
+      await click(check("item-1"));
+      await click(tile("item-2")!);
+
+      await onTileMenu("item-3", "Show info");
+      expect(selectedTiles()).toEqual(["item-3"]);
+      await waitFor(() => expect(cardShows()).toEqual(["Selected file", "clip 3"]));
+
+      await onTileMenu("item-1", "Edit metadata…");
+      expect(selectedTiles()).toEqual(["item-1"]);
+      await waitFor(() => expect(card().querySelector(".info-edit")).not.toBeNull());
+      // One item's editor, its Title at the file's name.
+      expect((within(card()).getByLabelText("Title") as HTMLInputElement).value).toBe("clip 1");
+    });
+
+    it("the card's Clear selection ends the selection, asking first while the card's editor holds changes, and is disabled while nothing is selected", async () => {
+      await mountBeside();
+      expect([cardClearSelection().disabled, cardClearSelection().title]).toEqual([true, NOTHING_SELECTED_REASON]);
+
+      await onTileMenu("item-2", "Edit metadata…");
+      await waitFor(() => expect(card().querySelector(".info-edit")).not.toBeNull());
+      expect([cardClearSelection().disabled, cardClearSelection().title]).toEqual([false, "Clear selection"]);
+      fireEvent.input(within(card()).getByLabelText("Title"), { target: { value: "Holiday" } });
+      await flush();
+
+      await click(cardClearSelection());
+      await click(buttonIn(dialogWith(DISCARD_CHANGES.message), "Cancel"));
+      expect([selectedTiles(), (within(card()).getByLabelText("Title") as HTMLInputElement).value]).toEqual([["item-2"], "Holiday"]);
+
+      await click(cardClearSelection());
+      await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
+      expect([selecting(), cardShows(), cardClearSelection().disabled]).toEqual([false, ["Selected file", NOTHING_SELECTED_TEXT], true]);
+    });
+
+    it("the Library's Clear selection leaves the card's editor open on what it edits", async () => {
+      await mountBeside();
+      await onTileMenu("item-2", "Edit metadata…");
+      await waitFor(() => expect(card().querySelector(".info-edit")).not.toBeNull());
+      fireEvent.input(within(card()).getByLabelText("Title"), { target: { value: "Holiday" } });
+      await flush();
+
+      await click(barButton("Clear selection"));
+
+      expect(findDialog(DISCARD_CHANGES.message)).toBeNull();
+      expect([selecting(), (within(card()).getByLabelText("Title") as HTMLInputElement).value, cardClearSelection().disabled]).toEqual([false, "Holiday", true]);
+    });
   });
 
   it("Edit metadata… on a new selection, once the last one ended, asks to discard what was typed for the last one, and saves to the new one", async () => {

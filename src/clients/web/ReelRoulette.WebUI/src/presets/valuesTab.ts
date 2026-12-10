@@ -1,4 +1,4 @@
-import { signal, untracked, effect, type ReadonlySignal } from "@preact/signals";
+import { computed, signal, untracked, effect, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
@@ -89,6 +89,11 @@ export interface ValuesTab extends PresetActions {
   /** The section shown. */
   readonly section: ReadonlySignal<ValuesSection>;
   readonly view: ReadonlySignal<ValuesTabView>;
+  /**
+   * A reload would lose what the tab holds beyond its unsaved changes: a new preset's name typed, Edit Preset open, or
+   * text a field refuses.
+   */
+  readonly holdsReload: ReadonlySignal<boolean>;
   /** Apply, or a preset row's, is saving, so each of them, Discard changes, and what loads or changes presets is disabled. */
   readonly applying: ReadonlySignal<boolean>;
   /** The fields in the tab's own section, which hold its actions while they have a problem. */
@@ -427,6 +432,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
     words,
     section,
     view,
+    holdsReload: computed(() => drafts.holdsReload(view.value) || fields.refused.value),
     applying,
     fields,
 

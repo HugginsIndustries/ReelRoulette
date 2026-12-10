@@ -1,3 +1,4 @@
+import { signal, type ReadonlySignal } from "@preact/signals";
 import {
   jsonPost,
   requestInitOf,
@@ -52,6 +53,11 @@ export interface AppApi {
    * checks. Temporary, until every line moves to `log`. Best effort: a failure is ignored.
    */
   relayLog(level: string, message: string): Promise<void>;
+  /**
+   * The POSTs sent through these requests and not yet answered, which a reload would cut off: every write is one, and so
+   * are reads that send a body, such as the library's query. The `last.log` lines aren't counted.
+   */
+  readonly postsInFlight: ReadonlySignal<number>;
 }
 
 export interface AppApiOptions {
@@ -67,7 +73,23 @@ export interface AppApiOptions {
 export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi {
   const base = String(apiBaseUrl || "").replace(/\/+$/, "");
   const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
-  const request = createServerRequester(send, options.onUnauthorized);
+  const postsInFlight = signal(0);
+  /**
+   * `send`, counting each POST until it is answered or fails. It hands back `send`'s own promise, so an answer reaches
+   * its caller no later than it would without the count.
+   */
+  const sendCounted: typeof fetch = (input, init) => {
+    const sent = send(input, init);
+    if (init?.method?.toUpperCase() === "POST") {
+      postsInFlight.value += 1;
+      const settled = () => {
+        postsInFlight.value -= 1;
+      };
+      void sent.then(settled, settled);
+    }
+    return sent;
+  };
+  const request = createServerRequester(sendCounted, options.onUnauthorized);
 
   function url(path: string): string {
     const normalized = path.startsWith("/") ? path.slice(1) : path;
@@ -94,13 +116,14 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     request,
     // The contract's types check each caller's route, values, and read; here every route is a string.
     requestAroundPairing: ((route: string, options?: RouteFill & RequestInit) =>
-      sendRequest(send, url(routePath(route, options)), requestInitOf(options))) as AppApi["requestAroundPairing"],
+      sendRequest(sendCounted, url(routePath(route, options)), requestInitOf(options))) as AppApi["requestAroundPairing"],
     post: postRoute as AppApi["post"],
     getJson: (async (route: string, options?: RouteFill & RequestInit) =>
       readSuccess(await request(url(routePath(route, options)), requestInitOf(options)))) as AppApi["getJson"],
     postJson: (async (route: string, payload: unknown, options?: RouteFill & RequestInit) =>
       readSuccess(await postRoute(route, payload, options))) as AppApi["postJson"],
     log,
-    relayLog: relay
+    relayLog: relay,
+    postsInFlight
   };
 }

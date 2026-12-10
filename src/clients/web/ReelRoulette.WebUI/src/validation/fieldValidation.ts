@@ -91,6 +91,8 @@ export interface SettingField {
   readonly problem: ReadonlySignal<FieldProblem | null>;
   /** A valid value other than the one in use is typed and not taken yet, so it counts as an unsaved change. */
   readonly typed: ReadonlySignal<boolean>;
+  /** Text the field refuses is typed, which a reload would lose, though it's no change to save. */
+  readonly refused: ReadonlySignal<boolean>;
   /** The field's text, as typed. */
   input(text: string): void;
   /** Enter, or the tab's action that uses it: takes a valid value typed since the last one taken. */
@@ -107,6 +109,7 @@ export function createSettingField(options: SettingFieldOptions): SettingField {
   /** Typed since the last value taken, or since the field showed the value in use. */
   const edited = signal(false);
   const typed = computed(() => edited.value && problem.value === null && text.value !== options.inUse());
+  const refused = computed(() => edited.value && problem.value !== null);
 
   function commit(): void {
     if (edited.peek() && problem.peek() === null) {
@@ -128,6 +131,7 @@ export function createSettingField(options: SettingFieldOptions): SettingField {
     text,
     problem,
     typed,
+    refused,
     input(next) {
       batch(() => {
         text.value = next;

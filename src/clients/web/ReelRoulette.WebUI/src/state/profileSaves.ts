@@ -1,3 +1,4 @@
+import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import {
   noAnswerFailure,
   PLAYBACK_REQUEST_TIMEOUT_MS,
@@ -39,6 +40,8 @@ export interface TabValuesSave {
 export interface ProfileSaves {
   /** Settles once every save has been sent and answered, or given up on. */
   settled(): Promise<void>;
+  /** A save is waiting for its turn or on its way, so a reload would drop it, even between two saves' requests. */
+  readonly pending: ReadonlySignal<boolean>;
   /** Saves a tab's values once the saves before it are done, and says whether they're saved, or there were none. */
   saveValues(save: TabValuesSave): Promise<boolean>;
 }
@@ -61,10 +64,15 @@ export function createProfileSaves(options: ProfileSavesOptions): ProfileSaves {
   const filters = new Map<string, KeptFilter>();
   let last: Promise<unknown> = Promise.resolve();
   let noticeOpen = false;
+  /** The saves waiting for their turn or on their way. */
+  const queued = signal(0);
 
   /** Runs `save` once every save before it is done. */
   function next<T>(save: () => Promise<T>): Promise<T> {
-    const result = last.then(save);
+    queued.value += 1;
+    const result = last.then(save).finally(() => {
+      queued.value -= 1;
+    });
     last = result.catch(() => {});
     return result;
   }
@@ -152,6 +160,7 @@ export function createProfileSaves(options: ProfileSavesOptions): ProfileSaves {
     async settled() {
       await last;
     },
+    pending: computed(() => queued.value > 0),
     saveValues({ id, kind, build, movedOn }) {
       return next(async () => {
         const save = movedOn() ? null : build();

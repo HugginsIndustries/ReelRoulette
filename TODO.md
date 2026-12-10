@@ -10,3 +10,7 @@ Small work that isn't a bug and is too small to be a milestone, and continuing w
 
 - Add an option, such as in Appearance, that shows a video's length on its Library tile (`src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`).
 - Revisit the Browser-Playable Filter (`src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`) once the server remuxes and transcodes, since every file then plays in every browser.
+
+## WebUI build
+
+- The WebUI's one JavaScript bundle passed Vite's 500 kB chunk-size warning (504.61 kB, from 499.33 kB on main, measured 2026-12-09 on the CachyOS desktop), so split it, such as by loading the admin section on demand (`src/clients/web/ReelRoulette.WebUI/vite.config.ts`, `src/clients/web/ReelRoulette.WebUI/src/ui/Admin.tsx`).

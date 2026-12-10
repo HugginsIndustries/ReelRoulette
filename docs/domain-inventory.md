@@ -306,7 +306,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/App.tsx`
   - page root:
     - the header, in its error boundary, and the stage.
-    - starts the server connection right after the first render, puts the `short-screen` class on the body while the panel host says the window is a phone on its side, for the stylesheet's layout of it, and, while the page is mounted, follows the Settings tab's theme and opens the app's context menus in place of the browser's (`menuOpener.ts`).
+    - picks up the place a reload kept and starts following the server's build, then the server connection, right after the first render, stopping both as it unmounts, before it closes admin, puts the `short-screen` class on the body while the panel host says the window is a phone on its side, for the stylesheet's layout of it, and, while the page is mounted, follows the Settings tab's theme and opens the app's context menus in place of the browser's (`menuOpener.ts`).
   - Also the startup error page, which shows its message as text.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Header.tsx`
   - the logo, now playing, which fills the space after it, and whose name, the title or else the file name without the extension, whole for the stylesheet's ellipsis to cut, opens the panel on the Info tab with a click, with the whole name, then "Show info", as its tooltip, and its menu, through the playing item's menus, with a right-click or a long press, then the pairing prompt, labeled "Pairing token", whose Pair is disabled while the token is empty, and at the right the profile button with its picker and the Admin button, which opens admin; admin covers the header while it shows; the header's `is-pairing` class while the server asks for pairing keeps it showing on a phone on its side.
@@ -473,8 +473,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/SettingControls.tsx`
   - the settings-style tabs' controls, which the Settings and Randomization tabs share: a section under its heading, a labeled list of radio buttons or checkboxes, or one named by its section's heading, each choice named by its title, with its line under it, radio buttons for one setting with a hint, and a checkbox with its hint and its own fields under it.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/InfoTab.tsx`
-  - the Info tab: Current file, with "Nothing is playing yet." or the playing file, then Selected file, with "Nothing is selected.", the file Show info or Edit metadata… on one tile chose, or "{n} items" for the selection Show info or Edit metadata… chose, then Library, with its cards or a message in their place.
+  - the Info tab: Current file, with "Nothing is playing." or the playing file, then Selected file, with "Nothing is selected.", the Library's one selected file, or "{n} items" for a selection of more, then Library, with its cards or a message in their place.
   - Both files show through one component: the file's title, or else its name without the extension, as its heading, and its full path, each with a menu of the file items, and once loaded its Rating line with the label Rating and the stars, its rows, every other one shaded, as the Library section's cards are (`shaded-rows`), and its tag chips below them under their categories' headings, each with its menu, none for a file without tags. Current file's name and path open their menus through the menus on the playing item.
+  - Current file has Stop left of its Edit, disabled with "Nothing playing" while nothing plays, and Selected file has Clear selection there, disabled with "Nothing selected" while nothing is selected.
   - Each of the two has Edit at its heading's right, disabled with why it can't open, and while its editor is open shows what it edits, a file's name and path or "{n} items", over the editor's fields (`MetadataFields.tsx`).
   - It renders from the info tab service, and scrolls to Selected file when it asks.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/sectionRequest.ts`
@@ -514,15 +515,17 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/info/infoTab.ts`
   - the Info tab's service:
     - loads `GET /api/library/stats` with the active profile's `profileId`, again on a switch, on a change to what the profile shows, and on favorite and rating events, but not for items in sources the profile hides unless it is the playing or the selected file, `POST /api/library/item` for the playing item and the selected file, and the shared tag catalog when none has loaded, only while the tab shows and not while the server runs without a library or asks for pairing, nor once the connection stops, as when the app unmounts, not even a load that was waiting.
-    - loads again on a new playing item, a new selected file, a change to the selection Selected files follows, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
+    - loads again on a new playing item, a change to the Library's selection, and the server's events, `itemMetadataChanged` among them, through `coalescedRefresh.ts`.
     - names each file by its title, or else its file name without the extension, the playing file by `playingDetails.ts`'s title until its read loads, and gives the file items that name and the file name.
-    - Selected file shows one file, or the items Show info or Edit metadata… on the selection chose, followed while the selection lasts and read together with `POST /api/library/item-summary` and `details`, whose rows `infoModel.ts` words; Edit and the menus' Edit metadata… open the sections' editors, asking before an editor's changes are dropped.
+    - Selected file follows the Library's selection: one item as a file, from the menu's read, the Library's loaded tile, or the tab's own `POST /api/library/item`, and more read together with `POST /api/library/item-summary` and `details`, whose rows `infoModel.ts` words; Edit and the menus' Edit metadata… open the sections' editors, a selection of one's on that item, asking before an editor's changes are dropped.
     - keeps what it showed when a later load fails.
-    - keeps what Selected file shows, which Show info or Edit metadata… in the library's menus chose, until another is chosen, the profile is switched, or its read answers 404, and asks the tab to scroll to it as it is chosen and again once the load after that finishes. A load already under way changes neither a newer choice nor a cleared one.
+    - Show info and Edit metadata… on a tile make it the Library's selection with `only`, after asking about the changes Selected file's editor holds, and ask the tab to scroll to the section, and again once the load after that finishes. A summary only lands on the selection its load read, and a 404 for a selection of one takes the item out of the selection.
+    - Clear selection, which asks about the changes Selected file's editor holds, closes it, and ends the Library's selection; the editor on a selection follows it while it lasts and keeps its items once it ends.
     - shows both files' tags the active profile shows, leaving out those it hides.
     - takes a 404 for the playing item, which has left the catalog, as no item, so the library still loads.
     - builds the tab's view, with the rating the ratings service shows for the item, with `infoModel.ts` (each row's and card's wording, the metadata rows that are set, the Rated card, Last played, Added, and Created as how long ago or, with Show exact times, as the local time, the Adjustment's, the playing file's only, from what loudness normalization applies and Enhanced audio, and the tags, named and grouped by category by the tag catalog) and, for the playing file, `lastPlayed.ts` (the time before this play, from the playback events).
     - the stars' changes, for either file, through the ratings service.
+    - Stop, for Current file's button and the playing item's menus, which asks before it drops Current file's editor's changes, closes that editor, and stops the player.
     - Show exact times, kept per device.
 - `src/clients/web/ReelRoulette.WebUI/src/random/randomizationTab.ts`
   - the Randomization tab's service:
@@ -755,6 +758,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a WebUI build as a page names it, the `/assets/` addresses of its module script and stylesheets, read from the page's own document or from a fetched `index.html` through the browser's `DOMParser`, or none for a page that loads no module script from `/assets/`, as one from Vite's dev server; whether two builds are the same; and the module script's file name, which a log line names.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appApi.ts`
   - API URLs, the page's requests through the shared request helper (`request`), posts (`post`, which answers the server's response), JSON reads (`getJson` and `postJson`, which answer with the route's generated type and throw an `HttpStatusError` for a failed status), each named by its route in the contract, and the log API (`log`) and the temporary log relay (`relayLog`), both from `logging/log.ts`, which send past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`), named by their route as well.
+  - the count of POSTs sent through it and not yet answered (`postsInFlight`), which holds a reload, without the `last.log` lines.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appServices.ts`
   - builds one page's:
     - store, API, fullscreen, notifications, which close the popups on entering fullscreen while the popup settings say so, in-app dialogs, which keep each notice in the list, server connection, with the page's own build as its document names it at start, side panel.
@@ -764,7 +768,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - library, the tag catalog the Filter, Tags, Info, and Randomization tabs, the Library tab's Random line, Auto Tag, and duplicate review share, filter dialog, Auto Tag, tag editor, the catalog's changes to the filters, presets, and tiles the page holds, the profiles, info tab, the playing item's menus, the menus on tags, the menus on the Filter tab, and randomization tab, which shows normalization's adjustment with Enhanced audio and sets ratings through them.
     - admin, on the control access, the in-app dialogs, the notifications, and the device store, which keeps its layout.
     - what the profile keeps: its values, their saves, and the profile loader, whose read each play waits for and which a tab that shows the values asks again as it opens.
-    - from the runtime config and a page reload when one is given, or the browser's own, for the update notice.
+    - the reload place, on the player, admin, the connection, and what Auto-Pause wants.
+    - from the runtime config and a page reload when one is given, or the browser's own, which drives the page's own reload onto the server's build and the update notice's, each keeping the reload place first.
   - connects:
     - the panel's tabs to the library, tag editor, info tab, filter dialog, randomization tab, the last two of which open as their tab shows and close as it hides, and Settings tab.
     - Auto-Pause to the panel, Auto Tag, admin, and the player, in the mode the Settings tab sets.
@@ -774,6 +779,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - whether each of the Filter, Tags, Info, Randomization, and Settings tabs holds unsaved changes, the Info tab's from its metadata editors, which the tabs' dots, each panel button's dot for its own panel's tabs, and a switch and the update notice's reload read.
   - whether any of the Filter, Settings, and Randomization tabs' Apply is saving, for the profiles service.
   - the update notice's reload, which asks "Discard changes?" first while any tab holds unsaved changes.
+  - whether a reload would lose anything (`reloadLoses`): the tabs' unsaved changes, what the tag editor and the Filter, Settings, and Randomization tabs say they hold (`holdsReload`), an open dialog or overlay, admin included, or a request on its way, which holds the page's own reload onto the server's build.
   - the library after the player, so the player handles an item-state event first.
 - `src/clients/web/ReelRoulette.WebUI/src/state/profileValues.ts`
   - the values the active profile keeps: each setting by its name and the random pick options together, each owned by the part of the page that uses it, which reads it from what the profile keeps and follows its signal. Each is held twice, as the tab has it, which a setting takes effect from, and as it is saved.
@@ -783,6 +789,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the parts of a value that changed, within groups too, merging changes and comparing values as the server does, whatever the order of their names, locked to `shared/fixtures/profile-values.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/state/profileSaves.ts`
   - saving a tab's values and a value saved at once, through `POST /api/profiles/{profileId}/values`, and the current filter as the user changes it, through `POST /api/profiles/{profileId}/filter`. They go one request at a time, each with `keepalive` and its own 10 s limit from when it's sent, only the newest filter waiting, and a failure in one notice at a time, or none once the page has moved on from the profile. A filter that fails is sent again when it's next chosen, and values that fail stay unsaved in their tab.
+  - whether a save is waiting for its turn or on its way (`pending`), which holds a reload, between two saves' requests too.
+- `src/clients/web/ReelRoulette.WebUI/src/state/serverBuildReload.ts`
+  - the page's own reload onto the server's build: once the server serves a different build, Reconnecting… doesn't show, and nothing holds it, it sends its `last.log` line, waits for the answer a request's time limit at most, checks the holds again, keeps the reload place, and reloads.
+- `src/clients/web/ReelRoulette.WebUI/src/state/reloadPlace.ts`
+  - the page's place across a reload in the same tab, one `sessionStorage` entry (`rr_reload`): kept on `pagehide`, as the tab hides, and by a reload the page makes itself, from the player's `place` and admin's page; read once on start and dropped, reopening admin on its page, and, the first time the server is ready, the item through the player's `reopen`, keeping the item for a reload before it has reopened.
 - `src/clients/web/ReelRoulette.WebUI/src/state/deviceStore.ts`
   - the per-device store:
     - what the WebUI remembers on this device across a page refresh, one `localStorage` entry per setting as JSON under `rr_device.`, read with a fallback for a value missing, unreadable, or not accepted, with the shared checks that accept a true or false setting and a record of fields, and written best effort.
@@ -792,6 +803,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - plays the current item (sets the source and shows the element, then loop, then `play()` through the audio stage).
     - random pick, which sends the store's options, takes the profile's Shuffle cycle numbers from each answer that comes before a profile switch, and goes at the end of history from anywhere in it, or, for Random and R with Play behavior's Insert, right after the playing item, where a file that can't play is skipped by picking again with Insert.
     - Previous and Next through history.
+    - Stop, which unloads the playing item as a new play unloads the last, without Loading… or a play recorded, empties the history, and drops a random pick or history step still waiting, as a play the user started.
+    - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, with a fresh media URL that counts no play, and empties the player silently when it can't be reopened or its media fails before it plays.
     - whether playback waits for the user as Play shows, though not while a video moves on from its end as it repeats or autoplay goes on.
     - whether the media of the attempt playing now failed.
     - play/pause through the audio stage, a video whose pause is fading out counting as paused.
@@ -921,8 +934,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingItemMenus.ts`
   - the menus on the playing item, each closing when another item plays:
     - a menu over the player (`showOverPlayer`), which holds the controls while it is open and shows them as it closes only when the user closed it, for the scrub bar's menu and the picture's.
-    - the player's picture's, once the library's read of the item says whether it has playback stats, with favorites and the blacklist through the player's toggles, Rate…, which opens the player's rating popover, Show info, Edit tags…, Edit metadata…, once the read worked, which opens Current file's editor, Fetch from TMDB, while the item is in a source of movies or that can't be told, Clear playback stats…, and Delete file… from the library menus' item builders, and the file items, holding the player's controls while it is open and showing them as it closes only when the user closed it.
-    - the header's now-playing name's, with Show info and the file items.
+    - the player's picture's, once the library's read of the item says whether it has playback stats, with Stop, favorites and the blacklist through the player's toggles, Rate…, which opens the player's rating popover, Show info, Edit tags…, Edit metadata…, once the read worked, which opens Current file's editor, Fetch from TMDB, while the item is in a source of movies or that can't be told, Clear playback stats…, and Delete file… from the library menus' item builders, and the file items, holding the player's controls while it is open and showing them as it closes only when the user closed it.
+    - the header's now-playing name's, with Stop, Show info, and the file items.
     - those on the file's name and path in the Info tab's Current file, whose items the tab gives.
 - `src/clients/web/ReelRoulette.WebUI/src/text/countText.ts`
   - a count with its noun, grouped as the device writes numbers, such as "1 item" or "1,234 items", for the Filters line, the kept-source notice, and the popups for another device's batch.
@@ -1028,7 +1041,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetMenus.ts`
   - a preset row's menu in the three tabs, every item but Copy name disabled while the tab's Apply or a row's is saving, and why its Apply is disabled while its tab holds unsaved changes.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/tabFields.ts`
-  - the fields of the Settings or the Randomization tab that hold its actions while they have a problem, the move to one, whether a change is typed in one and not taken yet, and taking it before an action uses it.
+  - the fields of the Settings or the Randomization tab that hold its actions while they have a problem, the move to one, whether a change is typed in one and not taken yet, or text one refuses, and taking it before an action uses it.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/valuesTab.ts`
   - the Settings or the Randomization tab's service: its values and presets, whose changes wait for Apply:
     - the heading, which in place of a starred preset names the one the profile remembers without a star, while the values are the saved ones, were exactly its own, and the profile shows it, and a row's menu by the same rule for the saved values.
@@ -1103,9 +1116,9 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionSync.ts`
   - pure SSE patch helpers for favorite, blacklist, playback, rating, and metadata fields on loaded tiles, matched by item id only, for one item or a batch.
 - `src/clients/web/ReelRoulette.WebUI/src/selection/selection.ts`
-  - a selection, which the Library and Tags tabs' use: the picked ids, whether selection is on, which ends when the last is taken out, Shift+click's range from the last one chosen in the order given, several added, as by Select all, and ones removed.
+  - a selection, which the Library and Tags tabs' use: the picked ids, whether selection is on, which ends when the last is taken out, Shift+click's range from the last one chosen in the order given, several added, as by Select all, ones removed, and one picked alone in a single change, which never ends selection on the way.
 - `src/clients/web/ReelRoulette.WebUI/src/library/librarySelection.ts`
-  - the Library tab's selection, of item ids, through `selection.ts`, and whether the Selection actions menu is open.
+  - the Library tab's selection, of item ids, through `selection.ts`, and whether the Selection actions menu is open, with Clear selection's label and icon, which the Info tab's Selected file shares.
 - `src/clients/web/ReelRoulette.WebUI/src/library/bulkActions.ts`
   - the library menus' actions, the Selection actions menu's and a tile's, on every selected id, loaded or not, or on one tile's, each one request:
     - favorites and the blacklist (`POST /api/bulk/item-state` with the device's `clientId`).

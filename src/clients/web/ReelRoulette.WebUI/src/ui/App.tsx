@@ -8,12 +8,20 @@ import { listenForMenus } from "./menuOpener";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { Stage } from "./Stage";
 
-/** The page. The server connection starts right after the first render, once the player has its elements. */
+/**
+ * The page. The server connection starts right after the first render, once the player has its elements, and the page
+ * picks up the place a reload in this tab kept, which reopens admin, so admin opens only once the page has mounted. It
+ * follows the server's build while it's mounted, so closing admin as it unmounts reloads nothing.
+ */
 export function App({ services }: { services: AppServices }) {
   // Unmounting stops admin's reads too, which run while it shows.
   useLayoutEffect(() => {
+    services.reloadPlace.start();
+    const stopFollowing = services.followServerBuild();
     services.connection.start();
     return () => {
+      stopFollowing();
+      services.reloadPlace.stop();
       services.connection.stop();
       services.admin.close();
     };

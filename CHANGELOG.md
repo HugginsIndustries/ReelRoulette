@@ -7,7 +7,14 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
+- **Pages follow updates:** after ReelRoulette updates, each open page reloads itself to load the new version, as soon as that would lose nothing, such as changes you haven't applied, an open dialog, or a save on its way, and brings back what was playing. Until then, the update notice shows as before.
+- **Reloads pick up where you were:** reloading the page brings back the video or photo that was playing, at the same place and without counting another play, and reopens the admin section on the page it showed. A new tab, or starting the installed app afresh, still opens with nothing playing.
+- **Stop:** the player's menu, the menu on the playing file's name in the top bar, and a new button beside Current file in the Info tab stop playback, leaving the player as it is when ReelRoulette opens, with your history starting over. Stop asks first while Current file's metadata has changes you haven't saved.
+
 ### Changed
+
+- **Selected file follows your selection:** the Info tab's Selected file now always shows what's selected in the Library, as you select, with or without Show info, and empties when the selection ends. Show info or Edit metadata… on a tile selects that tile, so a tap on another tile then adds it to the selection, and a new **Clear selection** button beside Selected file ends the selection from the Info tab.
+- **Nothing playing:** with nothing playing, the Info tab's Current file now says "Nothing is playing."
 
 ### Deprecated
 

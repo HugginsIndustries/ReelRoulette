@@ -2,6 +2,8 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 import type { InfoFileView, InfoLibraryView, InfoRow, InfoSeveralView } from "../info/infoModel";
 import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
+import { CLEAR_SELECTION, NOTHING_SELECTED_REASON } from "../library/librarySelection";
+import { NOTHING_PLAYING_REASON, STOP } from "../playback/playingItemMenus";
 import type { CatalogTagSnapshot, CategoryGroup } from "../tags/tagCatalog";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
@@ -19,15 +21,29 @@ export const SELECTED_FILES_HEADING = "Selected files";
 /** Edit's name, and its tooltip while it can edit. */
 export const EDIT_METADATA_LABEL = "Edit metadata";
 
+/** What Current file and Selected file say while they show no file. */
+export const NOTHING_PLAYING_TEXT = "Nothing is playing.";
+export const NOTHING_SELECTED_TEXT = "Nothing is selected.";
+
 /** Edit's tooltip while its section shows no file and while its editor is open; a file's own reasons are its `infoReason`. */
 export const NOTHING_TO_EDIT_REASON = "Nothing to edit";
 export const EDITING_REASON = "Already editing";
+
+/** An icon button in a section's heading, left of its Edit, disabled with `reason` as its tooltip while it can't act. */
+interface SectionAction {
+  id: string;
+  label: string;
+  icon: string;
+  reason: string | null;
+  onPress: () => void;
+}
 
 /**
  * The panel's Info tab: Show exact times in its header, orange while on, then the playing file first, since the
  * header's file name opens the tab, then the selected file, which Show info and Edit metadata… in the library's menus
  * scroll to, then the library's cards. Current file and Selected file each have Edit at their heading's right, which
- * turns the file's metadata into fields, for the items a selection chose too.
+ * turns the file's metadata into fields, for the items a selection chose too. Current file's Stop, left of its Edit,
+ * stops playback, and Selected file's Clear selection there ends the Library's selection.
  */
 export function InfoTab() {
   const { infoTab, playingMenus, metadataEditor } = useApp();
@@ -58,13 +74,19 @@ export function InfoTab() {
             heading="Current file"
             section="current"
             reason={currentEditor ? EDITING_REASON : !view.file ? NOTHING_TO_EDIT_REASON : view.file.infoReason}
+            action={{
+              id: "info-stop-btn",
+              ...STOP,
+              reason: view.file ? null : NOTHING_PLAYING_REASON,
+              onPress: () => void infoTab.stop()
+            }}
           />
           {currentEditor ? (
             <EditedFile section="current" view={currentEditor} />
           ) : view.file ? (
             <FileInfo file={view.file} openMenu={playingMenus.show} />
           ) : (
-            <p class="filter-hint">Nothing is playing yet.</p>
+            <p class="filter-hint">{NOTHING_PLAYING_TEXT}</p>
           )}
         </section>
         <section class="info-section">
@@ -81,6 +103,12 @@ export function InfoTab() {
                     ? NOTHING_TO_EDIT_REASON
                     : view.selected.infoReason
             }
+            action={{
+              id: "info-clear-selection-btn",
+              ...CLEAR_SELECTION,
+              reason: view.selected || view.selectedSeveral ? null : NOTHING_SELECTED_REASON,
+              onPress: () => void infoTab.clearSelection()
+            }}
           />
           {selectedEditor ? (
             <EditedFile section="selected" view={selectedEditor} />
@@ -89,7 +117,7 @@ export function InfoTab() {
           ) : view.selectedSeveral ? (
             <SeveralInfo several={view.selectedSeveral} />
           ) : (
-            <p class="filter-hint">Nothing is selected.</p>
+            <p class="filter-hint">{NOTHING_SELECTED_TEXT}</p>
           )}
         </section>
         <section class="info-section">
@@ -101,22 +129,37 @@ export function InfoTab() {
   );
 }
 
-/** A section's heading, with Edit at its right, disabled with `reason` while it can't edit. */
+/** A section's heading, with Edit at its right, disabled with `reason` while it can't edit, and its `action` left of it. */
 function SectionHead({
   heading,
   headingRef,
   section,
-  reason
+  reason,
+  action
 }: {
   heading: string;
   headingRef?: RefObject<HTMLHeadingElement | null>;
   section: EditedSection;
   reason: string | null;
+  action?: SectionAction;
 }) {
   const { infoTab } = useApp();
   return (
     <div class="info-section-head">
       <h3 ref={headingRef}>{heading}</h3>
+      {action ? (
+        <button
+          id={action.id}
+          class="icon-btn icon-btn-small"
+          type="button"
+          aria-label={action.label}
+          title={action.reason ?? action.label}
+          disabled={action.reason !== null}
+          onClick={action.onPress}
+        >
+          <Icon name={action.icon} />
+        </button>
+      ) : null}
       <button
         id={`info-edit-${section}-btn`}
         class="icon-btn icon-btn-small"

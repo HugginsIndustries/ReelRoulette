@@ -189,7 +189,7 @@ describe("the now-playing name's menu", () => {
     await flush();
   }
 
-  it("opens at a right-click on the name with Show info, Copy title, Copy name, and Copy path, tinting the name while it's open", async () => {
+  it("opens at a right-click on the name with Stop, Show info, Copy title, Copy name, and Copy path, tinting the name while it's open", async () => {
     await mountPlaying();
     // The name shows whole, without its extension, past 45 characters too, for the stylesheet's ellipsis to cut where it doesn't fit.
     expect(name().textContent).toBe(fileNameStem(LONG_NAME));
@@ -197,7 +197,7 @@ describe("the now-playing name's menu", () => {
 
     expect(rightClick(name())).toBe(false);
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Stop", "Show info", "Copy title", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
     expect(infoTabShown()).toBe(false);
 
@@ -220,13 +220,24 @@ describe("the now-playing name's menu", () => {
     expect(contextMenuShown()).toBeNull();
   });
 
+  it("Stop stops playback, which hides the line, and the player shows Tap to play…", async () => {
+    await mountPlaying();
+    rightClick(name());
+    await settle();
+    await pick("Stop");
+
+    expect(document.getElementById("now-playing")!.style.display).toBe("none");
+    expect(screen.getByText("Tap to play, or open the panel to choose a preset or filter.").style.display).not.toBe("none");
+    expect((document.getElementById("video") as HTMLVideoElement).style.display).toBe("none");
+  });
+
   it("lists Show in File Manager while the server lists it for this browser, which opens the server's file manager at the item", async () => {
     const server = await mountPlaying(true);
     server.on("POST", "/api/show-in-file-manager/item-video", () => status(204));
 
     rightClick(name());
     await settle();
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path", "Show in File Manager"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Stop", "Show info", "Copy title", "Copy name", "Copy path", "Show in File Manager"]));
     await pick("Show in File Manager");
     expect(server.requests("POST", "/api/show-in-file-manager/item-video")).toHaveLength(1);
     await waitFor(() => expect(popupsShown()).toEqual([`Opened in the file manager. | ${LONG_NAME}`]));
@@ -238,7 +249,7 @@ describe("the now-playing name's menu", () => {
 
     fireEvent.pointerDown(name(), { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientX: 40, clientY: 20 });
     await vi.advanceTimersByTimeAsync(500);
-    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Show info", "Copy title", "Copy name", "Copy path"]));
+    expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Stop", "Show info", "Copy title", "Copy name", "Copy path"]));
     expect(name().classList.contains("is-menu-target")).toBe(true);
     fireEvent.pointerUp(name(), { pointerType: "touch", pointerId: 1, button: 0, clientX: 40, clientY: 20 });
     fireEvent.click(name());

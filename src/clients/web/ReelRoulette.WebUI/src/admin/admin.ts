@@ -34,7 +34,9 @@ type RefreshSettingsUpdateRequest = Schemas["RefreshSettingsUpdateRequest"];
 type BackupSettingsSnapshot = Schemas["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = Schemas["BackupSettingsUpdateRequest"];
 
-export type AdminPage = "admin" | "activity";
+/** Admin's pages, its Admin and Activity tabs. */
+export const ADMIN_PAGES = ["admin", "activity"] as const;
+export type AdminPage = (typeof ADMIN_PAGES)[number];
 
 /** What admin has read from the server, each null until it has been read. */
 export interface AdminData {

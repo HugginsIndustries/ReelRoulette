@@ -174,7 +174,7 @@ reel.example.com {
   - Its controls along the bottom are Previous, Play/Pause, Next, Random, Loop, Autoplay, Fullscreen, the time bar, Mute, and volume.
   - The controls hide after 3 seconds without activity, and come back when you tap the player or move the mouse over it. **Hide player controls** in Settings changes this.
   - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
-  - When ReelRoulette has been updated, **ReelRoulette updated · Tap to reload** appears there. Tap it to load the new version.
+  - When ReelRoulette has been updated, the page reloads itself to load the new version, bringing back what was playing. While a reload would lose something, such as changes you haven't applied, an open dialog, or a save on its way, **ReelRoulette updated · Tap to reload** appears there instead, and the page reloads as soon as nothing would be lost. Tap it to reload at once.
 - **The panels** hold the tabs, one on each side of the player, on a screen at least 1,200 px wide.
   - The six tabs are icons. They start in one panel on the right, in this order: **Library**, a window of tiles; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
   - Each panel opens and closes with its own button on the player, on its own side, and closes with its own **Close**.
@@ -194,6 +194,8 @@ reel.example.com {
 - **Previous** and **Next** step through your history. Next at its end picks something new at random.
   - On a touch screen, swipe right for previous and left for next.
 - **Play/Pause** pauses a video, or a photo's timer.
+- **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, leaving the player as it is when ReelRoulette opens. Your history starts over, and the next play picks at random.
+- Reloading the page brings back what was playing, at the same place, and the admin section if it was open. The browser may hold a video paused until you tap it. A new tab, or starting the installed app afresh, opens with nothing playing.
 - Drag the **time bar** to move through a video. On a photo, it shows the photo's timer.
 - Double-tap the left or right half of the player to jump back or forward by the **Seek step**.
 - Change the volume with the volume slider, the scroll wheel over the player, or two fingers dragged up or down on it.
@@ -222,7 +224,8 @@ reel.example.com {
 - Blacklisted files are left out of Random and the Library from the start, and **Clear all filters** keeps them out. The Filter tab can show only them instead.
 - Filters can also show only favorites, or ask for a minimum rating.
 - The Info tab shows each file's rating, plays, its title and release date, and other details, and lets you change its rating and edit its metadata.
-  - With several files chosen through **Show info** or **Edit metadata…**, its **Selected files** shows them together: each detail they share, **Mixed** where they differ, and their plays and durations added up.
+  - Its **Selected file** always shows what you've selected in the Library. **Show info** or **Edit metadata…** on one tile selects that tile, and **Clear selection** beside Selected file ends the selection there too.
+  - With two or more files selected in the Library, its **Selected files** shows them together: each detail they share, **Mixed** where they differ, and their plays and durations added up.
 
 ### Titles and other metadata
 

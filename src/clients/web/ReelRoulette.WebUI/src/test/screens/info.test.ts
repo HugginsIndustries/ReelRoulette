@@ -5,7 +5,8 @@ import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { INFO_FAILED_REASON, INFO_GONE_REASON, INFO_LOADING_REASON } from "../../info/infoModel";
 import { METADATA_UPDATE_FAILED, NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
 import { fileNameStem, RELEASE_DATE_PROBLEM } from "../../library/itemMetadata";
-import { EDIT_METADATA_LABEL, EDITING_REASON, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
+import { NOTHING_PLAYING_REASON } from "../../playback/playingItemMenus";
+import { EDIT_METADATA_LABEL, EDITING_REASON, NOTHING_PLAYING_TEXT, NOTHING_SELECTED_TEXT, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { DISCARD_CHANGES_LABEL, RELEASE_DATE_PLACEHOLDER } from "../../ui/MetadataFields";
 import { refreshStatus } from "../refreshStatus";
 import {
@@ -274,12 +275,12 @@ describe("Info tab", () => {
     expect(page.server.requests("POST", "/api/library/item").map((call) => call.body)).toEqual([{ id: "item-video" }]);
   });
 
-  it("says nothing is playing yet, and shows the library's cards, which match the stats response", async () => {
+  it("says nothing is playing, and shows the library's cards, which match the stats response", async () => {
     await mountInfo({ play: false });
     await openInfoTab();
 
     await waitFor(() => expect(cards()).toHaveLength(12));
-    expect(sectionBody(section("Current file"))).toBe("Nothing is playing yet.");
+    expect(sectionBody(section("Current file"))).toBe(NOTHING_PLAYING_TEXT);
     expect(ratingStars()).toBeNull();
     expect(new Set(cards())).toEqual(new Set([
       ["Videos", (1200).toLocaleString()],
@@ -295,6 +296,21 @@ describe("Info tab", () => {
       ["Videos without audio", "90"],
       ["Baseline loudness", "-20.4 LUFS"]
     ]));
+  });
+
+  it("Current file's Stop stops what plays, so the section says nothing is playing, and is disabled with its reason while nothing plays", async () => {
+    await mountInfo();
+    await openInfoTab();
+    const stop = () => within(section("Current file")).getByRole("button", { name: "Stop", hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(rows().Plays).toBe("1"));
+    expect([stop().disabled, stop().title]).toEqual([false, "Stop"]);
+
+    await click(stop());
+
+    expect(sectionBody(section("Current file"))).toBe(NOTHING_PLAYING_TEXT);
+    expect(document.getElementById("now-playing")!.style.display).toBe("none");
+    expect((document.getElementById("video") as HTMLVideoElement).style.display).toBe("none");
+    expect([stop().disabled, stop().title]).toEqual([true, NOTHING_PLAYING_REASON]);
   });
 
   it.each([
@@ -719,7 +735,7 @@ describe("Info tab", () => {
     await openInfoTab();
 
     await waitFor(() => expect(section("Library").querySelector(".filter-hint.is-error")?.textContent).toBe(`Running without a library. ${message}`));
-    expect(sectionBody(section("Current file"))).toBe("Nothing is playing yet.");
+    expect(sectionBody(section("Current file"))).toBe(NOTHING_PLAYING_TEXT);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(server.requests("GET", "/api/library/stats")).toHaveLength(0);
     expect(document.querySelectorAll(".stat-card")).toHaveLength(0);
@@ -1657,6 +1673,31 @@ describe("Info tab's metadata editor", () => {
     expect(server.requests("POST", "/api/metadata").map((call) => call.body.metadata)).toEqual([{ releaseDate: "2020-01-15" }]);
   });
 
+  it("Stop asks before it drops Current file's changes, stopping nothing when they're kept, and closes the editor once they go", async () => {
+    const { current } = await editCurrent();
+    await type(field(current, "Title"), "Holiday");
+    const stop = () => within(current).getByRole("button", { name: "Stop", hidden: true });
+
+    await click(stop());
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), "Cancel"));
+    expect([editing(current), field(current, "Title").value, document.getElementById("now-playing")!.style.display]).toEqual([true, "Holiday", "block"]);
+
+    await click(stop());
+    await click(buttonIn(dialogWith(DISCARD_CHANGES.message), DISCARD_CHANGES.confirmLabel));
+    expect([editing(current), sectionBody(current), document.getElementById("now-playing")!.style.display]).toEqual([false, NOTHING_PLAYING_TEXT, "none"]);
+  });
+
+  it("Stop in the player's menu closes Current file's editor, asking nothing while it holds no changes", async () => {
+    const { current } = await editCurrent();
+
+    rightClick(document.getElementById("video")!, 120, 140);
+    await settle();
+    await click(menuItemIn(contextMenuShown()!, "Stop"));
+
+    expect(findDialog(DISCARD_CHANGES.message)).toBeNull();
+    expect([editing(current), sectionBody(current)]).toEqual([false, NOTHING_PLAYING_TEXT]);
+  });
+
   it("drops both editors on a profile switch, after asking about their changes", async () => {
     const { current } = await editCurrent((server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE]))));
     fireEvent.click(document.getElementById("panel-tab-library")!);
@@ -1729,7 +1770,6 @@ describe("Info tab's selected file", () => {
     vi.unstubAllGlobals();
   });
 
-  const NOTHING_SELECTED = "Nothing is selected.";
   const current = () => section("Current file");
   const selected = () => section("Selected file");
   const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`)!;
@@ -1772,7 +1812,7 @@ describe("Info tab's selected file", () => {
     const scrolled = () => scrolls.mock.contexts.filter((element) => element === selected()).length;
     try {
       await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO, { playCount: 7, tagIds: ["t-beach"] })] });
-      expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
+      expect(sectionBody(selected())).toBe(NOTHING_SELECTED_TEXT);
 
       await showInfo(OTHER_VIDEO);
       expect(document.getElementById("panel-page-info")!.hidden).toBe(false);
@@ -1837,10 +1877,8 @@ describe("Info tab's selected file", () => {
     );
   });
 
-  it("stays while tiles are selected and another file plays, until Show info on another tile or a page reload", async () => {
+  it("stays while another file plays, until Show info on another tile or a page reload", async () => {
     const { page } = await mountSelected();
-    await openLibraryTab();
-    await pickOn(tile(THIRD_VIDEO), "Select");
     await playNext(THIRD_VIDEO);
     expect([fileName(current()).textContent, fileName(selected()).textContent]).toEqual(["forest", "beach day"]);
 
@@ -1849,7 +1887,7 @@ describe("Info tab's selected file", () => {
 
     page.unmount();
     await mountInfo();
-    expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
+    expect(sectionBody(selected())).toBe(NOTHING_SELECTED_TEXT);
   });
 
   it("follows the events about it, though the profile now hides its source, and a refresh that moves and renames it", async () => {
@@ -1894,13 +1932,14 @@ describe("Info tab's selected file", () => {
   it.each([
     ["its file is deleted", "itemsRemoved", { itemIds: ["item-other"] }],
     ["a refresh finds it gone", "refreshStatusChanged", { snapshot: refreshStatus({ runId: "run-1", completedUtc: "2026-10-07T00:00:00Z" }) }]
-  ])("goes back to its placeholder once %s", async (_, eventType, payload) => {
+  ])("goes back to its placeholder once %s, which ends the Library's selection", async (_, eventType, payload) => {
     const { page, items } = await mountSelected();
 
     items.delete("item-other");
     emit(page, eventType, payload);
-    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED));
+    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED_TEXT));
     expect(rows(current()).Plays).toBe("1");
+    expect(within(selected()).getByRole("button", { name: "Clear selection", hidden: true }).hasAttribute("disabled")).toBe(true);
   });
 
   it("goes back to its placeholder on a profile switch, and a load under way undoes neither that nor a newer choice", async () => {
@@ -1920,9 +1959,9 @@ describe("Info tab's selected file", () => {
 
     await waitFor(() => expect(held).toHaveLength(2));
     await chooseProfile("Travel");
-    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED));
+    await waitFor(() => expect(sectionBody(selected())).toBe(NOTHING_SELECTED_TEXT));
     await release();
-    expect(sectionBody(selected())).toBe(NOTHING_SELECTED);
+    expect(sectionBody(selected())).toBe(NOTHING_SELECTED_TEXT);
   });
 
   it("shows the playing file's latest play, while Current file shows the time before this play, both exact with Show exact times", async () => {

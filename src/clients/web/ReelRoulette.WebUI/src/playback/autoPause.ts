@@ -1,4 +1,4 @@
-import { effect, untracked, type ReadonlySignal } from "@preact/signals";
+import { computed, effect, untracked, type ReadonlySignal } from "@preact/signals";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "./player";
 
@@ -48,24 +48,29 @@ export interface AutoPauseOptions {
   player: Pick<Player, "autoPause" | "autoResume">;
 }
 
+export interface AutoPause {
+  /** Auto-Pause wants playback paused now, by its mode and what covers the player. */
+  readonly wants: ReadonlySignal<boolean>;
+  stop(): void;
+}
+
 /**
  * Pauses playback as a panel opens, or as something comes over the whole page, as the mode says, and resumes it as
  * they close or the overlay panel moves beside the player. It acts only when what it wants changes, so a play or pause the
  * user makes in between stands, and it resumes only what it paused. It starts from what shows once the page first has
- * the mode, so the mode's arrival never pauses the play that was waiting for it. Returns a function that stops it.
+ * the mode, so the mode's arrival never pauses the play that was waiting for it.
  */
-export function createAutoPause(options: AutoPauseOptions): () => void {
+export function createAutoPause(options: AutoPauseOptions): AutoPause {
   const { mode, ready, panel, overPage, player } = options;
+  const wantsNow = computed(() =>
+    autoPauseWants(mode.value, { anyPanelOpen: panel.anyOpen.value, coversPlayer: panel.coversPlayer.value, overPage: overPage.value })
+  );
   let wanted: boolean | null = null;
-  return effect(() => {
+  const stop = effect(() => {
     if (wanted === null && !ready.value) {
       return;
     }
-    const wants = autoPauseWants(mode.value, {
-      anyPanelOpen: panel.anyOpen.value,
-      coversPlayer: panel.coversPlayer.value,
-      overPage: overPage.value
-    });
+    const wants = wantsNow.value;
     const before = wanted;
     wanted = wants;
     if (before === null || wants === before) {
@@ -74,4 +79,5 @@ export function createAutoPause(options: AutoPauseOptions): () => void {
     // The player's own state doesn't rerun it.
     untracked(() => (wants ? player.autoPause() : player.autoResume()));
   });
+  return { wants: wantsNow, stop };
 }

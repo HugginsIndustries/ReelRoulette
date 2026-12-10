@@ -205,7 +205,9 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     noticeLogs.push(logText);
   };
   const device = createDeviceStore(remembered);
-  const library = { session, selection } as never;
+  // A tile the grid has loaded, as the library's lookup gives it.
+  const loadedItem = (itemId: string) => session.snapshot().items.find((item) => item.id === itemId) ?? null;
+  const library = { session, selection, loadedItem } as never;
   const tagCatalog = createTagCatalog({ api, connection, catalog: store.tagCatalog });
   const autoTag = createAutoTag({ store, api, tagCatalog, device, save: (steps, onRefused) => editor.saveAutoTag(steps, onRefused) });
   let made = 0;

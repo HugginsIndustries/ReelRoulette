@@ -138,6 +138,36 @@ describe("createAppApi", () => {
     await expect(unreachable.requestAroundPairing("/control/access")).rejects.toBeInstanceOf(ServerUnreachableError);
   });
 
+  it("counts each POST until it is answered or fails, but not a GET or a log line", async () => {
+    const held: Array<{ url: string; settle: (response: Response | Error) => void }> = [];
+    const fetchImpl = ((input: RequestInfo | URL) =>
+      new Promise<Response>((resolve, reject) => {
+        held.push({ url: String(input), settle: (answer) => (answer instanceof Error ? reject(answer) : resolve(answer)) });
+      })) as typeof fetch;
+    const api = createAppApi("http://localhost:51301", { onUnauthorized: () => {}, fetch: fetchImpl });
+    const answer = async (path: string, reply: Response | Error) => {
+      held.find((call) => call.url.endsWith(path))!.settle(reply);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const writes = [
+      api.post("/api/favorite", { itemId: "item-1", isFavorite: true }),
+      api.postJson("/api/random", {}).catch(() => {}),
+      api.requestAroundPairing("/control/restart", { method: "POST" })
+    ];
+    const reads = [api.getJson("/api/version").catch(() => {}), api.relayLog("info", "status=Ready")];
+    expect(api.postsInFlight.value).toBe(3);
+
+    await answer("/api/favorite", new Response("{}"));
+    await answer("/api/random", new TypeError("Failed to fetch"));
+    expect(api.postsInFlight.value).toBe(1);
+    await answer("/control/restart", new Response(null, { status: 204 }));
+    expect(api.postsInFlight.value).toBe(0);
+    await answer("/api/version", new Response("{}"));
+    await answer("/api/logs/client", new Response(null, { status: 204 }));
+    await Promise.all([...writes, ...reads]);
+  });
+
   it("relays a log line as a structured entry with its own level, and ignores a failure to send it", async () => {
     const { calls, fetchImpl } = recordingFetch(() => new Response(null, { status: 204 }));
     const api = createAppApi("http://localhost:51301", { onUnauthorized: () => {}, fetch: fetchImpl });

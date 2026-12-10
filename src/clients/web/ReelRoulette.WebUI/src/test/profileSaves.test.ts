@@ -73,6 +73,25 @@ function setup(kept: KeptValues = {}) {
 }
 
 describe("profile saves", () => {
+  it("are pending from the first one queued until the last is answered, between two saves' requests too", async () => {
+    const page = setup();
+    expect(page.saves.pending.value).toBe(false);
+    page.choose(FILTER);
+    page.on.save(false);
+    expect(page.saves.pending.value).toBe(true);
+    await page.settle();
+    expect([page.sent.length, page.saves.pending.value]).toEqual([1, true]);
+
+    // The first is answered, and the second, queued behind it, hasn't gone out yet.
+    page.sent[0]!.answer(new Response(null, { status: 200 }));
+    expect(page.saves.pending.value).toBe(true);
+    await page.settle();
+    expect([page.sent.length, page.saves.pending.value]).toEqual([2, true]);
+
+    await page.take();
+    expect(page.saves.pending.value).toBe(false);
+  });
+
   it("go one at a time, each in the profile active as it was made, the newest filter only, and finish when the page closes", async () => {
     const page = setup();
     page.choose(FILTER);

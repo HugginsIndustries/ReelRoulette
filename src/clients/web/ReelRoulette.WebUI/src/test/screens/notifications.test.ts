@@ -14,6 +14,7 @@ import {
   currentStyle,
   dialogWith,
   FakeServer,
+  holdReload,
   fingerPress,
   flush,
   IPHONE_USER_AGENT,
@@ -595,7 +596,10 @@ describe("the list", () => {
 
   it("lists the update notice under Now, before Running without a library, and only its row's tap reloads the page", async () => {
     const reloadPage = vi.fn<() => void>();
-    const { store } = await mountWithServices(new FakeServer(), { reloadPage });
+    const server = new FakeServer();
+    const services = await mountWithServices(server, { reloadPage });
+    const { store } = services;
+    holdReload(services, server);
     store.differentBuild.value = true;
     store.libraryState.value = "missing";
     store.libraryMessage.value = "The library file is missing.";
@@ -1112,7 +1116,9 @@ describe("a long press with a finger", () => {
   it("opens a popup's, a message's, and the update notice's menus, without dismissing, swiping, or reloading", async () => {
     useFakeClock();
     const reloadPage = vi.fn<() => void>();
-    const services = await mountWithServices(new FakeServer(), { reloadPage });
+    const server = new FakeServer();
+    const services = await mountWithServices(server, { reloadPage });
+    holdReload(services, server);
     await notify(services, { kind: "actions", text: "Filters applied." });
 
     const [toast] = toasts();

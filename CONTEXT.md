@@ -349,7 +349,11 @@ ReelRoulette is a thin-client, API-first system:
 
 - Runtime-config bootstrap, direct API/SSE integration, and version checks, which read `/api/version`, at startup, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, each given up after 10 seconds.
   - After each check the server answers, a 401 included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `last.log` line naming both script files and no fetch after it.
-    - A different build shows as the update notice on the player's indicator and in the bell's Now.
+    - A different build reloads the page onto it (`src/state/serverBuildReload.ts`) once a reload would lose nothing and Reconnecting… doesn't show, playing videos included, since the reload reopens them, sending one `status=Reloading the page for the server's WebUI build` line first and waiting for its answer, 10 s at most.
+      - What a reload would lose, `reloadLoses` in `src/state/appServices.ts`, holds it: a tab's unsaved changes; a new tag's or preset's name typed and not added, or a Settings field holding text it refuses; an open in-app dialog, Edit Tag, Edit Category, New Category, Edit Preset, the profile dialog, Edit Tags, the Rate dialog, the control-token or pairing prompt, the admin section, or Auto Tag; and a POST not yet answered, a profile save waiting for its turn, or a library import or restore.
+      - The library's search, selection, and scroll position don't hold it.
+      - While it's held, the update notice shows on the player's indicator and in the bell's Now, and the page reloads as soon as the last hold goes, after checking again once its line is answered.
+      - Only a page running a build that reloads itself does: one open on an older build shows only the notice.
     - A fetch that fails or isn't answered 200, an `index.html` that loads no module script from `/assets/`, and a page without one of its own, as on Vite's dev server, change nothing.
   - Presets, the library, and panels remembered open load when a check first finds the server with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
@@ -363,11 +367,25 @@ ReelRoulette is a thin-client, API-first system:
 - One random pick at a time: a press while one is waiting sends nothing.
   - A pick the server does not answer within 10 seconds is cancelled, shows "Random selection failed: The server didn't answer in time." in the in-app notice, and relays a `playback=random-pick-timeout` line to `last.log`.
   - A pick that answers after the user started another play since it was last asked for is dropped, and relays a `playback=random-pick-stale` line.
-    - The user's plays count from the press of Next or Random, a Previous that steps back, or the choice of a library tile; autoplay and a skip on from a file that failed don't count.
+    - The user's plays count from the press of Next or Random, a Previous that steps back, Stop, or the choice of a library tile; autoplay and a skip on from a file that failed don't count.
 - The player's Random button (`casino`), between Next and Loop, picks from anywhere in the history, as R does.
 - The Settings tab's Play behavior places a pick from the Random button or R, and a file chosen from the library, in the history: right after the playing item with Insert, the default, or at the end with Jump, keeping every entry either way.
   - A random pick Insert put there that can't play is skipped by picking again with Insert.
 - Every other random pick, Next and autoplay at the end of the history and Play with nothing playing, goes at the end.
+- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, puts the player back as a fresh page has it, and relays a `playback=stop` line.
+  - The playing item stops, with no Loading… and no play recorded, the Next and Previous history empties, and the player says "Tap to play, or open the panel to choose a preset or filter." again, so Play, a tap, or Next picks at random.
+  - A random pick or a history step still waiting plays nothing when it answers, while a library tile's play still waiting plays.
+  - Play pressed while a pick from before it still waits sends nothing, and shows Loading… until that pick plays.
+  - Fullscreen and Enhanced audio stay as they are.
+- A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from one `sessionStorage` entry, `rr_reload`, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
+  - The page reads the entry once as it starts and drops it, so a restored tab reopens the place it kept as it hid, never an older one.
+  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through `POST /api/play/{itemId}` with `recordPlayback: false`, so it counts no play, and relays a `playback=reopen` line.
+  - The item starts the Next and Previous history, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
+  - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
+  - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves the player empty with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
+  - It reopens the admin section on the page it showed, asking for the control token as opening it does where the server needs one.
+  - A new tab or a fresh start of the installed app has no entry and starts empty, as does a reload after Stop or with nothing playing.
+  - The library's search, selection, and scroll position, and the Next and Previous history, start over.
 - Each pick sends the Randomization tab's options, and its answer brings the profile's Shuffle cycle numbers, which the cycle card shows.
 
 #### Player indicator
@@ -533,7 +551,7 @@ ReelRoulette is a thin-client, API-first system:
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
   - What each device keeps, such as the volume, Mute, and the panels' layout, stays as it is.
-  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, clears the Info tab's selected file, and ends the Library and Tags tabs' selections, leaving the playing item and the history as they are.
+  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file, leaving the playing item and the history as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
 - The library query and its ids-only query, random picks and the cycle, the Info tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
@@ -634,7 +652,7 @@ ReelRoulette is a thin-client, API-first system:
   - The Filter and Tags tabs load nothing.
   - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: the server is running without a library.".
   - The Filter, Settings, and Randomization tabs' Apply, the Tags tab's Save, and Auto Tag do nothing, and the Filter and Tags tabs load nothing for a server event.
-- A page load plays nothing until the user starts something.
+- A fresh page load plays nothing until the user starts something; a reload in the same tab reopens what played, as below.
 - Before anything plays, the player says "Tap to play, or open the panel to choose a preset or filter.".
 
 #### Phone layouts
@@ -1006,20 +1024,24 @@ ReelRoulette is a thin-client, API-first system:
 - The header's now-playing name, the item's title or else its file name without the extension, opens the panel on it with a click, and its tooltip is the full name, then "Show info".
   - It follows a title change from `itemMetadataChanged`, a history step's play answer, and the player's read after a resync, which keep the playing item's title in place, the last two with its path, so after a source's folder moves, Copy path in the player's and the header's menus and the Info tab's path follow it (`src/playback/playingDetails.ts`).
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
-- With nothing playing, Current file says "Nothing is playing yet."
+- With nothing playing, Current file says "Nothing is playing."
   - Otherwise it shows the playing item's title, or else its file name without the extension, and the file's full path, each with a menu of the file items, whose Copy title copies the name shown and Copy name the whole file name, as Context menus below describes.
   - Then, from `POST /api/library/item`, the Rating line, Release date while it's set, as stored, Plays, Last played, Added, Created, Favorite, Blacklisted, and for a video Duration, Has audio, Loudness, Adjustment, and True peak, and the file's tags as chips below them, grouped under their categories' names as headings, in the Tags tab's category order with Uncategorized last, each group's chips by name, left-aligned and wrapping, and nothing there for a file without tags.
-- Selected file shows the file that Show info or Edit metadata… on one tile in the library's menus chose, the same way as Current file but without Adjustment, and its rating can be changed there too. With nothing chosen, it says "Nothing is selected."
-- For the selection Show info or Edit metadata… on it chose, the section reads "Selected files", over "{n} items" and the files together, from `POST /api/library/item-summary` with `details`, which the tab's loads read, a selection of one item included.
+- Selected file shows the Library tab's selection, following it as it changes, whether or not Show info chose it and whether or not the tab shows. With nothing selected, it says "Nothing is selected."
+  - Show info and Edit metadata… on a tile's menu make that tile the Library's selection, in place of any selection there, in one change, so the Tags tab, which follows the selection too, never sees it end.
+    - The Library is then selecting, so a tap on another tile adds it to the selection rather than playing it, until the selection ends.
+  - A selection of one item shows that file the same way as Current file but without Adjustment, as the Library's tile has it until the tab reads it, and its rating can be changed there too.
+- For a selection of two or more, the section reads "Selected files", over "{n} items" and the files together, from `POST /api/library/item-summary` with `details`, which the tab's loads read.
   - Title, Release date, Rating, Added, Created, Favorite, and Blacklisted show the value every file shares, or "Mixed" where they differ, the metadata left out where none has one.
   - Plays and, with videos among them, Duration add up, Last played is the latest play, or "Never", and Has audio is as the videos share it.
   - The tags every one has show as chips under the rows, grouped by category as one file's are; no path, Loudness, True peak, or Adjustment shows.
-  - A selection it shows is followed while it lasts, and its items are kept once it ends.
   - Show info and Edit metadata… open the tab and scroll to the section, with the info the menu already had. It scrolls there again once the tab's load finishes, since Current file's info can load above it and push it down.
-  - The file stays until Show info or Edit metadata… chooses another file or the selection, the profile is switched, the page reloads, or its read answers 404 because it left the library.
-    - Selecting tiles never changes a single file Show info chose, and neither does another item starting to play.
-  - Each of the tab's loads reads it with `POST /api/library/item`, so a refresh that moves or renames the file updates its name and path.
+  - The section empties once the selection ends: by either Clear selection, a new search or filter, a profile switch, or deleting the files.
+    - Another item starting to play never changes it.
+  - Each of the tab's loads reads a selection of one with `POST /api/library/item`, so a refresh that moves or renames the file updates its name and path, and a read answering 404, since the file has left the library, takes it out of the selection.
+- Selected file has Clear selection (`deselect`, "Clear selection") left of its Edit, an icon button that ends the Library's selection, disabled with "Nothing selected" while nothing is selected.
 - Its rows and the Library section's cards alternate shades (`shaded-rows`), every other one on a faint band in both themes, so a line reads across at a glance.
+- Current file has Stop (`stop`, "Stop") left of its Edit, an icon button that stops playback, disabled with "Nothing playing" while nothing plays.
 - Current file and Selected file each have Edit (`edit`, "Edit metadata") at their heading's right, which opens the section's metadata editor (`src/info/metadataEditor.ts`, `src/ui/MetadataFields.tsx`), disabled with why it can't open: "Nothing to edit" with no file, "Already editing" while its editor is open, "Its info is loading" while the playing file's read is on its way, "Its info couldn't load" once it failed, "It's no longer in the library" once it answered 404, "The server is running without a library", or "This device isn't paired".
   - The editor shows the file's title, or else its name without the extension, and path, or "{n} items", over Title and Release date, each label above its field, then Discard changes (`undo`), which closes the editor, and Save (`save`), icon buttons as the other tabs' footers have.
   - It stays on what it opened on until Save lands or Cancel, so another item playing never changes it.
@@ -1031,6 +1053,10 @@ ReelRoulette is a thin-client, API-first system:
   - The release date is typed as text, its placeholder "YYYY-MM-DD" for one item while empty, and text that isn't a day written that way is flagged with "A release date is a day written YYYY-MM-DD, such as 1977-05-25.", which disables Save.
   - A failed save keeps what was typed and shows "Metadata update failed: {why}", or "Metadata update failed." without a reason, in the notice.
   - Pointing Selected file or Current file's editor elsewhere while its editor holds changes asks "Discard changes?", and a profile switch drops both editors.
+  - Selected file's editor on the selection follows it while it lasts, and keeps its items once it ends; one on a single item stays on it whatever is selected. While it's open, the section shows it.
+  - Edit on a selection of one, and Edit metadata… on it, edit that file as one item, starting at its values.
+  - Selected file's Clear selection closes its editor, asking "Discard changes?" first while it holds changes, while the Library's own Clear selection leaves the editor open on its items.
+  - Stop, from Current file or the playing item's menus, closes Current file's editor, asking "Discard changes?" first while it holds changes, and stops nothing when they're kept.
   - The tab follows the device's own `itemMetadataChanged`, as another device's.
 - The Rating line holds the label Rating and five stars (`src/ui/RatingStars.tsx`), each 36 px wide and 30 px tall, an empty star the outline in the panel's text color, a full star the filled star in orange, and a half star the filled star cut off at its middle over the outline.
   - The first star's left 8 px clears the rating.
@@ -1436,7 +1462,8 @@ ReelRoulette is a thin-client, API-first system:
 - The menus on the playing item (`src/playback/playingItemMenus.ts`) close when another item plays.
   - The player's opens on its picture, not on its controls, its seek row, or the rating's stars, and with nothing playing none opens.
     - Once the item's loaded tile or `POST /api/library/item` says whether it has playback stats, it holds:
-      - Add to or Remove from favorites and the blacklist, which the player's buttons' toggles do.
+      - Stop (`stop`).
+      - Then Add to or Remove from favorites and the blacklist, which the player's buttons' toggles do.
       - Then Rate…, which opens the player's stars, Edit tags…, which shows the Tags tab on the item, Edit metadata… (`edit_note`), only once the item's read worked, which shows the Info tab with Current file's editor open on the item, Show info (`info`), Fetch from TMDB, while the item is in a source of movies, or while that can't be told, as after a failed read of the item or the source list, and Clear playback stats….
       - Then the file items.
       - Then Delete file…, the last two groups' actions the library menus' on the one item.
@@ -1444,7 +1471,7 @@ ReelRoulette is a thin-client, API-first system:
   - The scrub bar's opens on a video that can play, at the time under the pointer: Set loop start at {time} (`start`) and Set loop end at {time} (`keyboard_tab`), then Clear loop markers (`close`), disabled with "No loop markers to clear" while none is set, and holds the controls as the player's does.
   - The touch that opened it with a long press is neither a tap nor a swipe.
   - The controls' Hide after countdown holds while it is open and starts again as it closes, showing them only when the user closed it with a pick or a press outside, though opening it, or its closing on its own, as when another item plays, doesn't show hidden controls.
-  - The header's now-playing name's menu holds Show info, then the file items.
+  - The header's now-playing name's menu holds Stop, then Show info, then the file items.
   - The Info tab's file name's and path's, in Current file and Selected file, hold the file items.
 - The menus on tags (`src/tags/tagMenus.ts`) don't close when another item plays:
   - A Tags tab tag's holds:
@@ -1633,6 +1660,7 @@ ReelRoulette is a thin-client, API-first system:
   - Edit tags… (`tag`), which opens the Tags tab on the items the menu acts on.
   - Edit metadata… (`edit_note`), which opens the Info tab with Selected file's editor open on the items the menu acts on: the selection, or one item, shown only once the menu's read of it worked, since the editor starts at its values.
   - Show info (`info`), shown as Edit metadata… is, which opens the Info tab with Selected file showing the same items, without opening its editor.
+  - On one tile's menu, both make that tile the selection.
   - Fetch from TMDB (`movie`), shown while one of the items is in an enabled source of movies, by the loaded tiles' sources from the source list, which the menu loads when it hasn't, or by the item summary's `inMovieSourceCount` for a selection holding items not loaded, and while that can't be told, as after a failed read of the items or the source list, which logs. It pops up "Fetching {n} movies from TMDB…" as it's picked, sends the ids to `POST /api/library/tmdb-fetch` with the device's `clientId`, and pops up "Fetched {n} movies from TMDB." in that popup's place, or shows in the notice what stopped the fetch, such as "Fetch from TMDB stopped: No TMDB token. Save one in admin's TMDB card.", and how many movies it couldn't fetch.
   - Clear playback stats… (`delete_history`), disabled with "No playback stats to clear" while none of the items has any, which asks "Clear playback stats for {n} items?" with a red Clear and sends the ids to `POST /api/playback/clear-stats`.
   - The file items, Copy title, Copy name, Copy path, and Show in File Manager, only while it acts on one item, a selected one whose tile isn't loaded included.
