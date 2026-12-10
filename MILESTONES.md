@@ -4,9 +4,9 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.17.0 — Playback Sessions
 
-Let the server choose direct, remux, or transcode playback per session, and keep playback history and stream health with it.
+Let the server choose direct, remux, or transcode playback per session, and keep stream health with it.
 
-### M15c1 - Media Token Lifetime and Direct-Stream Sessions
+### M15c - Media Token Lifetime and Direct-Stream Sessions
 
 - **Status**: ⏳ Planned
 - **Goal**: Direct-stream URLs are session tokens with a lifetime, and an expired or unknown token cannot stream anything.
@@ -37,98 +37,6 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - An expired or unknown token returns the same not-found result, and expired sessions are removed, in token expiry and eviction tests.
 - The token store size stays bounded under repeated plays, from sessions and from `POST /api/random` and `POST /api/play/{itemId}`, in size-cap tests.
 - When the WebUI swaps the playing video to a fresh media URL, the last frame stays on screen until the new source plays, in WebUI tests of the swap.
-
-### M15c2 - Playback History and Analytics
-
-- **Status**: ⏳ Planned
-- **Goal**: Record playback history on the server and show analytics from it in the WebUI.
-
-#### Decisions
-
-- A server-owned playback events table, written where the server records a play, extends v0.17.0's one catalog upgrade step, which the release's first milestone to change the catalog adds.
-- The server computes analytics; clients only render.
-- Analytics cover the active profile's sources, as the Info tab's library cards do.
-- Days and times of day are counted in the server's local time, so every device shows the same.
-- History is kept per account once accounts exist, as Per-Account Library Data sets out.
-
-#### Open questions
-
-- Whether the charts and summary panels go in the Info tab or a tab of their own.
-- Whether Clear All Playback Stats (`POST /api/playback/clear-stats`) and an item's removal clear its history rows.
-- How the charts are drawn: a chart library, which is a new dependency, or the WebUI's own SVG.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Server | ⏳ Planned | The playback events table, written where a play is recorded, with retention, and the analytics queries. |
-| Contract | ⏳ Planned | The analytics routes, the retention setting's route pair, and the extended library stats. |
-| WebUI | ⏳ Planned | Charts and summary panels, a date-range selector, export, and the retention setting's control. |
-
-#### Server slice
-
-**Scope**
-
-- A playback events table in the catalog gets a row for each play the server records, and the upgrade step adds it.
-- History retention is a server setting in `core-settings.json`, and rows older than it are removed.
-- Server analytics queries over that history and library stats: plays per day, week, and month; top-played items; favorites ratio; duration, source, and time-of-day distributions; tag usage.
-- Date ranges (`7d`, `30d`, `90d`, `1y`, `all`) and optional grouping.
-- `docs/architecture.md` and `CONTEXT.md` describe the history.
-
-**Traps**
-
-- The catalog keeps only a play count and last-played time per item (`items.play_count` and `last_played_utc` in `LibraryCatalogStore.cs`), and `profile_recent_picks` keeps each profile's recent random picks without times, so there is no history to chart yet.
-- Every play is recorded through `POST /api/record-playback` once its media starts (`src/playback/player.ts`), so history rows are written there.
-- Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
-
-**Acceptance**
-
-- Each recorded play adds a history row, and retention removes old rows, in history write and retention tests.
-- Date ranges change the aggregates correctly, in aggregate tests per range.
-- Days and times of day count in the server's local time, in aggregate tests with a fixed time zone.
-- An upgraded catalog has the playback events table, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
-- `dotnet test ReelRoulette.sln` and SystemChecks pass.
-
-#### Contract slice
-
-**Scope**
-
-- OpenAPI defines the analytics routes, for a date range and the active profile's sources, which the server serves from the Server slice's queries.
-- Library stats extend `GET /api/library/stats`, which already gives favorites, totals, plays, unique played, and never played for the profile's enabled sources.
-- The retention setting gets a route pair, as the other settings groups do.
-- The WebUI types are regenerated, and `docs/api.md` describes the routes.
-
-**Traps**
-
-- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
-- The Info tab's library cards fetch `GET /api/library/stats?profileId=` (`src/info/infoTab.ts`), scoped to the profile's enabled sources.
-
-**Acceptance**
-
-- The analytics routes and the extended library stats answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
-- The retention setting's routes store and return it, in route tests.
-- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
-
-#### WebUI slice
-
-**Scope**
-
-- Charts and summary panels, where this milestone's open question places them, with a date-range selector, and image and CSV or JSON export.
-- The admin section sets history retention, as it sets the other server settings.
-- `CONTEXT.md`, `docs/domain-inventory.md`, and `README.md` describe the analytics.
-
-**Traps**
-
-- A new tab joins the end of the right side in each device's saved layout (`readLayout` in `src/panel/panelLayout.ts`).
-- The WebUI has no chart dependency: `package.json`'s only dependencies are `preact` and `@preact/signals`.
-
-**Acceptance**
-
-- The charts and panels show the server's aggregates for the chosen range, in WebUI tests of the analytics.
-- Exports match the current query, in WebUI export tests.
-- The retention setting's control stores it, in admin screen tests.
-- `npm run verify` passes.
-- Spot check: open the analytics on the desktop and on the phone for the same range.
 
 ### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
 
@@ -1013,7 +921,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 #### Scope
 
-- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, playback history, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
+- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
 - Favorites, the blacklist, ratings, play counts, and last played move out of `items` into rows per account and item.
 - No global tags or presets remain: each account has its own.
 - Settings and randomization presets become each account's own, as filter presets do, and each profile keeps its settings, randomization options, current filter, and shuffle cycle as it moves to its account.
@@ -1817,3 +1725,127 @@ Fill TV episodes' metadata from TMDB, as movies' is.
 
 - Admin's Holds choice sets a source to TV shows, and Fetch from TMDB shows for an episode, in admin and library screen tests.
 - `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
+
+## v0.25.0 — Playback History
+
+Count a play only once enough of it has been watched, and record playback history on the server with analytics from it.
+
+### M23a - Play Recording by Share Watched
+
+- **Status**: ⏳ Planned
+- **Goal**: A play counts only once enough of it has been watched, so skipping through random picks records no play for each skipped file.
+
+#### Open questions
+
+- When a skipped play counts, as `docs/design.md`'s open question of that name says: the share watched that counts, and how it applies to photos and short clips.
+
+#### Scope
+
+- The WebUI records a play through `POST /api/record-playback` once the share this milestone settles has played, rather than once its media starts, and a file skipped before then records none.
+- `docs/design.md`'s "A play counts once its media starts" becomes the settled rule, and `CONTEXT.md` and `README.md` describe it.
+
+#### Traps
+
+- The WebUI records each attempt's one play once its media starts, through `mediaStarted` and `uncountedPlay` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts`, and a reload's reopen records none.
+- Shuffle's Remember plays for keeps a profile's recent picks as each pick is made, apart from recorded plays, while Favor less played weighs files by their play counts (`CONTEXT.md`'s Randomization).
+- The resume windows are server settings in `core-settings.json`'s `resume` group, by share of a video and with a minimum length, which a share-based rule could follow.
+- A photo has no share played: it shows for the photo timer's length, or until it's skipped.
+
+#### Acceptance
+
+- A video skipped before the settled share records no play, and one watched past it records one, in WebUI player tests.
+- Photos and short clips follow the settled rule, in WebUI player tests.
+- `npm run verify` passes.
+- Spot check: skip through a few random picks, then watch one past the settled share, and check their plays in the Info tab.
+
+### M23b - Playback History and Analytics
+
+- **Status**: ⏳ Planned
+- **Goal**: Record playback history on the server and show analytics from it in the WebUI.
+
+#### Decisions
+
+- A server-owned playback events table, written where the server records a play, extends its release's one catalog upgrade step, which the release's first milestone to change the catalog adds.
+- The server computes analytics; clients only render.
+- Analytics cover the active profile's sources, as the Info tab's library cards do.
+- Days and times of day are counted in the server's local time, so every device shows the same.
+- History is kept per account, as the library's other per-account data is.
+
+#### Open questions
+
+- Whether the charts and summary panels go in the Info tab or a tab of their own.
+- Whether Clear All Playback Stats (`POST /api/playback/clear-stats`) and an item's removal clear its history rows.
+- How the charts are drawn: a chart library, which is a new dependency, or the WebUI's own SVG.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | The playback events table, written where a play is recorded, with retention, and the analytics queries. |
+| Contract | ⏳ Planned | The analytics routes, the retention setting's route pair, and the extended library stats. |
+| WebUI | ⏳ Planned | Charts and summary panels, a date-range selector, export, and the retention setting's control. |
+
+#### Server slice
+
+**Scope**
+
+- A playback events table in the catalog gets a row for each play the server records, and the upgrade step adds it.
+- History retention is a server setting in `core-settings.json`, and rows older than it are removed.
+- Server analytics queries over that history and library stats: plays per day, week, and month; top-played items; favorites ratio; duration, source, and time-of-day distributions; tag usage.
+- Date ranges (`7d`, `30d`, `90d`, `1y`, `all`) and optional grouping.
+- `docs/architecture.md` and `CONTEXT.md` describe the history.
+
+**Traps**
+
+- The catalog keeps only a play count and last-played time for each item (`LibraryCatalogStore.cs`), and `profile_recent_picks` keeps each profile's recent random picks without times, so there is no history to chart yet.
+- Every play is recorded through `POST /api/record-playback` once its media starts (`src/playback/player.ts`), so history rows are written there.
+- Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
+
+**Acceptance**
+
+- Each recorded play adds a history row, and retention removes old rows, in history write and retention tests.
+- Date ranges change the aggregates correctly, in aggregate tests per range.
+- Days and times of day count in the server's local time, in aggregate tests with a fixed time zone.
+- An upgraded catalog has the playback events table, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
+- `dotnet test ReelRoulette.sln` and SystemChecks pass.
+
+#### Contract slice
+
+**Scope**
+
+- OpenAPI defines the analytics routes, for a date range and the active profile's sources, which the server serves from the Server slice's queries.
+- Library stats extend `GET /api/library/stats`, which already gives favorites, totals, plays, unique played, and never played for the profile's enabled sources.
+- The retention setting gets a route pair, as the other settings groups do.
+- The WebUI types are regenerated, and `docs/api.md` describes the routes.
+
+**Traps**
+
+- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
+- The Info tab's library cards fetch `GET /api/library/stats?profileId=` (`src/info/infoTab.ts`), scoped to the profile's enabled sources.
+
+**Acceptance**
+
+- The analytics routes and the extended library stats answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
+- The retention setting's routes store and return it, in route tests.
+- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- Charts and summary panels, where this milestone's open question places them, with a date-range selector, and image and CSV or JSON export.
+- The admin section sets history retention, as it sets the other server settings.
+- `CONTEXT.md`, `docs/domain-inventory.md`, and `README.md` describe the analytics.
+
+**Traps**
+
+- A new tab joins the end of the right side in each device's saved layout (`readLayout` in `src/panel/panelLayout.ts`).
+- The WebUI has no chart dependency: `package.json`'s only dependencies are `preact` and `@preact/signals`.
+
+**Acceptance**
+
+- The charts and panels show the server's aggregates for the chosen range, in WebUI tests of the analytics.
+- Exports match the current query, in WebUI export tests.
+- The retention setting's control stores it, in admin screen tests.
+- `npm run verify` passes.
+- Spot check: open the analytics on the desktop and on the phone for the same range.

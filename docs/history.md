@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-09
 
+### Docs: Move playback history to a release of its own, with counting a play by share watched
+
+- Playback History and Analytics leaves v0.17.0 for a new last release, v0.25.0 — Playback History, as M23b, joined by M23a Play Recording by Share Watched from `TODO.md`, whose rule is `docs/design.md`'s open question When a skipped play counts, and the `TODO.md` line goes (the developer's: "i think we actually move M15c2 out of this release and put it in it's own release at the end of the milestones for now. we can add the playback recording based on percentage TODO item as another milestone in that release since they're related. then remove the TODO.").
+- Media Token Lifetime and Direct-Stream Sessions, left alone in its group, becomes M15c, and Per-Account Library Data no longer moves a playback history that won't exist yet, while the history keeps its rows per account from the start.
+
 ### M15b1 - Event Contract Fixes
 
 - The event envelope's payload `oneOf` lists every event payload, `ItemMetadataChangedPayload` included, and a Core contract test checks that every `*Payload` schema is in it; that payload's description names TMDB's fetch as a publisher, with a null `clientId` for a refresh's.
