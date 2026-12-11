@@ -113,6 +113,11 @@ The product's lasting design decisions: what it does and why. How the code does 
 
 - **Escape is the browser's.** The app gives Escape no job: it closes no dialog, menu, popover, or panel, ends no selection, and leaves no pseudo-fullscreen. Each closes by its own buttons, a press outside it where it has one, or Android's back gesture for a dialog. The browser's own Escape still leaves fullscreen and works in text fields, except while an in-app dialog is open: the dialog takes every Escape, its own text fields' included, so the browser can't close it.
 
+## Where the server runs
+
+- **The server runs on a desktop or a NAS.** The server installs on Windows and Linux desktops, and also runs as a Docker container on a NAS, such as through QNAP's Container Station, so the library plays without a PC on and the server reads the media from the NAS's own disks. The desktop installs stay alongside the container.
+
 ## Open questions
 
 - **When a skipped play counts.** A play counts once its media starts, as A play counts once its media starts says, so skipping through random picks records a play for each skipped video. A play could count only once a share of the video has played, as the resume windows do; the share, and how it applies to photos and short clips, are to settle.
+- **Encoding video on a NAS.** A NAS's low-power CPU likely can't encode video in software as fast as it plays, so encoding there goes through the CPU's hardware encoder, such as Intel Quick Sync; how, and how the default limit on videos encoded at once follows from it, are to settle with that work.

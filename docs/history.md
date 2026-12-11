@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-11
 
+### Docs: The server can run on a NAS as a Docker container
+
+- `docs/design.md` gains "The server runs on a desktop or a NAS": the server also runs as a Docker container on a NAS, such as the developer's QNAP TS-464 through Container Station, beside the Windows and Linux desktop installs, so the library plays without the PC on (the developer's: "i would like to get it working on my NAS if possible so it'll be able to run without my PC on and that's where my media library is anyway.", then "2 - a" for a container and "4 - a" for keeping the desktop installs).
+- Encoding video on the NAS's low-power CPU through its hardware encoder joins the open questions, as a milestone of its own in the NAS work (the developer's: "3 - b, leave it for that release."), and the work waits for a read-only report before it's planned, as a release after the last planned one for now (the developer's: "at the end of the planned releases for now. might move it up later.").
+
 ### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
 
 - A playback session that needs a remux or a transcode gets an HLS stream of fMP4 segments under its media URL (`/api/media/{token}/index.m3u8`, `/init.mp4`, `/{index}.m4s`), served from one fragmented MP4 per run that the server indexes as ffmpeg writes it, in `streams/` beside the thumbnails, cleaned up when the session expires.
