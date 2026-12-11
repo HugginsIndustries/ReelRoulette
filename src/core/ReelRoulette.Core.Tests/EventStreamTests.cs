@@ -11,6 +11,9 @@ namespace ReelRoulette.Core.Tests;
 
 public sealed class EventStreamTests
 {
+    private static readonly TimeSpan PingInterval = ServerHostComposition.EventStreamPingInterval;
+    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+
     [Fact]
     public async Task QuietServerRestart_AClientThatGotNoEventsStillGetsTheChangeMadeAfterTheRestart()
     {
@@ -99,7 +102,7 @@ public sealed class EventStreamTests
         using var stopping = new CancellationTokenSource();
         var context = NewStreamContext(body, aborted.Token);
 
-        var stream = ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token);
+        var stream = ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, Clock(), stopping.Token);
         await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
         Assert.Single(clients.GetActiveSseClients());
 
@@ -121,7 +124,7 @@ public sealed class EventStreamTests
         stopping.Cancel();
         var context = NewStreamContext(body, aborted.Token);
 
-        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, stopping.Token)
+        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), clients, Clock(), stopping.Token)
             .WaitAsync(TestWait.Limit);
 
         Assert.Empty(clients.GetActiveSseClients());
@@ -135,7 +138,7 @@ public sealed class EventStreamTests
         stopping.Cancel();
         var context = NewStreamContext(new FrameCapture(), aborted.Token);
 
-        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), new ConnectedClientTracker(), stopping.Token)
+        await ServerHostComposition.StreamEventsAsync(context, new ServerStateService(), new ConnectedClientTracker(), Clock(), stopping.Token)
             .WaitAsync(TestWait.Limit);
 
         Assert.Equal("no", context.Response.Headers["X-Accel-Buffering"].ToString());
@@ -155,11 +158,112 @@ public sealed class EventStreamTests
         context.Response.Body = new FailingBody(writesBeforeFailure: 1);
 
         await Assert.ThrowsAsync<IOException>(() =>
-            ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None)
+            ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), Clock(), CancellationToken.None)
                 .WaitAsync(TestWait.Limit));
 
         await TestWait.UntilAsync(() => state.SubscriberCount == 0, "The stream kept its subscription.");
         Assert.False(aborted.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task AQuietStreamGetsAPingEveryTwentySeconds_WithNoIdAndNoEnvelope()
+    {
+        var clock = Clock();
+        var body = new FrameCapture();
+        using var aborted = new CancellationTokenSource();
+        var stream = ServerHostComposition.StreamEventsAsync(
+            NewStreamContext(body, aborted.Token), new ServerStateService(), new ConnectedClientTracker(), clock, CancellationToken.None);
+        await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
+        await clock.WaitUntilArmedAsync();
+
+        clock.Advance(PingInterval - Tick);
+        Assert.Empty(body.Pings());
+        clock.Advance(Tick);
+        await body.WaitForPingsAsync(1).WaitAsync(TestWait.Limit);
+
+        await clock.WaitUntilArmedAsync();
+        clock.Advance(PingInterval - Tick);
+        Assert.Single(body.Pings());
+        clock.Advance(Tick);
+        await body.WaitForPingsAsync(2).WaitAsync(TestWait.Limit);
+
+        Assert.All(body.Pings(), ping =>
+        {
+            Assert.Null(ping.Id);
+            Assert.Equal("{}", ping.Data);
+        });
+        Assert.Equal("streamOpened", Assert.Single(body.Frames()).EventType);
+        await EndAsync(stream, aborted);
+    }
+
+    [Fact]
+    public async Task AnEventRestartsTheWaitForAPing()
+    {
+        var clock = Clock();
+        var state = new ServerStateService();
+        var body = new FrameCapture();
+        using var aborted = new CancellationTokenSource();
+        var stream = ServerHostComposition.StreamEventsAsync(
+            NewStreamContext(body, aborted.Token), state, new ConnectedClientTracker(), clock, CancellationToken.None);
+        await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
+        await clock.WaitUntilArmedAsync();
+        clock.Advance(PingInterval / 2);
+
+        state.PublishExternal("itemStateChanged", Favorite("a.mp4"));
+        await body.WaitForFramesAsync(2).WaitAsync(TestWait.Limit);
+        await clock.WaitUntilArmedAsync();
+
+        clock.Advance(PingInterval - Tick);
+        Assert.Empty(body.Pings());
+        clock.Advance(Tick);
+        await body.WaitForPingsAsync(1).WaitAsync(TestWait.Limit);
+        await EndAsync(stream, aborted);
+    }
+
+    [Fact]
+    public async Task AStreamWhosePingFailsToWriteEnds_UnsubscribedAndNoLongerAConnectedClient()
+    {
+        var clock = Clock();
+        var state = new ServerStateService();
+        var clients = new ConnectedClientTracker();
+        using var aborted = new CancellationTokenSource();
+        var context = NewStreamContext(new FrameCapture(), aborted.Token);
+        // The retry line and streamOpened's id, event, and data lines are written; the ping is not.
+        context.Response.Body = new FailingBody(writesBeforeFailure: 4);
+
+        var stream = ServerHostComposition.StreamEventsAsync(context, state, clients, clock, CancellationToken.None);
+        await clock.WaitUntilArmedAsync();
+        Assert.False(stream.IsCompleted);
+        Assert.Equal(1, state.SubscriberCount);
+        Assert.Single(clients.GetActiveSseClients());
+
+        clock.Advance(PingInterval);
+
+        await Assert.ThrowsAsync<IOException>(() => stream.WaitAsync(TestWait.Limit));
+        await TestWait.UntilAsync(() => state.SubscriberCount == 0, "The stream kept its subscription.");
+        Assert.Empty(clients.GetActiveSseClients());
+        Assert.False(aborted.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task APingAddsNothingToAdminsApiEvents()
+    {
+        var clock = Clock();
+        var body = new FrameCapture();
+        using var aborted = new CancellationTokenSource();
+        var context = NewStreamContext(body, aborted.Token);
+        var telemetry = context.RequestServices.GetRequiredService<ApiTelemetryService>();
+        var stream = ServerHostComposition.StreamEventsAsync(
+            context, new ServerStateService(), new ConnectedClientTracker(), clock, CancellationToken.None);
+        await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
+        await clock.WaitUntilArmedAsync();
+
+        clock.Advance(PingInterval);
+        await body.WaitForPingsAsync(1).WaitAsync(TestWait.Limit);
+
+        var recorded = Assert.Single(telemetry.GetOutgoing(10));
+        Assert.Equal("streamOpened", recorded.EventType);
+        await EndAsync(stream, aborted);
     }
 
     [Theory]
@@ -180,6 +284,21 @@ public sealed class EventStreamTests
         stop.Cancel();
         Assert.Equal(0, state.SubscriberCount);
         await reader.Completion.WaitAsync(TestWait.Limit);
+    }
+
+    private static TestClock Clock() => new(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
+
+    /// <summary>Ends a stream as a client disconnecting does.</summary>
+    private static async Task EndAsync(Task stream, CancellationTokenSource aborted)
+    {
+        aborted.Cancel();
+        try
+        {
+            await stream.WaitAsync(TestWait.Limit);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private static ItemStateChangedPayload Favorite(string path)
@@ -208,21 +327,19 @@ public sealed class EventStreamTests
             context.Request.QueryString = new QueryString($"?lastEventId={lastEventId.Value}");
         }
 
-        var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), CancellationToken.None);
+        var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), Clock(), CancellationToken.None);
         await body.WaitForFramesAsync(frames).WaitAsync(TestWait.Limit);
-        aborted.Cancel();
-        try
-        {
-            await stream.WaitAsync(TestWait.Limit);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-
+        await EndAsync(stream, aborted);
         return body.Frames();
     }
 
     private sealed record StreamFrame(string EventType, long Revision, JsonElement Payload);
+
+    /// <summary>One block of the stream as written: its <c>id:</c>, <c>event:</c>, and <c>data:</c> lines' values.</summary>
+    private sealed record WrittenBlock(string? Id, string? Event, string? Data)
+    {
+        public bool IsPing => Event == "ping";
+    }
 
     /// <summary>
     /// A response body whose connection breaks after a number of writes, while the request is not aborted.
@@ -264,30 +381,31 @@ public sealed class EventStreamTests
     }
 
     /// <summary>
-    /// A response body that collects the event frames the stream writes.
+    /// A response body that collects what the stream writes: its envelopes as frames, and its pings.
     /// </summary>
     private sealed class FrameCapture : Stream
     {
         private readonly object _lock = new();
         private readonly StringBuilder _text = new();
-        private readonly List<(int Count, TaskCompletionSource Done)> _waiters = [];
+        private readonly List<(Func<List<WrittenBlock>, bool> Done, TaskCompletionSource Signal)> _waiters = [];
 
-        public Task WaitForFramesAsync(int count)
-        {
-            lock (_lock)
-            {
-                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _waiters.Add((count, done));
-                Release();
-                return done.Task;
-            }
-        }
+        public Task WaitForFramesAsync(int count) => WaitForAsync(blocks => blocks.Count(block => !block.IsPing) >= count);
+
+        public Task WaitForPingsAsync(int count) => WaitForAsync(blocks => blocks.Count(block => block.IsPing) >= count);
 
         public List<StreamFrame> Frames()
         {
             lock (_lock)
             {
-                return ParseFrames(_text.ToString());
+                return Blocks(_text.ToString()).Where(block => !block.IsPing).Select(ParseEnvelope).ToList();
+            }
+        }
+
+        public List<WrittenBlock> Pings()
+        {
+            lock (_lock)
+            {
+                return Blocks(_text.ToString()).Where(block => block.IsPing).ToList();
             }
         }
 
@@ -312,35 +430,54 @@ public sealed class EventStreamTests
             return ValueTask.CompletedTask;
         }
 
-        private void Release()
+        private Task WaitForAsync(Func<List<WrittenBlock>, bool> done)
         {
-            var count = ParseFrames(_text.ToString()).Count;
-            foreach (var waiter in _waiters.Where(waiter => count >= waiter.Count))
+            lock (_lock)
             {
-                waiter.Done.TrySetResult();
+                var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((done, signal));
+                Release();
+                return signal.Task;
             }
         }
 
-        private static List<StreamFrame> ParseFrames(string text)
+        private void Release()
         {
-            var frames = new List<StreamFrame>();
-            foreach (var block in text.Split("\n\n"))
+            var blocks = Blocks(_text.ToString());
+            foreach (var waiter in _waiters.Where(waiter => waiter.Done(blocks)))
             {
-                var data = block.Split('\n').FirstOrDefault(line => line.StartsWith("data: ", StringComparison.Ordinal));
-                if (data == null)
-                {
-                    continue;
-                }
+                waiter.Signal.TrySetResult();
+            }
+        }
 
-                using var envelope = JsonDocument.Parse(data["data: ".Length..]);
-                var root = envelope.RootElement;
-                frames.Add(new StreamFrame(
-                    root.GetProperty("eventType").GetString()!,
-                    root.GetProperty("revision").GetInt64(),
-                    root.GetProperty("payload").Clone()));
+        /// <summary>Each complete block with an event or data line, leaving out the opening retry line.</summary>
+        private static List<WrittenBlock> Blocks(string text)
+        {
+            var blocks = new List<WrittenBlock>();
+            var complete = text[..(text.LastIndexOf("\n\n", StringComparison.Ordinal) + 1)];
+            foreach (var block in complete.Split("\n\n"))
+            {
+                var lines = block.Split('\n');
+                string? Field(string name) =>
+                    lines.FirstOrDefault(line => line.StartsWith(name + ": ", StringComparison.Ordinal))?[(name.Length + 2)..];
+                var written = new WrittenBlock(Field("id"), Field("event"), Field("data"));
+                if (written.Event != null || written.Data != null)
+                {
+                    blocks.Add(written);
+                }
             }
 
-            return frames;
+            return blocks;
+        }
+
+        private static StreamFrame ParseEnvelope(WrittenBlock block)
+        {
+            using var envelope = JsonDocument.Parse(block.Data!);
+            var root = envelope.RootElement;
+            return new StreamFrame(
+                root.GetProperty("eventType").GetString()!,
+                root.GetProperty("revision").GetInt64(),
+                root.GetProperty("payload").Clone());
         }
 
         public override bool CanRead => false;

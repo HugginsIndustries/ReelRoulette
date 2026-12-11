@@ -277,7 +277,7 @@ ReelRoulette is a thin-client, API-first system:
   - Direct play does not block blacklisted items.
 - A play counts once its media starts: the WebUI records it through `POST /api/record-playback` as the video first plays or the photo loads, once per play, for a library play, a history step, a random pick, and an Insert pick alike, so a file that fails to load counts none.
   - A loop, a repeat from the end, the player's recovery, the recheck after a `404`, and a reload's reopen count no further play.
-- Media tokens, from `POST /api/random`, `POST /api/play/{itemId}`, and playback sessions, last while a response on them is open and for an hour after their last use, and the server keeps at most 1,000, dropping the one unused the longest past that, with a `last.log` entry giving how many it dropped. An expired token gets `404` from `GET /api/media/{token}`, as an unknown one does, and so does an expired session from `GET /api/playback/sessions/{playbackSessionId}`.
+- Media tokens, from `POST /api/random`, `POST /api/play/{itemId}`, and playback sessions, last while a response on them is open and for an hour after their last use, and the server keeps at most 1,000, dropping the one unused the longest past that, with a `last.log` entry giving how many it dropped, and removes expired ones each minute. An expired token gets `404` from `GET /api/media/{token}`, as an unknown one does, and so does an expired session from `GET /api/playback/sessions/{playbackSessionId}`.
 - `POST /api/play/{itemId}` and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on play), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
 - Filters can keep only files a browser can play: `onlyBrowserPlayable` keeps photos and the videos whose file name ends in `.mp4`, `.m4v`, or `.webm`, in the library query, its counts, and random selection. The scan adds `.m4v` and `.webm` files with the other supported video and photo types.
 - Filters can keep only unrated items, or items rated at or above a minimum: `onlyUnrated` keeps items with no rating, and `minRating`, in stars, keeps items rated at or above it, so it leaves unrated items out, in the library query, its counts, and random selection. The library query also sorts by `Rating`, with an unrated item as 0 stars.
@@ -348,8 +348,14 @@ ReelRoulette is a thin-client, API-first system:
 - The server decides how an item plays in a browser (`PlaybackDecisionService`): directly, through a remux, or through a transcode, with the delivery and a reason, from the video's probe result and the browser's hints, and logs each decision to `last.log` without file names or paths.
   - A video without a probe result, or whose file's size or write time changed since its result was read, is probed when it plays, at once beside any refresh probes, and its result and duration are stored.
   - A decision request that says direct playback failed decides a transcode, and nothing remembers it, so the next play of the file tries direct playback again.
-  - Its rules and the hints' keys are in `docs/architecture.md`.
-  - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, refused as a play is, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL, named by the session's id; a remux or transcode session has none, since the server can't stream one yet. A session records no play, and it lasts as its media token does.
+  - A remux copies the video and audio into the stream, and a transcode copies whichever the browser decodes and encodes the other. Copying the video needs the file's keyframe index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, which the server reads itself, so a file without one, such as an MKV without Cues, transcodes instead.
+  - Its rules and the hints' keys are in the playback README, `src/core/ReelRoulette.Core/Playback/README.md`.
+  - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, refused as a play is, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL, named by the session's id, and a remux or transcode session's is an HLS playlist beneath it. A session records no play, and it lasts as its media token does.
+  - The server serves a remux or transcode session's stream, which the WebUI doesn't play: an HLS playlist listing every segment up front, and fragmented MP4 segments from one file an ffmpeg run writes, each served once it's whole.
+  - A stream that encodes the video, as H.264 within 1080p, lists 6-second segments, and its run starts at the first segment asked for and again where a seek lands. Audio that isn't copied is encoded as stereo AAC.
+  - A remux, or a transcode that copies the video, lists a segment at each keyframe 6 s or more after the last, from the keyframe index, and its run goes once from the start. HEVC is tagged `hvc1`, as Apple asks.
+  - Its files are in `streams/`, beside the thumbnails, in the local data folder or under `REELROULETTE_DATA_DIR`, and go when the session ends, when the server stops, and at start for any a crash left.
+  - A server whose ffmpeg has no libx264, for a stream that encodes the video, or can't run it, fails the stream with a reason, and a `last.log` warning without the file's name or path.
 - Movies take their metadata from TMDB, in a refresh's `tmdbMetadata` stage, after the name sort keys, and through `POST /api/library/tmdb-fetch`, which fetches the named items' movies whatever their fetch state.
   - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`, so an extra in a subfolder of a movie's folder isn't one. Its edition is the `{edition-X}` in its file name.
   - A refresh fetches a movie never fetched, whose path now names another TMDB id or edition, or fetched more than six months ago.
@@ -367,10 +373,14 @@ ReelRoulette is a thin-client, API-first system:
   - `last.log` gets counts, status codes, error types, and elapsed times, never the token, a URL, an id, a path, a title, or a tag.
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
+  - The WebUI reopens its event stream after 45 seconds with nothing on it, event or ping, resuming with the last event ID as a reopen on focus does, with one `last.log` line saying so.
+    - So a device that stays open through a dropped connection catches up within a minute, rather than when it next changes focus or visibility.
   - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - A stream opened without a last event ID starts with a `streamOpened` event carrying the server's current revision, so a client that receives no other event still resumes from it, including from 0.
   - A last event ID ahead of the server's revision, as after a server restart, gets `resyncRequired`.
+  - A stream with nothing written for 20 seconds gets a `ping` event, outside the envelope and with no `id`, so it takes no revision, isn't replayed, and isn't listed in admin's API events.
+    - A stream whose ping fails to write ends, and leaves Connected clients, so a device that went away without closing its stream drops off once its connection gives up.
   - Probe and loudness refresh progress is published at most every 500 ms, like fingerprint and thumbnail progress, plus each stage's completion.
 
 ### WebUI client (`src/clients/web/ReelRoulette.WebUI`)
@@ -1232,7 +1242,7 @@ ReelRoulette is a thin-client, API-first system:
   - The server's version, such as "0.15.0", from the last version check the server answered, or "Unknown" before one answers.
   - The server's address, the runtime config's `apiBaseUrl`.
   - The app's version, labeled ReelRoulette, such as "0.15.0".
-  - The event stream's state, Connecting until it first opens or fails, Open, Reconnecting from an error until it opens again, also while the server refuses it for having no library or asking for pairing, where a reconnect the page starts while it is open, as on focus, shows Open unless it fails.
+  - The event stream's state, Connecting until it first opens or fails, Open, Reconnecting from an error until it opens again, also while the server refuses it for having no library or asking for pairing, where a reconnect the page starts while it is open, as on focus or after 45 seconds with nothing on the stream, shows Open unless it fails.
   - The last event number, the revision the stream resumes from, or "None" before the first event arrives.
   - The resyncs the server asked for since the page loaded.
   - Each value has a menu whose Copy copies it.
@@ -1636,8 +1646,7 @@ ReelRoulette is a thin-client, API-first system:
   - The WebUI reloads only when the change can alter what the loaded window shows, its order, or how many items match (the WebUI's test fixture `library-tile-effect.json`): a loaded tile reloads when a changed field is in the filter or sort and can take it out or move it, and an item that is not loaded reloads when the change could bring it in or take it out, so the count line follows.
   - A tag save made on that client, and a catalog tag rename or delete, still reload under any tag filter.
 - The WebUI has one event stream client.
-  - It reconnects after an error and when the page regains focus, visibility, or network, always with the last event ID.
-  - An idle stream is not reconnected.
+  - It reconnects after an error, when the page regains focus, visibility, or network, and after 45 seconds with nothing on the stream, no event or ping, always with the last event ID.
   - `resyncRequired` reloads the loaded window and does not fetch the full catalog.
 - The grid is a virtualized justified thumbnail layout on the tab itself, with no border, corners, or background of its own (`libraryGridLayout`):
   - Rows aiming for the device's row height, 160 px until a zoom sets another, each from 0.625 to 1.5 times it high, 100 to 240 px at 160.

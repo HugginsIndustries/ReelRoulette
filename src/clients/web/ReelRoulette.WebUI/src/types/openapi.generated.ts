@@ -1180,12 +1180,84 @@ export interface paths {
         /**
          * Stream media by an issued media token
          * @description Streams the file a media token names, with range requests. `POST /api/random` and `POST /api/play/{itemId}` issue
-         *     the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A token
+         *     the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A
+         *     remux or transcode session's token streams nothing here: its stream is its playlist and segments beneath. A token
          *     lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending,
          *     or a read of its session. The server keeps at most 1,000 tokens, dropping the one unused the longest, and none
          *     outlasts a restart. An expired token answers as one never issued. A catalog item id or a full path is not a token.
          */
         get: operations["getMediaByToken"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/{token}/index.m3u8": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a remux or transcode session's HLS playlist
+         * @description The HLS playlist of the remux or transcode session whose id is the token, its `streamUrl`. It lists every segment
+         *     up front, with their lengths, so a player knows the whole video's length and can seek anywhere; it names the init
+         *     segment `init.mp4` and each segment `{index}.m4s`, beside it. Asking for it checks that the server's ffmpeg can
+         *     make the stream. Each request on a session's stream counts as a use of its token, and holds it while it's open,
+         *     as `GET /api/media/{token}` does.
+         */
+        get: operations["getMediaStreamPlaylist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/{token}/init.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a remux or transcode session's init segment
+         * @description The fragmented MP4 init segment every segment of the session's stream plays from. The server starts making the
+         *     stream, from its start, if nothing has asked for a segment yet, and answers as soon as any run has written the init
+         *     segment, which every run writes alike. It never starts a run in place of another.
+         */
+        get: operations["getMediaStreamInit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/{token}/{index}.m4s": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a segment of a remux or transcode session's stream
+         * @description Segment `index` of the session's playlist, counted from 0, once the server has written all of it. A stream that
+         *     encodes the video starts making it at the first segment asked for, and again at one asked for before where it
+         *     started or well past what it has written, so a seek is quick, but never for a request older than the one its run
+         *     was started for, which waits on the run when its segment is within reach and is otherwise not found. A stream
+         *     that copies the video makes it once, from the start, so a segment ahead of it waits until it's written. A segment
+         *     not written within a minute fails the stream's request.
+         */
+        get: operations["getMediaStreamSegment"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1451,7 +1523,7 @@ export interface paths {
          *     direct playback again. The item is refused as `POST /api/play/{itemId}` refuses it, with the same codes. A
          *     session records no play and publishes no event. Each decision is a `last.log` entry, without file names or
          *     paths. A session's id is its media token, so the session lasts as its token does, by the rules of
-         *     `GET /api/media/{token}`, and a remux or transcode session's token streams nothing.
+         *     `GET /api/media/{token}`, and a remux or transcode session's token streams its HLS playlist and segments.
          */
         post: operations["postPlaybackSession"];
         delete?: never;
@@ -1938,6 +2010,14 @@ export interface paths {
          *     - The server also publishes `resyncRequired` after clear-stats, after an
          *       import or a restore replaces the library, and in place of an event
          *       that would list more than 1,000 items.
+         *     Ping:
+         *     - A stream with nothing written for 20 seconds gets `event: ping` with
+         *       `data: {}` and no `id`. It is not an envelope: it takes no revision,
+         *       moves no client's last event ID, and is never replayed.
+         *     - A stream whose ping fails to write ends.
+         *     - A client that receives nothing, event or ping, for longer than that
+         *       can treat its stream as dead and reconnect with its last event ID.
+         *       The WebUI reconnects after 45 seconds.
          *     Identity/session continuity:
          *     - Clients should provide a stable `clientId` per installation/device.
          *     - Clients may provide an optional `sessionId` per runtime session to
@@ -2857,8 +2937,8 @@ export interface components {
             mode: components["schemas"]["PlaybackMode"];
             delivery: components["schemas"]["PlaybackDelivery"];
             reason: components["schemas"]["PlaybackDecisionReason"];
-            /** @description The item's media URL, `/api/media/{playbackSessionId}`, streamed by `GET /api/media/{token}`, for a direct session; null for a remux or transcode session, which the server can't stream yet. */
-            streamUrl: string | null;
+            /** @description The item's media URL, `/api/media/{playbackSessionId}`, streamed by `GET /api/media/{token}`, for a direct session; for a remux or transcode session, its HLS playlist, `/api/media/{playbackSessionId}/index.m3u8`. */
+            streamUrl: string;
         };
         /**
          * @description The file as it is (`direct`), its streams copied into a container the browser plays (`remux`), or encoded again (`transcode`).
@@ -4156,6 +4236,33 @@ export interface components {
         };
     };
     responses: {
+        /** @description Unauthorized when auth is required and request is not paired */
+        MediaStreamUnauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description No remux or transcode session has this token, or it expired, or the session ended while the request waited; or the segment isn't in the playlist, or the stream ended before it. */
+        MediaStreamNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The server can't make the stream (code playback_stream_failed), such as when its ffmpeg has no H.264 encoder, or a segment took more than a minute; `error` says why. Or the server is running without a library, with `code` `library_newer`, `library_damaged`, `library_missing`, or `library_unreadable`, and an `error` that says why and what to do. */
+        MediaStreamFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
         /** @description The request came from another machine without a control session or the control token (code control_token_required), or from another device while remote connections are off. */
         SourceManagementNeedsControlToken: {
             headers: {
@@ -4193,7 +4300,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description A remux or transcode playback session's id, its media token. */
+        MediaStreamToken: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -6929,6 +7039,93 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+        };
+    };
+    getMediaStreamPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A remux or transcode playback session's id, its media token. */
+                token: components["parameters"]["MediaStreamToken"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The playlist, an HLS VOD playlist of fragmented MP4 segments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.apple.mpegurl": string;
+                };
+            };
+            401: components["responses"]["MediaStreamUnauthorized"];
+            404: components["responses"]["MediaStreamNotFound"];
+            503: components["responses"]["MediaStreamFailed"];
+        };
+    };
+    getMediaStreamInit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A remux or transcode playback session's id, its media token. */
+                token: components["parameters"]["MediaStreamToken"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The init segment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": string;
+                };
+            };
+            401: components["responses"]["MediaStreamUnauthorized"];
+            404: components["responses"]["MediaStreamNotFound"];
+            503: components["responses"]["MediaStreamFailed"];
+        };
+    };
+    getMediaStreamSegment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A remux or transcode playback session's id, its media token. */
+                token: components["parameters"]["MediaStreamToken"];
+                /** @description The segment's index in the playlist. */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The segment, fragmented MP4 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/iso.segment": string;
+                };
+            };
+            /** @description The segment's name isn't a whole number */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["MediaStreamUnauthorized"];
+            404: components["responses"]["MediaStreamNotFound"];
+            503: components["responses"]["MediaStreamFailed"];
         };
     };
     postFavorite: {

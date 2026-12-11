@@ -28,6 +28,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 - **Backups while backups are off:** Importing or restoring a library while backups are turned off no longer deletes older backups. Only the ones taken before an import, a restore, or an upgrade are still trimmed, to the newest two.
 - **Replaced videos:** a video replaced by another file of the same name now gets the new file's length on the next library refresh, rather than keeping the old file's, and its new thumbnail's frame is picked from across that length.
+- **Dropped connections:** a device whose connection drops while ReelRoulette stays open on it now notices within a minute and catches up on changes made elsewhere, rather than only once you switch away and back. After a while, admin's Connected clients also stops listing a device that went away without disconnecting.
 
 ### Security
 

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -766,23 +765,7 @@ public sealed partial class RefreshPipelineServiceTests
         // A 12 kHz tone sampled at 48 kHz, a quarter turn out of step, peaks between its samples: its samples reach
         // 0.9 × 0.707 (-3.9 dBFS), and the true peak is near 0.9 (-0.9 dBTP), which ffmpeg reads as about -0.3.
         var tonePath = Path.Combine(scope.RootPath, "tone.wav");
-        using (var generate = Process.Start(new ProcessStartInfo
-        {
-            FileName = "ffmpeg",
-            ArgumentList =
-            {
-                "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                "-i", "aevalsrc=0.9*sin(2*PI*12000*t+PI/4):s=48000:d=3",
-                "-c:a", "pcm_f32le", tonePath
-            },
-            UseShellExecute = false,
-            RedirectStandardError = true
-        })!)
-        {
-            await generate.StandardError.ReadToEndAsync();
-            await generate.WaitForExitAsync();
-            Assert.Equal(0, generate.ExitCode);
-        }
+        MediaRun.Ffmpeg("-f", "lavfi", "-i", "aevalsrc=0.9*sin(2*PI*12000*t+PI/4):s=48000:d=3", "-c:a", "pcm_f32le", tonePath);
 
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("tone", tonePath)]);
         var service = CreateService(new ServerStateService(), scope.RootPath);
@@ -1888,8 +1871,8 @@ public sealed partial class RefreshPipelineServiceTests
         var keptPath = Path.Combine(sourceDir, "kept.mp4");
         var addedPath = Path.Combine(sourceDir, "added.mp4");
         var missingPath = Path.Combine(sourceDir, "missing.mp4");
-        await GenerateTinyVideoAsync(keptPath);
-        await GenerateTinyVideoAsync(addedPath);
+        GenerateTinyVideo(keptPath);
+        GenerateTinyVideo(addedPath);
 
         CatalogSeed.Write(
             scope.RootPath,
@@ -2084,7 +2067,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         using var scope = new DataFolderScope();
         var mediaPath = Path.Combine(scope.RootPath, "stored-duration.mp4");
-        await GenerateTinyVideoAsync(mediaPath);
+        GenerateTinyVideo(mediaPath);
         CatalogSeed.Write(
             scope.RootPath,
             items: [new SeedItem("stored-duration", mediaPath) { Duration = TimeSpan.FromSeconds(1) }]);
@@ -2109,7 +2092,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         using var scope = new DataFolderScope();
         var mediaPath = Path.Combine(scope.RootPath, "no-duration.mp4");
-        await GenerateTinyVideoAsync(mediaPath);
+        GenerateTinyVideo(mediaPath);
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("no-duration", mediaPath)]);
 
         var probes = new VideoProbeService();
@@ -2369,38 +2352,11 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.True(item.HasAudio == true || !string.IsNullOrWhiteSpace(item.LoudnessError));
     }
 
-    private static async Task GenerateTinyVideoAsync(string path)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "ffmpeg",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        startInfo.ArgumentList.Add("-y");
-        startInfo.ArgumentList.Add("-f");
-        startInfo.ArgumentList.Add("lavfi");
-        startInfo.ArgumentList.Add("-i");
-        startInfo.ArgumentList.Add("color=c=black:s=16x16:d=1");
-        startInfo.ArgumentList.Add("-f");
-        startInfo.ArgumentList.Add("lavfi");
-        startInfo.ArgumentList.Add("-i");
-        startInfo.ArgumentList.Add("sine=frequency=440:sample_rate=8000");
-        startInfo.ArgumentList.Add("-shortest");
-        startInfo.ArgumentList.Add("-t");
-        startInfo.ArgumentList.Add("1");
-        startInfo.ArgumentList.Add(path);
-        using var process = Process.Start(startInfo);
-        Assert.NotNull(process);
-        var stderr = process!.StandardError.ReadToEndAsync();
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        await stdout;
-        var error = await stderr;
-        Assert.True(process.ExitCode == 0, error);
-    }
+    private static void GenerateTinyVideo(string path) =>
+        MediaRun.Ffmpeg(
+            "-f", "lavfi", "-i", "color=c=black:s=16x16:d=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000",
+            "-shortest", "-t", "1", path);
 
     private static async Task RunCancelledOneShotAsync(RefreshPipelineService service, string methodName)
     {

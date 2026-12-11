@@ -44,7 +44,7 @@ npm commands, in `src/clients/web/ReelRoulette.WebUI`:
 - .NET SDK 10.0.1xx, 10.0.112 or a later patch, as pinned in `global.json`. Check it with `dotnet --version` in the repo. A 10.0.2xx or later SDK alone, such as the one Visual Studio installs, does not satisfy it. Running the server also needs the ASP.NET Core 10.0 runtime.
 - Node.js 24 with npm, as CI and release use. Check them with `node --version` and `npm --version`.
 - PowerShell 7 or later (`pwsh`) for the scripts in `tools/scripts/`. Windows PowerShell 5.1 is not enough.
-- FFmpeg, with `ffmpeg` and `ffprobe` on your `PATH`, for library refresh in a server run from source. Velopack Windows packages bundle it, but a Windows `dotnet run` uses the one on your `PATH`.
+- FFmpeg, with `ffmpeg` and `ffprobe` on your `PATH`, for library refresh, remuxes, and transcodes in a server run from source, and for the Core tests, which make their clips with it and transcode them with its libx264 encoder. Velopack Windows packages bundle it, but a Windows `dotnet run` uses the one on your `PATH`.
 - `sqlite3`, which `copy-live-data.sh`, `run-server.ps1` through it, and `tests/test-scripts.ps1` use. All three run on Linux.
 - `curl` and `python3`, which `verify-linux-packaged-server-smoke.sh` uses.
 
@@ -55,7 +55,7 @@ Install them on:
   - PowerShell from the AUR: `paru -S powershell-bin` or `yay -S powershell-bin`.
 - **Fedora:**
   - `sudo dnf install dotnet-sdk-10.0 ffmpeg-free sqlite curl python3`
-  - Fedora's own `ffmpeg-free` can't read HEVC videos, so a library with them needs the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
+  - Fedora's own `ffmpeg-free` can't read HEVC videos and has no libx264, so a library with HEVC videos, a transcode, and the Core tests need the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
   - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download), and PowerShell from [Microsoft's Linux install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux).
 - **Debian and Ubuntu:**
   - `sudo apt install ffmpeg sqlite3 curl python3`
@@ -209,7 +209,7 @@ The server serves only HTTP. For HTTPS, which Android needs to install the WebUI
   - Any forwarding header makes the request non-local, so a proxy on the server machine must send `X-Forwarded-For`; without any of them, its requests look like direct ones from the server machine.
 - **Allow remote connections** must be on, or every request through the proxy gets `403`. It also opens plain HTTP on the LAN at the server's port.
 - **Host root:** the WebUI's manifest, service worker, icons, and start URL use root paths, and the WebUI rejects an API base URL with a path.
-- **Event stream:** the server sends `X-Accel-Buffering: no` on `/api/events`, so nginx passes events through without buffering. An idle stream that a proxy times out reconnects with its last event ID.
+- **Event stream:** the server sends `X-Accel-Buffering: no` on `/api/events`, so nginx passes events through without buffering. The server pings a stream after 20 seconds with nothing written, so a proxied stream never sits idle, and the WebUI reopens one with nothing on it for 45 seconds, with its last event ID.
 - **Media:** range requests pass through the proxy unchanged.
 
 An nginx server block, with your certificate paths and port:
@@ -264,12 +264,12 @@ server {
 
 Per-user data uses .NET `Environment.SpecialFolder` mappings:
 
-- **Linux** (XDG): config / roaming (`ApplicationData`) → `~/.config/ReelRoulette/` (includes `library.db`). Local cache (`LocalApplicationData`) → `~/.local/share/ReelRoulette/` (thumbnails in `thumbnails/`, and movies' posters in `thumbnails/movie-posters/`).
-- **Windows**: config / roaming (`ApplicationData`) → `%APPDATA%/ReelRoulette/`. Local cache (`LocalApplicationData`) → `%LOCALAPPDATA%/ReelRoulette/` (thumbnails in `thumbnails/`, and movies' posters in `thumbnails/movie-posters/`).
+- **Linux** (XDG): config / roaming (`ApplicationData`) → `~/.config/ReelRoulette/` (includes `library.db`). Local cache (`LocalApplicationData`) → `~/.local/share/ReelRoulette/` (thumbnails in `thumbnails/`, movies' posters in `thumbnails/movie-posters/`, and remux and transcode segments in `streams/`).
+- **Windows**: config / roaming (`ApplicationData`) → `%APPDATA%/ReelRoulette/`. Local cache (`LocalApplicationData`) → `%LOCALAPPDATA%/ReelRoulette/` (thumbnails in `thumbnails/`, movies' posters in `thumbnails/movie-posters/`, and remux and transcode segments in `streams/`).
 
 ### Server data folder override
 
-- Set `REELROULETTE_DATA_DIR` to run the server against another folder on any OS. The server then keeps its settings, catalog, backups, `last.log`, and thumbnails (in `thumbnails/`) under that folder and does not use the folders above.
+- Set `REELROULETTE_DATA_DIR` to run the server against another folder on any OS. The server then keeps its settings, catalog, backups, `last.log`, thumbnails (in `thumbnails/`), and remux and transcode segments (in `streams/`) under that folder and does not use the folders above.
 - A relative path resolves against the working directory.
 - Setting `APPDATA` does not move anything on Windows, because .NET resolves that folder through the OS.
 - Scripts that start a server for verification or smoke testing set this variable to a fresh temporary folder, stop the server they started, and remove that folder afterward, including on failure. On Linux they also set `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.

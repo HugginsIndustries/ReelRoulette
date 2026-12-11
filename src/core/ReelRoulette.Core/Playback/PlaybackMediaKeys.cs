@@ -38,11 +38,36 @@ public static class PlaybackMediaKeys
     /// <summary>The audio codec keys, which are ffprobe's codec names.</summary>
     public static IReadOnlyList<string> AudioCodecs { get; } = ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"];
 
+    /// <summary>
+    /// The video codecs a remux or transcode copies into fMP4: each has a sample entry registered for MP4
+    /// (https://mp4ra.org/registered-types/codecs), and ffmpeg's MP4 muxer writes it. VP8's <c>vp08</c> is registered, but
+    /// ffmpeg's muxer refuses VP8 (measured 2026-12-10, ffmpeg n9.1 on the developer's desktop), so VP8 is encoded again.
+    /// </summary>
+    private static readonly HashSet<string> Fmp4VideoCodecs = new(StringComparer.Ordinal) { "h264", "hevc", "vp9", "av1" };
+
+    /// <summary>
+    /// The audio codecs a remux or transcode copies into fMP4: each is registered for MP4 (https://mp4ra.org/registered-types/codecs,
+    /// with MP3 as MPEG-4 audio's object type 0x6B, https://mp4ra.org/registered-types/object-types). Vorbis isn't, though
+    /// ffmpeg's muxer writes it (measured 2026-12-10, ffmpeg n9.1 on the developer's desktop), so no player is counted on
+    /// to read it there.
+    /// </summary>
+    private static readonly HashSet<string> Fmp4AudioCodecs = new(StringComparer.Ordinal) { "aac", "mp3", "opus", "flac", "ac3", "eac3" };
+
     // The video codecs with a 10-bit key; VP8 has none.
     private static readonly HashSet<string> TenBitVideoCodecs = new(StringComparer.Ordinal) { "h264", "hevc", "vp9", "av1" };
 
     private static readonly HashSet<string> EightBit420PixelFormats = new(StringComparer.Ordinal) { "yuv420p", "yuvj420p", "nv12" };
     private static readonly HashSet<string> TenBit420PixelFormats = new(StringComparer.Ordinal) { "yuv420p10le", "yuv420p10be", "p010le" };
+
+    /// <summary>
+    /// Whether the probed video's container keeps a keyframe index the server reads: an MP4 or MOV's sample table, or a
+    /// Matroska or WebM file's Cues, read by <see cref="KeyframeIndex"/>.
+    /// </summary>
+    public static bool KeepsKeyframeIndex(VideoProbe probe)
+    {
+        var names = probe.Format.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return names.Contains("mp4") || names.Contains("mov") || names.Contains("matroska") || names.Contains("webm");
+    }
 
     /// <summary>
     /// The probed video's container key, from ffprobe's format and the file's extension, such as <c>.mov</c>, or null for
@@ -79,7 +104,7 @@ public static class PlaybackMediaKeys
 
     /// <summary>
     /// Whether an MP4's HEVC is tagged <c>hev1</c>, which keeps its parameter sets in the samples, as libx265 writes it
-    /// unless told otherwise (measured 2026-12-09). Apple's HLS authoring specification asks for <c>hvc1</c>, which keeps
+    /// unless told otherwise (measured 2026-12-09, on the developer's desktop). Apple's HLS authoring specification asks for <c>hvc1</c>, which keeps
     /// them in the sample description, and marks <c>hev1</c> "Use not recommended" (item 1.10 and the CODECS appendix,
     /// https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices, read
     /// 2026-12-09). Safari plays HEVC in MP4 only tagged <c>hvc1</c> (inferred), and a remux only retags the stream, so
@@ -90,7 +115,8 @@ public static class PlaybackMediaKeys
 
     /// <summary>
     /// A video stream's codec key, from its codec and its pixel format, or null for a codec, bit depth, or chroma
-    /// subsampling without one. A stream without a pixel format is read as 8-bit 4:2:0, the usual one.
+    /// subsampling without one. The bit depth is read from the pixel format, since ffprobe gives one only for H.264, and a
+    /// stream without a pixel format is read as 8-bit 4:2:0, the usual one.
     /// </summary>
     public static string? VideoCodec(VideoProbeStream stream)
     {
@@ -106,6 +132,10 @@ public static class PlaybackMediaKeys
 
         return TenBit420PixelFormats.Contains(stream.PixelFormat) && TenBitVideoCodecs.Contains(key) ? key + "-10bit" : null;
     }
+
+    /// <summary>Whether a video stream's codec can be copied as it is into an fMP4 stream.</summary>
+    public static bool CopiesIntoFmp4(VideoProbeStream stream) =>
+        stream.Kind == VideoProbeStreamKind.Video ? Fmp4VideoCodecs.Contains(stream.Codec) : Fmp4AudioCodecs.Contains(stream.Codec);
 
     /// <summary>An audio stream's codec key, or null for a codec without one.</summary>
     public static string? AudioCodec(VideoProbeStream stream) =>

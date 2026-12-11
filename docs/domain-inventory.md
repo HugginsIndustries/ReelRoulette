@@ -21,9 +21,13 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Randomization/RandomSelectionEngineCore.cs`
   - picks a random file for a profile: the filter decides the eligible files, Shuffle leaves out recent picks, Spread by folder leaves out recent folders, Favor and tag spread weigh the rest, and one weighted roll picks.
 - `src/core/ReelRoulette.Core/Playback/PlaybackDecisionEngine.cs` and `PlaybackMediaKeys.cs`
-  - how an item plays in a browser, direct, remux, or transcode, with its delivery and reason, from its probe result, the browser's hints, and whether direct playback failed, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
+  - how an item plays in a browser, direct, remux, or transcode, with its delivery, its reason, and the streams it copies, from its probe result, the browser's hints, whether direct playback failed, and whether its keyframe index can be read, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
 - `src/core/ReelRoulette.Core/Playback/VideoProbe.cs`
   - the fields of a video's ffprobe output a decision needs, read from that output and kept as compact JSON.
+- `src/core/ReelRoulette.Core/Playback/KeyframeIndex.cs`, `MatroskaCues.cs`, `Mp4SampleTable.cs`, `Mp4Boxes.cs`, and `SeekableReads.cs`
+  - a video's keyframe times from its container's own index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, for a stream that copies the video, reading MP4 boxes, and the readers' reads of a span of bytes at a position.
+- `src/core/ReelRoulette.Core/Playback/FragmentedMp4.cs`
+  - the init segment and whole fragments of a fragmented MP4 an ffmpeg run is still writing, each with when its first video sample shows.
 - `src/core/ReelRoulette.Core/Library/FileStamp.cs`
   - a file's size and write time, which tell a file changed in place: the refresh's fingerprint stage compares them, and a probe result keeps the stamp of the file it was read from.
 - `src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`
@@ -112,11 +116,13 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/ResumePositionService.cs`
   - where each video was left: saves judged by the resume settings' windows and minimum length, a save in the end window clearing the place, and reads within the retention, which each save that writes also applies to the catalog. It takes a clock, which tests set.
 - `src/core/ReelRoulette.Server/Services/PlaybackDecisionService.cs`
-  - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, and each decision's `last.log` entry.
+  - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, its keyframe index read when the decision copies the video, and each decision's `last.log` entry.
 - `src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`
-  - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision, and a media URL for a direct one, kept as a media token.
+  - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision and its stream's URL, a media URL for a direct one and an HLS playlist for a remux or transcode, kept as a media token.
+- `src/core/ReelRoulette.Server/Services/PlaybackStreamService.cs`
+  - remux and transcode sessions' HLS streams: each playlist, the ffmpeg runs that each write one fragmented MP4 into `streams/`, beside the thumbnails, those of a stream that encodes the video starting again where a seek lands, each segment's byte range in a run's file, the libx264 check, each run's and failure's `last.log` entry, removing a session's files when it ends, the server stops, or a crash left them, and the minute's sweep of expired media tokens.
 - `src/core/ReelRoulette.Server/Services/ServerMediaTokenStore.cs`
-  - media tokens, from plays, random picks, and playback sessions alike, with their lifetime and cap, the file each streams through `GET /api/media/{token}`, and a `last.log` entry each time the cap drops some, by count alone.
+  - media tokens, from plays, random picks, and playback sessions alike, with their lifetime and cap, the file each streams through `GET /api/media/{token}`, a session's held while its stream is read, a `last.log` entry each time the cap drops some, by count alone, and the ids of the sessions each removal ends.
 - `src/core/ReelRoulette.Server/Services/VideoProbeService.cs` and `MediaTools.cs`
   - ffprobe runs for a video's probe result: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
@@ -218,6 +224,7 @@ Boundary:
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
+  - `GET /api/media/{token}/index.m3u8`, `init.mp4`, and `{index}.m4s`, which serve a remux or transcode session's stream from `PlaybackStreamService`, a segment through `FileRangeStream`, its byte range of a run's file.
   - `GET /api/thumbnail/{itemId}` and `GET /api/poster/{itemId}`, which serve an item's thumbnail and its poster through one handler, refusing an id that isn't a file name, and the library query, which adds each item's thumbnail and poster fields and its resume position.
   - `POST /api/resume/save`, which saves a place through `ResumePositionService` and publishes `resumePositionChanged` for a settling save that saved one and any save that cleared one, `GET` and `POST /api/resume/settings`, and the play answer's resume position.
   - `POST /api/resume/clear`, Clear resume points…, which clears the named items' places through `ResumePositionService` and publishes `resumePositionsCleared` for those it cleared, or `resyncRequired` in its place past 1,000 items, and the item summary's `resumeCount`.
@@ -774,7 +781,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - after each check the server answers, the build check, which fetches `/index.html` and, once the build it names differs from the page's own, says the server serves a different build, with one `last.log` line.
   - a running refresh's progress, cleared once it stops and on `resyncRequired`, and how a refresh ended as a popup, finished with its summary or failed as a warning.
   - "Reconnected." when Reconnecting… ends.
-  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server runs without a library in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online.
+  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server runs without a library in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online, and relaying a line when the stream reopens after going quiet.
   - the event stream's state, its last event number, and the resyncs since the page loaded, as signals for Diagnostics.
   - reloads the presets once for each burst of `presetCatalogChanged` events and `resyncRequired`, through `coalescedRefresh.ts`, keeping each event's preset as the page held it when the event came, so the store can follow the active preset and another device's changes pop up, sending `presetsReloaded` once the store has them.
   - passes server events to the player, the library, the tag editor, the ratings, and the profiles, `itemRatingChanged` and `profilesChanged` among them, and the sources a refresh kept, by id, once the run's source stage has finished, and again only when a run's list changes.
@@ -1265,7 +1272,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`
   - the Admin tab's cards and their default order, and this device's layout under `admin.layout`: the user's columns or the default, the list cards' heights in steps, whether Edit Layout is on, saving, and Reset Layout, which asks first.
 - `src/clients/web/ReelRoulette.WebUI/src/events/sseClient.ts`
-  - the WebUI's one event stream: resume with the last event ID after an error, revision tracking, which it reports after each event, and handler dispatch for each event type, each handler taking its event's payload type.
+  - the WebUI's one event stream: resume with the last event ID after an error or after 45 seconds with nothing on it (no event or `ping`); revision tracking, which it reports after each event, handled or not; and handler dispatch for each event type, each handler taking its event's payload type.
 - `src/clients/web/ReelRoulette.WebUI/src/events/eventEnvelope.ts`
   - event envelope parsing/building utilities.
 - `src/clients/web/ReelRoulette.WebUI/src/events/refreshStatusProjection.ts`

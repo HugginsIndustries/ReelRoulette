@@ -6,165 +6,10 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose direct, remux, or transcode playback per session, and keep stream health with it.
 
-### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
-
-- **Status**: ⏳ Planned
-- **Goal**: Add compatibility streaming for unsupported formats and long-form playback.
-
-#### Decisions
-
-- An HEVC remux writes the stream tagged `hvc1` (`-tag:v hvc1`), since ffmpeg's MP4 muxer keeps an input tag it accepts on a stream copy, and an MP4 whose HEVC is tagged `hev1` is remuxed only to retag it, as Apple's HLS authoring specification asks for `hvc1` (item 1.10, https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices).
-
-#### Open questions
-
-- The transcode's target codec, and what a transcode does when the server's ffmpeg has no encoder for it.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Server | ⏳ Planned | Remux and transcode workers with ffmpeg, HLS fMP4 segmenting, and their cleanup. |
-| Contract | ⏳ Planned | The HLS playlist and segment routes, and a session's stream URL serving its remux or transcode. |
-
-#### Server slice
-
-**Scope**
-
-- Remux and transcode with ffmpeg, as the session's decision says.
-- Segmented streaming uses HLS with fMP4 segments as the single baseline profile.
-- ffmpeg workers and temporary segment and transcode files are cleaned up when their session expires and when the server stops.
-- A sweep on a timer finds expired sessions, so a session's workers end as it expires rather than when the next token is issued.
-- `docs/architecture.md` and `CONTEXT.md` describe remux and transcode.
-
-**Traps**
-
-- `ServerMediaTokenStore` removes expired tokens and sessions only when a token is issued, and refuses an expired one the moment it expires, as `docs/design.md`'s A video's stream lasts an hour unused decides.
-- The Core tests' `TestClock` has no timers.
-- On Linux the server runs the system's ffmpeg (`README.md`), so which encoders a transcode has depends on the distribution's build, and Fedora's `ffmpeg-free` can't read HEVC, while Windows bundles BtbN's `win64-gpl` build (`release.yml`).
-- `ResolveTool` in `RefreshPipelineService.cs`, which finds ffmpeg and ffprobe, is private and static.
-- CI installs ffmpeg on Linux and Windows (`.github/workflows/ci.yml`).
-- No media fixtures are tracked, so tests make theirs with ffmpeg (inferred).
-
-**Acceptance**
-
-- Incompatible media is remuxed or transcoded, in remux and transcode tests on a small media fixture set the tests make with ffmpeg.
-- Segmented output is HLS with fMP4 segments, in the same remux and transcode tests.
-- An HEVC remux of an MP4 tagged `hev1` writes its stream tagged `hvc1`, in a remux test that reads the output's tag with ffprobe.
-- No ffmpeg process or segment or transcode file is left after a session expires or the server stops, in a cleanup test after session expiry and after shutdown.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Contract slice
-
-**Scope**
-
-- OpenAPI defines the HLS playlist and segment routes, which the server serves from the session's workers.
-- A session's stream URL serves its remux or transcode.
-- The WebUI types are regenerated, and `docs/api.md` describes the routes.
-
-**Traps**
-
-- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
-- `GET /api/media/{token}` takes only tokens, with range processing (`ServerHostComposition.cs`).
-- A remux or transcode session's `streamUrl` is null until this milestone gives it one (`PlaybackSessionService.cs`).
-
-**Acceptance**
-
-- With API playback, incompatible media is served through remux or transcode, with no client-side format workarounds, in route tests on the same fixture set.
-- The playlist and segment routes answer as OpenAPI describes, in route tests.
-- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
-
-#### Release checks
-
-- Manual: In the Windows VM, a video that needs a transcode plays.
-
-### M15d2 - Event Stream Heartbeat
-
-- **Status**: ⏳ Planned
-- **Goal**: The server notices a device whose event stream died without closing, and a device notices when its stream has gone quiet, so neither waits for the next event or a visibility change to find out.
-
-#### Decisions
-
-- The server sends a ping on each event stream every 20 seconds.
-- The ping is a named `ping` event with a `data:` line and no `id`, outside the event envelope: it takes no revision, so it moves no client's last event ID, stays out of the replay history, and isn't one of the envelope's payloads.
-- The WebUI listens for the ping apart from its envelope handlers, and reconnects its stream when nothing, event or ping, has arrived for 45 seconds.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Server | ⏳ Planned | A ping on each stream every 20 seconds, and a stream whose ping fails to write ended. |
-| Contract | ⏳ Planned | The ping in OpenAPI's event stream description and `docs/api.md`. |
-| WebUI | ⏳ Planned | A reconnect after 45 seconds with nothing on the stream. |
-
-#### Server slice
-
-**Scope**
-
-- The event stream loop writes a ping every 20 seconds while no event arrives (`ServerHostComposition.cs`).
-- A ping that fails to write ends the stream, which unsubscribes it and drops it from Connected clients.
-- `CONTEXT.md` describes the ping.
-
-**Traps**
-
-- The stream loop writes only when an event arrives (`ServerHostComposition.cs`).
-- Each stream's channel is unbounded (`ServerStateService.cs`), so a stream whose device went away keeps its events until the socket's buffer fills (inferred).
-- An iPad that sleeps without closing its socket stays subscribed, and listed under Connected clients, until a write to it fails (inferred).
-- `GET /api/events` sends `X-Accel-Buffering: no`, so nginx passes events through without buffering.
-- `ServerStateService.CreateEnvelope` takes a revision, so the ping isn't built with it.
-- `WriteSseEnvelopeAsync` (`ServerHostComposition.cs`) records each event in `ApiTelemetryService`'s bounded list behind admin's API events, so the ping is written apart from it, or a ping from each device every 20 seconds would push real events out of that list (inferred).
-- A write to a half-open socket succeeds into the kernel's send buffer, so the server finds such a stream dead only once TCP stops retransmitting, about 15 minutes with Linux defaults (inferred).
-- `StreamEventsAsync` is static and takes no clock, while `TimeProvider.System` is registered (`ServerHostComposition.cs`), so the 20 seconds come from `TimeProvider` for tests to advance.
-
-**Acceptance**
-
-- A stream with no events gets a ping every 20 seconds, and one whose write fails is unsubscribed, in server tests of the event stream with a fake `TimeProvider`.
-- A ping adds nothing to admin's API events, in server tests of the event stream.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Contract slice
-
-**Scope**
-
-- OpenAPI's `/api/events` description and `docs/api.md`'s eventing section describe the ping, its interval, its `data:` line, and that it carries no `id` and no envelope.
-
-**Traps**
-
-- OpenAPI describes the event stream's reconnect and resync rules in `/api/events`' description, and `docs/api.md` lists every event.
-
-**Acceptance**
-
-- OpenAPI and `docs/api.md` describe the ping, checked by reading them, and `npm run verify:contracts` passes.
-
-#### WebUI slice
-
-**Scope**
-
-- The WebUI listens for the ping and reopens its stream after 45 seconds with nothing on it, as a visibility change does (`src/state/serverConnection.ts`, `src/events/sseClient.ts`).
-- `CONTEXT.md` and `docs/domain-inventory.md` describe the reconnect.
-
-**Traps**
-
-- The WebUI reads the stream through the browser's `EventSource`, which never passes comment lines to the page and fires only the named events it listens for (`src/events/sseClient.ts`), so a `: ping` comment would reach no WebUI code.
-- Every named listener parses an envelope through `parseEventEnvelope` (`src/events/eventEnvelope.ts`), which throws without a numeric `revision`, and the listener drops it (`src/events/sseClient.ts`), and the listeners are typed by `ServerEventType`.
-- An event with no `data:` line is never dispatched: the WHATWG HTML spec's dispatch step returns while the data buffer is empty ([§9.2.6](https://html.spec.whatwg.org/multipage/server-sent-events.html#dispatchMessage), read 2026-12-09).
-- The WebUI reopens its stream on focus, `visibilitychange`, `pageshow`, and `online` (`src/state/serverConnection.ts`).
-- A phone that stays visible through a Wi-Fi drop can't tell its stream died until it next changes visibility or focus (inferred).
-
-**Acceptance**
-
-- With no event or ping for 45 seconds, the WebUI reopens its stream, and each ping restarts the wait, in server connection tests with fake timers.
-- `npm run verify` passes.
-
-#### Not included
-
-- Fixing `ISSUES.md`'s "A restarted server can replay events without a resync".
-- Fixing `ISSUES.md`'s "Devices reload everything on each wake after a server restart", which a 45-second reconnect makes happen more often after a restart (inferred).
-
 ### M15e1 - WebUI Playback Cutover and Format Resilience
 
 - **Status**: ⏳ Planned
 - **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-- **Depends on**: Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline).
 
 #### Open questions
 
@@ -217,13 +62,12 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - **Status**: ⏳ Planned
 - **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
-- **Depends on**: Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline), whose transcodes it limits.
 
 #### Slices
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Server | ⏳ Planned | A limit on concurrent transcodes, with a queue, as a server setting. |
+| Server | ⏳ Planned | A limit on concurrent transcodes, with a queue, as a server setting, and the end of a device's abandoned runs. |
 | Contract | ⏳ Planned | The transcode limit setting's route pair and a diagnostics route for active sessions and the transcode queue. |
 | WebUI | ⏳ Planned | Admin diagnostics for active sessions and the transcode queue, and the limit's control. |
 
@@ -232,15 +76,18 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 **Scope**
 
 - A limit on concurrent transcodes, with a queueing policy, as a server setting in `core-settings.json` with a safe default.
-- `docs/architecture.md` and `CONTEXT.md` describe the limit.
+- A device's abandoned remux and transcode runs end, such as those of the videos it skipped past, rather than running on until their sessions expire.
+- `docs/architecture.md` and `CONTEXT.md` describe the limit and when an abandoned run ends.
 
 **Traps**
 
 - Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
+- A run keeps going to the end of its video until its session expires, an hour after its last use (`PlaybackStreamService.cs`), so skipping through random picks on the iPad leaves a full remux or transcode running for each video skipped, once the WebUI plays through sessions.
 
 **Acceptance**
 
 - Playback from several clients stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
+- A device's run ends once it moves on to another video, in stream tests.
 - A queued transcode that's cancelled leaves no worker or file, in queueing tests.
 - `dotnet test ReelRoulette.sln` passes.
 

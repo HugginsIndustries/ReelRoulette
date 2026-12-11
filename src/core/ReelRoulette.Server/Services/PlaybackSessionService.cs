@@ -3,19 +3,23 @@ using ReelRoulette.Core.Playback;
 
 namespace ReelRoulette.Server.Services;
 
-/// <summary>A playback session: its item, how the item plays, and the stream it plays from, or null when there's none yet.</summary>
-public sealed record PlaybackSession(string Id, string ItemId, PlaybackDecision Decision, string? StreamUrl);
+/// <summary>A playback session: its item, how the item plays, and the URL of the stream it plays from.</summary>
+public sealed record PlaybackSession(string Id, string ItemId, PlaybackDecision Decision, string StreamUrl);
 
 /// <summary>
 /// Starts playback sessions, each with the server's decision for its item and browser. Each session is a media token in
 /// <see cref="ServerMediaTokenStore"/>, its id the token, so it lasts as its stream does and can be read again by its id
 /// until then. A session records no play.
 /// </summary>
-public sealed class PlaybackSessionService(ServerMediaTokenStore tokens, PlaybackDecisionService decisions)
+public sealed class PlaybackSessionService(
+    ServerMediaTokenStore tokens,
+    PlaybackDecisionService decisions,
+    PlaybackStreamService streams)
 {
     /// <summary>
     /// Starts a session for <paramref name="item"/>, which the caller has found playable. A direct session streams the
-    /// file through its own media URL; a remux or transcode session has no stream, since the server can't stream one yet.
+    /// file through its own media URL, and a remux or transcode session its HLS stream, <see cref="PlaybackStreamService"/>'s,
+    /// through a playlist under that URL.
     /// </summary>
     public async Task<PlaybackSession> StartAsync(
         CatalogPlaybackItem item,
@@ -23,11 +27,18 @@ public sealed class PlaybackSessionService(ServerMediaTokenStore tokens, Playbac
         bool directPlaybackFailed,
         CancellationToken cancellationToken)
     {
-        var decision = await decisions.DecideAsync(item, hints, directPlaybackFailed, cancellationToken);
+        var decided = await decisions.DecideAsync(item, hints, directPlaybackFailed, cancellationToken);
+        var decision = decided.Decision;
         var direct = decision.Mode == PlaybackMode.Direct;
-        return tokens.CreateSession(
+        var session = tokens.CreateSession(
             direct ? item.FullPath : null,
-            id => new PlaybackSession(id, item.Id, decision, direct ? ServerMediaTokenStore.MediaUrl(id) : null));
+            id => new PlaybackSession(id, item.Id, decision, direct ? ServerMediaTokenStore.MediaUrl(id) : PlaybackStreamService.PlaylistUrl(id)));
+        if (!direct)
+        {
+            streams.Add(session.Id, item, decided);
+        }
+
+        return session;
     }
 
     /// <summary>

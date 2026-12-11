@@ -4,7 +4,7 @@ import { errorText, noticeRequestFailure, refusalError, UnauthorizedError, withT
 import type { Dialogs } from "../dialogs/dialogs";
 import { findPresetById } from "../presets/presetNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
-import { createSseClient, type EventSourceLike, type SseClient } from "../events/sseClient";
+import { createSseClient, SSE_QUIET_RECONNECT_MS, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
 import { showsPreset } from "../profiles/profileVisibility";
 import type { RefreshKeptSource, RefreshStatusSnapshot, ServerEventPayloads } from "../types/serverContracts";
@@ -535,6 +535,10 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       },
       onRevision(revision) {
         lastEventRevision.value = revision;
+      },
+      onQuiet() {
+        // The stream reopens as on focus, so it stays open unless the reopen fails, and only relays.
+        store.relayStatus(`SSE quiet for ${SSE_QUIET_RECONNECT_MS / 1000} seconds; reconnecting`);
       },
       handlers: {
         itemStateChanged(payload) {

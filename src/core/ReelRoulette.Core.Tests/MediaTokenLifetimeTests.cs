@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Services;
 using Xunit;
 
@@ -88,6 +89,53 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     }
 
     [Fact]
+    public void TheSweep_RemovesTheExpiredTokens_AndNamesTheSessionsAmongThem()
+    {
+        var ended = RecordEndedSessions();
+        _tokens.CreateToken(_clip);
+        var session = CreateSession();
+        _clock.Advance(Lifetime - Minute);
+        _tokens.RemoveExpired();
+        Assert.Empty(ended);
+
+        _clock.Advance(Minute);
+        _tokens.RemoveExpired();
+
+        Assert.Equal([session], Assert.Single(ended));
+        Assert.Equal(0, _tokens.Count);
+    }
+
+    [Fact]
+    public void IssuingAToken_NamesTheExpiredSessionsItRemoves()
+    {
+        var ended = RecordEndedSessions();
+        var session = CreateSession();
+        _clock.Advance(Lifetime);
+
+        _tokens.CreateToken(_clip);
+
+        Assert.Equal([session], Assert.Single(ended));
+    }
+
+    [Fact]
+    public void TheCap_NamesTheSessionsItDrops()
+    {
+        var ended = RecordEndedSessions();
+        var session = CreateSession();
+        while (_tokens.Count < ServerMediaTokenStore.Capacity)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            _tokens.CreateToken(_clip);
+        }
+
+        Assert.Empty(ended);
+
+        _tokens.CreateToken(_clip);
+
+        Assert.Equal([session], Assert.Single(ended));
+    }
+
+    [Fact]
     public void TheCapDroppingATokenIsALastLogEntry_WithTheCountAndNoTokenOrPath()
     {
         var tokens = new ServerMediaTokenStore(_clock, TestLog.Logger<ServerMediaTokenStore>(_dir.Path));
@@ -138,5 +186,18 @@ public sealed class MediaTokenLifetimeTests : IDisposable
         Assert.Equal(StatusCodes.Status404NotFound, (await MediaRequest.ServeAsync(_tokens, issued[2])).Status);
         Assert.Equal(StatusCodes.Status200OK, (await MediaRequest.ServeAsync(_tokens, issued[3])).Status);
         await reading.EndAsync();
+    }
+
+    private string CreateSession() =>
+        _tokens.CreateSession(
+            _clip,
+            id => new PlaybackSession(id, "video", new PlaybackDecision(PlaybackMode.Direct, PlaybackDelivery.Progressive, PlaybackDecisionReason.DirectPlayable), ServerMediaTokenStore.MediaUrl(id))).Id;
+
+    /// <summary>Each list of session ids the store names as ended, in order.</summary>
+    private List<IReadOnlyList<string>> RecordEndedSessions()
+    {
+        var ended = new List<IReadOnlyList<string>>();
+        _tokens.SessionsEnded += sessionIds => ended.Add(sessionIds.ToList());
+        return ended;
     }
 }

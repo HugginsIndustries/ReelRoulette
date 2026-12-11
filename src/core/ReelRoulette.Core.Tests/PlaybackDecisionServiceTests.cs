@@ -15,7 +15,9 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
     private readonly TempDirectory _dir = new();
     private readonly VideoProbeService _probes = new();
     private readonly List<string> _probedPaths = [];
+    private readonly List<string> _indexedPaths = [];
     private VideoProbe? _probeAnswer = MatroskaH264Aac(5);
+    private Func<IReadOnlyList<TimeSpan>?> _keyframeIndex = () => [TimeSpan.Zero, TimeSpan.FromSeconds(7.4)];
 
     public PlaybackDecisionServiceTests()
     {
@@ -39,7 +41,7 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         CatalogSeed.Write(_dir.Path, items: [new SeedItem("video", path) { Duration = TimeSpan.FromSeconds(3) }]);
         var (service, session) = CreateService();
 
-        var decision = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None);
+        var decision = (await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None)).Decision;
 
         Assert.Equal(PlaybackDecisionReason.ContainerNotPlayable, decision.Reason);
         Assert.Equal([path], _probedPaths);
@@ -83,7 +85,7 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         var (service, session) = CreateService();
         _probeAnswer = null;
 
-        var decision = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None);
+        var decision = (await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None)).Decision;
 
         Assert.Equal(new PlaybackDecision(PlaybackMode.Direct, PlaybackDelivery.Progressive, PlaybackDecisionReason.NoProbeResult), decision);
         Assert.Null(session.ReadVideoProbe("video"));
@@ -97,10 +99,67 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         CatalogSeed.Write(_dir.Path, items: [new SeedItem("photo", path) { MediaType = 1 }]);
         var (service, session) = CreateService();
 
-        var decision = await service.DecideAsync(session.ReadPlaybackItem("photo")!, Mp4H264Aac, false, CancellationToken.None);
+        var decision = (await service.DecideAsync(session.ReadPlaybackItem("photo")!, Mp4H264Aac, false, CancellationToken.None)).Decision;
 
         Assert.Equal(PlaybackDecisionReason.Photo, decision.Reason);
         Assert.Empty(_probedPaths);
+    }
+
+    [Fact]
+    public async Task Decide_ARemux_ReadsTheVideosKeyframeIndex_AndPassesItOn()
+    {
+        var path = WriteVideo("Holiday.mkv", 3);
+        CatalogSeed.Write(_dir.Path, items: [Probed(new SeedItem("video", path), MatroskaH264Aac(5))]);
+        var (service, session) = CreateService();
+
+        var decided = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None);
+
+        Assert.Equal(
+            new PlaybackDecision(PlaybackMode.Remux, PlaybackDelivery.HlsFmp4, PlaybackDecisionReason.ContainerNotPlayable, CopiesVideo: true, CopiesAudio: true),
+            decided.Decision);
+        Assert.Equal([TimeSpan.Zero, TimeSpan.FromSeconds(7.4)], decided.KeyframeTimes);
+        Assert.Equal([path], _indexedPaths);
+        var entry = Assert.Single(TestLog.Entries(_dir.Path), entry => entry.Comp == "playback.decision");
+        Assert.True((bool?)entry.Data!["keyframeIndexRead"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Decide_AVideoWhoseKeyframeIndexCantBeRead_EncodesItsVideo_AndCopiesItsAudio(bool readFails)
+    {
+        var path = WriteVideo("Holiday.mkv", 3);
+        CatalogSeed.Write(_dir.Path, items: [Probed(new SeedItem("video", path), MatroskaH264Aac(5))]);
+        var (service, session) = CreateService();
+        _keyframeIndex = () => readFails ? throw new IOException("The share went away.") : null;
+
+        var decided = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, false, CancellationToken.None);
+
+        Assert.Equal(
+            new PlaybackDecision(PlaybackMode.Transcode, PlaybackDelivery.HlsFmp4, PlaybackDecisionReason.ContainerNotPlayable, CopiesAudio: true),
+            decided.Decision);
+        Assert.Null(decided.KeyframeTimes);
+        var entry = Assert.Single(TestLog.Entries(_dir.Path), entry => entry.Comp == "playback.decision");
+        Assert.False((bool?)entry.Data!["keyframeIndexRead"]);
+    }
+
+    [Theory]
+    [InlineData("Holiday.mp4", false)]
+    [InlineData("Holiday.mkv", true)]
+    public async Task Decide_AVideoPlayedDirectlyOrEncoded_ReadsNoKeyframeIndex(string name, bool directPlaybackFailed)
+    {
+        var path = WriteVideo(name, 3);
+        var probe = MatroskaH264Aac(5) with { Format = name.EndsWith(".mp4", StringComparison.Ordinal) ? "mov,mp4,m4a,3gp,3g2,mj2" : "matroska,webm" };
+        CatalogSeed.Write(_dir.Path, items: [Probed(new SeedItem("video", path), probe)]);
+        var (service, session) = CreateService();
+
+        var decided = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, directPlaybackFailed, CancellationToken.None);
+
+        Assert.False(decided.Decision.CopiesVideo);
+        Assert.Empty(_indexedPaths);
+        Assert.Null(decided.KeyframeTimes);
+        var entry = Assert.Single(TestLog.Entries(_dir.Path), entry => entry.Comp == "playback.decision");
+        Assert.False(entry.Data!.ContainsKey("keyframeIndexRead"));
     }
 
     [Fact]
@@ -125,6 +184,8 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         Assert.Equal("matroska,webm", (string?)entry.Data["format"]);
         Assert.Equal("h264", (string?)entry.Data["videoCodec"]);
         Assert.Equal("aac", (string?)entry.Data["audioCodec"]);
+        Assert.False((bool?)entry.Data["copiesVideo"]);
+        Assert.False((bool?)entry.Data["copiesAudio"]);
         var log = File.ReadAllText(Path.Combine(_dir.Path, "last.log"));
         Assert.DoesNotContain("Secret", log);
         Assert.DoesNotContain(_dir.Path, log);
@@ -133,7 +194,13 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
     private (PlaybackDecisionService Service, LibraryCatalogSession Session) CreateService()
     {
         var host = CatalogOpen.Host(_dir.Path);
-        return (new PlaybackDecisionService(host, _probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path)), host.Session);
+        var service = new PlaybackDecisionService(host, _probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path));
+        service.SetKeyframeIndexReader((path, _) =>
+        {
+            _indexedPaths.Add(path);
+            return Task.FromResult(_keyframeIndex());
+        });
+        return (service, host.Session);
     }
 
     private string WriteVideo(string name, int bytes)

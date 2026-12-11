@@ -9,8 +9,9 @@ namespace ReelRoulette.Server.Services;
 /// session, whose id is its token, so a session lasts exactly as long as its stream. A token lasts while a response on
 /// it is open and for <see cref="IdleLifetime"/> after its last use, so a playing video never loses its token, and the
 /// store keeps at most <see cref="Capacity"/>, tokens from plays and sessions alike. An expired token answers as one never
-/// issued, and is removed when the next token is issued. Each time the cap drops tokens is a <c>last.log</c> entry, since a
-/// device then gets a fresh token for a video whose token went, which no other entry would explain.
+/// issued, and is removed when the next token is issued or when <see cref="RemoveExpired"/> sweeps, and each session the
+/// store removes is named by <see cref="SessionsEnded"/>. Each time the cap drops tokens is a <c>last.log</c> entry, since
+/// a device then gets a fresh token for a video whose token went, which no other entry would explain.
 /// </summary>
 public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<ServerMediaTokenStore>? logger = null)
 {
@@ -31,10 +32,16 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
     private readonly object _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The ids of sessions the store just removed, expired or dropped by the cap, raised outside its lock, so whatever
+    /// a session holds, such as a transcode's worker, ends with it.
+    /// </summary>
+    public event Action<IReadOnlyList<string>>? SessionsEnded;
+
     /// <summary>The URL that streams a token's file.</summary>
     public static string MediaUrl(string token) => $"/api/media/{token}";
 
-    /// <summary>The tokens kept now, expired ones included until the next token is issued.</summary>
+    /// <summary>The tokens kept now, expired ones included until the next token is issued or a sweep.</summary>
     internal int Count
     {
         get
@@ -84,11 +91,23 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
                 return false;
             }
 
-            entry.Open++;
-            entry.LastUse = now;
             fullPath = path;
-            lease = new Lease(this, entry);
+            lease = Hold(entry, now);
             return true;
+        }
+    }
+
+    /// <summary>
+    /// A lease that holds a live playback session's token until it's disposed, as a response on the session's stream
+    /// ends. A token that expired, was never issued, or isn't a session's holds nothing.
+    /// </summary>
+    public bool TryHoldSession(string token, [NotNullWhen(true)] out IDisposable? lease)
+    {
+        lock (_lock)
+        {
+            var now = _time.GetUtcNow();
+            lease = Live(token, now) is { Session: not null } entry ? Hold(entry, now) : null;
+            return lease is not null;
         }
     }
 
@@ -108,6 +127,18 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
         }
     }
 
+    /// <summary>Removes the expired tokens, as a sweep does, so their sessions end as they expire.</summary>
+    public void RemoveExpired()
+    {
+        List<string> ended = [];
+        lock (_lock)
+        {
+            RemoveExpiredEntries(_time.GetUtcNow(), ended);
+        }
+
+        End(ended);
+    }
+
     private static string NewToken() => Guid.NewGuid().ToString("N");
 
     /// <summary>
@@ -117,13 +148,11 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
     private void Add(string token, Entry entry)
     {
         var dropped = 0;
+        List<string> ended = [];
         lock (_lock)
         {
             var now = _time.GetUtcNow();
-            foreach (var (expired, _) in _entries.Where(kept => Expired(kept.Value, now)).ToList())
-            {
-                _entries.Remove(expired);
-            }
+            RemoveExpiredEntries(now, ended);
 
             while (_entries.Count >= Capacity)
             {
@@ -133,7 +162,8 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
                     break;
                 }
 
-                _entries.Remove(unused.MinBy(kept => kept.Value.LastUse).Key);
+                var (oldest, oldestEntry) = unused.MinBy(kept => kept.Value.LastUse);
+                Remove(oldest, oldestEntry, ended);
                 dropped++;
             }
 
@@ -144,6 +174,36 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
         if (dropped > 0)
         {
             LogDropped(dropped);
+        }
+
+        End(ended);
+    }
+
+    /// <summary>Removes the expired tokens, adding their sessions' ids to <paramref name="ended"/>. Called under the lock.</summary>
+    private void RemoveExpiredEntries(DateTimeOffset now, List<string> ended)
+    {
+        foreach (var (expired, entry) in _entries.Where(kept => Expired(kept.Value, now)).ToList())
+        {
+            Remove(expired, entry, ended);
+        }
+    }
+
+    /// <summary>Removes a token, adding its session's id to <paramref name="ended"/> when it's a session's. Called under the lock.</summary>
+    private void Remove(string token, Entry entry, List<string> ended)
+    {
+        _entries.Remove(token);
+        if (entry.Session is not null)
+        {
+            ended.Add(token);
+        }
+    }
+
+    /// <summary>Names the sessions just removed. Called outside the lock.</summary>
+    private void End(List<string> ended)
+    {
+        if (ended.Count > 0)
+        {
+            SessionsEnded?.Invoke(ended);
         }
     }
 
@@ -156,6 +216,14 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
             "Media tokens at the cap of {Capacity}: dropped {Dropped} unused the longest.",
             Capacity,
             dropped);
+    }
+
+    /// <summary>Counts a response opened on the token, which holds it until the lease is disposed. Called under the lock.</summary>
+    private Lease Hold(Entry entry, DateTimeOffset now)
+    {
+        entry.Open++;
+        entry.LastUse = now;
+        return new Lease(this, entry);
     }
 
     /// <summary>The token's entry while it lasts. Called under the lock.</summary>

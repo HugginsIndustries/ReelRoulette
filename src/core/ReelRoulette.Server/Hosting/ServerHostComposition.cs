@@ -63,6 +63,7 @@ public static class ServerHostComposition
         services.AddSingleton<ResumePositionService>();
         services.AddSingleton<VideoProbeService>();
         services.AddSingleton<PlaybackDecisionService>();
+        services.AddSingleton<PlaybackStreamService>();
         services.AddSingleton<PlaybackSessionService>();
         services.AddSingleton<RefreshPipelineService>();
         services.AddSingleton<LibraryOperationsService>();
@@ -79,6 +80,7 @@ public static class ServerHostComposition
         services.AddSingleton<ApiTelemetryService>();
         services.AddSingleton<ConnectedClientTracker>();
         services.AddHostedService(sp => sp.GetRequiredService<RefreshPipelineService>());
+        services.AddHostedService(sp => sp.GetRequiredService<PlaybackStreamService>());
     }
 
     /// <summary>
@@ -317,6 +319,22 @@ public static class ServerHostComposition
         app.MapGet("/api/media/{token}", (HttpContext context, string token, ServerMediaTokenStore tokens, IHostApplicationLifetime lifetime) =>
             ServeMedia(context, token, tokens, lifetime.ApplicationStopping));
 
+        // A remux or transcode session's stream, named as PlaybackStreamService names its playlist, init segment, and segments.
+        app.MapGet(
+            "/api/media/{token}/index.m3u8",
+            (HttpContext context, string token, ServerMediaTokenStore tokens, PlaybackStreamService streams, IHostApplicationLifetime lifetime) =>
+                ServeStreamPlaylist(context, token, tokens, streams, lifetime.ApplicationStopping));
+
+        app.MapGet(
+            "/api/media/{token}/init.mp4",
+            (HttpContext context, string token, ServerMediaTokenStore tokens, PlaybackStreamService streams, IHostApplicationLifetime lifetime) =>
+                ServeStreamInit(context, token, tokens, streams, lifetime.ApplicationStopping));
+
+        app.MapGet(
+            "/api/media/{token}/{index}.m4s",
+            (HttpContext context, string token, int index, ServerMediaTokenStore tokens, PlaybackStreamService streams, IHostApplicationLifetime lifetime) =>
+                ServeStreamSegment(context, token, index, tokens, streams, lifetime.ApplicationStopping));
+
         app.MapPost("/api/favorite", SetFavorite);
 
         app.MapPost("/api/blacklist", SetBlacklist);
@@ -429,8 +447,8 @@ public static class ServerHostComposition
         app.MapGet("/api/poster/{itemId}", (HttpContext context, string itemId, MoviePosterStore posters) =>
             ServePoster(context, itemId, posters));
 
-        app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, IHostApplicationLifetime lifetime) =>
-            StreamEventsAsync(context, state, clients, lifetime.ApplicationStopping));
+        app.MapGet("/api/events", (HttpContext context, ServerStateService state, ConnectedClientTracker clients, TimeProvider time, IHostApplicationLifetime lifetime) =>
+            StreamEventsAsync(context, state, clients, time, lifetime.ApplicationStopping));
     }
 
     /// <summary>
@@ -560,6 +578,95 @@ public static class ServerHostComposition
 
         playResponse!.ResumePosition = resume.ReadPosition(playResponse.ItemId);
         return Results.Ok(playResponse);
+    }
+
+    internal const string PlaybackStreamFailedCode = "playback_stream_failed";
+
+    // RFC 8216 requires a playlist's type, https://www.rfc-editor.org/rfc/rfc8216#section-4, and Apple's HLS authoring
+    // specification recommends the segments' (item 10.4,
+    // https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices).
+    internal const string PlaylistContentType = "application/vnd.apple.mpegurl";
+    internal const string InitSegmentContentType = "video/mp4";
+    internal const string SegmentContentType = "video/iso.segment";
+
+    /// <summary>A remux or transcode session's playlist, which lists its init segment and segments by name beside it.</summary>
+    internal static Task<IResult> ServeStreamPlaylist(
+        HttpContext context,
+        string token,
+        ServerMediaTokenStore tokens,
+        PlaybackStreamService streams,
+        CancellationToken serverStopping) =>
+        ServeStream(context, token, tokens, serverStopping, PlaylistContentType, cancellationToken => streams.ReadPlaylistAsync(token, cancellationToken));
+
+    /// <summary>A remux or transcode session's init segment, which starts its run when none has started.</summary>
+    internal static Task<IResult> ServeStreamInit(
+        HttpContext context,
+        string token,
+        ServerMediaTokenStore tokens,
+        PlaybackStreamService streams,
+        CancellationToken serverStopping) =>
+        ServeStream(context, token, tokens, serverStopping, InitSegmentContentType, cancellationToken => streams.OpenInitAsync(token, cancellationToken));
+
+    /// <summary>A remux or transcode session's segment, once its run has written it.</summary>
+    internal static Task<IResult> ServeStreamSegment(
+        HttpContext context,
+        string token,
+        int index,
+        ServerMediaTokenStore tokens,
+        PlaybackStreamService streams,
+        CancellationToken serverStopping) =>
+        ServeStream(context, token, tokens, serverStopping, SegmentContentType, cancellationToken => streams.OpenSegmentAsync(token, index, cancellationToken));
+
+    /// <summary>
+    /// Answers a request on a session's stream, holding its media token while the response is open, as the media route
+    /// does. An unknown token answers as the media route does, and a stream that failed with its reason.
+    /// </summary>
+    private static async Task<IResult> ServeStream(
+        HttpContext context,
+        string token,
+        ServerMediaTokenStore tokens,
+        CancellationToken serverStopping,
+        string contentType,
+        Func<CancellationToken, Task<PlaybackStreamAnswer>> read)
+    {
+        if (!tokens.TryHoldSession(token, out var lease))
+        {
+            return MediaNotFound();
+        }
+
+        HoldForResponse(context, lease, serverStopping);
+        var answer = await read(context.RequestAborted);
+        if (answer.Kind == PlaybackStreamAnswerKind.Failed)
+        {
+            return Results.Json(
+                new { error = answer.Failure, code = PlaybackStreamFailedCode },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (answer.Kind != PlaybackStreamAnswerKind.Ready)
+        {
+            return MediaNotFound();
+        }
+
+        if (answer.Playlist is { } playlist)
+        {
+            return Results.Text(playlist, contentType);
+        }
+
+        var range = answer.Range!;
+        FileStream file;
+        try
+        {
+            // A run replaced since its answer removes its file, and ffmpeg may still be writing past the range.
+            file = new FileStream(
+                range.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, useAsync: true);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return MediaNotFound();
+        }
+
+        return Results.Stream(new FileRangeStream(file, range.Offset, range.Length), contentType, enableRangeProcessing: true);
     }
 
     internal const string PlaybackSessionNotFound = "This playback session has ended, since it went unused for a while or the server restarted.";
@@ -2014,17 +2121,14 @@ public static class ServerHostComposition
     {
         if (!tokens.TryOpen(token, out var fullPath, out var lease))
         {
-            return Results.NotFound(new { error = "Media not found" });
+            return MediaNotFound();
         }
 
-        // The token lasts while its response is open, so a player reading a long video through one response never loses
-        // it, and its lifetime runs again from the response's end.
-        context.Response.RegisterForDispose(lease);
-
+        HoldForResponse(context, lease, serverStopping);
         var fileState = MediaFileProbe.Probe(fullPath, out var readError);
         if (fileState == MediaFileState.Missing)
         {
-            return Results.NotFound(new { error = "Media not found" });
+            return MediaNotFound();
         }
 
         if (fileState == MediaFileState.Unreadable)
@@ -2035,20 +2139,41 @@ public static class ServerHostComposition
             return Results.Json(new { error = "Media can't be read" }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        // A player with a full buffer stops reading, and stopping the server waits for every open response.
-        // Cut this one when the server starts stopping so stop and restart do not wait on the player.
-        context.Response.RegisterForDispose(serverStopping.Register(context.Abort));
-
         var contentType = ContentTypeProvider.TryGetContentType(fullPath, out var resolvedType)
             ? resolvedType
             : "application/octet-stream";
         return Results.File(fullPath, contentType, enableRangeProcessing: true);
     }
 
+    /// <summary>The answer for a media token, file, or segment the server doesn't have.</summary>
+    private static IResult MediaNotFound() => Results.NotFound(new { error = "Media not found" });
+
+    /// <summary>
+    /// Holds a media token through <paramref name="lease"/> while the response is open, so a player reading a long video
+    /// through one response never loses it, and its lifetime runs again from the response's end. A player with a full
+    /// buffer stops reading, and stopping the server waits for every open response, so the response is cut when the
+    /// server starts stopping, and stop and restart don't wait on the player.
+    /// </summary>
+    private static void HoldForResponse(HttpContext context, IDisposable lease, CancellationToken serverStopping)
+    {
+        context.Response.RegisterForDispose(lease);
+        context.Response.RegisterForDispose(serverStopping.Register(context.Abort));
+    }
+
+    /// <summary>
+    /// How long an event stream goes with nothing written before it gets a ping, so a stream whose device went away
+    /// without closing it fails a write and ends, and a device that hears nothing for longer knows its stream died.
+    /// A write to a half-open socket succeeds into the kernel's send buffer, so the write fails only once TCP stops
+    /// retransmitting: at least 924.6 seconds with Linux's default <c>tcp_retries2</c> of 15
+    /// (https://docs.kernel.org/networking/ip-sysctl.html).
+    /// </summary>
+    internal static readonly TimeSpan EventStreamPingInterval = TimeSpan.FromSeconds(20);
+
     internal static async Task StreamEventsAsync(
         HttpContext context,
         ServerStateService state,
         ConnectedClientTracker clients,
+        TimeProvider time,
         CancellationToken serverStopping)
     {
         context.Response.Headers.Append("Content-Type", "text/event-stream");
@@ -2115,8 +2240,21 @@ public static class ServerHostComposition
                 }
             }
 
-            while (await reader.WaitToReadAsync(cancellationToken))
+            // One wait for the next event lasts across pings, since a channel's reader takes one waiter at a time.
+            var eventArrival = reader.WaitToReadAsync(cancellationToken).AsTask();
+            while (true)
             {
+                if (!await WaitForEventOrPingAsync(eventArrival, time, cancellationToken))
+                {
+                    await WriteSsePingAsync(context, cancellationToken);
+                    continue;
+                }
+
+                if (!await eventArrival)
+                {
+                    break;
+                }
+
                 while (reader.TryRead(out var envelope))
                 {
                     if (envelope.Revision <= lastDeliveredRevision)
@@ -2127,6 +2265,8 @@ public static class ServerHostComposition
                     await WriteSseEnvelopeAsync(context, envelope, serializerOptions, cancellationToken);
                     lastDeliveredRevision = envelope.Revision;
                 }
+
+                eventArrival = reader.WaitToReadAsync(cancellationToken).AsTask();
             }
         }
         catch (OperationCanceledException) when (serverStopping.IsCancellationRequested && !context.RequestAborted.IsCancellationRequested)
@@ -2199,6 +2339,40 @@ public static class ServerHostComposition
             cookieName,
             sessionId,
             PairingCookiePolicy.BuildCookieOptions(options, context.Request.IsHttps));
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="eventArrival"/>, or for <see cref="EventStreamPingInterval"/> on <paramref name="time"/>,
+    /// whichever comes first, and says whether the event came first. The ping's wait ends either way, so no timer is
+    /// left behind for each event. Throws once the stream ends.
+    /// </summary>
+    private static async Task<bool> WaitForEventOrPingAsync(Task<bool> eventArrival, TimeProvider time, CancellationToken cancellationToken)
+    {
+        using var pingWait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var ping = Task.Delay(EventStreamPingInterval, time, pingWait.Token);
+        var first = await Task.WhenAny(eventArrival, ping);
+        pingWait.Cancel();
+        if (first == ping)
+        {
+            // A wait the stream's end cancelled throws here.
+            await ping;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// A ping is a named event outside the envelope, with no <c>id</c>, so it takes no revision, moves no client's last
+    /// event ID, stays out of the replay history, and isn't recorded in admin's API events, which a ping from each device
+    /// would soon fill. It isn't an SSE comment, since <c>EventSource</c> passes none to the page, and it has a
+    /// <c>data:</c> line, since a browser dispatches no event without one
+    /// (https://html.spec.whatwg.org/multipage/server-sent-events.html#dispatchMessage).
+    /// </summary>
+    private static async Task WriteSsePingAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        await context.Response.WriteAsync("event: ping\ndata: {}\n\n", cancellationToken);
+        await context.Response.Body.FlushAsync(cancellationToken);
     }
 
     private static async Task WriteSseEnvelopeAsync(

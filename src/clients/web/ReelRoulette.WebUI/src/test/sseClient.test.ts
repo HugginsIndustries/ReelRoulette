@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSseClient, nextEventRevision, SSE_RECONNECT_DELAY_MS } from "../events/sseClient";
+import { createSseClient, nextEventRevision, SSE_QUIET_RECONNECT_MS, SSE_RECONNECT_DELAY_MS } from "../events/sseClient";
 import type { SseEventHandlers } from "../events/sseClient";
 import type { ServerEventType } from "../types/serverContracts";
 
@@ -20,6 +20,11 @@ class FakeEventSource {
     this.handlers.get(eventType)?.({
       data: JSON.stringify({ revision, eventType, timestamp: "2026-10-04T00:00:00Z", payload })
     } as MessageEvent<string>);
+  }
+
+  /** The server's ping, outside the envelope. */
+  ping(): void {
+    this.handlers.get("ping")?.({ data: "{}" } as MessageEvent<string>);
   }
 
   fail(): void {
@@ -54,6 +59,7 @@ function setup() {
   const onOpen = vi.fn();
   const onError = vi.fn();
   const onRevision = vi.fn();
+  const onQuiet = vi.fn();
   const client = createSseClient({
     sseUrl: "http://localhost:51301/api/events",
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
@@ -61,13 +67,14 @@ function setup() {
     onOpen,
     onError,
     onRevision,
+    onQuiet,
     createEventSource: (url) => {
       const source = new FakeEventSource(url);
       sources.push(source);
       return source;
     }
   });
-  return { client, sources, received, onOpen, onError, onRevision, latest: () => sources[sources.length - 1] };
+  return { client, sources, received, onOpen, onError, onRevision, onQuiet, latest: () => sources[sources.length - 1] };
 }
 
 describe("sseClient", () => {
@@ -161,13 +168,89 @@ describe("sseClient", () => {
     client.stop();
   });
 
-  it("keeps an idle stream open", () => {
-    const { client, sources } = setup();
+  it("keeps a stream open while the server's pings arrive", () => {
+    const { client, sources, received, onRevision, onQuiet } = setup();
     client.connect();
-    vi.advanceTimersByTime(10 * 60 * 1000);
+    for (let elapsed = 0; elapsed < 10 * 60 * 1000; elapsed += 20_000) {
+      vi.advanceTimersByTime(20_000);
+      sources[0].ping();
+    }
 
     expect(sources).toHaveLength(1);
     expect(sources[0].closed).toBe(false);
+    expect(onQuiet).not.toHaveBeenCalled();
+    // A ping is no event: it moves no revision and reaches no handler.
+    expect(received).toEqual([]);
+    expect(onRevision).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("reopens a stream with nothing on it for 45 seconds, resuming from the last event, without an error", () => {
+    const { client, sources, latest, onError, onQuiet } = setup();
+    client.connect();
+    latest().emit("itemStateChanged", 7, { path: "a.mp4", isFavorite: true });
+
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    expect(sources).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+
+    expect(sources).toHaveLength(2);
+    expect(sources[0].closed).toBe(true);
+    expect(new URL(latest().url).searchParams.get("lastEventId")).toBe("7");
+    expect(onQuiet).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+
+    // The reopened stream waits afresh.
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS);
+    expect(sources).toHaveLength(3);
+    client.stop();
+  });
+
+  it("restarts the wait for a quiet stream on each ping, event, and open", () => {
+    const { client, sources, latest } = setup();
+    client.connect();
+
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    latest().ping();
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    latest().emit("playbackRecorded", 1, { itemId: "item-b" });
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    latest().onopen?.(new Event("open"));
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    expect(sources).toHaveLength(1);
+
+    vi.advanceTimersByTime(1);
+    expect(sources).toHaveLength(2);
+    client.stop();
+  });
+
+  it("doesn't reopen a quiet stream once stopped", () => {
+    const { client, sources, onQuiet } = setup();
+    client.connect();
+    client.stop();
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS * 2);
+
+    expect(sources).toHaveLength(1);
+    expect(onQuiet).not.toHaveBeenCalled();
+  });
+
+  it("retries a stream that failed just before it would count as quiet after the error's delay, not as a quiet one", () => {
+    const { client, sources, latest, onQuiet } = setup();
+    client.connect();
+    // The error comes within the retry's delay of the quiet deadline, so a wait it left would end before the retry.
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - SSE_RECONNECT_DELAY_MS / 2);
+    latest().fail();
+
+    vi.advanceTimersByTime(SSE_RECONNECT_DELAY_MS - 1);
+    expect(sources).toHaveLength(1);
+    expect(onQuiet).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sources).toHaveLength(2);
+
+    // The retried stream waits afresh.
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    expect(sources).toHaveLength(2);
+    expect(onQuiet).not.toHaveBeenCalled();
     client.stop();
   });
 
@@ -192,6 +275,37 @@ describe("sseClient", () => {
     expect(received).toEqual([]);
     expect(sources).toHaveLength(2);
     expect(onRevision).not.toHaveBeenCalled();
+    client.stop();
+  });
+
+  it("restarts the wait for a quiet stream on an event it has no handler for, and resumes after it", () => {
+    const { client, sources, latest, received, onRevision } = setup();
+    client.connect();
+    const unhandled: ServerEventType = "sourceAdded";
+    expect(EVENT_TYPES).not.toContain(unhandled);
+
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    latest().emit(unhandled, 4, { sourceId: "source-2" });
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    expect(sources).toHaveLength(1);
+    expect(received).toEqual([]);
+    expect(onRevision).toHaveBeenLastCalledWith(4);
+
+    vi.advanceTimersByTime(1);
+    expect(new URL(latest().url).searchParams.get("lastEventId")).toBe("4");
+    client.stop();
+  });
+
+  it("doesn't let a ping or an open on a stream it has replaced hold off a quiet reopen", () => {
+    const { client, sources } = setup();
+    client.connect();
+    client.connect();
+    vi.advanceTimersByTime(SSE_QUIET_RECONNECT_MS - 1);
+    sources[0].ping();
+    sources[0].onopen?.(new Event("open"));
+    vi.advanceTimersByTime(1);
+
+    expect(sources).toHaveLength(3);
     client.stop();
   });
 

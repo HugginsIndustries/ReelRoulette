@@ -2,6 +2,25 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-11
+
+### M15d1 - Remux/Transcode and Segmented Streaming (HLS fMP4 Baseline)
+
+- A playback session that needs a remux or a transcode gets an HLS stream of fMP4 segments under its media URL (`/api/media/{token}/index.m3u8`, `/init.mp4`, `/{index}.m4s`), served from one fragmented MP4 per run that the server indexes as ffmpeg writes it, in `streams/` beside the thumbnails, cleaned up when the session expires.
+- A remux lists its segments from the file's own keyframe index, MKV Cues or the MP4 sample table, read by the server, and a file without a readable index has its video encoded instead; an encoded video is H.264 through libx264 within 1080p with AAC stereo, and without libx264 the stream fails with a reason (the developer's: "all recommended sound fine.").
+- A stream that encodes the video starts where the player asks and restarts at a seek past what it has encoded, while one that copies the video runs once from the start; a copied HEVC stream is tagged `hvc1`, and open-GOP copies aren't marked as independent segments.
+- ffmpeg's HLS muxer moved each segment's first keyframe in copied open-GOP video (measured 2026-12-11, ffmpeg n9.1 on the developer's desktop), so every run writes one fragmented MP4 through the MP4 muxer, one fragment per keyframe, instead.
+- Reviews found and fixed restarts racing between requests, a seek restarting a run that had already written its segment, a resume encoding segment 0 first, and a failed encoder check cached for good.
+- Ending a device's abandoned runs went to Playback Concurrency, Diagnostics, and Hardening, and the release checks gain a transcode playing in the Windows VM.
+- Landed with Event Stream Heartbeat on their tests and the advisor's reviews, without a developer test, since the WebUI starts no remux or transcode sessions yet.
+
+### M15d2 - Event Stream Heartbeat
+
+- The server writes a `ping` on each event stream 20 seconds after its last write, outside the event envelope, and ends a stream whose ping fails, so Connected clients drops a device that went away after a while; the WebUI reopens a stream after 45 seconds with nothing on it, with its last event ID, without showing Reconnecting… or reloading.
+- The WebUI's event map is a value, so the stream listens for every server event type and any of them keeps it from looking quiet.
+- The Core tests' `TestClock` gains timers, so code waiting on a `TimeProvider` can be tested without a package.
+- Landed with Remux/Transcode and Segmented Streaming on their tests and the advisor's reviews, without a developer test.
+
 ## 2026-12-09
 
 ### M15c - Media Token Lifetime and Direct-Stream Sessions

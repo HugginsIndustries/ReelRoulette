@@ -29,13 +29,19 @@ public sealed class PlaybackDecisionEngineTests
             var extension = testCase.GetProperty("extension").GetString();
             var clientHints = hints[testCase.GetProperty("hints").GetString()!];
             var directPlaybackFailed = testCase.GetProperty("directPlaybackFailed").GetBoolean();
+            var keyframeIndexUnreadable = testCase.TryGetProperty("keyframeIndexUnreadable", out var unreadable) && unreadable.GetBoolean();
+            var copies = testCase.TryGetProperty("copies", out var copied)
+                ? copied.EnumerateArray().Select(stream => stream.GetString()).ToHashSet()
+                : [];
             var expected = (
                 testCase.GetProperty("mode").GetString(),
                 testCase.GetProperty("delivery").GetString(),
-                testCase.GetProperty("reason").GetString());
+                testCase.GetProperty("reason").GetString(),
+                copies.Contains("video"),
+                copies.Contains("audio"));
 
-            var first = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed);
-            var again = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed);
+            var first = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed, keyframeIndexUnreadable);
+            var again = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed, keyframeIndexUnreadable);
 
             Assert.True(expected == Names(first), $"{name}: expected {expected}, got {Names(first)}.");
             Assert.Equal(first, again);
@@ -108,8 +114,8 @@ public sealed class PlaybackDecisionEngineTests
         Assert.Equal(expected, PlaybackMediaKeys.Container(probe, ".mp4"));
     }
 
-    private static (string, string, string) Names(PlaybackDecision decision) =>
-        (decision.Mode.Name(), decision.Delivery.Name(), decision.Reason.Name());
+    private static (string, string, string, bool, bool) Names(PlaybackDecision decision) =>
+        (decision.Mode.Name(), decision.Delivery.Name(), decision.Reason.Name(), decision.CopiesVideo, decision.CopiesAudio);
 
     private static PlaybackClientHints ReadHints(JsonElement element) => new(
         Keys(element, "containers"),

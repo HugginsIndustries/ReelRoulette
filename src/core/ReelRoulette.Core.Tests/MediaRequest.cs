@@ -7,9 +7,9 @@ using ReelRoulette.Server.Services;
 namespace ReelRoulette.Core.Tests;
 
 /// <summary>
-/// Requests a media token through <c>GET /api/media/{token}</c>. A server ends a response once it's sent, disposing what
-/// the request registered, while a <see cref="DefaultHttpContext"/> never does, so the response here ends when the test
-/// says.
+/// Requests a media token through <c>GET /api/media/{token}</c>, or a route beneath it. A server ends a response once it's
+/// sent, disposing what the request registered, while a <see cref="DefaultHttpContext"/> never does, so the response here
+/// ends when the test says.
 /// </summary>
 internal static class MediaRequest
 {
@@ -22,7 +22,11 @@ internal static class MediaRequest
     }
 
     /// <summary>The route's answer, with its response still open, as a player's is while it reads.</summary>
-    public static async Task<Served> ServeOpenAsync(ServerMediaTokenStore tokens, string token, string? range = null)
+    public static Task<Served> ServeOpenAsync(ServerMediaTokenStore tokens, string token, string? range = null) =>
+        ServeOpenAsync(context => Task.FromResult(ServerHostComposition.ServeMedia(context, token, tokens, CancellationToken.None)), range);
+
+    /// <summary><paramref name="route"/>'s answer, with its response still open.</summary>
+    public static async Task<Served> ServeOpenAsync(Func<HttpContext, Task<IResult>> route, string? range = null)
     {
         var response = new EndingResponse();
         var context = new DefaultHttpContext
@@ -38,17 +42,19 @@ internal static class MediaRequest
 
         using var body = new MemoryStream();
         context.Response.Body = body;
-        var result = ServerHostComposition.ServeMedia(context, token, tokens, CancellationToken.None);
+        var result = await route(context);
         await result.ExecuteAsync(context);
-        return new Served(context.Response.StatusCode, body.ToArray(), response);
+        return new Served(context.Response.StatusCode, body.ToArray(), context.Response.ContentType, response);
     }
 
     /// <summary>A response's answer, and its end, which runs what it registered.</summary>
-    internal sealed class Served(int status, byte[] body, EndingResponse response)
+    internal sealed class Served(int status, byte[] body, string? contentType, EndingResponse response)
     {
         public int Status { get; } = status;
 
         public byte[] Body { get; } = body;
+
+        public string? ContentType { get; } = contentType;
 
         public Task EndAsync() => response.EndAsync();
     }

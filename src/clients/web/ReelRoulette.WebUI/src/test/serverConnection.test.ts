@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createAppApi } from "../state/appApi";
 import { createAppStore } from "../state/appStore";
+import { SSE_QUIET_RECONNECT_MS } from "../events/sseClient";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createDeviceStore } from "../state/deviceStore";
 import { createPlayerIndicator } from "../state/lastingStates";
@@ -34,6 +35,10 @@ class FakeSource {
 
   emit(eventType: string, revision: number, payload: unknown): void {
     this.handlers.get(eventType)?.({ data: JSON.stringify({ revision, eventType, payload }) } as MessageEvent<string>);
+  }
+
+  ping(): void {
+    this.handlers.get("ping")?.({ data: "{}" } as MessageEvent<string>);
   }
 }
 
@@ -355,6 +360,34 @@ describe("createServerConnection", () => {
     // ended: not on the first open, nor on stop.
     expect(statuses.filter((text) => text === "SSE connected")).toHaveLength(1);
     expect(notified).toEqual([{ kind: "connection", text: "Reconnected.", key: "connection" }]);
+  });
+
+  it("reopens an event stream with nothing on it for 45 seconds as on focus, staying open without Reconnecting…", async () => {
+    vi.useFakeTimers();
+    const { store, connection, sources, statuses, notified } = setup();
+    connection.start();
+    sources[0]!.onopen?.(new Event("open"));
+    await vi.advanceTimersByTimeAsync(0);
+    sources[0]!.emit("itemStateChanged", 3, { itemId: "a" });
+
+    await vi.advanceTimersByTimeAsync(SSE_QUIET_RECONNECT_MS - 1);
+    sources[0]!.ping();
+    await vi.advanceTimersByTimeAsync(SSE_QUIET_RECONNECT_MS - 1);
+    expect(sources).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(sources).toHaveLength(2);
+    expect(sources[0]!.closed).toBe(true);
+    expect(new URL(sources[1]!.url).searchParams.get("lastEventId")).toBe("3");
+    expect(connection.streamState.value).toBe("open");
+    expect(store.reconnecting.value).toBe(false);
+    expect(statuses).toContain(`SSE quiet for ${SSE_QUIET_RECONNECT_MS / 1000} seconds; reconnecting`);
+
+    sources[1]!.onopen?.(new Event("open"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.reconnecting.value).toBe(false);
+    expect(notified.filter((request) => request.kind === "connection")).toEqual([]);
+    connection.stop();
   });
 
   it("tells its listeners when it stops, so nothing waiting to load again goes on", async () => {

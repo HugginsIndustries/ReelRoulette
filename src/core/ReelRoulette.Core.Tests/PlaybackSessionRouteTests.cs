@@ -24,6 +24,7 @@ public sealed class PlaybackSessionRouteTests : IDisposable
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerMediaTokenStore _tokens;
     private readonly LibraryPlaybackService _playback;
+    private readonly PlaybackStreamService _streams;
     private readonly PlaybackSessionService _sessions;
 
     public PlaybackSessionRouteTests()
@@ -61,7 +62,13 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         var probes = new VideoProbeService();
         probes.SetProbe((_, _) => throw new InvalidOperationException("A video with a current probe result isn't probed."));
         var decisions = new PlaybackDecisionService(_catalog, probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path));
-        _sessions = new PlaybackSessionService(_tokens, decisions);
+        _streams = new PlaybackStreamService(
+            _tokens,
+            TestLog.Logger<PlaybackStreamService>(_dir.Path),
+            _clock,
+            Path.Combine(_dir.Path, "streams"));
+        _streams.SetEncoderReader(_ => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string> { "libx264", "aac" }));
+        _sessions = new PlaybackSessionService(_tokens, decisions, _streams);
     }
 
     public void Dispose() => _dir.Dispose();
@@ -83,6 +90,7 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         var range = await MediaRequest.ServeAsync(_tokens, playbackSessionId, "bytes=1-2");
         Assert.Equal(StatusCodes.Status206PartialContent, range.Status);
         Assert.Equal([2, 3], range.Body);
+        Assert.Equal(PlaybackStreamAnswerKind.NotFound, (await _streams.ReadPlaylistAsync(playbackSessionId, CancellationToken.None)).Kind);
 
         var read = ServerHostComposition.GetPlaybackSession(playbackSessionId, _sessions);
 
@@ -91,7 +99,7 @@ public sealed class PlaybackSessionRouteTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_SayingDirectPlaybackFailed_Transcodes_WithNoStreamYet()
+    public async Task Start_SayingDirectPlaybackFailed_Transcodes_ToAPlaylistOfTheWholeVideo_UnderItsMediaUrl()
     {
         var started = await Start(new PlaybackSessionCreateRequest { ItemId = "video", Hints = Mp4H264Aac, DirectPlaybackFailed = true });
 
@@ -100,9 +108,13 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         Assert.Equal("transcode", json.GetProperty("mode").GetString());
         Assert.Equal("hls-fmp4", json.GetProperty("delivery").GetString());
         Assert.Equal("directPlaybackFailed", json.GetProperty("reason").GetString());
-        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("streamUrl").ValueKind);
-        var streamed = await MediaRequest.ServeAsync(_tokens, json.GetProperty("playbackSessionId").GetString()!);
+        var playbackSessionId = json.GetProperty("playbackSessionId").GetString()!;
+        Assert.Equal($"/api/media/{playbackSessionId}/index.m3u8", json.GetProperty("streamUrl").GetString());
+        var streamed = await MediaRequest.ServeAsync(_tokens, playbackSessionId);
         Assert.Equal(StatusCodes.Status404NotFound, streamed.Status);
+        var playlist = await _streams.ReadPlaylistAsync(playbackSessionId, CancellationToken.None);
+        Assert.Equal(PlaybackStreamAnswerKind.Ready, playlist.Kind);
+        Assert.Equal(["0.m4s"], playlist.Playlist!.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(line => !line.StartsWith('#')));
     }
 
     [Fact]

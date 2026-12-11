@@ -6,9 +6,17 @@ using ReelRoulette.Core.Playback;
 namespace ReelRoulette.Server.Services;
 
 /// <summary>
+/// A play's decision; the video's probe result it was made from, or null for a photo or a failed probe; and when the
+/// decision copies the video, its keyframe times, read from its container's index, which a copied video's segments start
+/// at, or else null.
+/// </summary>
+public sealed record DecidedPlayback(PlaybackDecision Decision, VideoProbe? Probe, IReadOnlyList<TimeSpan>? KeyframeTimes = null);
+
+/// <summary>
 /// Decides how an item plays for a browser: from the video's probe result kept in the catalog, probed at once and
-/// stored when it has none, or its file changed since, and the browser's hints. Each decision is a <c>last.log</c>
-/// entry, without file names or paths.
+/// stored when it has none, or its file changed since, and the browser's hints. A decision that would copy the video
+/// reads its keyframe index first, and is made again without copying it when the index can't be read. Each decision is a
+/// <c>last.log</c> entry, without file names or paths.
 /// </summary>
 public sealed class PlaybackDecisionService(
     LibraryCatalogHost catalog,
@@ -19,10 +27,18 @@ public sealed class PlaybackDecisionService(
     internal const string LogOperation = "Decide";
 
     /// <summary>
+    /// How long reading a keyframe index may take before the decision goes without it. An index is a few small reads, even
+    /// over a network share.
+    /// </summary>
+    internal static readonly TimeSpan KeyframeIndexTimeLimit = TimeSpan.FromSeconds(10);
+
+    private Func<string, CancellationToken, Task<IReadOnlyList<TimeSpan>?>> _readKeyframeIndex = ReadKeyframeIndexAsync;
+
+    /// <summary>
     /// Decides for <paramref name="item"/>, which the caller has found playable. Nothing remembers that direct playback
     /// failed: <paramref name="directPlaybackFailed"/> is this request's alone.
     /// </summary>
-    public async Task<PlaybackDecision> DecideAsync(
+    public async Task<DecidedPlayback> DecideAsync(
         CatalogPlaybackItem item,
         PlaybackClientHints hints,
         bool directPlaybackFailed,
@@ -36,9 +52,52 @@ public sealed class PlaybackDecisionService(
             (probe, probed) = await CurrentProbeAsync(item, cancellationToken);
         }
 
-        var decision = PlaybackDecisionEngine.Decide(mediaType, probe, Path.GetExtension(item.FullPath), hints, directPlaybackFailed);
-        Log(item, decision, probe, directPlaybackFailed, probed);
-        return decision;
+        var extension = Path.GetExtension(item.FullPath);
+        var decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, directPlaybackFailed);
+        IReadOnlyList<TimeSpan>? keyframeTimes = null;
+        bool? keyframeIndexRead = null;
+        if (decision.CopiesVideo)
+        {
+            keyframeTimes = await ReadKeyframeIndexWithinLimitAsync(item.FullPath, cancellationToken);
+            keyframeIndexRead = keyframeTimes is not null;
+            if (keyframeTimes is null)
+            {
+                decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, directPlaybackFailed, keyframeIndexUnreadable: true);
+            }
+        }
+
+        Log(item, decision, probe, directPlaybackFailed, probed, keyframeIndexRead);
+        return new DecidedPlayback(decision, probe, keyframeTimes);
+    }
+
+    /// <summary>Reads keyframe indexes with <paramref name="read"/>, which answers null for a file without one it reads.</summary>
+    internal void SetKeyframeIndexReader(Func<string, CancellationToken, Task<IReadOnlyList<TimeSpan>?>> read) =>
+        _readKeyframeIndex = read;
+
+    /// <summary>The file's keyframe times, or null when they can't be read within <see cref="KeyframeIndexTimeLimit"/>.</summary>
+    private async Task<IReadOnlyList<TimeSpan>?> ReadKeyframeIndexWithinLimitAsync(string fullPath, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(KeyframeIndexTimeLimit);
+        try
+        {
+            return await _readKeyframeIndex(fullPath, limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<IReadOnlyList<TimeSpan>?> ReadKeyframeIndexAsync(string fullPath, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
+        return await KeyframeIndex.ReadAsync(stream, cancellationToken);
     }
 
     /// <summary>
@@ -77,7 +136,14 @@ public sealed class PlaybackDecisionService(
         }
     }
 
-    private void Log(CatalogPlaybackItem item, PlaybackDecision decision, VideoProbe? probe, bool directPlaybackFailed, bool probed)
+    /// <param name="keyframeIndexRead">Whether the video's keyframe index was read, or null when it wasn't needed.</param>
+    private void Log(
+        CatalogPlaybackItem item,
+        PlaybackDecision decision,
+        VideoProbe? probe,
+        bool directPlaybackFailed,
+        bool probed,
+        bool? keyframeIndexRead)
     {
         var data = new JsonObject
         {
@@ -85,9 +151,16 @@ public sealed class PlaybackDecisionService(
             ["mode"] = decision.Mode.Name(),
             ["delivery"] = decision.Delivery.Name(),
             ["reason"] = decision.Reason.Name(),
+            ["copiesVideo"] = decision.CopiesVideo,
+            ["copiesAudio"] = decision.CopiesAudio,
             ["directPlaybackFailed"] = directPlaybackFailed,
             ["probed"] = probed
         };
+        if (keyframeIndexRead is { } read)
+        {
+            data["keyframeIndexRead"] = read;
+        }
+
         if (probe is not null)
         {
             data["format"] = probe.Format;

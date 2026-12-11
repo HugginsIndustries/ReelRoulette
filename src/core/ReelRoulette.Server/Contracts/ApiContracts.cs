@@ -400,8 +400,8 @@ public sealed class PlaybackSessionResponse
     public string Delivery { get; set; } = string.Empty;
     public string Reason { get; set; } = string.Empty;
 
-    /// <summary>The item's media URL for a direct session, or null for a remux or transcode, which the server can't stream yet.</summary>
-    public string? StreamUrl { get; set; }
+    /// <summary>The item's media URL for a direct session, or its HLS playlist's URL for a remux or transcode.</summary>
+    public string StreamUrl { get; set; } = string.Empty;
 }
 
 public sealed class FavoriteRequest

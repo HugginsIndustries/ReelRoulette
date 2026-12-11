@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Services;
 using Xunit;
@@ -13,24 +12,10 @@ public sealed class VideoProbeServiceTests
         using var dir = new TempDirectory();
         var clipPath = Path.Combine(dir.Path, "clip.mp4");
         // ffmpeg's own MPEG-4 Part 2 and AAC encoders, which every ffmpeg build has.
-        using (var generate = Process.Start(new ProcessStartInfo
-        {
-            FileName = "ffmpeg",
-            ArgumentList =
-            {
-                "-hide_banner", "-loglevel", "error",
-                "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=1",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-                "-c:v", "mpeg4", "-c:a", "aac", "-shortest", clipPath
-            },
-            UseShellExecute = false,
-            RedirectStandardError = true
-        })!)
-        {
-            await generate.StandardError.ReadToEndAsync();
-            await generate.WaitForExitAsync();
-            Assert.Equal(0, generate.ExitCode);
-        }
+        MediaRun.Ffmpeg(
+            "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-c:v", "mpeg4", "-c:a", "aac", "-shortest", clipPath);
 
         var probe = await new VideoProbeService().ProbeForPlayAsync(clipPath, CancellationToken.None);
 

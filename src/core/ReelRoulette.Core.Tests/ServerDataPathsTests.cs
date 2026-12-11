@@ -18,6 +18,9 @@ public sealed class ServerDataPathsTests
         Assert.Equal(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReelRoulette", "thumbnails"),
             ServerDataPaths.ResolveThumbnailDirectory(null));
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReelRoulette", "streams"),
+            ServerDataPaths.ResolveStreamDirectory(null));
     }
 
     [Theory]
@@ -30,12 +33,13 @@ public sealed class ServerDataPathsTests
     }
 
     [Fact]
-    public void Resolve_WithOverride_ShouldPutDataAndThumbnailsUnderIt()
+    public void Resolve_WithOverride_ShouldPutDataThumbnailsAndStreamsUnderIt()
     {
         var overrideDirectory = Path.Combine(Path.GetTempPath(), "reelroulette-data-override");
 
         Assert.Equal(overrideDirectory, ServerDataPaths.ResolveDataDirectory(overrideDirectory));
         Assert.Equal(Path.Combine(overrideDirectory, "thumbnails"), ServerDataPaths.ResolveThumbnailDirectory(overrideDirectory));
+        Assert.Equal(Path.Combine(overrideDirectory, "streams"), ServerDataPaths.ResolveStreamDirectory(overrideDirectory));
     }
 
     [Fact]

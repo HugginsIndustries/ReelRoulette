@@ -50,8 +50,16 @@ public enum PlaybackDecisionReason
     DirectPlayable
 }
 
-/// <summary>A play's mode and delivery, and why.</summary>
-public sealed record PlaybackDecision(PlaybackMode Mode, PlaybackDelivery Delivery, PlaybackDecisionReason Reason);
+/// <summary>
+/// A play's mode and delivery, and why, and which of the video's first video and audio streams a remux or transcode
+/// copies as they are rather than encoding them again. A remux copies both, and direct playback neither.
+/// </summary>
+public sealed record PlaybackDecision(
+    PlaybackMode Mode,
+    PlaybackDelivery Delivery,
+    PlaybackDecisionReason Reason,
+    bool CopiesVideo = false,
+    bool CopiesAudio = false);
 
 /// <summary>
 /// What the browser says it plays, as keys from <see cref="PlaybackMediaKeys"/>: the containers it plays as one file, and
@@ -63,28 +71,34 @@ public sealed record PlaybackClientHints(
     IReadOnlySet<string> AudioCodecs);
 
 /// <summary>
-/// Chooses how a play reaches the browser, from the item's probe result, its file's extension, and the browser's hints
-/// alone, so the same inputs always give the same decision.
+/// Chooses how a play reaches the browser, from the item's probe result, its file's extension, the browser's hints, and
+/// whether its keyframe index is readable, alone, so the same inputs always give the same decision.
 /// </summary>
 public static class PlaybackDecisionEngine
 {
     /// <param name="fileExtension">The file's extension, such as <c>.mov</c>, which tells containers ffprobe names alike apart.</param>
+    /// <param name="keyframeIndexUnreadable">
+    /// Whether the file's keyframe index was read and couldn't be, as for an MKV without Cues. A copied video's segments are
+    /// listed from that index, so a decision that would copy the video is made again with this set when the index is unreadable.
+    /// </param>
     public static PlaybackDecision Decide(
         MediaTypeValue mediaType,
         VideoProbe? probe,
         string? fileExtension,
         PlaybackClientHints hints,
-        bool directPlaybackFailed)
+        bool directPlaybackFailed,
+        bool keyframeIndexUnreadable = false)
     {
         if (mediaType == MediaTypeValue.Photo)
         {
             return Direct(PlaybackDecisionReason.Photo);
         }
 
-        // A file the browser rejected can have a container and codecs like one it plays, so only a transcode is sure to play.
+        // A file the browser rejected can have a container and codecs like one it plays, so only encoding both streams again
+        // is sure to play.
         if (directPlaybackFailed)
         {
-            return Streamed(PlaybackMode.Transcode, PlaybackDecisionReason.DirectPlaybackFailed);
+            return Transcode(PlaybackDecisionReason.DirectPlaybackFailed, copiesVideo: false, copiesAudio: false);
         }
 
         if (probe is null)
@@ -92,19 +106,28 @@ public static class PlaybackDecisionEngine
             return Direct(PlaybackDecisionReason.NoProbeResult);
         }
 
-        if (probe.FirstVideo is { } video && !Contains(hints.VideoCodecs, PlaybackMediaKeys.VideoCodec(video)))
+        var videoPlayable = probe.FirstVideo is not { } video || Contains(hints.VideoCodecs, PlaybackMediaKeys.VideoCodec(video));
+        var audioPlayable = probe.FirstAudio is not { } audio || Contains(hints.AudioCodecs, PlaybackMediaKeys.AudioCodec(audio));
+
+        // A copied video can be cut only at its keyframes, so its segments are listed from the container's keyframe index.
+        var videoCopyable = videoPlayable && probe.FirstVideo is { } copiedVideo && PlaybackMediaKeys.CopiesIntoFmp4(copiedVideo) &&
+                            !keyframeIndexUnreadable && PlaybackMediaKeys.KeepsKeyframeIndex(probe);
+        var audioCopyable = audioPlayable && (probe.FirstAudio is not { } copiedAudio || PlaybackMediaKeys.CopiesIntoFmp4(copiedAudio));
+        if (!videoPlayable)
         {
-            return Streamed(PlaybackMode.Transcode, PlaybackDecisionReason.VideoCodecNotPlayable);
+            return Transcode(PlaybackDecisionReason.VideoCodecNotPlayable, copiesVideo: false, audioCopyable);
         }
 
-        if (probe.FirstAudio is { } audio && !Contains(hints.AudioCodecs, PlaybackMediaKeys.AudioCodec(audio)))
+        if (!audioPlayable)
         {
-            return Streamed(PlaybackMode.Transcode, PlaybackDecisionReason.AudioCodecNotPlayable);
+            return Transcode(PlaybackDecisionReason.AudioCodecNotPlayable, videoCopyable, copiesAudio: false);
         }
 
         if (!Contains(hints.Containers, PlaybackMediaKeys.Container(probe, fileExtension)))
         {
-            return Streamed(PlaybackMode.Remux, PlaybackDecisionReason.ContainerNotPlayable);
+            return videoCopyable && audioCopyable
+                ? new PlaybackDecision(PlaybackMode.Remux, PlaybackDelivery.HlsFmp4, PlaybackDecisionReason.ContainerNotPlayable, CopiesVideo: true, CopiesAudio: true)
+                : Transcode(PlaybackDecisionReason.ContainerNotPlayable, videoCopyable, audioCopyable);
         }
 
         return Direct(PlaybackDecisionReason.DirectPlayable);
@@ -113,8 +136,8 @@ public static class PlaybackDecisionEngine
     private static PlaybackDecision Direct(PlaybackDecisionReason reason) =>
         new(PlaybackMode.Direct, PlaybackDelivery.Progressive, reason);
 
-    private static PlaybackDecision Streamed(PlaybackMode mode, PlaybackDecisionReason reason) =>
-        new(mode, PlaybackDelivery.HlsFmp4, reason);
+    private static PlaybackDecision Transcode(PlaybackDecisionReason reason, bool copiesVideo, bool copiesAudio) =>
+        new(PlaybackMode.Transcode, PlaybackDelivery.HlsFmp4, reason, copiesVideo, copiesAudio);
 
     private static bool Contains(IReadOnlySet<string> keys, string? key) => key is not null && keys.Contains(key);
 }

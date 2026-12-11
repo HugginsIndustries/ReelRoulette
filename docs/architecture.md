@@ -143,7 +143,7 @@ flowchart LR
 - Generated client contracts should stay in sync with OpenAPI and be verified in normal gates.
 - The WebUI's requests name their route as the generated `paths` type names it, such as `/api/profiles/{profileId}/state`, with the values that fill its path and query, and `src/api/routes.ts` builds the path they request from it.
   - `getJson`, `postJson`, and admin's control requests answer with the route's generated response type, so the typecheck checks every field the WebUI reads.
-  - `src/types/serverContracts.ts` maps each event the server sends to its payload schema's name in the contract, and through it to the generated type, which the event stream's handlers and every listener take. The typecheck fails, naming the schema, while the contract has a `*Payload` schema the map doesn't name.
+  - `src/types/serverContracts.ts` maps each event the server sends to its payload schema's name in the contract, and through it to the generated type, which the event stream's handlers and every listener take. The map is a value, so the event stream listens for every event it names, handled or not. The typecheck fails, naming the schema, while the contract has a `*Payload` schema the map doesn't name.
   - A hand-written reader stays only where it converts values, such as an item's times into milliseconds, and takes the generated type.
 
 ## Eventing and Projection
@@ -161,6 +161,7 @@ Reconnect and recovery:
 
 - Clients reconnect with revision continuity hints (`Last-Event-ID` and fallback query semantics where applicable). The WebUI resumes with the last event ID, and takes the revision of a `resyncRequired` it receives. A stream opened without a last event ID starts with `streamOpened`, which gives the client the server's current revision to resume from.
 - Server replays retained events when available.
+- Each stream gets a `ping` after 20 seconds with nothing written, and the WebUI reopens a stream with nothing on it for 45 seconds, so each side finds a dead connection without waiting for an event or a visibility change. The ping has no `id` or envelope and skips `WriteSseEnvelopeAsync`, so it takes no revision and stays out of the replay history and `ApiTelemetryService`'s bounded list.
 - Each event takes its revision and goes into the replay history and to every open stream under one lock (`ServerStateService`), so every stream gets events in revision order.
 - On replay gaps, and for a last event ID ahead of the current revision (as after a server restart), server emits `resyncRequired`.
   - On it, the WebUI reloads the loaded library list, and the presets, the Filter tab while it shows, and the Tags tab while it shows without unsaved changes load again.
@@ -202,18 +203,20 @@ Control-plane endpoints under `/control/*` provide:
   - Retention needs no timer: reads skip a place saved longer ago than it, and each save that writes removes those in the same write.
   - A save keeps the player's duration with the place, so the rules and a share of the video don't need the catalog's duration, which a video added since the last refresh doesn't have yet.
   - An item's removal deletes its place in the same write, as it does its tags and picks (`DeleteItemRows`).
-- Playback decisions choose how an item plays in a browser: a mode (`direct`, `remux`, or `transcode`), a delivery (`progressive` or `hls-fmp4`), and a reason for troubleshooting.
-  - `PlaybackDecisionEngine` (Core's `Playback/`) decides from the item's media type, its probe result, the browser's hints, and whether direct playback failed, and nothing else, so the same inputs always decide the same.
-  - Its rules, in order: a photo plays directly; a request saying direct playback failed transcodes, since a file a browser rejected can look like one it plays; a video without a probe result plays directly; a first video or audio stream whose codec isn't among the hints transcodes; a container that isn't among them remuxes; anything else plays directly. Direct playback is progressive, and a remux or transcode is HLS with fMP4 segments.
-  - The hints are three sets of fixed keys (`PlaybackMediaKeys`): containers played as one file, and video and audio codecs decoded in MP4. A video key is for 4:2:0 video, its 10-bit key read from the pixel format, since ffprobe gives a bit depth only for H.264. A codec or container without a key transcodes or remuxes. ffprobe names MP4 and MOV alike, and MKV and WebM alike, while the media route types each file by its extension, and an `.mkv`, which .NET's type table lacks, not at all, so the decision takes the file's extension too, never its path. An MP4 whose HEVC is tagged `hev1` has no container key, so it remuxes, since Apple asks for `hvc1` and a remux only retags the stream.
-  - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, and logs each decision at Info in a `ServerLogFields` scope (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.
+- Playback decisions choose how an item plays in a browser: a mode (`direct`, `remux`, or `transcode`), a delivery (`progressive` or `hls-fmp4`), and a reason for troubleshooting. The [playback README](../src/core/ReelRoulette.Core/Playback/README.md) has the rules, the hints' keys, and how remux and transcode streams are written and served.
+  - `PlaybackDecisionEngine` (Core's `Playback/`) decides from the item's media type, its probe result, the browser's hints, whether direct playback failed, and whether the file's keyframe index can be read, and nothing else, so the same inputs always decide the same.
+  - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, reads the keyframe index when a decision copies the video, and logs each decision at Info in a `ServerLogFields` scope (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.
 - Playback sessions (`PlaybackSessionService`) start through `POST /api/playback/sessions`, each with its decision and stream. The session start checks its item through the play route's own check (`LibraryPlaybackService.TryReadPlayableItem`), so both refuse alike, and records no play.
-  - A session is a media token in `ServerMediaTokenStore`, its id the token, so it lasts exactly as long as its stream, with no lifetime or cap of its own. A direct session's `streamUrl` is `/api/media/{playbackSessionId}`; a remux or transcode session's token streams nothing, and it has no `streamUrl`.
+  - A session is a media token in `ServerMediaTokenStore`, its id the token, so it lasts exactly as long as its stream, with no lifetime or cap of its own. A direct session's `streamUrl` is `/api/media/{playbackSessionId}`, and a remux or transcode session's is its HLS playlist beneath it, `/api/media/{playbackSessionId}/index.m3u8`, beside its init segment and segments.
+- Remux and transcode streams (`PlaybackStreamService`): an ffmpeg run writes one fragmented MP4 into the session's folder in `streams/`, beside the thumbnails in the local data folder or under `REELROULETTE_DATA_DIR`, never the system temp folder, often in memory, and the server answers the playlist, the init segment, and each segment from it, each segment as a byte range of the run's file (`FileRangeStream`).
+  - Their routes are under the media route, outside the catalog gate, and hold the session's token while a response is open, as the media route does.
+  - An ffmpeg without libx264, for a stream that encodes the video, or a failed run, fails the stream with a reason, logged as `playback.stream` `Fail` without a path.
+  - A session's run stops and its files go when the token store removes its media token or the server stops, and a crash's leftovers go at start.
 - Media tokens (`ServerMediaTokenStore`) are the only way to stream a file: `POST /api/random` and `POST /api/play/{itemId}` issue one for the file they answer with, a playback session is one, and `GET /api/media/{token}` streams a token's file with range requests.
   - A token lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending, or a read of its session. So a player reading a long video through one response never loses its token, and a video paused past the hour gets a fresh token through the player's recovery.
   - The media route holds its token through a lease it registers for disposal when its response ends, aborted included.
   - The store keeps at most 1,000 tokens in memory, all lost when the server stops. Issuing one first removes the expired ones, then, at the cap, drops the one unused the longest that has no response open.
-  - An expired token answers as one never issued, `404`, from the moment it expires. Nothing sweeps on a timer, since removal on issue keeps the store bounded.
+  - An expired token answers as one never issued, `404`, from the moment it expires. `PlaybackStreamService` also sweeps them each minute, so a stream's run stops soon after it expires.
 - A video's probe result (`VideoProbe`) is kept in `items.probe` as compact JSON, with the size and write time of the file it was read from in `probe_file_size_bytes` and `probe_last_write_time_utc`.
   - A result is current while the file has that size and write time.
   - Storing a result also stores its duration in `duration_ticks`, so the duration is always the stored result's, and a probe that reads no duration stores nothing.
@@ -337,6 +340,7 @@ Control-plane endpoints under `/control/*` provide:
 - `docs/api.md`: endpoint and integration contract baseline.
 - `docs/dev-setup.md`: development setup, every script and command, local workflow, verification, and release details.
 - `docs/domain-inventory.md`: ownership-first implementation map.
+- `src/core/ReelRoulette.Core/Playback/README.md`: playback decisions, keyframe indexes, and remux and transcode streams.
 - `CONTEXT.md`: concise capability and repository context.
 - `MILESTONES.md`: planning, scope tracking, and acceptance evidence.
 - `docs/history.md`: what landed on main, by date, with the decisions made and the numbers worth keeping.

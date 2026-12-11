@@ -2286,7 +2286,8 @@ paths:
       summary: Stream media by an issued media token
       description: |
         Streams the file a media token names, with range requests. `POST /api/random` and `POST /api/play/{itemId}` issue
-        the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A token
+        the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A
+        remux or transcode session's token streams nothing here: its stream is its playlist and segments beneath. A token
         lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending,
         or a read of its session. The server keeps at most 1,000 tokens, dropping the one unused the longest, and none
         outlasts a restart. An expired token answers as one never issued. A catalog item id or a full path is not a token.
@@ -2331,6 +2332,94 @@ paths:
                 mediaUnreadable:
                   value:
                     error: Media can't be read
+
+  /api/media/{token}/index.m3u8:
+    get:
+      summary: Read a remux or transcode session's HLS playlist
+      description: |
+        The HLS playlist of the remux or transcode session whose id is the token, its `streamUrl`. It lists every segment
+        up front, with their lengths, so a player knows the whole video's length and can seek anywhere; it names the init
+        segment `init.mp4` and each segment `{index}.m4s`, beside it. Asking for it checks that the server's ffmpeg can
+        make the stream. Each request on a session's stream counts as a use of its token, and holds it while it's open,
+        as `GET /api/media/{token}` does.
+      operationId: getMediaStreamPlaylist
+      parameters:
+        - $ref: "#/components/parameters/MediaStreamToken"
+      responses:
+        "200":
+          description: The playlist, an HLS VOD playlist of fragmented MP4 segments
+          content:
+            application/vnd.apple.mpegurl:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/MediaStreamUnauthorized"
+        "404":
+          $ref: "#/components/responses/MediaStreamNotFound"
+        "503":
+          $ref: "#/components/responses/MediaStreamFailed"
+
+  /api/media/{token}/init.mp4:
+    get:
+      summary: Read a remux or transcode session's init segment
+      description: |
+        The fragmented MP4 init segment every segment of the session's stream plays from. The server starts making the
+        stream, from its start, if nothing has asked for a segment yet, and answers as soon as any run has written the init
+        segment, which every run writes alike. It never starts a run in place of another.
+      operationId: getMediaStreamInit
+      parameters:
+        - $ref: "#/components/parameters/MediaStreamToken"
+      responses:
+        "200":
+          description: The init segment
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/MediaStreamUnauthorized"
+        "404":
+          $ref: "#/components/responses/MediaStreamNotFound"
+        "503":
+          $ref: "#/components/responses/MediaStreamFailed"
+
+  /api/media/{token}/{index}.m4s:
+    get:
+      summary: Read a segment of a remux or transcode session's stream
+      description: |
+        Segment `index` of the session's playlist, counted from 0, once the server has written all of it. A stream that
+        encodes the video starts making it at the first segment asked for, and again at one asked for before where it
+        started or well past what it has written, so a seek is quick, but never for a request older than the one its run
+        was started for, which waits on the run when its segment is within reach and is otherwise not found. A stream
+        that copies the video makes it once, from the start, so a segment ahead of it waits until it's written. A segment
+        not written within a minute fails the stream's request.
+      operationId: getMediaStreamSegment
+      parameters:
+        - $ref: "#/components/parameters/MediaStreamToken"
+        - name: index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+          description: The segment's index in the playlist.
+      responses:
+        "200":
+          description: The segment, fragmented MP4
+          content:
+            video/iso.segment:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: The segment's name isn't a whole number
+        "401":
+          $ref: "#/components/responses/MediaStreamUnauthorized"
+        "404":
+          $ref: "#/components/responses/MediaStreamNotFound"
+        "503":
+          $ref: "#/components/responses/MediaStreamFailed"
 
   /api/favorite:
     post:
@@ -2765,7 +2854,7 @@ paths:
         direct playback again. The item is refused as `POST /api/play/{itemId}` refuses it, with the same codes. A
         session records no play and publishes no event. Each decision is a `last.log` entry, without file names or
         paths. A session's id is its media token, so the session lasts as its token does, by the rules of
-        `GET /api/media/{token}`, and a remux or transcode session's token streams nothing.
+        `GET /api/media/{token}`, and a remux or transcode session's token streams its HLS playlist and segments.
       operationId: postPlaybackSession
       requestBody:
         required: true
@@ -3555,6 +3644,14 @@ paths:
         - The server also publishes `resyncRequired` after clear-stats, after an
           import or a restore replaces the library, and in place of an event
           that would list more than 1,000 items.
+        Ping:
+        - A stream with nothing written for 20 seconds gets `event: ping` with
+          `data: {}` and no `id`. It is not an envelope: it takes no revision,
+          moves no client's last event ID, and is never replayed.
+        - A stream whose ping fails to write ends.
+        - A client that receives nothing, event or ping, for longer than that
+          can treat its stream as dead and reconnect with its last event ID.
+          The WebUI reconnects after 45 seconds.
         Identity/session continuity:
         - Clients should provide a stable `clientId` per installation/device.
         - Clients may provide an optional `sessionId` per runtime session to
@@ -5322,10 +5419,9 @@ components:
           $ref: "#/components/schemas/PlaybackDecisionReason"
         streamUrl:
           type: string
-          nullable: true
           description: >
             The item's media URL, `/api/media/{playbackSessionId}`, streamed by `GET /api/media/{token}`, for a direct
-            session; null for a remux or transcode session, which the server can't stream yet.
+            session; for a remux or transcode session, its HLS playlist, `/api/media/{playbackSessionId}/index.m3u8`.
 
     PlaybackMode:
       type: string
@@ -7844,7 +7940,45 @@ components:
         snapshot:
           $ref: "#/components/schemas/RefreshStatusSnapshot"
 
+  parameters:
+    MediaStreamToken:
+      name: token
+      in: path
+      required: true
+      schema:
+        type: string
+      description: A remux or transcode playback session's id, its media token.
+
   responses:
+    MediaStreamUnauthorized:
+      description: Unauthorized when auth is required and request is not paired
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    MediaStreamNotFound:
+      description: >
+        No remux or transcode session has this token, or it expired, or the session ended while the request waited; or
+        the segment isn't in the playlist, or the stream ended before it.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    MediaStreamFailed:
+      description: >
+        The server can't make the stream (code playback_stream_failed), such as when its ffmpeg has no H.264 encoder, or
+        a segment took more than a minute; `error` says why. Or the server is running without a library, with `code`
+        `library_newer`, `library_damaged`, `library_missing`, or `library_unreadable`, and an `error` that says why and
+        what to do.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            noH264Encoder:
+              value:
+                error: The server's FFmpeg has no H.264 encoder (libx264), so it can't convert this video. ReelRoulette's README says which FFmpeg to install.
+                code: playback_stream_failed
     SourceManagementNeedsControlToken:
       description: >
         The request came from another machine without a control session or the control token (code

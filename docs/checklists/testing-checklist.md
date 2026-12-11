@@ -52,6 +52,7 @@ These need a person, real devices, or the Windows VM.
 
 - [ ] Play and seek a video during the first refresh after installing, and it plays as usual.
 - [ ] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
+- [ ] In the Windows VM, a video that needs a transcode plays.
 
 ## Release Flow
 

@@ -58,7 +58,7 @@ Install them with your distribution's package manager:
 
 - **Debian and Ubuntu:** `sudo apt install ffmpeg libfuse2`. On newer releases, such as Ubuntu 24.04, the FUSE 2 package is `libfuse2t64` instead.
 - **Fedora:** `sudo dnf install ffmpeg-free fuse-libs`
-  - Fedora's own `ffmpeg-free` can't read HEVC videos, which phones often record, so those get no thumbnail or loudness. For them, install the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
+  - Fedora's own `ffmpeg-free` can't read HEVC videos, which phones often record, so those get no thumbnail or loudness, and it has no H.264 encoder (libx264), which ReelRoulette needs to convert a video your browser can't play. For both, install the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
 - **Arch-based, such as CachyOS:** `sudo pacman -S ffmpeg fuse2`
 
 ### Windows

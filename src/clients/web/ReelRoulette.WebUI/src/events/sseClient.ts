@@ -1,7 +1,13 @@
 import { buildEventsUrl, parseEventEnvelope } from "./eventEnvelope";
-import type { ServerEventEnvelope, ServerEventPayloads, ServerEventType } from "../types/serverContracts";
+import { SERVER_EVENT_TYPES, type ServerEventEnvelope, type ServerEventPayloads, type ServerEventType } from "../types/serverContracts";
 
 export const SSE_RECONNECT_DELAY_MS = 1000;
+
+/**
+ * With nothing on the stream for this long, event or ping, the stream reopens. The server pings a stream after 20
+ * seconds with nothing written, so this is over two pings, and one late ping doesn't reopen a live stream.
+ */
+export const SSE_QUIET_RECONNECT_MS = 45_000;
 
 export interface SseIdentity {
   clientId: string;
@@ -30,6 +36,8 @@ export interface SseClientOptions {
   onError?: () => void;
   /** After each event, `streamOpened` included, the revision the stream now resumes from. */
   onRevision?: (revision: number) => void;
+  /** The stream had nothing on it for `SSE_QUIET_RECONNECT_MS`, and reopens. */
+  onQuiet?: () => void;
   createEventSource?: (url: string) => EventSourceLike;
   reconnectDelayMs?: number;
 }
@@ -58,7 +66,8 @@ export function nextEventRevision(lastRevision: number | null, eventType: string
 /**
  * The WebUI's one event stream. It reconnects after an error with the last event ID, so the server
  * replays the events published in between or sends `resyncRequired`. The server's `streamOpened` gives
- * it a revision before any other event, so it can resume even when nothing else arrived. An idle stream stays open.
+ * it a revision before any other event, so it can resume even when nothing else arrived. A stream with nothing on it,
+ * not even the server's ping, for `SSE_QUIET_RECONNECT_MS` has died without an error, so it reopens the same way.
  */
 export function createSseClient(options: SseClientOptions): SseClient {
   const createEventSource =
@@ -68,9 +77,29 @@ export function createSseClient(options: SseClientOptions): SseClient {
 
   let source: EventSourceLike | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Reopens the stream once it has had nothing on it for `SSE_QUIET_RECONNECT_MS`. */
+  let quietTimer: ReturnType<typeof setTimeout> | null = null;
   let lastRevision: number | null = null;
 
+  function clearQuietTimer(): void {
+    if (quietTimer) {
+      clearTimeout(quietTimer);
+      quietTimer = null;
+    }
+  }
+
+  /** Starts the wait for the stream to go quiet again, as it opens and as anything arrives on it. */
+  function restartQuietTimer(): void {
+    clearQuietTimer();
+    quietTimer = setTimeout(() => {
+      quietTimer = null;
+      options.onQuiet?.();
+      connect();
+    }, SSE_QUIET_RECONNECT_MS);
+  }
+
   function closeSource(): void {
+    clearQuietTimer();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -90,8 +119,12 @@ export function createSseClient(options: SseClientOptions): SseClient {
     const url = buildEventsUrl(options.sseUrl, lastRevision, options.identity);
     const opened = createEventSource(url);
     source = opened;
+    restartQuietTimer();
 
     opened.onopen = () => {
+      if (source === opened) {
+        restartQuietTimer();
+      }
       options.onOpen?.();
     };
 
@@ -104,12 +137,21 @@ export function createSseClient(options: SseClientOptions): SseClient {
       reconnectTimer = setTimeout(connect, reconnectDelayMs);
     };
 
-    const handlers: SseEventHandlers = { streamOpened: undefined, ...options.handlers };
-    for (const [eventType, handler] of Object.entries(handlers)) {
+    // The server's ping is outside the envelope: it only shows the stream is alive.
+    opened.addEventListener("ping", () => {
+      if (source === opened) {
+        restartQuietTimer();
+      }
+    });
+
+    // Every event, handled or not, shows the stream is alive and moves the revision it resumes from.
+    for (const eventType of SERVER_EVENT_TYPES) {
+      const handler = options.handlers[eventType];
       opened.addEventListener(eventType, (event) => {
         if (source !== opened) {
           return;
         }
+        restartQuietTimer();
         let envelope: ServerEventEnvelope;
         try {
           envelope = parseEventEnvelope(event.data);
