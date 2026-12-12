@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-11
 
+### Docs: Plan surround sound fixes for Enhanced audio
+
+- The early look at WebUI Playback Cutover and Format Resilience found two Enhanced audio bugs older than this release, now known issues: 7.1 AAC and 5.1 Opus sound plays choppy in Firefox, and 7.1 sound loses its center channel, and with it the dialogue, to Web Audio's discrete fold.
+- Enhanced Audio for Surround Sound joins v0.17.0 after the playback group, rather than the recommended start of v0.18.0 (the developer's: "1b: v0.17.0 milestone").
+- The choppiness has no known cause, so a headless Firefox test finds it before its fix is built; 7.1 gets a fold of its own at the head of the gain stage.
+
 ### Docs: The server can run on a NAS as a Docker container
 
 - `docs/design.md` gains "The server runs on a desktop or a NAS": the server also runs as a Docker container on a NAS, such as the developer's QNAP TS-464 through Container Station, beside the Windows and Linux desktop installs, so the library plays without the PC on (the developer's: "i would like to get it working on my NAS if possible so it'll be able to run without my PC on and that's where my media library is anyway.", then "2 - a" for a container and "4 - a" for keeping the desktop installs).

@@ -130,6 +130,48 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Manual: With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
 
+### M15f - Enhanced Audio for Surround Sound
+
+- **Status**: ⏳ Planned
+- **Goal**: Videos with surround sound play smoothly through Enhanced audio, with their dialogue and surrounds folded into stereo.
+
+#### Scope
+
+- Fixes the known issues "Surround sound is choppy in Firefox with Enhanced audio on" and "7.1 sound loses its dialogue with Enhanced audio on".
+- A headless Firefox test finds where the choppiness comes from, before any fix for it is built:
+  - Short clips made with ffmpeg in the scratch folder, each channel carrying a continuous tone of its own: AAC 2.0, 5.1, and 7.1, with the 7.1 layout given by a program config element as the reported film's is, and Opus 2.0 and 5.1.
+  - A test page plays each clip through the gain stage's chain and through a bare source, records the output at zero gain, and counts dropouts.
+  - The browser run needs the developer's approval when this milestone starts, with a fresh profile in the scratch folder and networking cut off at the system level.
+- The choppiness is fixed where the test places it. A fix outside the WebUI's chain, such as the server sending stereo sound while Enhanced audio is on, which is a contract change, goes to the developer as options first.
+- An `AudioWorklet` at the head of the chain folds 7.1 into stereo: the center at −3 dB into both sides, each surround pair at −3 dB into its side, and the LFE dropped, as Web Audio's 5.1 fold does. Sound with six channels or fewer passes on to Web Audio's own fold.
+- `CONTEXT.md`'s Enhanced audio section describes the fold, and `docs/design.md` records how Enhanced audio folds surround sound.
+
+#### Traps
+
+- Setting the channels on an earlier node changes nothing audible: the first compressor already folds into stereo, and 8 channels fall back to the discrete fold at any node.
+- One video element plays mono, stereo, 5.1, and 7.1 videos in turn, so the fold follows each block's channel count. A `ChannelSplitterNode` can't stand in, since it would put a mono video on the left only.
+- `audioWorklet.addModule` is asynchronous, while the stage starts within a tap's or key's user activation (`start` in `audioStage.ts`).
+- Turning Enhanced audio off closes the stage and renders a new video element at the same position, by design, so `last.log` shows a new load each time.
+- Firefox played both reported films directly, so streams aren't involved (measured, in the server's playback decisions).
+- The report's notes and the server's log are in the main checkout's `artifacts/scratch/playback-cutover/ipad-blade-runner/`.
+
+#### Acceptance
+
+- 7.1 folds into stereo with its center and surrounds, and mono, stereo, and 5.1 pass through unchanged, in the fold's unit tests on sample arrays.
+- The stage puts the fold at the head of its chain, in `audioStage` tests with the fake context.
+- Every clip plays through the gain stage without dropouts in headless Firefox, in the choppiness test run again after the fix.
+- Spot check: in Firefox on the desktop, with Enhanced audio on, a film with 7.1 sound and one with 5.1 Opus play smoothly, with their dialogue.
+- `npm run verify` passes.
+
+#### Release checks
+
+- Manual: In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays smoothly with its dialogue.
+
+#### Not included
+
+- Sound drifting out of sync on iOS with Enhanced audio on, a known issue of its own.
+- Surround output: Enhanced audio's output stays stereo.
+
 ## v0.18.0 — Structured Log Migration
 
 Move every server and WebUI log to the structured API.
