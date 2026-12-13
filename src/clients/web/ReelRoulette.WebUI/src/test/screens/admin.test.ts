@@ -3,13 +3,20 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STATUS_POLL_MS, UPDATE_POLL_MS } from "../../admin/admin";
 import {
+  CLIENT_LIST_COPY,
+  CONVERSION_TEXT,
+  encodeLimitProblem,
+  MODE_TEXT,
+  PLAYBACK_SESSION_LIST_COPY,
+  playbackCounts,
+  REASON_TEXT,
   resumeMinimumLengthProblem,
   resumeRetentionDaysProblem,
   resumeWindowProblem,
   SOURCE_PATH_CHECK_MS,
   TMDB_SAVED_TOKEN_PLACEHOLDER
 } from "../../admin/adminModel";
-import { RESUME_FIELD_NAMES } from "../../ui/AdminLibraryCards";
+import { PLAYBACK_FIELD_NAMES, RESUME_FIELD_NAMES } from "../../ui/AdminLibraryCards";
 import { requestFailure, ServerUnreachableError } from "../../api/serverRequest";
 import { whenText } from "../../time/timeText";
 import { LOG_PAGE, LOG_POLL_MS, LOG_TEXT_DELAY_MS, type LogEntry } from "../../admin/logViewer";
@@ -106,6 +113,17 @@ const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostn
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
 const BACKUP_SETTINGS = { enabled: true, minimumBackupGapMinutes: 360, numberOfBackups: 8, dailyBackupDays: 0 };
 const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
+const PLAYBACK_SETTINGS = { maxConcurrentVideoEncodes: 2 };
+/** Two sessions, the newest from the connected Windows page, the other from a page no longer connected. */
+const PLAYBACK_DIAGNOSTICS = {
+  maxConcurrentVideoEncodes: 2,
+  videoEncodesRunning: 1,
+  videoEncodesWaiting: 1,
+  sessions: [
+    { itemId: "i1", fileName: "Holiday.mkv", title: "Holiday at the Lake", mode: "transcode", reason: "videoCodecNotPlayable", clientId: "web-3f9c2e81", sessionId: "session-secret-1", lastUsedUtc: "2026-11-28T12:29:00Z", conversion: "running", encodesVideo: true },
+    { itemId: "i2", fileName: "Beach.avi", title: null, mode: "transcode", reason: "containerNotPlayable", clientId: "web-77aa", sessionId: "session-secret-9", lastUsedUtc: "2026-11-28T12:28:00Z", conversion: "waiting", encodesVideo: true }
+  ]
+};
 const REFRESH_SETTINGS = { autoRefreshEnabled: true, autoRefreshIntervalMinutes: 60, forceRescanLoudness: false, forceReprobeVideos: false, fingerprintScanMaxDegreeOfParallelism: 4 };
 
 function updateStatus(phase: string, targetVersion: string | null = null, velopackInstalled = true) {
@@ -173,6 +191,9 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /api/resume/settings": () => json(RESUME_SETTINGS),
     // The route keeps each setting a save leaves out.
     "POST /api/resume/settings": (call) => json({ ...RESUME_SETTINGS, ...call.body }),
+    "GET /api/playback/settings": () => json(PLAYBACK_SETTINGS),
+    "POST /api/playback/settings": (call) => json({ ...PLAYBACK_SETTINGS, ...call.body }),
+    "GET /control/playback/diagnostics": () => json(PLAYBACK_DIAGNOSTICS),
     "POST /api/library/import/upload": () => json({ sources: [] }),
     "POST /api/library/import": () => status(204),
     "POST /api/library/import/cancel": () => status(204),
@@ -274,11 +295,10 @@ describe("admin section after a reload", () => {
     fileName: "holiday clip.mp4",
     mediaType: "video",
     durationSeconds: 65,
-    mediaUrl: "/api/media/item-video?token=t",
     isFavorite: false,
     isBlacklisted: false
   };
-  const PLAYED_PHOTO = { ...PLAYED_VIDEO, id: "C:\\media\\beach.jpg", itemId: "item-photo", fileName: "beach.jpg", mediaType: "photo", durationSeconds: null, mediaUrl: "/api/media/item-photo?token=t" };
+  const PLAYED_PHOTO = { ...PLAYED_VIDEO, id: "C:\\media\\beach.jpg", itemId: "item-photo", fileName: "beach.jpg", mediaType: "photo", durationSeconds: null };
 
   function playPauseIcon(): string {
     return screen.getByRole("button", { name: "Play/Pause", hidden: true }).textContent ?? "";
@@ -317,7 +337,7 @@ describe("admin section after a reload", () => {
     ["a video", PLAYED_VIDEO],
     ["a photo's timer", PLAYED_PHOTO]
   ])("holds %s Auto-Pause held while it showed, as the reload opens both again, until it closes", async (_, item) => {
-    const server = serveAdmin(new FakeServer().playsItems(item));
+    const server = serveAdmin(new FakeServer().startsSessionsFor(item));
     server.on("POST", "/api/random", () => randomAnswer(item));
     const page = mountPage({ server });
     await pageReady(server);
@@ -328,7 +348,8 @@ describe("admin section after a reload", () => {
 
     await reload(page, server);
     await waitFor(() => expect(adminView()).not.toBeNull());
-    await waitFor(() => expect(server.requests("POST", `/api/play/${item.itemId}`)).toHaveLength(1));
+    // The pick's session start, and the reopen's.
+    await waitFor(() => expect(server.sessionStarts(item.itemId)).toHaveLength(2));
     await settle();
     expect(playPauseIcon()).toBe("play_arrow");
 
@@ -922,6 +943,39 @@ describe("admin Resume", () => {
     const save = byId<HTMLButtonElement>("admin-resume-save");
     await type(retention, "");
     expect([save.disabled, problemOf(retention)]).toEqual([true, null]);
+  });
+});
+
+describe("admin Playback", () => {
+  it("loads the encode limit and saves it only when changed, showing the limit the server kept", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+    const field = byId<HTMLInputElement>("admin-playback-encodes");
+    const saves = () => server.requests("POST", "/api/playback/settings").map((call) => call.body);
+
+    expect(field.value).toBe("2");
+    await click(byId("admin-playback-save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await type(field, "4");
+    await click(byId("admin-playback-save"));
+
+    await waitFor(() => expect(saves()).toEqual([{}, { maxConcurrentVideoEncodes: 4 }]));
+    expect(field.value).toBe("4");
+  });
+
+  it("flags an encode limit outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
+    const server = await mountAdmin();
+    await openAdmin();
+
+    await expectRangeFields(server, "admin-playback-save", "/api/playback/settings", [
+      ["admin-playback-encodes", ["1", "16"], ["0", "17", "1.5", "x"], encodeLimitProblem("17")!.message, PLAYBACK_FIELD_NAMES.encodeLimit]
+    ]);
+
+    // An emptied field disables Save without a flag.
+    const field = byId<HTMLInputElement>("admin-playback-encodes");
+    const save = byId<HTMLButtonElement>("admin-playback-save");
+    await type(field, "");
+    expect([save.disabled, problemOf(field)]).toEqual([true, null]);
   });
 });
 
@@ -2161,9 +2215,109 @@ describe("admin activity", () => {
     expect(byId("admin-events-out").textContent).toMatch(/ itemStateChanged$/);
 
     await click(byId("admin-clients-copy"));
-    await waitFor(() => expect(popupsShown()).toContain("Client list copied."));
+    await waitFor(() => expect(popupsShown()).toContain(CLIENT_LIST_COPY.copied));
     expect((writeText.mock.calls[0]![0] as string).split("\n")[0]).toMatch(new RegExp(`^web-3f9c2e81 · Windows — web · 192\\.168\\.1\\.20 · connected (\\d\\d-\\d\\d )?${clock}$`));
     expect(writeText.mock.calls[0]![0]).not.toContain("session-secret");
+  });
+});
+
+describe("admin Playback sessions", () => {
+  const rowsShown = () =>
+    [...byId("admin-playback-list").querySelectorAll(".list-row")].map((row) => [row.querySelector(".list-row-name")?.textContent, row.querySelector(".list-row-detail")?.textContent]);
+  const countsShown = () => [...byId("admin-playback-counts").querySelectorAll(".chip")].map((chip) => chip.textContent);
+  /** The start of a row's detail: its mode with why, its conversion, and its device, before when it was used. */
+  const detailStart = (mode: keyof typeof MODE_TEXT, reason: keyof typeof REASON_TEXT, conversion: keyof typeof CONVERSION_TEXT, device: string) =>
+    `${MODE_TEXT[mode]} (${REASON_TEXT[reason]}) · ${CONVERSION_TEXT[conversion]} · ${device} · used `;
+
+  it("shows each session by its item's name, with its mode, conversion, and device, and the encode counts, without session ids, and copies them", async () => {
+    const writeText = stubClipboard();
+    await mountAdmin();
+    await openAdmin();
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+
+    await waitFor(() => expect(rowsShown()).toHaveLength(2));
+    const rows = rowsShown();
+    expect(rows.map(([name]) => name)).toEqual(["Holiday at the Lake", "Beach"]);
+    expect(rows[0]![1]).toContain(detailStart("transcode", "videoCodecNotPlayable", "running", "web-3f9c2e81 · Windows"));
+    expect(rows[1]![1]).toContain(detailStart("transcode", "containerNotPlayable", "waiting", "web-77aa"));
+    expect(countsShown()).toEqual(playbackCounts(PLAYBACK_DIAGNOSTICS as never).map(([label, count]) => `${label}: ${count}`));
+    expect(byId("admin-card-playback-sessions").textContent).not.toContain("session-secret");
+
+    await click(byId("admin-playback-copy"));
+    await waitFor(() => expect(popupsShown()).toContain(PLAYBACK_SESSION_LIST_COPY.copied));
+    expect((writeText.mock.calls[0]![0] as string).split("\n")[0]).toBe(`${rows[0]![0]} — ${rows[0]![1]}`);
+    expect(writeText.mock.calls[0]![0]).not.toContain("session-secret");
+  });
+
+  it("reads the sessions while the Activity tab shows, and stops when the Admin tab shows or admin closes", async () => {
+    const server = await mountAdmin();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    const reads = () => server.requests("GET", "/control/playback/diagnostics").length;
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 2);
+    expect(reads()).toBe(0);
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await waitFor(() => expect(reads()).toBe(1));
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    await flush();
+    expect(reads()).toBe(2);
+
+    await click(screen.getByRole("tab", { name: "Admin" }));
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 2);
+    await flush();
+    expect(reads()).toBe(2);
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await waitFor(() => expect(reads()).toBe(3));
+    await click(byId("admin-close"));
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 2);
+    await flush();
+    expect(reads()).toBe(3);
+  });
+
+  it("asks for nothing while a read is still out, so a late answer can't replace a newer one", async () => {
+    let release: (() => void) | null = null;
+    const stalled = { ...PLAYBACK_DIAGNOSTICS, sessions: PLAYBACK_DIAGNOSTICS.sessions.slice(1) };
+    let calls = 0;
+    const server = await mountAdmin(
+      serveAdmin(new FakeServer(), {
+        "GET /control/playback/diagnostics": () => {
+          calls++;
+          if (calls > 1) return json(PLAYBACK_DIAGNOSTICS);
+          return new Promise<Response>((resolve) => {
+            release = () => resolve(json(stalled));
+          });
+        }
+      })
+    );
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+    const reads = () => server.requests("GET", "/control/playback/diagnostics").length;
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+    await waitFor(() => expect(reads()).toBe(1));
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS * 3);
+    await flush();
+    expect(reads()).toBe(1);
+
+    release!();
+    await waitFor(() => expect(rowsShown()).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    await waitFor(() => expect(rowsShown()).toHaveLength(2));
+    expect(reads()).toBe(2);
+  });
+
+  it("reads the sessions without a library too, as soon as the card shows", async () => {
+    const server = await mountAdmin(serveAdmin(new FakeServer(), { "GET /control/status": () => json(controlStatus({ libraryState: "newer", libraryMessage: "Newer catalog." })) }));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await openAdmin();
+
+    await click(screen.getByRole("tab", { name: "Activity" }));
+
+    await waitFor(() => expect(rowsShown()).toHaveLength(2));
+    expect(server.requests("GET", "/control/playback/diagnostics")).toHaveLength(1);
   });
 });
 
@@ -2828,14 +2982,13 @@ describe("admin and Auto-Pause", () => {
     fileName: "holiday clip.mp4",
     mediaType: "video",
     durationSeconds: 65,
-    mediaUrl: "/api/media/item-video?token=t",
     isFavorite: false,
     isBlacklisted: false
   };
 
   async function playWithAutoPause(mode: "always" | "responsive" | "never"): Promise<HTMLVideoElement> {
     keepSetting("panel.autoPause", mode);
-    const server = serveAdmin(new FakeServer().playsItems(VIDEO_ITEM));
+    const server = serveAdmin(new FakeServer().startsSessionsFor(VIDEO_ITEM));
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     await mountAdmin(server);
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
@@ -2878,9 +3031,9 @@ describe("admin Edit Layout", () => {
    * Each card's height as measured, each list card's with its list at its least: Sources' 210 px, which rounds up to 11
    * steps, 220 px, and Backups' 420 px, 21 steps.
    */
-  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, resume: 380, sources: 210, tmdb: 260, duplicates: 240 };
+  const HEIGHTS: Record<string, number> = { server: 300, web: 520, control: 280, refresh: 560, transfer: 200, backups: 420, resume: 380, playback: 200, sources: 210, tmdb: 260, duplicates: 240 };
   /** The cards in their default order. */
-  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "resume", "sources", "tmdb", "duplicates"];
+  const DEFAULT_ORDER = ["server", "web", "control", "refresh", "transfer", "backups", "resume", "playback", "sources", "tmdb", "duplicates"];
   // One column of 380 px for each card, with 12 px gaps, so the default layout gives each card a column of its own.
   const WIDTH = DEFAULT_ORDER.length * 380 + (DEFAULT_ORDER.length - 1) * 12;
   const LEFTS = DEFAULT_ORDER.map((_, i) => i * 392);
@@ -3018,14 +3171,14 @@ describe("admin Edit Layout", () => {
     await moveTo(360, 101);
     expect(document.querySelector(".drop-spot")!.classList.contains("is-bar")).toBe(true);
     await release(360, 101);
-    // Resume and TMDB, which the saved layout predates, take their default places, after Backups and Sources.
-    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb"]]);
+    // Resume, Playback, and TMDB, which the saved layout predates, take their default places, after Backups and Sources.
+    expect((saved() as { columns: string[][] }).columns).toEqual([["server"], ["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "playback", "sources", "tmdb"]]);
 
     await press(card("server"), 100, 100);
     await moveTo(1700, 50);
     await moveTo(1700, 51);
     await release(1700, 51);
-    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "sources", "tmdb"], ["server"]]);
+    expect((saved() as { columns: string[][] }).columns).toEqual([["duplicates"], ["web"], ["control", "refresh", "transfer", "backups", "resume", "playback", "sources", "tmdb"], ["server"]]);
   });
 
   it("closes up the dragged card's own column behind it while it is dragged", async () => {

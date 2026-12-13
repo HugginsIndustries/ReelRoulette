@@ -103,6 +103,8 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             "POST /api/refresh/settings",
             "GET /api/resume/settings",
             "POST /api/resume/settings",
+            "GET /api/playback/settings",
+            "POST /api/playback/settings",
             "POST /api/logs/client",
             "POST /api/library/import/upload",
             "POST /api/library/import",

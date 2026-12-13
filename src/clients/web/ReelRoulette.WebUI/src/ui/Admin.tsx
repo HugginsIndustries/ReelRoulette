@@ -6,8 +6,8 @@ import { ADMIN_CARD_ORDER, ADMIN_CARDS, DEFAULT_LAYOUT_REASON, HEIGHT_STEP } fro
 import { autoScrollStep, HOLD_TO_LIFT_MS } from "../reorder/reorder";
 import { useApp } from "./appContext";
 import { trackDrag, type DragPointer } from "./drag";
-import { ClientsCard, ControlCard, EventsCard, ServerCard, SourcesCard, TmdbCard, WebAccessCard, type CardRef } from "./AdminCards";
-import { BackupsCard, DuplicatesCard, RefreshCard, ResumeCard, TransferCard } from "./AdminLibraryCards";
+import { ClientsCard, ControlCard, EventsCard, PlaybackSessionsCard, ServerCard, SourcesCard, TmdbCard, WebAccessCard, type CardRef } from "./AdminCards";
+import { BackupsCard, DuplicatesCard, PlaybackCard, RefreshCard, ResumeCard, TransferCard } from "./AdminLibraryCards";
 import { DuplicateReview } from "./DuplicateReview";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
@@ -112,6 +112,7 @@ function AdminTab({ shown }: { shown: boolean }) {
           <TransferCard cardRef={cardLayout.card("transfer")} />
           <BackupsCard cardRef={cardLayout.card("backups")} resizable={editing} />
           <ResumeCard cardRef={cardLayout.card("resume")} />
+          <PlaybackCard cardRef={cardLayout.card("playback")} />
           <SourcesCard cardRef={cardLayout.card("sources")} resizable={editing} />
           <TmdbCard cardRef={cardLayout.card("tmdb")} />
           <DuplicatesCard cardRef={cardLayout.card("duplicates")} />
@@ -123,9 +124,9 @@ function AdminTab({ shown }: { shown: boolean }) {
 }
 
 /**
- * The Activity tab: the Log Viewer on the left, beside Connected clients above API events in a column of the Admin tab's
- * least column width, each filling the window's height and scrolling inside, or on a narrower window all three stacked,
- * the Log Viewer first.
+ * The Activity tab: the Log Viewer on the left, beside Connected clients, Playback sessions, and API events in a column of
+ * the Admin tab's least column width, each filling the window's height and scrolling inside, or on a narrower window all
+ * four stacked, the Log Viewer first.
  */
 function ActivityTab({ shown }: { shown: boolean }) {
   return (
@@ -134,6 +135,7 @@ function ActivityTab({ shown }: { shown: boolean }) {
         <div class="activity-grid" style={{ "--admin-column-min-width": `${COLUMN_MIN_WIDTH}px` }}>
           <LogViewer shown={shown} />
           <ClientsCard />
+          <PlaybackSessionsCard />
           <EventsCard />
         </div>
       </div>

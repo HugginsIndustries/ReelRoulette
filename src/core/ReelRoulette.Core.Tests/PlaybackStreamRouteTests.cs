@@ -26,6 +26,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     private readonly LibraryPlaybackService _playback;
     private readonly PlaybackStreamService _streams;
     private readonly PlaybackSessionService _sessions;
+    private readonly ResumePositionService _resume;
 
     public PlaybackStreamRouteTests(CopyClipsFixture clips)
     {
@@ -40,7 +41,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
             Streams =
             [
                 new VideoProbeStream { Kind = VideoProbeStreamKind.Video, Codec = "h264", PixelFormat = "yuv420p" },
-                new VideoProbeStream { Kind = VideoProbeStreamKind.Audio, Codec = "aac" }
+                new VideoProbeStream { Kind = VideoProbeStreamKind.Audio, Codec = "aac", Channels = 2 }
             ]
         };
         CatalogSeed.Write(
@@ -58,10 +59,16 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
             ]);
         var catalog = CatalogOpen.Host(_dir.Path);
         _tokens = new ServerMediaTokenStore(_clock);
-        _playback = new LibraryPlaybackService(_tokens, NullLogger<LibraryPlaybackService>.Instance, catalog);
+        _playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, catalog);
         var decisions = new PlaybackDecisionService(catalog, new VideoProbeService(), TestLog.Logger<PlaybackDecisionService>(_dir.Path));
-        _streams = new PlaybackStreamService(_tokens, TestLog.Logger<PlaybackStreamService>(_dir.Path), _clock, Path.Combine(_dir.Path, "streams"));
+        _streams = new PlaybackStreamService(
+            _tokens,
+            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path),
+            TestLog.Logger<PlaybackStreamService>(_dir.Path),
+            _clock,
+            Path.Combine(_dir.Path, "streams"));
         _sessions = new PlaybackSessionService(_tokens, decisions, _streams);
+        _resume = ResumeTestSupport.Service(catalog, _dir.Path);
     }
 
     public void Dispose()
@@ -74,12 +81,13 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     [InlineData(false, "remux", "audio aac LC 1")]
     [InlineData(true, "transcode", "audio aac LC 2")]
     public async Task ASession_StreamsItsPlaylist_InitSegment_AndEverySegment_ThroughItsStreamUrl(
-        bool directPlaybackFailed,
+        bool playbackFailed,
         string mode,
         string audio)
     {
-        var session = await StartAsync(directPlaybackFailed);
+        var session = await StartAsync(playbackFailed);
         Assert.Equal(mode, session.GetProperty("mode").GetString());
+        Assert.Equal(playbackFailed, session.GetProperty("encodesVideo").GetBoolean());
         var id = session.GetProperty("playbackSessionId").GetString()!;
         Assert.Equal($"/api/media/{id}/index.m3u8", session.GetProperty("streamUrl").GetString());
 
@@ -113,7 +121,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     [Fact]
     public async Task ASegmentAskedForInPart_AnswersThatPart()
     {
-        var id = (await StartAsync(directPlaybackFailed: false)).GetProperty("playbackSessionId").GetString()!;
+        var id = (await StartAsync(playbackFailed: false)).GetProperty("playbackSessionId").GetString()!;
         var whole = await ServeSegmentAsync(id, 1);
 
         var part = await ServeSegmentAsync(id, 1, "bytes=100-199");
@@ -123,10 +131,55 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     }
 
     [Fact]
+    public async Task EachStreamRequest_IsLoggedOnceItsResponseEnds_WithItsRangeAndTheBytesItSent()
+    {
+        var id = (await StartAsync(playbackFailed: false)).GetProperty("playbackSessionId").GetString()!;
+
+        var playlist = await ServeAsync(context => ServerHostComposition.ServeStreamPlaylist(context, id, _tokens, _streams, CancellationToken.None));
+        var whole = await ServeSegmentAsync(id, 1);
+        var part = await ServeSegmentAsync(id, 1, "bytes=100-199");
+        using var cut = new CancellationTokenSource();
+        var cutOff = await MediaRequest.ServeOpenAsync(
+            context => ServerHostComposition.ServeStreamSegment(context, id, 2, _tokens, _streams, CancellationToken.None),
+            aborted: cut.Token);
+        await cut.CancelAsync();
+        await cutOff.EndAsync();
+
+        var logged = Requests();
+        Assert.Equal(["playlist", "segment", "segment", "segment"], logged.Select(data => data["part"]!.GetValue<string>()));
+        Assert.All(logged, data => Assert.Equal("video", data["itemId"]!.GetValue<string>()));
+        Assert.All(logged, data => Assert.Equal("ready", data["outcome"]!.GetValue<string>()));
+        Assert.Equal(
+            [playlist.Body.Length, whole.Body.Length, part.Body.Length, cutOff.Body.Length],
+            logged.Select(data => (int)data["bytes"]!.GetValue<long>()));
+        Assert.Equal([null, null, "bytes=100-199", null], logged.Select(data => data["range"]?.GetValue<string>()));
+        Assert.Equal([true, true, true, false], logged.Select(data => data["completed"]!.GetValue<bool>()));
+    }
+
+    [Fact]
+    public async Task AStreamRequestThePlayerGivesUpOnBeforeItsAnswer_GetsAnEmptyOne_AndIsLoggedAsCancelled()
+    {
+        var id = (await StartAsync(playbackFailed: false)).GetProperty("playbackSessionId").GetString()!;
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+
+        // A segment past a first run's reach, which waits for that run to show where the video's first keyframe is.
+        var far = await MediaRequest.ServeOpenAsync(
+            context => ServerHostComposition.ServeStreamSegment(context, id, PlaybackStreamService.RestartDistance + 1, _tokens, _streams, CancellationToken.None),
+            aborted: gone.Token);
+        await far.EndAsync();
+
+        Assert.Empty(far.Body);
+        var logged = Assert.Single(Requests());
+        Assert.Equal("cancelled", logged["outcome"]!.GetValue<string>());
+        Assert.False(logged["completed"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task AStreamRequest_ForAnUnknownToken_ADirectSession_OrASegmentOutsideThePlaylist_IsNotFound()
     {
-        var id = (await StartAsync(directPlaybackFailed: false)).GetProperty("playbackSessionId").GetString()!;
-        var direct = (await StartAsync(directPlaybackFailed: false, hints: new PlaybackHints { Containers = [PlaybackMediaKeys.Matroska], VideoCodecs = ["h264"], AudioCodecs = ["aac"] }))
+        var id = (await StartAsync(playbackFailed: false)).GetProperty("playbackSessionId").GetString()!;
+        var direct = (await StartAsync(playbackFailed: false, hints: new PlaybackHints { Containers = [PlaybackMediaKeys.Matroska], VideoCodecs = ["h264"], AudioCodecs = ["aac"] }))
             .GetProperty("playbackSessionId").GetString()!;
 
         Assert.Equal(
@@ -143,7 +196,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     public async Task AStreamTheServerCantMake_FailsWithItsReason()
     {
         _streams.SetEncoderReader(_ => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string> { "aac" }));
-        var id = (await StartAsync(directPlaybackFailed: true)).GetProperty("playbackSessionId").GetString()!;
+        var id = (await StartAsync(playbackFailed: true)).GetProperty("playbackSessionId").GetString()!;
 
         var playlist = await ServeAsync(context => ServerHostComposition.ServeStreamPlaylist(context, id, _tokens, _streams, CancellationToken.None));
 
@@ -157,7 +210,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
     [Fact]
     public async Task AStreamResponse_HoldsItsSessionWhileItsOpen_AndUsesItWhenItEnds()
     {
-        var id = (await StartAsync(directPlaybackFailed: false)).GetProperty("playbackSessionId").GetString()!;
+        var id = (await StartAsync(playbackFailed: false)).GetProperty("playbackSessionId").GetString()!;
         var open = await MediaRequest.ServeOpenAsync(context => ServerHostComposition.ServeStreamInit(context, id, _tokens, _streams, CancellationToken.None));
 
         _clock.Advance(TimeSpan.FromHours(2));
@@ -172,17 +225,24 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
         Assert.Null(_sessions.Find(id));
     }
 
-    private async Task<JsonElement> StartAsync(bool directPlaybackFailed, PlaybackHints? hints = null)
+    private async Task<JsonElement> StartAsync(bool playbackFailed, PlaybackHints? hints = null)
     {
         var started = await ServerHostComposition.StartPlaybackSession(
-            new PlaybackSessionCreateRequest { ItemId = "video", Hints = hints ?? Mp4H264Aac, DirectPlaybackFailed = directPlaybackFailed },
+            new PlaybackSessionCreateRequest { ItemId = "video", Hints = hints ?? Mp4H264Aac, PlaybackFailed = playbackFailed },
             _playback,
             _sessions,
+            _resume,
             CancellationToken.None);
         var json = OpenApiSpec.SerializeAsServer(Assert.IsAssignableFrom<IValueHttpResult>(started).Value);
-        OpenApiSpec.AssertMatchesSchema(json, "PlaybackSessionResponse");
-        return json;
+        OpenApiSpec.AssertMatchesSchema(json, "PlaybackStartResponse");
+        return json.GetProperty("session");
     }
+
+    /// <summary>The data of the stream's <c>last.log</c> request entries, oldest first.</summary>
+    private List<System.Text.Json.Nodes.JsonObject> Requests() =>
+        [.. TestLog.Entries(_dir.Path)
+            .Where(entry => entry.Comp == PlaybackStreamService.LogComponent && entry.Op == "Request")
+            .Select(entry => entry.Data!)];
 
     private Task<MediaRequest.Served> ServeSegmentAsync(string id, int index, string? range = null) =>
         ServeAsync(context => ServerHostComposition.ServeStreamSegment(context, id, index, _tokens, _streams, CancellationToken.None), range);

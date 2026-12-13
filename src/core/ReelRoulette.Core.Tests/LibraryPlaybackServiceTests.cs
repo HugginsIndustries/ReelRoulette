@@ -16,7 +16,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "reelroulette-library-playback-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public void TrySelectRandom_ShouldReturnRealLibraryItemAndMediaTokenUrl()
+    public void TrySelectRandom_ShouldReturnRealLibraryItem()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "clip.mp4");
@@ -56,7 +56,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal("clip.mp4", response.FileName);
         Assert.Equal("video", response.MediaType);
         Assert.Equal(12, response.DurationSeconds);
-        Assert.StartsWith("/api/media/", response.MediaUrl, StringComparison.Ordinal);
+        Assert.True(response.IsFavorite);
     }
 
     [Fact]
@@ -291,7 +291,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     }
 
     [Fact]
-    public void TryPlayItem_ShouldSucceed_ForPlayableItemByStableId()
+    public void TryReadPlayableItem_ShouldSucceed_ForPlayableItemByStableId()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "play.mp4");
@@ -310,19 +310,18 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("stable-id-1", out var response, out var statusCode, out var error, out var code);
+        var ok = service.TryReadPlayableItem("stable-id-1", out var item, out var statusCode, out var error, out var code);
 
         Assert.True(ok);
         Assert.Equal(StatusCodes.Status200OK, statusCode);
         Assert.Null(error);
         Assert.Null(code);
-        Assert.NotNull(response);
-        Assert.Equal(mediaPath, response!.Id);
-        Assert.StartsWith("/api/media/", response.MediaUrl, StringComparison.Ordinal);
+        Assert.NotNull(item);
+        Assert.Equal(("stable-id-1", mediaPath), (item!.Id, item.FullPath));
     }
 
     [Fact]
-    public void TryPlayItem_CarriesTheItemsMeasuredLoudnessAndPeak_AndNeitherForAnUnmeasuredItem()
+    public void PlaybackResponse_CarriesTheItemsMeasuredLoudnessAndPeak_AndNeitherForAnUnmeasuredItem()
     {
         Directory.CreateDirectory(_tempDir);
         var measuredPath = Path.Combine(_tempDir, "measured.mp4");
@@ -347,12 +346,14 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        Assert.True(service.TryPlayItem("m1", out var measured, out _, out _, out _));
-        Assert.True(service.TryPlayItem("u1", out var unmeasured, out _, out _, out _));
+        Assert.True(service.TryReadPlayableItem("m1", out var measuredItem, out _, out _, out _));
+        Assert.True(service.TryReadPlayableItem("u1", out var unmeasuredItem, out _, out _, out _));
+        var measured = LibraryPlaybackService.PlaybackResponse(measuredItem!);
+        var unmeasured = LibraryPlaybackService.PlaybackResponse(unmeasuredItem!);
 
-        Assert.Equal(-23.4, measured!.IntegratedLoudness);
+        Assert.Equal(-23.4, measured.IntegratedLoudness);
         Assert.Equal(-1.2, measured.PeakDb);
-        Assert.Null(unmeasured!.IntegratedLoudness);
+        Assert.Null(unmeasured.IntegratedLoudness);
         Assert.Null(unmeasured.PeakDb);
     }
 
@@ -360,7 +361,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     [InlineData(7, 3.5)]
     [InlineData(10, 5.0)]
     [InlineData(null, null)]
-    public void TrySelectRandomAndTryPlayItem_CarryTheItemsRatingInStars(int? ratingHalfStars, double? expectedStars)
+    public void TrySelectRandom_CarriesTheItemsRatingInStars(int? ratingHalfStars, double? expectedStars)
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "rated.mp4");
@@ -377,16 +378,14 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             out var picked,
             out _,
             out _));
-        Assert.True(service.TryPlayItem("r1", out var played, out _, out _, out _));
 
         Assert.Equal(expectedStars, picked!.Item!.Rating);
-        Assert.Equal(expectedStars, played!.Rating);
     }
 
     [Theory]
     [InlineData("Rooftop at sunset")]
     [InlineData(null)]
-    public void TrySelectRandomAndTryPlayItem_CarryTheItemsTitle_BesideItsFileName(string? title)
+    public void TrySelectRandom_CarriesTheItemsTitle_BesideItsFileName(string? title)
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "IMG_4021.MOV");
@@ -403,17 +402,13 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             out var picked,
             out _,
             out _));
-        Assert.True(service.TryPlayItem("t1", out var played, out _, out _, out _));
 
-        foreach (var response in new[] { picked!.Item!, played! })
-        {
-            Assert.Equal(title, response.Title);
-            Assert.Equal("IMG_4021.MOV", response.FileName);
-        }
+        Assert.Equal(title, picked!.Item!.Title);
+        Assert.Equal("IMG_4021.MOV", picked.Item.FileName);
     }
 
     [Fact]
-    public void TryPlayItem_ShouldSucceed_WhenItemIsBlacklisted()
+    public void TryReadPlayableItem_ShouldSucceed_WhenItemIsBlacklisted()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "blisted.mp4");
@@ -433,31 +428,31 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("bl-1", out var response, out var statusCode, out _, out _);
+        var ok = service.TryReadPlayableItem("bl-1", out var item, out var statusCode, out _, out _);
 
         Assert.True(ok);
         Assert.Equal(StatusCodes.Status200OK, statusCode);
-        Assert.NotNull(response);
-        Assert.True(response!.IsBlacklisted);
+        Assert.NotNull(item);
+        Assert.True(item!.IsBlacklisted);
     }
 
     [Fact]
-    public void TryPlayItem_ShouldReturn404_WhenIdUnknown()
+    public void TryReadPlayableItem_ShouldReturn404_WhenIdUnknown()
     {
         Directory.CreateDirectory(_tempDir);
         CatalogSeed.Write(_tempDir);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("missing-id", out _, out var statusCode, out var error, out var code);
+        var ok = service.TryReadPlayableItem("missing-id", out _, out var statusCode, out var error, out var code);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status404NotFound, statusCode);
         Assert.Equal("Item not found", error);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorNotFound, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorNotFound, code);
     }
 
     [Fact]
-    public void TryPlayItem_ShouldReturn404_WhenFileMissingOnDisk()
+    public void TryReadPlayableItem_ShouldReturn404_WhenFileMissingOnDisk()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "nope.mp4");
@@ -475,18 +470,18 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("x-1", out _, out var statusCode, out var error, out var code);
+        var ok = service.TryReadPlayableItem("x-1", out _, out var statusCode, out var error, out var code);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status404NotFound, statusCode);
         Assert.Equal("Media file not found", error);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorMediaMissing, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorMediaMissing, code);
     }
 
     // A file the server can see but not open, as on a stalled drive or share, is not missing. Holding it open with no
     // sharing makes the open fail while the file still exists.
     [Fact]
-    public void TryPlayItem_ShouldReturn503_AndLogOneLineWithoutThePath_WhenTheFileCantBeRead()
+    public void TryReadPlayableItem_ShouldReturn503_AndLogOneLineWithoutThePath_WhenTheFileCantBeRead()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "secret-held.mp4");
@@ -515,7 +510,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         try
         {
             Assert.True(File.Exists(mediaPath));
-            ok = service.TryPlayItem("held-1", out _, out statusCode, out error, out code);
+            ok = service.TryReadPlayableItem("held-1", out _, out statusCode, out error, out code);
         }
         finally
         {
@@ -525,17 +520,17 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, statusCode);
         Assert.Equal("Media file can't be read", error);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorMediaUnreadable, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorMediaUnreadable, code);
         var line = Assert.Single(TestLog.Lines(logDirectory));
         Assert.Matches(@"\[server\] \[warn\] Play media read failed item=held-1 error=\w+\.$", line);
         Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
 
         // Once the file can be read again, it plays.
-        Assert.True(service.TryPlayItem("held-1", out _, out _, out _, out _));
+        Assert.True(service.TryReadPlayableItem("held-1", out _, out _, out _, out _));
     }
 
     [Fact]
-    public void TryPlayItem_ShouldReturn409_WhenSourceDisabled()
+    public void TryReadPlayableItem_ShouldReturn409_WhenSourceDisabled()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "off.mp4");
@@ -554,16 +549,16 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("off-1", out _, out var statusCode, out var error, out var code);
+        var ok = service.TryReadPlayableItem("off-1", out _, out var statusCode, out var error, out var code);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status409Conflict, statusCode);
         Assert.Contains("disabled", error, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorSourceDisabled, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorSourceDisabled, code);
     }
 
     [Fact]
-    public void TryPlayItem_ShouldReturn415_WhenExtensionNotPlayable()
+    public void TryReadPlayableItem_ShouldReturn415_WhenExtensionNotPlayable()
     {
         Directory.CreateDirectory(_tempDir);
         var mediaPath = Path.Combine(_tempDir, "weird.xyz");
@@ -582,11 +577,11 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
             ]);
 
         var service = CreateService();
-        var ok = service.TryPlayItem("badext-1", out _, out var statusCode, out _, out var code);
+        var ok = service.TryReadPlayableItem("badext-1", out _, out var statusCode, out _, out var code);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status415UnsupportedMediaType, statusCode);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorUnsupportedMedia, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorUnsupportedMedia, code);
     }
 
     [Fact]
@@ -632,12 +627,11 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.True(playback.TrySelectRandom(request, out var second, out _, out _));
         Assert.Equal(mediaPath, second!.Item!.Id);
 
-        Assert.True(playback.TryPlayItem("kept", out var played, out var playStatus, out var playError, out var code));
+        Assert.True(playback.TryReadPlayableItem("kept", out var played, out var playStatus, out var playError, out var code));
         Assert.Equal(StatusCodes.Status200OK, playStatus);
         Assert.Null(playError);
         Assert.Null(code);
-        Assert.Equal(mediaPath, played!.Id);
-        Assert.StartsWith("/api/media/", played.MediaUrl, StringComparison.Ordinal);
+        Assert.Equal(mediaPath, played!.FullPath);
     }
 
     // Each old mode's combination of options: Pure random, Weighted random, Smart shuffle, Spread, and Weighted with spread.
@@ -1252,15 +1246,15 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
     }
 
     [Fact]
-    public void TryPlayItem_ShouldReturn400_WhenItemIdBlank()
+    public void TryReadPlayableItem_ShouldReturn400_WhenItemIdBlank()
     {
         Directory.CreateDirectory(_tempDir);
         var service = CreateService();
-        var ok = service.TryPlayItem("   ", out _, out var statusCode, out _, out var code);
+        var ok = service.TryReadPlayableItem("   ", out _, out var statusCode, out _, out var code);
 
         Assert.False(ok);
         Assert.Equal(StatusCodes.Status400BadRequest, statusCode);
-        Assert.Equal(LibraryPlaybackService.PlayItemErrorInvalidId, code);
+        Assert.Equal(LibraryPlaybackService.PlaybackStartErrorInvalidId, code);
     }
 
     // A refresh can remove the picked item after the eligible query read it.
@@ -1359,7 +1353,6 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         string? logDirectory = null)
     {
         return new LibraryPlaybackService(
-            new ServerMediaTokenStore(),
             NullLogger<LibraryPlaybackService>.Instance,
             host ?? CatalogOpen.Host(_tempDir),
             logDirectory is null ? null : new ServerLogService(logDirectory),

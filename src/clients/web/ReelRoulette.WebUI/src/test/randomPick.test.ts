@@ -38,7 +38,6 @@ function randomItem(id: string) {
     itemId: id,
     fileName: `${id}.mp4`,
     mediaType: "video" as const,
-    mediaUrl: `/api/media/${id}`,
     isFavorite: false,
     isBlacklisted: false,
     rating: null,

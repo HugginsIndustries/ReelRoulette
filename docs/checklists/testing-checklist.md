@@ -53,6 +53,11 @@ These need a person, real devices, or the Windows VM.
 - [ ] Play and seek a video during the first refresh after installing, and it plays as usual.
 - [ ] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
 - [ ] In the Windows VM, a video that needs a transcode plays.
+- [ ] A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
+- [ ] On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
+- [ ] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
+- [ ] In the Windows VM, skipping back and forth between two converted videos plays each.
+- [ ] With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
 
 ## Release Flow
 

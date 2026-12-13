@@ -33,7 +33,6 @@ public static class ApiContractMapper
         double? durationSeconds,
         double? integratedLoudness,
         double? peakDb,
-        string mediaUrl,
         bool isFavorite,
         bool isBlacklisted,
         int? ratingHalfStars)
@@ -48,7 +47,6 @@ public static class ApiContractMapper
             DurationSeconds = durationSeconds,
             IntegratedLoudness = integratedLoudness,
             PeakDb = peakDb,
-            MediaUrl = mediaUrl,
             IsFavorite = isFavorite,
             IsBlacklisted = isBlacklisted,
             Rating = ItemRating.ToStars(ratingHalfStars)
@@ -71,7 +69,40 @@ public static class ApiContractMapper
             Mode = session.Decision.Mode.Name(),
             Delivery = session.Decision.Delivery.Name(),
             Reason = session.Decision.Reason.Name(),
-            StreamUrl = session.StreamUrl
+            StreamUrl = session.StreamUrl,
+            EncodesVideo = session.Decision.EncodesVideo
+        };
+    }
+
+    public static PlaybackDiagnosticsResponse MapPlaybackDiagnostics(PlaybackDiagnostics diagnostics)
+    {
+        return new PlaybackDiagnosticsResponse
+        {
+            MaxConcurrentVideoEncodes = diagnostics.MaxConcurrentVideoEncodes,
+            VideoEncodesRunning = diagnostics.VideoEncodesRunning,
+            VideoEncodesWaiting = diagnostics.VideoEncodesWaiting,
+            Sessions = diagnostics.Sessions.Select(listed => new PlaybackSessionDiagnostics
+            {
+                ItemId = listed.Session.ItemId,
+                FileName = listed.Session.FileName,
+                Title = listed.Session.Title,
+                Mode = listed.Session.Decision.Mode.Name(),
+                Reason = listed.Session.Decision.Reason.Name(),
+                ClientId = listed.Session.ClientId,
+                SessionId = listed.Session.ClientSessionId,
+                LastUsedUtc = listed.LastUse,
+                Conversion = listed.Stream.Conversion switch
+                {
+                    PlaybackConversion.None => "none",
+                    PlaybackConversion.Waiting => "waiting",
+                    PlaybackConversion.Running => "running",
+                    PlaybackConversion.Paused => "paused",
+                    PlaybackConversion.Finished => "finished",
+                    PlaybackConversion.Failed => "failed",
+                    _ => throw new ArgumentOutOfRangeException(nameof(diagnostics), listed.Stream.Conversion, null)
+                },
+                EncodesVideo = listed.Stream.EncodesVideo
+            }).ToList()
         };
     }
 

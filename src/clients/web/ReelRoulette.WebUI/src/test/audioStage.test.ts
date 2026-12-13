@@ -328,6 +328,28 @@ describe("createAudioStage", () => {
     expect(page.video.pauses).toBe(1);
   });
 
+  it("silences the video, whatever the volume and Mute, until let go, through the gain stage and directly", async () => {
+    const page = setup();
+    page.audio.setSilenced(true);
+    expect(page.video.muted).toBe(true);
+    page.audio.setSilenced(false);
+    expect(page.video.muted).toBe(false);
+
+    await page.tap();
+    page.audio.setSilenced(true);
+    await page.audio.play(page.video);
+    page.audio.setVolume(40);
+    expect(page.contexts[0]!.level).toBe(0);
+    page.audio.setSilenced(false);
+    expect(page.contexts[0]!.calls.at(-1)).toEqual(["glide", 0.4, GAIN_GLIDE_SECONDS]);
+    // Mute set while silenced holds once it ends.
+    page.audio.setSilenced(true);
+    page.audio.toggleMute();
+    page.audio.setSilenced(false);
+    expect(page.contexts[0]!.level).toBe(0);
+    expect([page.audio.muted.value, page.video.muted]).toEqual([true, false]);
+  });
+
   it("before the gain stage runs, and with Enhanced audio off, plays directly at the element's own volume and mute, pausing at once", async () => {
     const page = setup();
     page.audio.setVolume(30);

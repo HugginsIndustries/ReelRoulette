@@ -59,7 +59,7 @@ public sealed class LibraryProfileHiddenTagsTests : IDisposable
         _presets = new LibraryPresetService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
         _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
-        _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, _host, random: new Random(1));
+        _playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, _host, random: new Random(1));
         var hidden = new ProfileHiddenLists { TagIds = ["tag-bob"], CategoryIds = ["places"] };
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null, hidden).Profile!.Id;
         _trip = _profiles.CreateProfile("Trip", "#f5c518", followsAllSources: false, ["src-a", "src-c"], null, hidden).Profile!.Id;

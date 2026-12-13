@@ -6,7 +6,10 @@ import {
   backupSettingsChanges,
   backupValues,
   dailyBackupDaysProblem,
+  encodeLimitProblem,
   parallelismProblem,
+  playbackSettingsChanges,
+  playbackValues,
   refreshIntervalProblem,
   refreshLine,
   refreshSettingsChanges,
@@ -18,6 +21,7 @@ import {
   resumeValues,
   resumeWindowProblem,
   type BackupValues,
+  type PlaybackValues,
   type RefreshValues,
   type ResumeValues
 } from "../admin/adminModel";
@@ -32,8 +36,8 @@ import { HeldButton, ValidatedField } from "./FieldValidation";
 import { Icon } from "./Icon";
 import { useMenuSurface } from "./Menu";
 
-// Admin's library cards: Library refresh, Library transfer, Backups, Resume, and Duplicates. Like the other cards, each always
-// shows the same lines and controls.
+// Admin's library and playback cards: Library refresh, Library transfer, Backups, Resume, Playback, and Duplicates. Like
+// the other cards, each always shows the same lines and controls.
 
 /**
  * A settings card's fields: only the user's edits over `loaded`, the settings as last read, so a read that changes a
@@ -457,6 +461,45 @@ export function ResumeCard({ cardRef }: { cardRef: CardRef }) {
         onInput={(retentionDays) => edit({ retentionDays })}
       />
       <SettingsSave id="admin-resume-save" fields={RESUME_FIELDS} problems={problems} names={RESUME_FIELD_NAMES} reveal={reveal} loaded={resume !== null} onSave={() => void save()} />
+    </section>
+  );
+}
+
+// ---- Playback ----
+
+type PlaybackField = "encodeLimit";
+const PLAYBACK_FIELDS: readonly PlaybackField[] = ["encodeLimit"];
+export const PLAYBACK_FIELD_NAMES: Record<PlaybackField, string> = { encodeLimit: "the videos encoded at once" };
+const NO_PLAYBACK_VALUES: PlaybackValues = { encodeLimit: "" };
+
+/** Playback: how many videos the server encodes at once, for every device. */
+export function PlaybackCard({ cardRef }: { cardRef: CardRef }) {
+  const { admin } = useApp();
+  const playback = admin.data.value.playback;
+  const { values, edit, clear } = useSettingsEdits(playback ? playbackValues(playback) : null, NO_PLAYBACK_VALUES);
+  const reveal = useMemo(() => createFieldReveal<PlaybackField>(), []);
+  const problems: Record<PlaybackField, FieldProblem | null> = { encodeLimit: encodeLimitProblem(values.encodeLimit) };
+  async function save(): Promise<void> {
+    if (playback && (await admin.savePlaybackSettings(playbackSettingsChanges(playback, values)))) clear();
+  }
+
+  return (
+    <section class="card" id="admin-card-playback" ref={cardRef}>
+      <h3>
+        <Icon name="play_circle" />
+        Playback
+      </h3>
+      <NumberSetting
+        id="admin-playback-encodes"
+        label="Videos encoded at once"
+        hint="Videos past this wait their turn to start. Lower it if playback stutters while several devices play."
+        field="encodeLimit"
+        reveal={reveal}
+        value={values.encodeLimit}
+        problem={problems.encodeLimit}
+        onInput={(encodeLimit) => edit({ encodeLimit })}
+      />
+      <SettingsSave id="admin-playback-save" fields={PLAYBACK_FIELDS} problems={problems} names={PLAYBACK_FIELD_NAMES} reveal={reveal} loaded={playback !== null} onSave={() => void save()} />
     </section>
   );
 }

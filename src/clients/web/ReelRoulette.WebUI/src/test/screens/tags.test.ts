@@ -7,6 +7,7 @@ import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { NOTHING_HIDDEN } from "../profileFixtures";
 import { tagNameTakenMessage } from "../../tags/tagEditorModel";
 import { TAG_GONE } from "../serverReasons";
+import { defaultStreamUrl } from "../sessionAnswer";
 import {
   backGesture,
   chooseProfile,
@@ -100,7 +101,6 @@ const VIDEO_ITEM = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -1011,15 +1011,14 @@ describe("following the playing item", () => {
     ...VIDEO_ITEM,
     id: "C:\\media\\other clip.mp4",
     itemId: "item-other",
-    fileName: "other clip.mp4",
-    mediaUrl: "/api/media/item-other?token=t"
+    fileName: "other clip.mp4"
   };
 
   /** Plays `item` as the next random pick, with Next beside the open panel. */
   async function playNext(server: FakeServer, item: typeof VIDEO_ITEM): Promise<void> {
     server.on("POST", "/api/random", () => randomAnswer(item));
     await click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain(item.mediaUrl.split("?")[0]));
+    await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain(defaultStreamUrl(item).split("?")[0]));
     await settle();
   }
 

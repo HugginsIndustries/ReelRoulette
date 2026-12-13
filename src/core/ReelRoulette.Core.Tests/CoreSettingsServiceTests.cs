@@ -23,6 +23,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var web = service.GetWebRuntimeSettings();
         var control = service.GetControlRuntimeSettings();
         var resume = service.GetResumeSettings();
+        var playback = service.GetPlaybackSettings();
 
         Assert.True(refresh.AutoRefreshEnabled);
         Assert.Equal(15, refresh.AutoRefreshIntervalMinutes);
@@ -47,6 +48,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(10, resume.EndWindowPercent);
         Assert.Equal(5, resume.MinimumLengthMinutes);
         Assert.Equal(365, resume.RetentionDays);
+        Assert.Equal(2, playback.MaxConcurrentVideoEncodes);
     }
 
     // A post with every field saves each one as it always has: clamped, with blanks saved as their defaults.
@@ -71,6 +73,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         });
         Assert.True(controlApply.Result.Accepted);
         Post(service, "resume", """{"enabled":false,"startWindowPercent":80,"endWindowPercent":-5,"minimumLengthMinutes":1000,"retentionDays":0}""");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":40}""");
 
         var reload = CreateService();
         var refresh = reload.GetRefreshSettings();
@@ -78,6 +81,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         var web = reload.GetWebRuntimeSettings();
         var control = reload.GetControlRuntimeSettings();
         var resume = reload.GetResumeSettings();
+        var playback = reload.GetPlaybackSettings();
 
         Assert.False(refresh.AutoRefreshEnabled);
         Assert.Equal(5, refresh.AutoRefreshIntervalMinutes);
@@ -102,6 +106,38 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(0, resume.EndWindowPercent);
         Assert.Equal(600, resume.MinimumLengthMinutes);
         Assert.Equal(1, resume.RetentionDays);
+        Assert.Equal(16, playback.MaxConcurrentVideoEncodes);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(-3, 1)]
+    [InlineData(5, 5)]
+    [InlineData(17, 16)]
+    public void PlaybackPost_KeepsTheVideoEncodeLimitFromOneTo16(int posted, int saved)
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+
+        Post(service, "playback", $$"""{"maxConcurrentVideoEncodes":{{posted}}}""");
+
+        Assert.Equal(saved, CreateService().GetPlaybackSettings().MaxConcurrentVideoEncodes);
+    }
+
+    [Fact]
+    public void PlaybackPost_TellsWhatChanged_OnlyWhenTheLimitChanges()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+        var told = new List<int>();
+        service.PlaybackSettingsChanged += settings => told.Add(settings.MaxConcurrentVideoEncodes);
+
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":4}""");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":4}""");
+        Post(service, "playback", "{}");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":1}""");
+
+        Assert.Equal([4, 1], told);
     }
 
     // A partial post changes the field it names and nothing else on disk: not the section's other fields, and not the
@@ -116,6 +152,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("webRuntime", """{"port":50000}""", "port", "50000")]
     [InlineData("resume", """{"retentionDays":30}""", "retentionDays", "30")]
     [InlineData("resume", """{"startWindowPercent":5}""", "startWindowPercent", "5")]
+    [InlineData("playback", """{"maxConcurrentVideoEncodes":2}""", "maxConcurrentVideoEncodes", "2")]
     public void PartialPost_ChangesOnlyTheFieldItNames_OnDisk(string section, string body, string field, string savedJson)
     {
         var service = CreateServiceWithEverySettingChanged();
@@ -134,6 +171,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("backup")]
     [InlineData("webRuntime")]
     [InlineData("resume")]
+    [InlineData("playback")]
     public void EmptyPost_LeavesEverySettingUnchanged_OnDisk(string section)
     {
         var service = CreateServiceWithEverySettingChanged();
@@ -571,14 +609,17 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(1, writes);
     }
 
-    // A file an older version saved has no resume section, so the server adds it, at its defaults, once, when it starts.
-    [Fact]
-    public void Constructor_WithoutTheResumeSection_AddsItOnceOnStartup()
+    // A file an older version saved has no resume or playback section, so the server adds it, at its defaults, once, when
+    // it starts.
+    [Theory]
+    [InlineData("resume", "retentionDays", 365)]
+    [InlineData("playback", "maxConcurrentVideoEncodes", 2)]
+    public void Constructor_WithoutASection_AddsItOnceOnStartup(string section, string field, int defaultValue)
     {
         Directory.CreateDirectory(_tempDir);
         _ = CreateService();
         var saved = ReadSettingsFile().AsObject();
-        saved.Remove("resume");
+        saved.Remove(section);
         File.WriteAllText(SettingsPath, saved.ToJsonString());
         var writes = 0;
         CoreSettingsService Start() => new(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path =>
@@ -587,9 +628,11 @@ public sealed class CoreSettingsServiceTests : IDisposable
             return new FileStream(path, FileMode.Create, FileAccess.Write);
         });
 
-        Assert.Equal(365, Start().GetResumeSettings().RetentionDays);
+        var started = Start();
+        Assert.Equal(365, started.GetResumeSettings().RetentionDays);
+        Assert.Equal(2, started.GetPlaybackSettings().MaxConcurrentVideoEncodes);
         Assert.Equal(1, writes);
-        Assert.Equal(365, ReadSettingsFile()["resume"]!["retentionDays"]!.GetValue<int>());
+        Assert.Equal(defaultValue, ReadSettingsFile()[section]![field]!.GetValue<int>());
 
         _ = Start();
         Assert.Equal(1, writes);
@@ -709,7 +752,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         return new CoreSettingsService(options, new ServerLogService(_tempDir), _tempDir);
     }
 
-    /// <summary>A service whose every refresh, backup, web runtime, and resume setting is away from its default.</summary>
+    /// <summary>A service whose every refresh, backup, web runtime, resume, and playback setting is away from its default.</summary>
     private CoreSettingsService CreateServiceWithEverySettingChanged()
     {
         Directory.CreateDirectory(_tempDir);
@@ -722,6 +765,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             {"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
             """);
         Post(service, "resume", """{"enabled":false,"startWindowPercent":2,"endWindowPercent":4,"minimumLengthMinutes":20,"retentionDays":90}""");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":5}""");
         return service;
     }
 
@@ -742,6 +786,9 @@ public sealed class CoreSettingsServiceTests : IDisposable
                 break;
             case "resume":
                 service.UpdateResumeSettings(JsonSerializer.Deserialize<ResumeSettingsUpdateRequest>(body, options)!);
+                break;
+            case "playback":
+                service.UpdatePlaybackSettings(JsonSerializer.Deserialize<PlaybackSettingsUpdateRequest>(body, options)!);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(section), section, null);

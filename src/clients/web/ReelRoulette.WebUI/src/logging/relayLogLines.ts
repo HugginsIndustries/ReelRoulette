@@ -18,7 +18,12 @@ export interface RelayLogCurrentItem {
 
 /**
  * Playback context keys whose values hold no item details. Any other key is left out of the line. `failure` is why a
- * file's media failed (`format`, `missing`, or `unreadable`), and `error` an error's type, never its message.
+ * file's media failed (`format`, `missing`, or `unreadable`), `error` an error's type, never its message,
+ * `containers`, `videoCodecs`, and `audioCodecs` the browser's playback hints, as the contract's keys, and
+ * `mediaErrorCode` and `mediaErrorMessage` the video element's `MediaError`, the browser's own words on why it couldn't
+ * play the source, whose URL names a session, never a file, and `position`, `readyState`, `buffered`, and `dropped` a
+ * video loading event's place in seconds, the element's ready state, the buffered ranges around the place, and how many
+ * lines before it the trace dropped.
  */
 const SAFE_TRACE_CONTEXT_KEYS = new Set([
   "mediaType",
@@ -28,7 +33,16 @@ const SAFE_TRACE_CONTEXT_KEYS = new Set([
   "message",
   "timeoutMs",
   "failure",
-  "error"
+  "error",
+  "containers",
+  "videoCodecs",
+  "audioCodecs",
+  "mediaErrorCode",
+  "mediaErrorMessage",
+  "position",
+  "readyState",
+  "buffered",
+  "dropped"
 ]);
 
 /** Builds the `status=` line relayed to the server log for a message: a popup, a notice, a lasting state, or a text that shows nothing. */

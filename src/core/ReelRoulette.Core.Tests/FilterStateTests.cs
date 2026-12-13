@@ -601,7 +601,7 @@ public sealed class FilterStateTests : IDisposable
     // Seeded, so every run picks the same items.
     private static LibraryPlaybackService Playback(LibraryCatalogHost host)
     {
-        return new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
+        return new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
     }
 
     private static T Body<T>(string json)

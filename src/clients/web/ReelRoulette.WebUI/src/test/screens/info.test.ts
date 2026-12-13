@@ -9,6 +9,7 @@ import { NOTHING_PLAYING_REASON } from "../../playback/playingItemMenus";
 import { EDIT_METADATA_LABEL, EDITING_REASON, NOTHING_PLAYING_TEXT, NOTHING_SELECTED_TEXT, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { DISCARD_CHANGES_LABEL, RELEASE_DATE_PLACEHOLDER } from "../../ui/MetadataFields";
 import { refreshStatus } from "../refreshStatus";
+import { defaultStreamUrl } from "../sessionAnswer";
 import {
   buttonIn,
   chooseProfile,
@@ -67,7 +68,6 @@ const VIDEO = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -78,8 +78,7 @@ const PHOTO = {
   itemId: "item-photo",
   fileName: "beach.jpg",
   mediaType: "photo",
-  durationSeconds: null as unknown as number,
-  mediaUrl: "/api/media/item-photo?token=t"
+  durationSeconds: null as unknown as number
 };
 
 /** A random pick, which carries the video's loudness and peak when the scan measured them, and its rating. */
@@ -89,16 +88,14 @@ const OTHER_VIDEO = {
   ...VIDEO,
   id: "C:\\media\\beach day.mp4",
   itemId: "item-other",
-  fileName: "beach day.mp4",
-  mediaUrl: "/api/media/item-other?token=t"
+  fileName: "beach day.mp4"
 };
 
 const THIRD_VIDEO = {
   ...VIDEO,
   id: "C:\\media\\forest.mp4",
   itemId: "item-third",
-  fileName: "forest.mp4",
-  mediaUrl: "/api/media/item-third?token=t"
+  fileName: "forest.mp4"
 };
 
 const STATS = {
@@ -199,7 +196,7 @@ async function mountInfo(
 /** Plays the next pick, from the idle prompt or the player's Next, and waits for it to load. */
 async function playNext(played: typeof VIDEO, from = "Next"): Promise<void> {
   fireEvent.click(from === "Next" ? screen.getByRole("button", { name: "Next" }) : screen.getByText(from));
-  await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain(played.mediaUrl.split("?")[0]));
+  await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain(encodeURI(defaultStreamUrl(played).split("?")[0])));
   await settle();
 }
 

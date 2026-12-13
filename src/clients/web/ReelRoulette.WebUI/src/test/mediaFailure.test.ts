@@ -70,6 +70,25 @@ describe("probeMedia", () => {
     expect(await probeMedia(send, "http://server/api/media/tok")).toEqual({ outcome, statusCode });
   });
 
+  it("reads a 503 whose code says the server can't make the stream as that, with the server's reason", async () => {
+    const reason = "The server's FFmpeg has no H.264 encoder (libx264), so it can't convert this video.";
+    const { send } = sending(
+      async () =>
+        new Response(JSON.stringify({ error: reason, code: "playback_stream_failed" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" }
+        })
+    );
+
+    const result = await probeMedia(send, "http://server/api/media/tok/index.m3u8");
+
+    expect(result.outcome === "streamFailed" && [result.statusCode, result.refusal.reason, result.refusal.code]).toEqual([
+      503,
+      reason,
+      "playback_stream_failed"
+    ]);
+  });
+
   it("reads no answer within ten seconds as couldn't load, and cancels the request", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;

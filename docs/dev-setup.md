@@ -162,7 +162,9 @@ From `src/clients/web/ReelRoulette.WebUI`:
   - each manifest icon's pixel size matches its `sizes`;
   - the built scripts hold the app's version;
   - `index.html` loads its module script from `/assets/`, which the page compares with the server's build;
-  - `index.html` keeps the theme boot script.
+  - `index.html` keeps the theme boot script;
+  - `third-party-licenses.md` names hls.js, preact, and `@preact/signals`.
+- The build writes `dist/third-party-licenses.md`, through Vite's `build.license`: each bundled dependency's name, version, license, and license file's text. `stage-webui-assets.ps1` copies it into the server's `wwwroot` with the rest of the build.
 - `pwsh ./tools/scripts/verify-web-deploy.ps1` installs the WebUI's packages when needed, as `run-server.ps1` does, builds the WebUI, and starts the server on a free local port.
   - It sets `REELROULETTE_DATA_DIR` to a temporary folder on every OS, plus temporary `XDG_CONFIG_HOME` and `XDG_DATA_HOME` on Linux, so your real data folders are not touched.
   - It checks that the server wrote its log, catalog, and settings there, then stops the server it started and removes that folder.

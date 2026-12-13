@@ -199,7 +199,6 @@ describe("ScreenBoundary", () => {
         fileName: "holiday clip.mp4",
         mediaType: "video",
         durationSeconds: 65,
-        mediaUrl: "/api/media/item-video?token=t",
         isFavorite: false,
         isBlacklisted: false
       })
@@ -213,7 +212,7 @@ describe("ScreenBoundary", () => {
     await waitFor(() => expect(server.logLines()).toContain("ui-error screen=header error=TypeError"));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(screen.queryByRole("banner")).toBeNull();
-    expect((page.root.querySelector("video") as HTMLVideoElement).src).toContain("/api/media/item-video");
+    await waitFor(() => expect((page.root.querySelector("video") as HTMLVideoElement).src).toContain("/api/media/item-video"));
 
     page.stream().open();
     await streamOpened(server);
@@ -250,7 +249,6 @@ describe("ScreenBoundary", () => {
         fileName: "holiday clip.mp4",
         mediaType: "video",
         durationSeconds: 65,
-        mediaUrl: "/api/media/item-video?token=t",
         isFavorite: false,
         isBlacklisted: false
       })
@@ -283,7 +281,6 @@ describe("ScreenBoundary", () => {
         fileName: "holiday clip.mp4",
         mediaType: "video",
         durationSeconds: 65,
-        mediaUrl: "/api/media/item-video?token=t",
         isFavorite: false,
         isBlacklisted: false
       })
@@ -325,7 +322,6 @@ describe("ScreenBoundary", () => {
         fileName: "holiday clip.mp4",
         mediaType: "video",
         durationSeconds: 65,
-        mediaUrl: "/api/media/item-video?token=t",
         isFavorite: false,
         isBlacklisted: false
       })
@@ -366,7 +362,6 @@ describe("ScreenBoundary", () => {
         fileName: "holiday clip.mp4",
         mediaType: "video",
         durationSeconds: 65,
-        mediaUrl: "/api/media/item-video?token=t",
         isFavorite: false,
         isBlacklisted: false
       })

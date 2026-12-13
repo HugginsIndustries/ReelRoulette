@@ -314,7 +314,7 @@ public sealed class RandomResetRequest
     public string? ProfileId { get; set; }
 }
 
-/// <summary>An item to play, as the play route and a random pick give it, with a media token for its file.</summary>
+/// <summary>An item to play, as a random pick and a playback session's start give it.</summary>
 public sealed class PlaybackItemResponse
 {
     /// <summary>Full path of the file, which the WebUI's Info tab shows.</summary>
@@ -332,15 +332,14 @@ public sealed class PlaybackItemResponse
     public double? DurationSeconds { get; set; }
     public double? IntegratedLoudness { get; set; }
     public double? PeakDb { get; set; }
-    public string MediaUrl { get; set; } = string.Empty;
     public bool IsFavorite { get; set; }
     public bool IsBlacklisted { get; set; }
     /// <summary>The rating in stars, from 0.5 to 5 in half-star steps, or null for none.</summary>
     public double? Rating { get; set; }
 
     /// <summary>
-    /// Where the video was left, for a play request to resume from. Null for a photo, a video without a saved place, and a
-    /// random pick, which starts from the beginning.
+    /// Where the video was left, for a play to resume from. Null for a photo, a video without a saved place, and a random
+    /// pick, which starts from the beginning.
     /// </summary>
     public ResumePosition? ResumePosition { get; set; }
 }
@@ -367,17 +366,26 @@ public sealed class ResumePositionSaveRequest
     public bool Settles { get; set; }
 }
 
-/// <summary>A playback session's start: the item, what the browser plays, and whether its direct playback of the item failed.</summary>
+/// <summary>A playback session's start: the item, what the browser plays, and whether it failed to play the item's last session.</summary>
 public sealed class PlaybackSessionCreateRequest
 {
     public string ItemId { get; set; } = string.Empty;
     public PlaybackHints Hints { get; set; } = new();
 
     /// <summary>
-    /// The browser failed to play the item directly, so the session transcodes it. Nothing remembers it: the next session
-    /// for the item tries direct playback again.
+    /// The browser failed to play the item's last session, so this one transcodes it. Nothing remembers it: the next
+    /// session for the item decides afresh.
     /// </summary>
-    public bool DirectPlaybackFailed { get; set; }
+    public bool PlaybackFailed { get; set; }
+
+    /// <summary>The client's installation, as the event stream's <c>clientId</c> names it.</summary>
+    public string? ClientId { get; set; }
+
+    /// <summary>
+    /// The client's page, the WebUI's per tab, as the event stream's <c>sessionId</c> names it. A session from a page ends
+    /// that page's earlier remux and transcode sessions.
+    /// </summary>
+    public string? SessionId { get; set; }
 }
 
 /// <summary>
@@ -402,6 +410,64 @@ public sealed class PlaybackSessionResponse
 
     /// <summary>The item's media URL for a direct session, or its HLS playlist's URL for a remux or transcode.</summary>
     public string StreamUrl { get; set; } = string.Empty;
+
+    /// <summary>Whether the session's stream encodes the video, which can keep its first segment waiting.</summary>
+    public bool EncodesVideo { get; set; }
+}
+
+/// <summary>A playback session's start: the session, and the item it plays, with where the video was left.</summary>
+public sealed class PlaybackStartResponse
+{
+    public PlaybackSessionResponse Session { get; set; } = new();
+    public PlaybackItemResponse Item { get; set; } = new();
+}
+
+/// <summary>The server's live playback sessions and its encode slots, for diagnostics.</summary>
+public sealed class PlaybackDiagnosticsResponse
+{
+    /// <summary>How many runs that encode the video may go at once, the playback settings' limit.</summary>
+    public int MaxConcurrentVideoEncodes { get; set; }
+
+    /// <summary>How many runs that encode the video are going now, each holding a slot.</summary>
+    public int VideoEncodesRunning { get; set; }
+
+    /// <summary>How many requests wait for a slot, to start a run that encodes the video.</summary>
+    public int VideoEncodesWaiting { get; set; }
+
+    /// <summary>The live sessions, the most recently used first.</summary>
+    public List<PlaybackSessionDiagnostics> Sessions { get; set; } = [];
+}
+
+/// <summary>One live playback session, for diagnostics. It leaves out the session's id, which is its media token.</summary>
+public sealed class PlaybackSessionDiagnostics
+{
+    public string ItemId { get; set; } = string.Empty;
+
+    /// <summary>The item's file name, as the session started.</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    /// <summary>The item's title as the session started, or null when it had none, so it shows by its file's name.</summary>
+    public string? Title { get; set; }
+
+    public string Mode { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>The installation that started the session, when it said.</summary>
+    public string? ClientId { get; set; }
+
+    /// <summary>The page that started the session, when it said.</summary>
+    public string? SessionId { get; set; }
+
+    public DateTimeOffset LastUsedUtc { get; set; }
+
+    /// <summary>
+    /// What the session's stream is doing: <c>none</c>, <c>waiting</c>, <c>running</c>, <c>paused</c>, <c>finished</c>, or
+    /// <c>failed</c>.
+    /// </summary>
+    public string Conversion { get; set; } = string.Empty;
+
+    /// <summary>Whether the session's runs encode the video, so each takes an encode slot.</summary>
+    public bool EncodesVideo { get; set; }
 }
 
 public sealed class FavoriteRequest
@@ -991,6 +1057,23 @@ public sealed class ResumeSettingsUpdateRequest
     public int? EndWindowPercent { get; set; }
     public int? MinimumLengthMinutes { get; set; }
     public int? RetentionDays { get; set; }
+}
+
+/// <summary>How the server converts the videos it streams.</summary>
+public sealed class PlaybackSettingsSnapshot
+{
+    /// <summary>
+    /// The most stream runs that encode the video at once, from 1 to 16. A run past it waits its turn, and a run that only
+    /// copies the video isn't counted. The default, 2, lets two devices play videos that need encoding at once, while a
+    /// server whose CPU can't keep two encodes up with playing can lower it.
+    /// </summary>
+    public int MaxConcurrentVideoEncodes { get; set; } = 2;
+}
+
+/// <summary>A playback settings save: each field left out or null keeps its stored value.</summary>
+public sealed class PlaybackSettingsUpdateRequest
+{
+    public int? MaxConcurrentVideoEncodes { get; set; }
 }
 
 public sealed class WebRuntimeSettingsSnapshot

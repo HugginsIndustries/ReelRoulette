@@ -12,6 +12,9 @@ const logoIconPath = path.join(distDir, "icons", "logo-icon.svg");
 const logoLockupPath = path.join(distDir, "icons", "logo-lockup.svg");
 const logoLockupDarkPath = path.join(distDir, "icons", "logo-lockup-dark.svg");
 const appleTouchIconPath = path.join(distDir, "icons", "apple-touch-icon.png");
+const licensesPath = path.join(distDir, "third-party-licenses.md");
+/** The dependencies the build bundles, each of which the licenses file names. */
+const BUNDLED_PACKAGES = ["hls.js", "preact", "@preact/signals"];
 const assetsDir = path.join(distDir, "assets");
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -94,6 +97,17 @@ async function verifyAppVersion() {
   throw new Error(`No built script in dist/assets holds the app's version from .version, ${version}.`);
 }
 
+/** The licenses file names each bundled dependency, as a heading of its own: `## {name} - {version} ({license})`. */
+async function verifyLicenses() {
+  await assertExists(licensesPath, "third-party licenses file");
+  const licenses = await readFile(licensesPath, "utf8");
+  const named = new Set([...licenses.matchAll(/^## (\S+) - /gm)].map(([, name]) => name));
+  const missing = BUNDLED_PACKAGES.filter((name) => !named.has(name));
+  if (missing.length > 0) {
+    throw new Error(`dist/third-party-licenses.md doesn't name ${missing.join(", ")}.`);
+  }
+}
+
 async function run() {
   await assertExists(distDir, "dist directory");
   await assertExists(indexPath, "index.html");
@@ -109,6 +123,7 @@ async function run() {
   await assertPngSize(appleTouchIconPath, 180, 180, "Apple touch icon");
   await verifyManifestIcons();
   await verifyAppVersion();
+  await verifyLicenses();
 
   const indexHtml = await readFile(indexPath, "utf8");
   // The page tells its build from the server's by the module script it loads from /assets/, and compares none without it.

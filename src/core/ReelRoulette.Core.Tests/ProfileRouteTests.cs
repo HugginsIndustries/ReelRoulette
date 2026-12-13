@@ -41,7 +41,7 @@ public sealed class ProfileRouteTests : IDisposable
         _host = host;
         _profiles = new LibraryProfileService(host, _state);
         _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
-        _playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
+        _playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
         var refreshState = new ServerStateService();
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
         var log = new ServerLogService(_dataDir);

@@ -35,13 +35,13 @@ public sealed class PlaybackDecisionService(
     private Func<string, CancellationToken, Task<IReadOnlyList<TimeSpan>?>> _readKeyframeIndex = ReadKeyframeIndexAsync;
 
     /// <summary>
-    /// Decides for <paramref name="item"/>, which the caller has found playable. Nothing remembers that direct playback
-    /// failed: <paramref name="directPlaybackFailed"/> is this request's alone.
+    /// Decides for <paramref name="item"/>, which the caller has found playable. Nothing remembers that the browser failed
+    /// to play the item: <paramref name="playbackFailed"/> is this request's alone.
     /// </summary>
     public async Task<DecidedPlayback> DecideAsync(
         CatalogPlaybackItem item,
         PlaybackClientHints hints,
-        bool directPlaybackFailed,
+        bool playbackFailed,
         CancellationToken cancellationToken)
     {
         var mediaType = (MediaTypeValue)item.MediaType;
@@ -53,7 +53,7 @@ public sealed class PlaybackDecisionService(
         }
 
         var extension = Path.GetExtension(item.FullPath);
-        var decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, directPlaybackFailed);
+        var decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, playbackFailed);
         IReadOnlyList<TimeSpan>? keyframeTimes = null;
         bool? keyframeIndexRead = null;
         if (decision.CopiesVideo)
@@ -62,11 +62,11 @@ public sealed class PlaybackDecisionService(
             keyframeIndexRead = keyframeTimes is not null;
             if (keyframeTimes is null)
             {
-                decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, directPlaybackFailed, keyframeIndexUnreadable: true);
+                decision = PlaybackDecisionEngine.Decide(mediaType, probe, extension, hints, playbackFailed, keyframeIndexUnreadable: true);
             }
         }
 
-        Log(item, decision, probe, directPlaybackFailed, probed, keyframeIndexRead);
+        Log(item, decision, probe, playbackFailed, probed, keyframeIndexRead);
         return new DecidedPlayback(decision, probe, keyframeTimes);
     }
 
@@ -141,7 +141,7 @@ public sealed class PlaybackDecisionService(
         CatalogPlaybackItem item,
         PlaybackDecision decision,
         VideoProbe? probe,
-        bool directPlaybackFailed,
+        bool playbackFailed,
         bool probed,
         bool? keyframeIndexRead)
     {
@@ -153,7 +153,7 @@ public sealed class PlaybackDecisionService(
             ["reason"] = decision.Reason.Name(),
             ["copiesVideo"] = decision.CopiesVideo,
             ["copiesAudio"] = decision.CopiesAudio,
-            ["directPlaybackFailed"] = directPlaybackFailed,
+            ["playbackFailed"] = playbackFailed,
             ["probed"] = probed
         };
         if (keyframeIndexRead is { } read)

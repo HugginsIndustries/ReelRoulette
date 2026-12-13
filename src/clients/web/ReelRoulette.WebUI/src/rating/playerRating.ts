@@ -7,9 +7,9 @@ import { stepRating } from "./rating";
 
 /**
  * The playing item's rating as the player shows and sets it: its star, the stars the star opens at the player's center
- * (the popover), and the rating keys. The rating shows through Item Ratings, with the random or play response's rating
- * as its read, so the Info tab's stars, the popover's, and the keys share one change waiting to be sent. Nothing opens
- * or changes while nothing plays or while the server asks for pairing.
+ * (the popover), and the rating keys. The rating shows through Item Ratings, with the rating of the item its playback
+ * session's start answers as its read, so the Info tab's stars, the popover's, and the keys share one change waiting to
+ * be sent. Nothing opens or changes while nothing plays or while the server asks for pairing.
  */
 export interface PlayerRating {
   /** The playing item's rating as it shows now, or null while it has none or nothing plays. */

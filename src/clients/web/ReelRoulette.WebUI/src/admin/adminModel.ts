@@ -1,6 +1,7 @@
 import { refreshOutcome, type RefreshProgress } from "../events/refreshStatusProjection";
 import { MEDIA_TYPES, sourceName } from "../filter/filterDialogModel";
 import { MEDIA_TYPE_FILTER } from "../filter/filterStateModel";
+import { shownName } from "../library/itemMetadata";
 import { noLibraryText } from "../state/lastingStates";
 import { countText } from "../text/countText";
 import { clockText, whenText } from "../time/timeText";
@@ -14,9 +15,16 @@ type BackupSettingsSnapshot = components["schemas"]["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = components["schemas"]["BackupSettingsUpdateRequest"];
 type ResumeSettingsSnapshot = components["schemas"]["ResumeSettingsSnapshot"];
 type ResumeSettingsUpdateRequest = components["schemas"]["ResumeSettingsUpdateRequest"];
+type PlaybackSettingsSnapshot = components["schemas"]["PlaybackSettingsSnapshot"];
+type PlaybackSettingsUpdateRequest = components["schemas"]["PlaybackSettingsUpdateRequest"];
 type ServerUpdateStatusResponse = components["schemas"]["ServerUpdateStatusResponse"];
 type ServerUpdatePhase = components["schemas"]["ServerUpdatePhase"];
 type SseClientInfoSnapshot = components["schemas"]["SseClientInfoSnapshot"];
+type PlaybackDiagnosticsResponse = components["schemas"]["PlaybackDiagnosticsResponse"];
+type PlaybackSessionDiagnostics = components["schemas"]["PlaybackSessionDiagnostics"];
+type PlaybackMode = components["schemas"]["PlaybackMode"];
+type PlaybackDecisionReason = components["schemas"]["PlaybackDecisionReason"];
+type PlaybackConversion = components["schemas"]["PlaybackConversion"];
 type ApiEventTelemetryEntry = components["schemas"]["ApiEventTelemetryEntry"];
 type LibraryStatsResponse = components["schemas"]["LibraryStatsResponse"];
 type SourceStatsResponse = components["schemas"]["SourceStatsResponse"];
@@ -324,6 +332,30 @@ export function resumeSettingsChanges(loaded: ResumeSettingsSnapshot, values: Re
   return changes;
 }
 
+// ---- Playback ----
+
+/** The playback settings as the Playback card's field holds them, the number as typed. */
+export interface PlaybackValues {
+  encodeLimit: string;
+}
+
+export function playbackValues(settings: PlaybackSettingsSnapshot): PlaybackValues {
+  return { encodeLimit: String(settings.maxConcurrentVideoEncodes) };
+}
+
+/** How many videos the server encodes at once, within the range the server clamps it to. */
+export function encodeLimitProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 1, 16);
+}
+
+/** The playback settings save for `values`: only the fields whose value differs from the settings as loaded. */
+export function playbackSettingsChanges(loaded: PlaybackSettingsSnapshot, values: PlaybackValues): PlaybackSettingsUpdateRequest {
+  const changes: PlaybackSettingsUpdateRequest = {};
+  const encodeLimit = Number(values.encodeLimit.trim());
+  if (encodeLimit !== loaded.maxConcurrentVideoEncodes) changes.maxConcurrentVideoEncodes = encodeLimit;
+  return changes;
+}
+
 // ---- Sources ----
 
 /** How long the path typed in Add Source rests before the server checks it. */
@@ -401,30 +433,99 @@ export function osFromUserAgent(userAgent: string | null | undefined): string | 
   return null;
 }
 
-export interface ClientRow {
+/** A row of the Activity tab's lists, Connected clients' and Playback sessions'. */
+export interface ListRow {
   key: string;
-  /** The client's id, with its operating system where its user agent names one. */
+  /** What the row is: a client, or the item a session plays. */
   name: string;
-  /** Its type, address, and when it connected. */
+  /** What's known of it, joined by dots. */
   detail: string;
+}
+
+/** A connected client as Connected clients names it: its id, with its operating system where its user agent names one. */
+function clientName(client: SseClientInfoSnapshot): string {
+  return `${client.clientId?.trim() || client.connectionId} · ${osFromUserAgent(client.userAgent) ?? "OS not reported"}`;
 }
 
 /**
  * Each connected client's row, leaving out the session id, with its connection time as the bell shows times, with
  * seconds while `seconds` is on.
  */
-export function clientRows(clients: readonly SseClientInfoSnapshot[], nowMs: number, seconds: boolean): ClientRow[] {
+export function clientRows(clients: readonly SseClientInfoSnapshot[], nowMs: number, seconds: boolean): ListRow[] {
   return clients.map((client) => {
-    const id = client.clientId?.trim() || client.connectionId;
-    const os = osFromUserAgent(client.userAgent) ?? "OS not reported";
     const parts = [client.clientType?.trim() || "unknown", client.remoteAddress?.trim() || "address not reported", `connected ${whenText(Date.parse(client.connectedUtc), nowMs, seconds)}`];
-    return { key: client.connectionId, name: `${id} · ${os}`, detail: parts.join(" · ") };
+    return { key: client.connectionId, name: clientName(client), detail: parts.join(" · ") };
   });
 }
 
-/** Connected clients as text, one row a line, for Copy. */
-export function clientsText(rows: readonly ClientRow[]): string {
+/** What Connected clients' Copy pops up. */
+export const CLIENT_LIST_COPY = { copied: "Client list copied.", failed: "Copying the client list failed." };
+
+/** What Playback sessions' Copy pops up. */
+export const PLAYBACK_SESSION_LIST_COPY = { copied: "Playback session list copied.", failed: "Copying the playback session list failed." };
+
+/** A list's rows as text, one row a line, for Copy. */
+export function rowsText(rows: readonly ListRow[]): string {
   return rows.map((row) => `${row.name} — ${row.detail}`).join("\n");
+}
+
+/** The device of a session whose request named no client. */
+export const NO_CLIENT_TEXT = "No client named";
+
+export const MODE_TEXT: Readonly<Record<PlaybackMode, string>> = { direct: "Direct", remux: "Remux", transcode: "Transcode" };
+
+/** Why a session plays as it does, or null for a direct one that simply plays, which needs no reason. */
+export const REASON_TEXT: Readonly<Record<PlaybackDecisionReason, string | null>> = {
+  directPlayable: null,
+  photo: "a photo",
+  playbackFailed: "playback failed in the browser",
+  noProbeResult: "couldn't be probed",
+  videoCodecNotPlayable: "video codec not playable",
+  audioCodecNotPlayable: "audio codec not playable",
+  containerNotPlayable: "container not playable",
+  subtitleTrackNotPlayable: "subtitle track not playable",
+  audioNotCopyable: "audio not copyable"
+};
+
+export const CONVERSION_TEXT: Readonly<Record<PlaybackConversion, string>> = {
+  none: "Not started",
+  waiting: "Waiting for a slot",
+  running: "Converting",
+  paused: "Paused ahead of playback",
+  finished: "Converted",
+  failed: "Failed"
+};
+
+/**
+ * Each live playback session's row, in the server's order: the item by the name the Library shows, then its mode with
+ * why, what its conversion is doing, the device that started it, and when it was last used, as Connected clients shows
+ * times. The device is named as Connected clients names the event stream of the session's page while that page is
+ * connected, or else by the session's client id, and never by the page's session id.
+ */
+export function playbackSessionRows(sessions: readonly PlaybackSessionDiagnostics[], clients: readonly SseClientInfoSnapshot[], nowMs: number, seconds: boolean): ListRow[] {
+  return sessions.map((session, index) => {
+    const page = session.sessionId ? clients.find((client) => client.sessionId === session.sessionId) : undefined;
+    const reason = REASON_TEXT[session.reason];
+    const parts = [
+      reason ? `${MODE_TEXT[session.mode]} (${reason})` : MODE_TEXT[session.mode],
+      session.mode === "direct" ? null : CONVERSION_TEXT[session.conversion],
+      page ? clientName(page) : session.clientId?.trim() || NO_CLIENT_TEXT,
+      `used ${whenText(Date.parse(session.lastUsedUtc), nowMs, seconds)}`
+    ];
+    return { key: String(index), name: shownName(session.title, session.fileName), detail: parts.filter((part) => part !== null).join(" · ") };
+  });
+}
+
+/**
+ * The Playback sessions card's counts: the encodes running of the limit, the requests waiting for a slot, and the live
+ * sessions, each 0 before the first read.
+ */
+export function playbackCounts(diagnostics: PlaybackDiagnosticsResponse | null): Array<[string, string]> {
+  return [
+    ["Encoding", diagnostics ? `${diagnostics.videoEncodesRunning} of ${diagnostics.maxConcurrentVideoEncodes}` : "0"],
+    ["Waiting", String(diagnostics?.videoEncodesWaiting ?? 0)],
+    ["Sessions", String(diagnostics?.sessions.length ?? 0)]
+  ];
 }
 
 /**

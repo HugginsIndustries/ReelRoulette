@@ -23,6 +23,7 @@ import {
   panelHandle,
   randomAnswer,
   resetPage,
+  sessionAnswer,
   settle,
   setViewport,
   stubCoarsePointer,
@@ -40,7 +41,6 @@ const VIDEO_ITEM = {
   fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
-  mediaUrl: "/api/media/item-1?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -75,7 +75,7 @@ function panelServer(): FakeServer {
   const server = new FakeServer();
   server.on("POST", "/api/library/query", () => json({ items: [LIBRARY_ITEM], totalCount: 1, searchBaselineCount: 1 }));
   server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
-  server.on("POST", "/api/play/item-1", () => json(VIDEO_ITEM));
+  server.onSession("item-1", () => sessionAnswer(VIDEO_ITEM));
   server.on("GET", "/api/sources", () => json([]));
   server.on("POST", "/api/tag-editor/model", () => json(TAG_MODEL));
   server.on("POST", "/api/tag-editor/apply-item-tags", () => json({ count: 1 }));
@@ -961,7 +961,7 @@ describe("choosing a tile", () => {
 
     await click(document.querySelector(".library-grid-tile[data-item-id='item-1']")!);
 
-    expect(page.server.requests("POST", "/api/play/item-1")).toHaveLength(1);
+    expect(page.server.sessionStarts("item-1")).toHaveLength(1);
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));
     expect(isOpen()).toBe(true);
     expect(shownPages()).toEqual(["Library"]);
@@ -974,7 +974,7 @@ describe("choosing a tile", () => {
 
     await click(document.querySelector(".library-grid-tile[data-item-id='item-1']")!);
 
-    expect(page.server.requests("POST", "/api/play/item-1")).toHaveLength(1);
+    expect(page.server.sessionStarts("item-1")).toHaveLength(1);
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));
     expect([isOpen(), document.activeElement]).toEqual([false, document.body]);
   });

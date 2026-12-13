@@ -148,21 +148,21 @@ public sealed class OpenApiRouteContractTests : IDisposable
             OpenApiSpec.ReadSchemaPropertyEnum("ClientLogError", "code"));
     }
 
-    // Every error code the play route answers is documented on it, so a new code can't go undocumented.
+    // Every error code a playback session's start answers is documented on it, so a new code can't go undocumented.
     [Fact]
-    public void PlayRoute_DocumentsEveryPlayErrorCode()
+    public void PlaybackSessionStart_DocumentsEveryErrorCodeItAnswers()
     {
         var codes = typeof(LibraryPlaybackService)
             .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
-            .Where(field => field.IsLiteral && field.Name.StartsWith("PlayItemError", StringComparison.Ordinal))
+            .Where(field => field.IsLiteral && field.Name.StartsWith("PlaybackStartError", StringComparison.Ordinal))
             .Select(field => (string)field.GetRawConstantValue()!)
             .ToList();
-        Assert.Contains(LibraryPlaybackService.PlayItemErrorMediaUnreadable, codes);
+        Assert.Contains(LibraryPlaybackService.PlaybackStartErrorMediaUnreadable, codes);
 
-        var operation = OpenApiSpec.ReadOperationText("POST /api/play/{itemId}");
+        var operation = OpenApiSpec.ReadOperationText("POST /api/playback/sessions");
         Assert.NotEmpty(operation);
         var undocumented = codes.Where(code => !operation.Contains(code, StringComparison.Ordinal)).ToList();
-        Assert.True(undocumented.Count == 0, $"Play error codes missing from POST /api/play/{{itemId}}: [{string.Join(", ", undocumented)}].");
+        Assert.True(undocumented.Count == 0, $"Start error codes missing from POST /api/playback/sessions: [{string.Join(", ", undocumented)}].");
     }
 
     [Fact]

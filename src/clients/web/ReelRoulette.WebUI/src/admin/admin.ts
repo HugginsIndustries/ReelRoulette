@@ -35,6 +35,9 @@ type BackupSettingsSnapshot = Schemas["BackupSettingsSnapshot"];
 type BackupSettingsUpdateRequest = Schemas["BackupSettingsUpdateRequest"];
 type ResumeSettingsSnapshot = Schemas["ResumeSettingsSnapshot"];
 type ResumeSettingsUpdateRequest = Schemas["ResumeSettingsUpdateRequest"];
+type PlaybackSettingsSnapshot = Schemas["PlaybackSettingsSnapshot"];
+type PlaybackSettingsUpdateRequest = Schemas["PlaybackSettingsUpdateRequest"];
+type PlaybackDiagnosticsResponse = Schemas["PlaybackDiagnosticsResponse"];
 
 /** Admin's pages, its Admin and Activity tabs. */
 export const ADMIN_PAGES = ["admin", "activity"] as const;
@@ -59,6 +62,9 @@ export interface AdminData {
   refreshSettings: RefreshSettingsSnapshot | null;
   backup: BackupSettingsSnapshot | null;
   resume: ResumeSettingsSnapshot | null;
+  playback: PlaybackSettingsSnapshot | null;
+  /** The live playback sessions and the encode slots, read while the Activity tab shows; null before the first read. */
+  playbackDiagnostics: PlaybackDiagnosticsResponse | null;
 }
 
 export interface WebAccessValues {
@@ -175,6 +181,8 @@ export interface Admin {
   saveBackupSettings(changes: BackupSettingsUpdateRequest): Promise<boolean>;
   /** Saves the resume settings `changes` names, the server keeping the rest, answering whether they were saved. */
   saveResumeSettings(changes: ResumeSettingsUpdateRequest): Promise<boolean>;
+  /** Saves the playback settings `changes` names, the server keeping the rest, answering whether they were saved. */
+  savePlaybackSettings(changes: PlaybackSettingsUpdateRequest): Promise<boolean>;
 }
 
 export interface AdminOptions {
@@ -224,7 +232,9 @@ const EMPTY_DATA: AdminData = {
   refresh: null,
   refreshSettings: null,
   backup: null,
-  resume: null
+  resume: null,
+  playback: null,
+  playbackDiagnostics: null
 };
 
 export function createAdmin({ api, controlAccess, dialogs, notifications, device, connection, logHeldMax, tagCatalog }: AdminOptions): Admin {
@@ -243,8 +253,19 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   const transfer = createLibraryTransfer({ control, dialogs, done, failed });
 
   /** The Log Viewer reads the log while admin shows its Activity tab, and not while it asks for the token again. */
-  function syncLogViewer(): void {
-    logViewer.setActive(open.peek() && page.peek() === "activity" && !regaining);
+  let diagnosticsTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** The Activity tab's reads, the Log Viewer's and the playback sessions', which go on while the tab shows. */
+  function syncActivity(): void {
+    const active = open.peek() && page.peek() === "activity" && !regaining;
+    logViewer.setActive(active);
+    if (active && diagnosticsTimer === null) {
+      void loadPlaybackDiagnostics();
+      diagnosticsTimer = setInterval(() => void loadPlaybackDiagnostics(), STATUS_POLL_MS);
+    } else if (!active && diagnosticsTimer !== null) {
+      clearInterval(diagnosticsTimer);
+      diagnosticsTimer = null;
+    }
   }
 
   function set(patch: Partial<AdminData>): void {
@@ -273,10 +294,10 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     if (regaining || !open.peek()) return;
     regaining = true;
     stopPolling();
-    syncLogViewer();
+    syncActivity();
     const allowed = await controlAccess.ensure(OPEN_FAILED);
     regaining = false;
-    syncLogViewer();
+    syncActivity();
     if (!open.peek()) return;
     if (allowed) {
       startPolling();
@@ -338,6 +359,33 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
   async function loadResumeSettings(): Promise<void> {
     try {
       set({ resume: await control.get("/api/resume/settings") });
+    } catch (error) {
+      failed(OPEN_FAILED, error);
+    }
+  }
+
+  let readingDiagnostics = false;
+
+  /**
+   * The playback sessions. A tick that comes while a read is still out, as over a slow connection, asks for nothing, so
+   * no late answer takes the place of a newer one.
+   */
+  async function loadPlaybackDiagnostics(): Promise<void> {
+    if (readingDiagnostics) return;
+    readingDiagnostics = true;
+    try {
+      set({ playbackDiagnostics: await control.get("/control/playback/diagnostics") });
+    } catch (error) {
+      // The card keeps its last read until the next one.
+      failed(OPEN_FAILED, error, true);
+    } finally {
+      readingDiagnostics = false;
+    }
+  }
+
+  async function loadPlaybackSettings(): Promise<void> {
+    try {
+      set({ playback: await control.get("/api/playback/settings") });
     } catch (error) {
       failed(OPEN_FAILED, error);
     }
@@ -429,6 +477,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       loadRefreshSettings(false),
       loadBackupSettings(),
       loadResumeSettings(),
+      loadPlaybackSettings(),
       transfer.loadBackups(false)
     ]);
   }
@@ -452,7 +501,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       transfer.cancelImport();
       open.value = false;
     });
-    syncLogViewer();
+    syncActivity();
   }
 
   /** Sends an update action and takes the update status it answers; a refused action shows its reason. */
@@ -512,7 +561,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
       if (!(await controlAccess.ensure(OPEN_FAILED))) return;
       open.value = true;
       startPolling();
-      syncLogViewer();
+      syncActivity();
       await loadAll();
     },
 
@@ -524,7 +573,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         if (next !== "admin") layout.setEditing(false);
         page.value = next;
       });
-      syncLogViewer();
+      syncActivity();
     },
 
     async refreshStatus() {
@@ -750,6 +799,13 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         async () => set({ resume: await control.post("/api/resume/settings", changes) }),
         "Saving resume settings failed",
         "Resume settings saved."
+      ),
+
+    savePlaybackSettings: (changes) =>
+      saveSettings(
+        async () => set({ playback: await control.post("/api/playback/settings", changes) }),
+        "Saving playback settings failed",
+        "Playback settings saved."
       )
   };
 }

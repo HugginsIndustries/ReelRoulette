@@ -1,4 +1,4 @@
-import { PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout } from "../api/serverRequest";
+import { PLAYBACK_REQUEST_TIMEOUT_MS, refusalError, UnauthorizedError, withTimeout, type HttpStatusError } from "../api/serverRequest";
 import { errorType } from "../logging/relayLogLines";
 import { basenameFromPath } from "./nowPlaying";
 
@@ -48,8 +48,13 @@ export function skipText(failure: SkippedFailure): string {
   return failure === "format" ? "Skipped a file this browser can't play." : "Skipped a missing file.";
 }
 
+/** The code of the server's answer for a remux or transcode stream it can't make, such as with an ffmpeg without libx264. */
+export const STREAM_FAILED_CODE = "playback_stream_failed";
+
 export type MediaProbeResult =
   | { outcome: MediaFailure; statusCode: number }
+  /** The server can't make the stream, and `refusal` says why. */
+  | { outcome: "streamFailed"; statusCode: number; refusal: HttpStatusError }
   /** The server asked for pairing, whose prompt is the only signal. */
   | { outcome: "unauthorized" }
   | { outcome: "unreadable"; timeoutMs: number }
@@ -57,9 +62,10 @@ export type MediaProbeResult =
   | { outcome: "unreadable"; error: string };
 
 /**
- * Asks the server about a file whose media failed, with a one-byte range request to its media URL through `send`, the
- * app's request helper, and reads only the answer's status. A success means the server has the file and this browser
- * can't play its format, a 404 that it is missing, and any other answer, or none in time, that it couldn't load.
+ * Asks the server about a file whose media failed, with a one-byte range request to its media URL, or its stream's
+ * playlist, through `send`, the app's request helper, and reads the answer's status. A success means the server has the
+ * file and this browser can't play its format, a 404 that it is missing, a 503 with `STREAM_FAILED_CODE` that the server
+ * can't make its stream, whose reason it reads, and any other answer, or none in time, that it couldn't load.
  */
 export async function probeMedia(
   send: typeof fetch,
@@ -80,9 +86,16 @@ export async function probeMedia(
     return { outcome: "unreadable", error: errorType(answer.error) };
   }
   const response = answer.value;
+  const statusCode = response.status;
+  if (statusCode === 503) {
+    const refusal = await refusalError(response);
+    if (refusal.code === STREAM_FAILED_CODE) {
+      return { outcome: "streamFailed", statusCode, refusal };
+    }
+    return { outcome: "unreadable", statusCode };
+  }
   // Only the status is read; the byte isn't needed.
   void response.body?.cancel().catch(() => {});
-  const statusCode = response.status;
   if (statusCode === 200 || statusCode === 206) {
     return { outcome: "format", statusCode };
   }

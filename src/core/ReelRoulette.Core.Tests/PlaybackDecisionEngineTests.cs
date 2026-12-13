@@ -21,6 +21,8 @@ public sealed class PlaybackDecisionEngineTests
         var cases = fixture.RootElement.GetProperty("cases").EnumerateArray().ToList();
         Assert.NotEmpty(cases);
 
+        // Every case that decides otherwise, so a rule's change shows each case it changes.
+        var mismatches = new List<string>();
         foreach (var testCase in cases)
         {
             var name = testCase.GetProperty("name").GetString();
@@ -28,7 +30,7 @@ public sealed class PlaybackDecisionEngineTests
             var probe = testCase.GetProperty("probe").GetString() is { } probeName ? probes[probeName] : null;
             var extension = testCase.GetProperty("extension").GetString();
             var clientHints = hints[testCase.GetProperty("hints").GetString()!];
-            var directPlaybackFailed = testCase.GetProperty("directPlaybackFailed").GetBoolean();
+            var playbackFailed = testCase.GetProperty("playbackFailed").GetBoolean();
             var keyframeIndexUnreadable = testCase.TryGetProperty("keyframeIndexUnreadable", out var unreadable) && unreadable.GetBoolean();
             var copies = testCase.TryGetProperty("copies", out var copied)
                 ? copied.EnumerateArray().Select(stream => stream.GetString()).ToHashSet()
@@ -40,12 +42,18 @@ public sealed class PlaybackDecisionEngineTests
                 copies.Contains("video"),
                 copies.Contains("audio"));
 
-            var first = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed, keyframeIndexUnreadable);
-            var again = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, directPlaybackFailed, keyframeIndexUnreadable);
+            var first = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, playbackFailed, keyframeIndexUnreadable);
+            var again = PlaybackDecisionEngine.Decide(mediaType, probe, extension, clientHints, playbackFailed, keyframeIndexUnreadable);
 
-            Assert.True(expected == Names(first), $"{name}: expected {expected}, got {Names(first)}.");
+            if (expected != Names(first))
+            {
+                mismatches.Add($"{name}: expected {expected}, got {Names(first)}.");
+            }
+
             Assert.Equal(first, again);
         }
+
+        Assert.True(mismatches.Count == 0, string.Join(Environment.NewLine, mismatches));
     }
 
     [Fact]

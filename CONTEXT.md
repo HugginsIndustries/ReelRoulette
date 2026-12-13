@@ -60,12 +60,13 @@ ReelRoulette is a thin-client, API-first system:
   - A place saved longer ago than the retention isn't read, and each save that writes removes it.
   - While resume is off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
   - Removing an item, or its source, removes its place.
-  - `POST /api/resume/save` saves a place, and the Library's items and a play's answer carry it, while a random pick's answer has none, since it starts from the beginning. `docs/api.md` describes the routes.
+  - `POST /api/resume/save` saves a place, and the Library's items and a session start's answer carry it, while a random pick's answer has none, since it starts from the beginning. `docs/api.md` describes the routes.
   - A settling save that saved a place, as when a video is paused or left, and any save that cleared one publish `resumePositionChanged`, so every device's Library tiles can follow, while the throttled saves as a video plays publish nothing.
   - The resume settings have their own route pair, `/api/resume/settings`, open without a library as the other settings' are, and a change publishes nothing.
   - `POST /api/resume/clear` clears the named videos' places, apart from their playback stats, which clear-stats clears without touching places, and publishes `resumePositionsCleared`, or `resyncRequired` past 1,000 items.
 - The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
-  - A library play and a history step of a video start at the place their play's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
+  - A library play and a history step of a video start at the place their session start's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
+  - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, with a `playback=resume-jump` line. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.
   - Once a video has played, the player saves its place every 10 s of its time, either way, so a seek saves at once, without settling, one save at a time, each video's latest place waiting its turn and a save unanswered after 10 s giving way, and saves it settling as it pauses, by the user or Auto-Pause, as it is left for another play or Stop, as it ends, at its end, and as the page goes or its tab hides, sent with `keepalive`.
   - A looping video saves by the same rules: a save in its end window clears its place as a finish does, and after a loop its saves record where it is again.
   - Nothing is saved for a photo, for a video of unknown length, while Don't record plays is on or the profile's values haven't loaded, or while the server runs without a library.
@@ -272,13 +273,13 @@ ReelRoulette is a thin-client, API-first system:
   - A tag's delete or merge changes its items, its visibility, and every preset's and profile's filter in one write.
   - A category's delete moves its tags to Uncategorized, merging each into a tag of its name there, and removes its id from stored filters' match modes and stored randomization settings, in one write.
   - Names compare by one fold, trimmed and lower-cased one character at a time, in the server and the WebUI alike, which `shared/fixtures/tag-name-fold.json` locks; tag and category names sort by it too.
-- `POST /api/play/{itemId}` (persisted library **id** only) returns `PlaybackItemResponse`, the item a random pick carries, with a fresh media URL, and records no play; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
-  - The play read is that item and its source.
-  - Direct play does not block blacklisted items.
+- Every play starts a fresh playback session through `POST /api/playback/sessions` (persisted library **id** only), which answers the session and its item, the one a random pick carries, with where the video was left, and records no play; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
+  - The session start reads that item and its source.
+  - It does not block blacklisted items.
 - A play counts once its media starts: the WebUI records it through `POST /api/record-playback` as the video first plays or the photo loads, once per play, for a library play, a history step, a random pick, and an Insert pick alike, so a file that fails to load counts none.
   - A loop, a repeat from the end, the player's recovery, the recheck after a `404`, and a reload's reopen count no further play.
-- Media tokens, from `POST /api/random`, `POST /api/play/{itemId}`, and playback sessions, last while a response on them is open and for an hour after their last use, and the server keeps at most 1,000, dropping the one unused the longest past that, with a `last.log` entry giving how many it dropped, and removes expired ones each minute. An expired token gets `404` from `GET /api/media/{token}`, as an unknown one does, and so does an expired session from `GET /api/playback/sessions/{playbackSessionId}`.
-- `POST /api/play/{itemId}` and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on play), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
+- Media tokens, one for each playback session, last while a response on them is open and for an hour after their last use, and the server keeps at most 1,000, dropping the one unused the longest past that, with a `last.log` entry giving how many it dropped, and removes expired ones each minute. An expired token gets `404` from `GET /api/media/{token}`, as an unknown one does, and so does an expired session from `GET /api/playback/sessions/{playbackSessionId}`.
+- A session's start and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on the start), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
 - Filters can keep only files a browser can play: `onlyBrowserPlayable` keeps photos and the videos whose file name ends in `.mp4`, `.m4v`, or `.webm`, in the library query, its counts, and random selection. The scan adds `.m4v` and `.webm` files with the other supported video and photo types.
 - Filters can keep only unrated items, or items rated at or above a minimum: `onlyUnrated` keeps items with no rating, and `minRating`, in stars, keeps items rated at or above it, so it leaves unrated items out, in the library query, its counts, and random selection. The library query also sorts by `Rating`, with an unrated item as 0 stars.
 - Filters can keep items by their date added, their date created, the file's modified time, and their release date:
@@ -332,7 +333,7 @@ ReelRoulette is a thin-client, API-first system:
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
 - Unified refresh pipeline: stage/status projection, a name sort key stage that fills missing keys and recomputes every key after a key version change, thumbnail generation, a **probe** stage and a **loudness** scan via **ffprobe**/**ffmpeg**, and server-scheduled **auto-refresh**.
-  - The probe stage reads each video's formats and duration with one ffprobe call, and the catalog keeps the fields a playback decision needs with the duration: the container's format, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, transfer, channels, and sample rate, without cover art or any stream's tags.
+  - The probe stage reads each video's formats and duration with one ffprobe call, and the catalog keeps the fields a playback decision needs with the duration: the container's format, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, transfer, channels, and sample rate, and each subtitle and data stream's codec and tag, without cover art or any stream's tags.
   - It probes each video without a probe result, or whose file's size or write time changed since its result was read, so a video replaced at the same path gets its new duration, and its new thumbnail's frames from it, and the first refresh after the upgrade that added probe results probes every video once.
   - The loudness scan measures integrated loudness and true peak with `ebur128`, one video at a time, stores no value where it measured none, counts a track it measures as digital silence, at the -70 LUFS floor with no peak, as no audio, the same as a file without an audio track, and records the loudness analysis version, so a video with audio scanned under an older version is scanned again.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
@@ -347,15 +348,26 @@ ReelRoulette is a thin-client, API-first system:
   - Clients send refresh **settings** (for example enable/interval) and consume library state via API/SSE only (no authoritative client-side refresh stages or local ffprobe for catalog duration).
 - The server decides how an item plays in a browser (`PlaybackDecisionService`): directly, through a remux, or through a transcode, with the delivery and a reason, from the video's probe result and the browser's hints, and logs each decision to `last.log` without file names or paths.
   - A video without a probe result, or whose file's size or write time changed since its result was read, is probed when it plays, at once beside any refresh probes, and its result and duration are stored.
-  - A decision request that says direct playback failed decides a transcode, and nothing remembers it, so the next play of the file tries direct playback again.
-  - A remux copies the video and audio into the stream, and a transcode copies whichever the browser decodes and encodes the other. Copying the video needs the file's keyframe index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, which the server reads itself, so a file without one, such as an MKV without Cues, transcodes instead.
+  - A session request that says the browser failed to play the item's last session decides a transcode, and nothing remembers it, so the next play of the file decides again.
+  - A remux copies the video and audio into the stream, and a transcode copies whichever the browser decodes and encodes the other.
+    - A stream copies audio only when it's AAC of at most 5.1, AC-3, E-AC-3, or FLAC, the audio Apple lists for HLS, in every browser. Other audio, such as Opus, MP3, Vorbis, and 7.1 AAC, is encoded as stereo AAC, so a file that would remux transcodes only its audio, with the reason `audioNotCopyable`.
+    - Copying the video needs the file's keyframe index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, which the server reads itself, so a file without one, such as an MKV without Cues, transcodes instead.
+  - A file with a VobSub subtitle track plays as a remux, or a transcode when a stream can't be copied, even where the browser plays its container and codecs, since Safari hung on MP4s with one; a stream leaves subtitles out.
   - Its rules and the hints' keys are in the playback README, `src/core/ReelRoulette.Core/Playback/README.md`.
-  - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, refused as a play is, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL, named by the session's id, and a remux or transcode session's is an HLS playlist beneath it. A session records no play, and it lasts as its media token does.
-  - The server serves a remux or transcode session's stream, which the WebUI doesn't play: an HLS playlist listing every segment up front, and fragmented MP4 segments from one file an ffmpeg run writes, each served once it's whole.
+  - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL, named by the session's id, and a remux or transcode session's is an HLS playlist beneath it. A session records no play, and it lasts as its media token does.
+  - A session names its client's page, the WebUI's tab, and ends the remux and transcode sessions from that page's starts that arrived before it, stopping their conversions, so a device skipping through videos keeps one conversion going, not one for each video. It leaves the page's direct sessions.
+  - A start that arrived before one of its page's live sessions, as a slow start that probes its video does when Next is pressed again meanwhile, ends its own session at once, leaving the newer one's conversion.
+  - The server serves a remux or transcode session's stream: an HLS playlist listing every segment up front, and fragmented MP4 segments from one file an ffmpeg run writes, each served once it's whole.
+  - A run that copies the video stops once it's 5 minutes past the newest segment the player asked for, keeping what it wrote, and starts again where the player asks past it, so a full buffer doesn't have it copy the rest of a film.
   - A stream that encodes the video, as H.264 within 1080p, lists 6-second segments, and its run starts at the first segment asked for and again where a seek lands. Audio that isn't copied is encoded as stereo AAC.
-  - A remux, or a transcode that copies the video, lists a segment at each keyframe 6 s or more after the last, from the keyframe index, and its run goes once from the start. HEVC is tagged `hvc1`, as Apple asks.
+  - A request that would start a run again elsewhere waits 100 ms first, and the requests a player sends at once start one run between them, so a resume, for which Safari asks for its segment and then the one before, starts one run.
+  - A remux, or a transcode that copies the video, lists a segment at each keyframe 6 s or more after the last, from the keyframe index, and its run starts again where a seek lands too, at that segment's keyframe. HEVC is tagged `hvc1`, as Apple asks, and copied AC-3 or E-AC-3 audio is written with its setup in the init segment, which Safari needs to play it.
+  - Streams leave out the video's chapters, which would be a track of their own beside the video and audio.
   - Its files are in `streams/`, beside the thumbnails, in the local data folder or under `REELROULETTE_DATA_DIR`, and go when the session ends, when the server stops, and at start for any a crash left.
   - A server whose ffmpeg has no libx264, for a stream that encodes the video, or can't run it, fails the stream with a reason, and a `last.log` warning without the file's name or path.
+  - The server encodes the video of at most `maxConcurrentVideoEncodes` streams at once, from `core-settings.json`'s `playback` group, 2 by default, from 1 to 16. A stream past it waits its turn, and fails with a reason saying so after a minute. A stream that copies the video never waits, and a seek within a stream takes over its run's slot while that run still encodes, waiting like any request once it has finished.
+  - The limit has its own route pair, `/api/playback/settings`, open without a library as the other settings' are, and a change applies at once and publishes nothing.
+  - `GET /control/playback/diagnostics`, a control route beside `/control/status`, lists the live playback sessions, the most recently used first, each with its item, mode, reason, client and page, last use, and what its stream is doing, with how many encodes run and how many wait. It reads no library, so it answers without one.
 - Movies take their metadata from TMDB, in a refresh's `tmdbMetadata` stage, after the name sort keys, and through `POST /api/library/tmdb-fetch`, which fetches the named items' movies whatever their fetch state.
   - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`, so an extra in a subfolder of a movie's folder isn't one. Its edition is the `{edition-X}` in its file name.
   - A refresh fetches a movie never fetched, whose path now names another TMDB id or edition, or fetched more than six months ago.
@@ -401,7 +413,7 @@ ReelRoulette is a thin-client, API-first system:
   - A startup error shows its message as text.
     - It ends with what to try: reload the page, or check that the ReelRoulette server is running.
 - Session-aware identity propagation (`clientId`/`sessionId`) through API + SSE paths.
-- Core playback/control/tag workflows aligned with server-authoritative behavior. A favorite or blacklist answer shows on the player's buttons only while the item it was for still plays, and each play answer's favorite, blacklist, and rating decide its item's, so an item played again shows the server's; on `resyncRequired` the player reads the playing item again (`POST /api/library/item`), taking its favorite, blacklist, and rating.
+- Core playback/control/tag workflows aligned with server-authoritative behavior. A favorite or blacklist answer shows on the player's buttons only while the item it was for still plays, and each session start's favorite, blacklist, and rating decide its item's, so an item played again shows the server's; on `resyncRequired` the player reads the playing item again (`POST /api/library/item`), taking its favorite, blacklist, and rating.
 - One random pick at a time: a press while one is waiting sends nothing.
   - A pick the server does not answer within 10 seconds is cancelled, shows "Random selection failed: The server didn't answer in time." in the in-app notice, and relays a `playback=random-pick-timeout` line to `last.log`.
   - A pick that answers after the user started another play since it was last asked for is dropped, and relays a `playback=random-pick-stale` line.
@@ -417,7 +429,7 @@ ReelRoulette is a thin-client, API-first system:
   - Fullscreen and Enhanced audio stay as they are.
 - A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from one `sessionStorage` entry, `rr_reload`, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
   - The page reads the entry once as it starts and drops it, so a restored tab reopens the place it kept as it hid, never an older one.
-  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through `POST /api/play/{itemId}`, counting no play, and relays a `playback=reopen` line.
+  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through a fresh session, counting no play, and relays a `playback=reopen` line.
   - The item starts the Next and Previous history, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
   - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
   - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves the player empty with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
@@ -437,8 +449,8 @@ ReelRoulette is a thin-client, API-first system:
 - Reconnecting… ends once the stream is open and a check reaches the server, and Running without a library once a check reports the library ready.
 - Nothing shows while the server asks for pairing.
 - A media load's wait ends on its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, never by a timeout, and buffering partway through a video doesn't count.
-  - After its error it lasts until the server's answer has stopped the player, skipped the file, or given it a fresh media URL.
-  - A history step's wait for its fresh media URL lasts until the server answers, through Auto-Pause.
+  - After its error it lasts until the server's answer has stopped the player, skipped the file, or started a fresh session.
+  - A random pick's or history step's wait for its session lasts until the server answers, through Auto-Pause.
 - It stays clear of the corner buttons on both sides and ends a long state in an ellipsis.
   - On a player narrower than 600 px, which the page measures and marks with `is-narrow` on the player column, it sits below them.
 - Each state relays its text to `last.log` once when it starts showing, and a refresh once per stage.
@@ -534,15 +546,34 @@ ReelRoulette is a thin-client, API-first system:
 
 #### A file whose media fails
 
-- A video that had played first gets a fresh media URL through `POST /api/play/{itemId}`, counting no play, and plays on from where it was, paused if it was paused then or while it waited and playing otherwise, waiting for the connection when the server can't be reached.
-  - This recovers a video whose media token expired or a server restart dropped, and again after the video has played since, while a fresh URL that fails before it plays goes on to the request below.
-  - While a fresh URL loads, here or after the `404` below, a canvas over the video holds its last picture until the new source plays, or shows its place while paused, so the picture doesn't cut to black. A video with no picture yet holds none.
+- A video playing its file directly whose metadata hasn't loaded within 10 s fails as its element's error would, with a `playback=video-load-timeout` line, since a browser can hang on a file it doesn't play without an error.
+  - A stream that copies the video, which the session's `encodesVideo` says, fails the same way, with a `playback=video-start-timeout` line, once it hasn't played where it starts within 10 s, its resume seek done, or, while Auto-Pause or the user holds it, can't play there. Its retry is a stream that encodes the video.
+  - A stream that encodes the video has no such limit, since its first segment may wait for an encode slot and the encode.
+- A video that had played first starts a fresh session, counting no play, and plays on from where it was, paused if it was paused then or while it waited and playing otherwise, waiting for the connection when the server can't be reached.
+  - This recovers a video whose media token expired or a server restart dropped, and again once the video has played since and fails more than 10 s from where its last fresh session played on, as a second restart would.
+  - A stream the server refused with a `503`, as when its wait for an encode slot ran out, goes straight to the request below, since a fresh session would only wait again.
+  - A fresh session that fails before it plays, or a video that fails again within 10 s of where one played on, goes on to the request below, so a file that breaks at one place plays on once through the server's conversion, and stops on its message or is skipped only if that fails too, rather than recovering without end.
+  - While a fresh session's stream loads, here or after the `404` below, a canvas over the video holds its last picture until the new source plays, or shows its place while paused, so the picture doesn't cut to black. A video with no picture yet holds none.
 - Otherwise the player keeps Loading… up and asks the server about the file with a `Range: bytes=0-0` request to its media URL, 10 s at most:
-  - `200` or `206` means this browser can't play its format ("This video's format (.mkv) isn't supported in this browser."), `404` that it is missing ("Video file not found."), and any other answer or none that it couldn't load ("This video couldn't load. The server may be waiting on a slow or disconnected drive or share."), each with a photo form.
-  - The server answers a media token that expired or a restart dropped with `404` too, so a `404` for a media URL not renewed since the media last played first asks `POST /api/play/{itemId}`: its `404` alone means missing, and a fresh URL plays on.
+  - For a video not yet retried, `200` or `206` starts a retry: a fresh session whose start says playback failed, so the server transcodes the video, playing from where it failed, or, when it failed before its metadata loaded, from its resume position or a reload's place. The retry counts the play once it starts if the video never had, and every fresh session the video gets after it says playback failed too.
+  - A retry's `200` or `206`, or a photo's, means this browser can't play its format ("This video's format (.mkv) isn't supported in this browser."), `404` that it is missing ("Video file not found."), and any other answer or none that it couldn't load ("This video couldn't load. The server may be waiting on a slow or disconnected drive or share."), each with a photo form.
+  - `503` with code `playback_stream_failed` means the server can't make the video's stream, such as with an FFmpeg that has no H.264 encoder, or one whose request waited more than a minute for an encode slot or its segment, which its playlist then answers too: the player stops on "Playback failed" with the server's reason, without skipping, and a reload's reopen leaves the player empty instead.
+  - The server answers a media token that expired or a restart dropped with `404` too, so a `404` for a stream not renewed since the media last played first starts a fresh session: its start's `404` alone means missing, and its stream plays on.
 - Autoplay, Next, Previous, and random picks skip a file this browser can't play or a missing one in the same direction with a Skipped files popup, up to ten in a row.
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
-- Every step through the history, by Next, Previous, autoplay, or a skip, gets a fresh media URL through `POST /api/play/{itemId}`, and counts its play once its media starts, except while the server runs without a library, when the step plays the entry's kept URL and counts nothing.
+- A random pick starts its session once it joins the history, as the last item unloads, and every step through the history, by Next, Previous, autoplay, or a skip, starts a fresh one, each counting its play once its media starts, except while the server runs without a library, when the step plays the entry's kept stream and counts nothing.
+- A session's start waits 20 s at most, longer than the other playback requests' 10 s, since the server may probe the video and read its keyframe index first.
+- The first session start of a page sends the browser's hints, read from `canPlayType`, and relays them once in a `playback=playback-hints` line, as the contract's keys, or `none`.
+- Each session start names the browser's client id and the tab's session id, as the event stream does.
+- A remux or transcode session's HLS playlist plays as the video's source where `canPlayType("application/vnd.apple.mpegurl")` says the browser plays HLS, as Safari does, and through hls.js's light build elsewhere, such as Firefox (`src/playback/videoSource.ts`, `src/playback/hlsStream.ts`).
+  - hls.js is a chunk of its own, loaded the first time a page's session start answers a stream that needs it, before that stream plays. A chunk that doesn't load fails the start, as one the server doesn't answer does, with a `playback=hls-load-failed` line.
+  - It loads segments from where the video starts, such as where it was left, and waits 70 s for a segment's answer to start, past the server's minute. It asks again after a server error, but not after the server's `503`, its refusal of a stream it can't make, such as one whose encode slots stayed busy, which fails the video at once.
+  - An error hls.js gives up on fails the video as its element's error does, with a `playback=hls-error` line giving hls.js's reason and the request's status.
+  - A new stream, Stop, a new element taking over the video, and the player's unmount each stop hls.js, so its requests and buffers go.
+  - Loop has the browser repeat a converted video, as it does a file.
+- A video that fails relays a `playback=video-onerror` line with the browser's `MediaError` code and message.
+- A video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, each relay a `playback=video-on{event}` line with its place, `readyState`, and the buffered ranges around the place (`src/playback/videoEventTrace.ts`).
+  - A play's events relay 8 lines at once, then one more every 10 s, and the line after any dropped says how many, so a stall writes a handful of lines.
 - The probe's `401` logs its route as `/api/media/{token}`.
 
 #### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
@@ -776,9 +807,9 @@ ReelRoulette is a thin-client, API-first system:
 
 - A star button left of favorite shows the playing item's rating, outlined while unrated and orange while rated, with the rating in stars, such as "3.5" or "3", in a badge at its top right that overlays the button, so it never moves an icon.
   - Its name and tooltip are "Rating", or "Rating, {rating}" while rated, such as "Rating, 3.5 stars".
-- The rating is Item Ratings' for the playing item, with the random or play response's `rating` as its read, so the star follows this device's change while it waits or is on its way, the server's answer, and `itemRatingChanged`.
+- The rating is Item Ratings' for the playing item, with the `rating` of the item its session start answers as its read, so the star follows this device's change while it waits or is on its way, the server's answer, and `itemRatingChanged`.
   - A rating the server confirms for the playing item, or an event brings for it, also becomes its read, as its favorite does, so the star keeps it through a resync.
-  - A history step's play answer gives it a new read, so it shows a change made while another item played.
+  - A history step's session start gives it a new read, so it shows a change made while another item played.
 - Pressing the star does nothing while nothing plays or while the server asks for pairing.
 - Otherwise it opens the rating's popover, the Info tab's five stars (`src/ui/RatingStars.tsx`), named Rating, at the player's center, where the volume indicator shows, with no background: empty stars white and set stars orange, each glyph with the corner buttons' drop shadow as a text shadow.
   - The stars work as the Info tab's do, built anew each time the popover opens.
@@ -1004,6 +1035,7 @@ ReelRoulette is a thin-client, API-first system:
   - Restore…, on the row or in its menu by right-click or a long press, asks "Restore the backup from {label}? The current library is kept aside until the backup opens." with a red Restore, sends `POST /api/library/import` with the backup's name, and pops up "Restored the backup from {label}."; a failure shows "Restoring the backup from {label} failed: {reason}" in the notice.
   - Restore… works without a library, and is disabled as Import Library… is, with "A refresh is running.", "An import is running.", or "A restore is running.".
 - Resume holds Resume videos where they were left, Start window and End window (0–50 %), Minimum length (0–600 minutes), and Keep places for (1–3650 days), each flagged outside its range, and Save sends `POST /api/resume/settings` with only the fields that changed, popping up "Resume settings saved.".
+- Playback holds Videos encoded at once (1–16), flagged outside its range, with the hint "Videos past this wait their turn to start. Lower it if playback stutters while several devices play.", and Save sends `POST /api/playback/settings` with the value when it changed, popping up "Playback settings saved.".
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
 - Sources (`folder`), a list card placed after Backups and before TMDB, lists every source from the library's stats, in the Filter tab's order, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", followed by " · Videos only" or " · Photos only" when it takes only one type and " · Movies" when it holds movies, and Edit (`edit_note`, "Edit source").
   - The card's heading has two icon buttons: Refresh sources (`sync`), which starts a refresh of the whole library, which the player's indicator and the bell's list show, disabled as Refresh Now is; and Add source (`add`), which opens Add Source, disabled without a library. Each tooltip names it, or says why it's disabled.
@@ -1037,8 +1069,11 @@ ReelRoulette is a thin-client, API-first system:
   - The footer says "{n} files to delete from {n} groups; Keep All groups are left as they are." or "Keep All everywhere: nothing will be deleted.", with Cancel and a red Delete {n} Files, disabled while nothing would be deleted.
   - Delete asks "This permanently deletes the duplicate files you didn't keep from disk." with the groups to process and the files to delete, with a red Delete {n} Files, sends `POST /api/duplicates/apply` with the groups that keep a file, goes back to admin, and pops up "Deleted {n} duplicate files."; files it didn't delete show in the notice by name with the server's reasons.
   - The back arrow, Cancel, and Android's back gesture go back to admin, deleting nothing, and closing admin ends review.
-- Activity has the Log Viewer on the left, filling the window's height, beside Connected clients above API events in a 360 px column, each filling half of it; on a window narrower than 900 px the three stack, the Log Viewer first, each with a height of its own.
+- Activity has the Log Viewer on the left, filling the window's height, beside Connected clients, Playback sessions, and API events in a 360 px column, each filling a third of it; on a window narrower than 900 px the four stack, the Log Viewer first, each with a height of its own.
   - Connected clients lists each event stream's client id with its operating system from its user agent, its type, address, and connection time ("HH:MM" today, "MM-DD HH:MM" for another day, each with seconds while Show seconds is on), without the session id, and the counts of API sessions, control sessions, and event streams; Copy copies the rows.
+  - Playback sessions lists the server's live playback sessions, the most recently used first, each by its item's name as the Library shows it, with its mode and why ("Transcode (video codec not playable)"), what its conversion is doing (Not started, Waiting for a slot, Converting, Paused ahead of playback, Converted, or Failed; none for a direct session), the device that started it, named as Connected clients names its page while that page is connected, and when it was last used, without session ids.
+    - Its counts are the encodes running of the limit, those waiting for a slot, and the sessions, and Copy copies the rows.
+    - It reads the sessions as Activity shows and every 3 seconds while it does, with or without a library, and a tick that comes while a read is still out asks for nothing, so a late answer never replaces a newer one.
   - API events lists each incoming request's time, method, and path, and each outgoing response's status or event-stream event, each box with a menu whose Copy copies all of it.
 - The Log Viewer (`src/admin/logViewer.ts`, `src/ui/LogViewer.tsx`) reads the entries in `last.log` and its archives through `GET /control/log-viewer`, which filters them and answers a page at a time, newest first. Lines v0.15.0 wrote don't show.
   - It reads the newest 200 matching entries each time Activity shows and each time a filter changes, typing in Component or Search waiting 300 ms first.
@@ -1062,7 +1097,7 @@ ReelRoulette is a thin-client, API-first system:
 
 - Current file, then Selected file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `info.exactTimes`.
 - The header's now-playing name, the item's title or else its file name without the extension, opens the panel on it with a click, and its tooltip is the full name, then "Show info".
-  - It follows a title change from `itemMetadataChanged`, a history step's play answer, and the player's read after a resync, which keep the playing item's title in place, the last two with its path, so after a source's folder moves, Copy path in the player's and the header's menus and the Info tab's path follow it (`src/playback/playingDetails.ts`).
+  - It follows a title change from `itemMetadataChanged`, a history step's session start, and the player's read after a resync, which keep the playing item's title in place, the last two with its path, so after a source's folder moves, Copy path in the player's and the header's menus and the Info tab's path follow it (`src/playback/playingDetails.ts`).
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing."
   - Otherwise it shows the playing item's title, or else its file name without the extension, and the file's full path, each with a menu of the file items, whose Copy title copies the name shown and Copy name the whole file name, as Context menus below describes.
@@ -1231,7 +1266,7 @@ ReelRoulette is a thin-client, API-first system:
   - Show names on tiles, off by default and kept as `appearance.tileNames`, with the hint "Hovering a tile shows its name either way."
   - Show movie posters, on by default and kept as `appearance.moviePosters`, which the Library keeps, with the hint "Movie tiles show their TMDB poster in place of a frame of the video."
   - Show seconds, off by default and kept as `appearance.showSeconds`, with the hint "Adds seconds where times are shown."
-    - It adds them to the bell's list and, in admin, the Library refresh line, the import line, the backups, and Connected clients, Copy included.
+    - It adds them to the bell's list and, in admin, the Library refresh line, the import line, the backups, Connected clients, and Playback sessions, Copy included.
     - API events, the Log Viewer, and the Info tab's exact times always show seconds.
 - Notifications has Show popups, with its hint, and Popup settings, a group that opens and closes from its summary with a chevron, starts closed on each page load, and is disabled while Show popups is off.
   - It holds Show popups for, the five kinds each with its hint, Position, Show in fullscreen, and Show for, 3, 5, or 10 seconds.
@@ -1581,7 +1616,7 @@ ReelRoulette is a thin-client, API-first system:
   - Auto Tag's status is empty.
   - The preset dropdown keeps "Loading…".
   - Nothing pops up for it.
-  - It sends one `last.log` line, "Unauthorized. Pair first. ({method} {route})", naming the request's route without the server, the query, an item, preset, or profile id, or a media token, such as "POST /api/play/{itemId}", "POST /api/presets/{presetId}/rename", or "POST /api/profiles/{profileId}/update", in place of the failure's, which the server refuses from a device that isn't paired, as it refuses the request, so the line doesn't reach `last.log`.
+  - It sends one `last.log` line, "Unauthorized. Pair first. ({method} {route})", naming the request's route without the server, the query, an item, preset, or profile id, or a media token, such as "POST /api/show-in-file-manager/{itemId}", "POST /api/presets/{presetId}/rename", or "POST /api/profiles/{profileId}/update", in place of the failure's, which the server refuses from a device that isn't paired, as it refuses the request, so the line doesn't reach `last.log`.
   - Pairing itself, whose 401 is a wrong token, says "Pairing failed: {the server's reason}", or "Pairing failed." without one, and one that couldn't reach the server "Pairing failed: Couldn't reach the server.".
 - When a refresh keeps a source's items because its folder listed no media files, a notice, once the refresh's source stage has finished, names each folder the page hasn't named yet, as the Filter tab labels its source, with the items kept, loading the source list when it hasn't loaded or lacks the source, and leaves out the folders of sources the active profile hides.
   - Its `last.log` line names no folder.
@@ -1672,9 +1707,10 @@ ReelRoulette is a thin-client, API-first system:
 - Search/sort persist across close/reopen and sort across a page refresh.
 - A new query resets grid scroll to the top.
 - Playback continues while open.
-- A click on a tile outside selection calls `POST /api/play/{itemId}` (persisted item **id**), closes the panel as the overlay on success, and starts returned media in the WebUI player, which counts the play once its media starts.
+- A click on a tile outside selection starts a playback session for it (persisted item **id**) while the playing item goes on, closes the panel as the overlay on success, and plays the session's stream in the WebUI player, which counts the play once its media starts.
+  - A failure of the playing item while the session starts waits for it: a refused or unanswered start lets the failure go on, and a started one drops it.
   - A refused play shows in the in-app notice, in its own words when it's about the file (404, 409, 415, or an unreadable file's 503).
-  - A play the server doesn't answer within 10 seconds is cancelled with "Playback failed: The server didn't answer in time.", and a tile clicked while one waits does nothing.
+  - A play the server doesn't answer within 20 seconds is cancelled with "Playback failed: The server didn't answer in time.", and a tile clicked while one waits does nothing.
 - Tile active state signed off in light/dark themes.
 - Selection: every tile has a check icon at its top left, a filled `check_circle` with the tooltip "Select" or "Deselect", beside the thumbnail rather than on it.
   - It works as in Google Photos.

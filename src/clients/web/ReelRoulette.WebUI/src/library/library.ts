@@ -1,11 +1,9 @@
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
 import type { ControlAccess } from "../api/controlAccess";
-import { requestPlayItem } from "../api/coreApi";
 import {
   errorText,
   noAnswerFailure,
   noticeRequestFailure,
-  PLAYBACK_REQUEST_TIMEOUT_MS,
   UnauthorizedError
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
@@ -15,6 +13,7 @@ import { randomLineText, spreadCategories } from "../random/randomOptions";
 import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
+import { SESSION_START_TIMEOUT_MS, startedItem } from "../playback/playbackSessions";
 import { createPlaybackTrace } from "../playback/playbackTrace";
 import type { Player } from "../playback/player";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
@@ -241,8 +240,8 @@ export interface LibraryOptions {
   profileLoader: Pick<ProfileLoader, "ensureLoaded">;
   /** The source list, which the Filters line counts and the kept-source notice names. */
   sources: SourceList;
-  /** Plays a chosen tile, and moves on, as Next does, after a delete removes the playing item. */
-  player: Pick<Player, "playCurrent" | "noteUserPlay" | "next">;
+  /** Starts a chosen tile's session and plays it, and moves on, as Next does, after a delete removes the playing item. */
+  player: Pick<Player, "startChoice" | "playCurrent" | "noteUserPlay" | "next">;
   /**
    * The in-app dialogs, for a play that fails, a refresh that kept a source's items, and the bulk actions' confirmations
    * and failures.
@@ -649,11 +648,11 @@ export function createLibrary(options: LibraryOptions): Library {
       if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
         return;
       }
-      const outcome = await requestPlayItem(api, itemId);
+      const outcome = await player.startChoice(itemId);
 
       if (outcome.kind === "timedOut") {
-        trace("warn", "library-play-timeout", { timeoutMs: PLAYBACK_REQUEST_TIMEOUT_MS });
-        const { text, logText } = noAnswerFailure("Playback failed", PLAYBACK_REQUEST_TIMEOUT_MS);
+        trace("warn", "library-play-timeout", { timeoutMs: SESSION_START_TIMEOUT_MS });
+        const { text, logText } = noAnswerFailure("Playback failed", SESSION_START_TIMEOUT_MS);
         void dialogs.notice(text, logText);
         return;
       }
@@ -672,17 +671,12 @@ export function createLibrary(options: LibraryOptions): Library {
         return;
       }
 
-      const data = result.response;
-      if (!data?.mediaUrl) {
-        void dialogs.notice("Playback failed.");
-        return;
-      }
-
+      const item = startedItem(result.started);
       // The file goes where Play behavior says: right after the playing item, or at the end. No entry is dropped.
       if (store.playBehavior.peek() === "insert") {
-        store.insertHistory(data);
+        store.insertHistory(item);
       } else {
-        store.appendHistory(data);
+        store.appendHistory(item);
       }
       panel.closeIfOverlay();
       trace("info", "library-play-success");

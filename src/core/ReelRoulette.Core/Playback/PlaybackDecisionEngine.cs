@@ -31,8 +31,8 @@ public enum PlaybackDecisionReason
     /// <summary>A photo always shows as it is.</summary>
     Photo,
 
-    /// <summary>The browser failed to play the file directly, which probe metadata can't foresee.</summary>
-    DirectPlaybackFailed,
+    /// <summary>The browser failed to play the item's last session, which probe metadata can't foresee.</summary>
+    PlaybackFailed,
 
     /// <summary>The video couldn't be probed, so the browser tries it as it is.</summary>
     NoProbeResult,
@@ -45,6 +45,17 @@ public enum PlaybackDecisionReason
 
     /// <summary>The browser decodes the codecs, but doesn't play their container.</summary>
     ContainerNotPlayable,
+
+    /// <summary>
+    /// The browser plays the container and decodes the codecs, but the file has a subtitle track a browser can hang on.
+    /// </summary>
+    SubtitleTrackNotPlayable,
+
+    /// <summary>
+    /// The browser decodes the codecs, but the video plays as a stream, for its container or a subtitle track, and the
+    /// stream copies its video but can't copy its audio as it is, so it encodes the audio.
+    /// </summary>
+    AudioNotCopyable,
 
     /// <summary>The browser plays the container and decodes the codecs.</summary>
     DirectPlayable
@@ -59,7 +70,11 @@ public sealed record PlaybackDecision(
     PlaybackDelivery Delivery,
     PlaybackDecisionReason Reason,
     bool CopiesVideo = false,
-    bool CopiesAudio = false);
+    bool CopiesAudio = false)
+{
+    /// <summary>Whether the play's stream encodes the video again: a remux or transcode that doesn't copy it.</summary>
+    public bool EncodesVideo => Mode != PlaybackMode.Direct && !CopiesVideo;
+}
 
 /// <summary>
 /// What the browser says it plays, as keys from <see cref="PlaybackMediaKeys"/>: the containers it plays as one file, and
@@ -86,7 +101,7 @@ public static class PlaybackDecisionEngine
         VideoProbe? probe,
         string? fileExtension,
         PlaybackClientHints hints,
-        bool directPlaybackFailed,
+        bool playbackFailed,
         bool keyframeIndexUnreadable = false)
     {
         if (mediaType == MediaTypeValue.Photo)
@@ -96,9 +111,9 @@ public static class PlaybackDecisionEngine
 
         // A file the browser rejected can have a container and codecs like one it plays, so only encoding both streams again
         // is sure to play.
-        if (directPlaybackFailed)
+        if (playbackFailed)
         {
-            return Transcode(PlaybackDecisionReason.DirectPlaybackFailed, copiesVideo: false, copiesAudio: false);
+            return Transcode(PlaybackDecisionReason.PlaybackFailed, copiesVideo: false, copiesAudio: false);
         }
 
         if (probe is null)
@@ -110,9 +125,9 @@ public static class PlaybackDecisionEngine
         var audioPlayable = probe.FirstAudio is not { } audio || Contains(hints.AudioCodecs, PlaybackMediaKeys.AudioCodec(audio));
 
         // A copied video can be cut only at its keyframes, so its segments are listed from the container's keyframe index.
-        var videoCopyable = videoPlayable && probe.FirstVideo is { } copiedVideo && PlaybackMediaKeys.CopiesIntoFmp4(copiedVideo) &&
+        var videoCopyable = videoPlayable && probe.FirstVideo is { } copiedVideo && PlaybackMediaKeys.CopiesIntoHls(copiedVideo) &&
                             !keyframeIndexUnreadable && PlaybackMediaKeys.KeepsKeyframeIndex(probe);
-        var audioCopyable = audioPlayable && (probe.FirstAudio is not { } copiedAudio || PlaybackMediaKeys.CopiesIntoFmp4(copiedAudio));
+        var audioCopyable = audioPlayable && (probe.FirstAudio is not { } copiedAudio || PlaybackMediaKeys.CopiesIntoHls(copiedAudio));
         if (!videoPlayable)
         {
             return Transcode(PlaybackDecisionReason.VideoCodecNotPlayable, copiesVideo: false, audioCopyable);
@@ -125,13 +140,30 @@ public static class PlaybackDecisionEngine
 
         if (!Contains(hints.Containers, PlaybackMediaKeys.Container(probe, fileExtension)))
         {
-            return videoCopyable && audioCopyable
-                ? new PlaybackDecision(PlaybackMode.Remux, PlaybackDelivery.HlsFmp4, PlaybackDecisionReason.ContainerNotPlayable, CopiesVideo: true, CopiesAudio: true)
-                : Transcode(PlaybackDecisionReason.ContainerNotPlayable, videoCopyable, audioCopyable);
+            return Converted(PlaybackDecisionReason.ContainerNotPlayable);
+        }
+
+        // Safari hung on MP4s with a VobSub track, loading nothing and reporting no error, so a file with one plays as a
+        // stream, which leaves its subtitles out.
+        if (probe.Streams.Any(stream => stream is { Kind: VideoProbeStreamKind.Subtitle, Codec: VobSubCodec }))
+        {
+            return Converted(PlaybackDecisionReason.SubtitleTrackNotPlayable);
         }
 
         return Direct(PlaybackDecisionReason.DirectPlayable);
+
+        // A stream copies both when it can, since a remux costs far less than encoding. When only the audio keeps it from
+        // copying both, the audio is the reason it transcodes.
+        PlaybackDecision Converted(PlaybackDecisionReason reason) => (videoCopyable, audioCopyable) switch
+        {
+            (true, true) => new PlaybackDecision(PlaybackMode.Remux, PlaybackDelivery.HlsFmp4, reason, CopiesVideo: true, CopiesAudio: true),
+            (true, false) => Transcode(PlaybackDecisionReason.AudioNotCopyable, copiesVideo: true, copiesAudio: false),
+            _ => Transcode(reason, copiesVideo: false, audioCopyable)
+        };
     }
+
+    /// <summary>ffprobe's name for DVD bitmap subtitles, VobSub.</summary>
+    private const string VobSubCodec = "dvd_subtitle";
 
     private static PlaybackDecision Direct(PlaybackDecisionReason reason) =>
         new(PlaybackMode.Direct, PlaybackDelivery.Progressive, reason);
@@ -163,11 +195,13 @@ public static class PlaybackDecisionNames
     public static string Name(this PlaybackDecisionReason reason) => reason switch
     {
         PlaybackDecisionReason.Photo => "photo",
-        PlaybackDecisionReason.DirectPlaybackFailed => "directPlaybackFailed",
+        PlaybackDecisionReason.PlaybackFailed => "playbackFailed",
         PlaybackDecisionReason.NoProbeResult => "noProbeResult",
         PlaybackDecisionReason.VideoCodecNotPlayable => "videoCodecNotPlayable",
         PlaybackDecisionReason.AudioCodecNotPlayable => "audioCodecNotPlayable",
         PlaybackDecisionReason.ContainerNotPlayable => "containerNotPlayable",
+        PlaybackDecisionReason.SubtitleTrackNotPlayable => "subtitleTrackNotPlayable",
+        PlaybackDecisionReason.AudioNotCopyable => "audioNotCopyable",
         PlaybackDecisionReason.DirectPlayable => "directPlayable",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null)
     };

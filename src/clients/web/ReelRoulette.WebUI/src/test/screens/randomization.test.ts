@@ -33,7 +33,6 @@ const VIDEO = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -66,7 +65,7 @@ const DEFAULT_REQUEST_OPTIONS = {
 
 /** A server that picks the video, with these cycle numbers, and lists the catalog. */
 function serverPicking(cycle = { picked: 1, eligible: 10, remaining: 9 }): FakeServer {
-  const server = new FakeServer().playsItems(VIDEO);
+  const server = new FakeServer().startsSessionsFor(VIDEO);
   server.on("POST", "/api/random", () => randomAnswer(VIDEO, cycle));
   server.on("POST", "/api/tag-editor/model", () => json(CATALOG));
   return server;

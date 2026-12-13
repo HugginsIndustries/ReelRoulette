@@ -1,11 +1,12 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
-import { requestPlayItem, type PlayItemFailure } from "../api/coreApi";
 import {
   noAnswerFailure,
   noticeRequestFailure,
-  PLAYBACK_REQUEST_TIMEOUT_MS,
+  requestFailure,
   ServerUnreachableError,
-  UnauthorizedError
+  UnauthorizedError,
+  type HttpStatusError,
+  type TimedOutcome
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { readLibraryItem } from "../library/libraryItemRead";
@@ -16,7 +17,7 @@ import type { Notifications } from "../notifications/notifications";
 import { createItemFlags } from "../rating/itemFlags";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
-import type { AppStore, PlayingItem } from "../state/appStore";
+import type { AppStore, PlaybackItem, PlaybackStream, PlayingItem } from "../state/appStore";
 import { playRefusalNotice } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
 import type { AudioStage } from "./audioStage";
@@ -33,15 +34,29 @@ import {
   type LoopMarks,
   type LoopStretch
 } from "./loopMarks";
-import { mediaFailureMessage, probeMedia, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
+import { mediaFailureMessage, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
 import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
+import { readPlaybackHints, type CanPlayType, type PlaybackHints } from "./playbackHints";
+import { createPlaybackRecovery } from "./playbackRecovery";
+import {
+  SESSION_START_TIMEOUT_MS,
+  sessionStream,
+  startedItem,
+  startPlaybackSession,
+  type PlaybackStart,
+  type SessionStartRefusal,
+  type SessionStartRequest,
+  type SessionStartResult
+} from "./playbackSessions";
 import { createPlaybackTrace } from "./playbackTrace";
+import { createVideoSource, loadHlsStarter, type HlsFailure, type HlsStarter } from "./videoSource";
 import type { PlayingDetails } from "./playingDetails";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { currentRandomPickRequest, sendRandomPick, type RandomPickSend } from "./randomPick";
 import { createResumeSaves } from "./resumeSaves";
 import { createSeekIndicator, type SeekIndicator } from "./seekIndicator";
+import { createVideoEventTrace, type TracedVideo, type TracedVideoEvent } from "./videoEventTrace";
 
 /** An element the player shows and hides by setting its `display`. */
 export interface ShownElement {
@@ -50,6 +65,8 @@ export interface ShownElement {
 
 /** The parts of the `<video>` element the player drives, and whose frames it follows for a frame step. */
 export interface VideoElement extends ShownElement, FramedVideo, HeldFrameVideo {
+  /** `visibility` hides the video's picture while it still plays, as while a resume jumps to its place. */
+  readonly style: { display: string; visibility: string };
   src: string;
   loop: boolean;
   currentTime: number;
@@ -57,6 +74,11 @@ export interface VideoElement extends ShownElement, FramedVideo, HeldFrameVideo 
   readonly paused: boolean;
   /** It played to its end, which the browser pauses it at just before its `ended` event. */
   readonly ended: boolean;
+  /** Why its source failed, in the browser's words, once it has. */
+  readonly error: Pick<MediaError, "code" | "message"> | null;
+  readonly buffered: TracedVideo["buffered"];
+  /** A seek is going, until the video has the data at its new place or gives up on it. */
+  readonly seeking: boolean;
   play(): Promise<void>;
   pause(): void;
   /** With `load()`, empties an element a new one has taken over from, without the error an empty `src` gives. */
@@ -94,7 +116,7 @@ export interface SeekStretchElement extends StyledElement {
 export interface PlayerElements {
   video: VideoElement;
   photo: PhotoElement;
-  /** Holds the video's picture over it while the video swaps to a fresh media URL. */
+  /** Holds the video's picture over it while the video swaps to a fresh session's stream. */
   heldFrame: HeldFrameCanvas;
   emptyState: ShownElement;
   /** Not rendered from state, so a re-render never moves it while it is dragged. */
@@ -159,9 +181,6 @@ export interface PlayOptions {
   origin?: PlayOrigin;
 }
 
-/** How long the player waits before trying again to recover a video while the connection doesn't know the server is down. */
-export const RECOVERY_RETRY_MS = 5_000;
-
 /**
  * Plays the current item and history, and runs the player's controls and autoplay. On a photo autoplay will advance,
  * the scrub bar shows the photo's timer, which Play/Pause holds and resumes and the bar moves, until it ends.
@@ -177,11 +196,10 @@ export const RECOVERY_RETRY_MS = 5_000;
  * the start marker, or autoplay goes on, as at the video's end. Nothing keeps them: another item, or the same one played
  * again, starts without them, and turning Loop off clears them.
  *
- * A history step gets a fresh media URL from the server before it plays, so a token a server restart dropped never
- * plays. When a video that had played fails, the player first gets it a fresh URL and plays it on from where it was,
- * waiting for the connection when the server can't be reached. Otherwise, or when that fails too, it asks the server
- * about the file, and a 404 for a URL not renewed since the media last played gets a fresh URL first, since the server
- * no longer knowing the token answers the same. A file this browser can't play, or a missing one, reached by autoplay,
+ * Every play starts a fresh playback session, which gives it its stream, and never reuses one: a random pick, a history
+ * step, a library choice, a reload's reopen, and each renewal after a failure. Failure recovery (`playbackRecovery.ts`)
+ * decides what follows a failure: a video that had played gets a fresh session and plays on from where it was, unless
+ * it failed again at the place it last recovered from, and anything else asks the server about the file. A file this browser can't play, or a missing one, reached by autoplay,
  * Next, Previous, or a random pick is skipped with a Skipped files popup, up to ten in a row, and any other failure
  * stops on its message.
  */
@@ -231,7 +249,17 @@ export interface Player {
    * before it is emptied.
    */
   takeOverVideo(video: VideoElement): void;
-  /** Plays the current item, a play the user started, so the count of files skipped in a row starts over. */
+  /**
+   * Starts a session for a library choice, for `playCurrent` to play once it has joined the history. While the start is
+   * on its way, the playing item plays on, and a failure of its media waits: it goes on once the start is refused or
+   * unanswered, and is dropped once the choice plays, so the new session's start ending the playing item's stream never
+   * starts a recovery.
+   */
+  startChoice(itemId: string): Promise<TimedOutcome<SessionStartResult>>;
+  /**
+   * Plays the current item, a play the user started, so the count of files skipped in a row starts over: with the stream
+   * its session's start gave it, or, without one, once a fresh session starts.
+   */
   playCurrent(options?: PlayOptions): void;
   /**
    * Notes a play the user started outside the player, such as a library tile, from the moment it is asked for, so a
@@ -270,8 +298,8 @@ export interface Player {
    */
   settlePlace(): void;
   /**
-   * A reload's reopen of `place`, with nothing playing: once the profile's values have loaded, gets the item a fresh
-   * media URL, starts the history with it, and plays it from its position, or shows it paused there, counting no play.
+   * A reload's reopen of `place`, with nothing playing: once the profile's values have loaded, starts a fresh session
+   * for the item, starts the history with it, and plays it from its position, or shows it paused there, counting no play.
    * One Auto-Pause held loads held by Auto-Pause while `autoPauseWants` says it wants playback paused as the media loads,
    * for Auto-Resume to play once the cover goes. An item that can't be reopened, refused, unanswered, or failing before its
    * media plays, leaves the player empty, with a `last.log` line and no notice. A play the user starts first drops it.
@@ -341,6 +369,8 @@ export interface Player {
   videoPlaying(): void;
   videoFailed(): void;
   videoMetadataLoaded(): void;
+  /** One of the loading events {@link TracedVideoEvent} names other than `seeked`, which `videoSeeked` traces. */
+  videoLoadingEvent(event: Pick<Event, "type">): void;
   videoSeeked(): void;
   videoTimeUpdated(): void;
   videoEnded(): void;
@@ -351,7 +381,7 @@ export interface Player {
 export interface PlayerOptions {
   store: AppStore;
   /** Plays and pauses the video, so its sound fades in and out, and sets its volume and mute. */
-  audio: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause">;
+  audio: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause" | "setSilenced">;
   api: AppApi;
   connection: ServerConnection;
   /** Loads the active profile's values, which a random pick and a history step wait for. */
@@ -369,32 +399,71 @@ export interface PlayerOptions {
   playingDetails: Pick<PlayingDetails, "take">;
   /** Defaults to the browser's animation frames, looked up on each request. */
   frames?: FrameScheduler;
+  /**
+   * What the browser says it plays, which each session's hints come from, and whether it plays HLS itself. Defaults to a
+   * video element's `canPlayType`.
+   */
+  canPlayType?: CanPlayType;
+  /** Loads hls.js, for a playlist the browser doesn't play itself. Defaults to its own chunk, loaded on demand. */
+  loadHls?: () => Promise<HlsStarter>;
 }
 
 /** The attempt whose media events the player handles. Events from the element not in use are ignored. */
-interface ArmedAttempt {
+export interface ArmedAttempt {
   mediaType: "video" | "photo";
   /** The item's catalog id, which stays when its file's path changes, as when its source's folder moves. */
   itemId: string;
   attemptId: number;
 }
 
+/** What the server answered a session start for an item: started, with the session and the item as the answer gives it. */
+export type SessionAnswer =
+  | { kind: "started"; start: PlaybackStart }
+  | { kind: "refused"; result: SessionStartRefusal }
+  | { kind: "unauthorized" }
+  | { kind: "unreachable" }
+  | { kind: "timedOut" }
+  | { kind: "error"; error: string };
+
 /**
- * An item's favorite, blacklist, rating, title, and path, as a play answer or a read gives them, null for no title. A
- * read without a path leaves the one the player has.
+ * An item's favorite, blacklist, rating, title, and path, as a session's start or a read gives them, null for no title.
+ * A read without a path leaves the one the player has.
  */
-type ItemRead = Pick<PlayingItem, "isFavorite" | "isBlacklisted" | "rating"> & { title: string | null; path?: string };
+type ItemRead = Pick<PlaybackItem, "isFavorite" | "isBlacklisted" | "rating"> & { title: string | null; path?: string };
 
 /** The time shown while no video's or photo timer's time is known, so the controls keep their look. */
 const NO_TIME = "0:00 / 0:00";
 
+/**
+ * How long a video may take to start before it fails as its element's error would, which retries it through a stream
+ * that encodes it, since a browser can hang on a file it doesn't play without an error, as Safari did on the MP4s with a
+ * VobSub track, and on a stream copied from a film whose first segment it never buffered. A direct play's metadata has to
+ * load within it, and a stream that copies the video has to play at its place, its resume seek done. Over 230 direct
+ * plays from the NAS on the desktop, the phone, and the iPad, the slowest reached `playing` in 1.63 s (measured
+ * 2026-12-11 from `last.log`). A stream that encodes the video isn't limited, since its first segment may wait for an
+ * encode slot and the encode.
+ */
+export const VIDEO_START_LIMIT_MS = 10_000;
+
+/** A video's `readyState` once it knows its length, so a seek can place it. */
+const HAVE_METADATA = 1;
+
+/** A video's `readyState` once it has the picture at its place. */
+const HAVE_CURRENT_DATA = 2;
+
+/** A video's `readyState` once it has the data to play on from its place. */
+const HAVE_FUTURE_DATA = 3;
+
 export function createPlayer(options: PlayerOptions): Player {
   const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails } = options;
   const trace = createPlaybackTrace(store, api);
+  const traceVideoEvent = createVideoEventTrace(trace);
+  const canPlayType: CanPlayType = options.canPlayType ?? ((type) => document.createElement("video").canPlayType(type));
   const frames: FrameScheduler = options.frames ?? {
     request: (callback) => requestAnimationFrame(callback),
     cancel: (id) => cancelAnimationFrame(id)
   };
+  const videoSource = createVideoSource({ canPlayType, loadHls: options.loadHls ?? loadHlsStarter });
   const sendPick: RandomPickSend = (body, signal) => api.postJson("/api/random", body, { signal });
   const resumeSaves = createResumeSaves((save, { keepalive, signal }) =>
     api.post("/api/resume/save", save, keepalive ? { keepalive } : { signal })
@@ -406,7 +475,26 @@ export function createPlayer(options: PlayerOptions): Player {
   const videoKey = signal(0);
   const flags = createItemFlags({ store, api, connection, dialogs, notifications });
   const timeText = signal(NO_TIME);
-  const mediaFailed = signal(false);
+  const recovery = createPlaybackRecovery({
+    store,
+    api,
+    trace,
+    renew: (itemId, { playbackFailed }) => startSession(itemId, { playbackFailed }),
+    player: {
+      isStale: (attempt) => !elements || isStale(attempt),
+      video: () => ({ position: videoPosition(), started: videoStarted }),
+      playOn(attempt, start, position) {
+        const item = store.current.peek()!;
+        takeItemRead(item.itemId, answerRead(start.item));
+        playFreshStream(attempt, item, sessionStream(start), position);
+      },
+      requestFailed: sessionStartFailed,
+      failed,
+      streamFailed,
+      stopSilently
+    }
+  });
+  const { mediaFailed } = recovery;
   const loopMarkPlaces = signal<LoopMarks>(NO_LOOP_MARKS);
   const seekIndicator = createSeekIndicator();
   const photoTimer = createPhotoTimer({ onEnd: photoTimerEnded });
@@ -418,11 +506,16 @@ export function createPlayer(options: PlayerOptions): Player {
   const videoTimer = createPhotoTimer({ onEnd: videoTimerEnded });
 
   let elements: PlayerElements | null = null;
-  /** The video's picture, held on screen while the video swaps to a fresh media URL until the new source shows its own. */
+  /** The video's picture, held on screen while the video swaps to a fresh session's stream, until the new source shows its own. */
   let heldFrame: HeldFrame | null = null;
   /** The animation frame that moves the bar next, while something plays. */
   let frameId: number | null = null;
   let armed: ArmedAttempt | null = null;
+  /**
+   * The timer that fails a video that hasn't started within {@link VIDEO_START_LIMIT_MS}, and what starts it: a direct
+   * play's metadata, or a copied stream's play at its place.
+   */
+  let startLimit: { timer: ReturnType<typeof setTimeout>; until: "metadata" | "place" } | null = null;
   /**
    * Auto-Pause holds playback, from its pause until its resume or the user's own play, pause, or start, so an item that
    * starts meanwhile starts paused: its video loads without playing, or its photo's timer holds, for Auto-Resume to play.
@@ -435,18 +528,16 @@ export function createPlayer(options: PlayerOptions): Player {
   let attemptOrigin: AttemptOrigin = "forward";
   /** Files skipped in a row, which starts over when a file loads and when the user starts a play. */
   let skips = 0;
+  /** A random pick or a history step waits for its session, with nothing shown yet. */
+  let sessionWaiting = false;
   /**
-   * How the attempt playing now handles its media's failure: it hasn't failed, it gets a fresh media URL, it finds out
-   * why and goes on from there, or it stopped. Its timers hold until its video plays again.
+   * A library choice's session start is on its way, or went ahead and its play hasn't begun, so a failure of the playing
+   * item's media waits, held here, as `startChoice` says.
    */
-  let failurePhase: "none" | "recovering" | "failing" | "stopped" = "none";
-  /**
-   * The attempt playing now got its media a fresh media URL, and it hasn't played since, so a failure asks about the file
-   * without getting another, which can't loop on a fresh URL that fails too.
-   */
-  let recovered = false;
-  /** A history step waits for its fresh media URL, with nothing shown yet. */
-  let stepWaiting = false;
+  let choiceStarting = false;
+  let heldFailure: ArmedAttempt | null = null;
+  /** The hints every session's start sends, read once, as the first start asks for them. */
+  let hints: PlaybackHints | null = null;
   /** A random pick waits for the profile's values or the server, holding Loading…. */
   let pickWaiting = false;
   /**
@@ -478,10 +569,20 @@ export function createPlayer(options: PlayerOptions): Player {
    * so only playing up to the end marker reaches it, and a seek past it plays on to the video's end.
    */
   let checkedAt = 0;
-  /** The video's source, which a new element takes over. */
-  let videoSource = "";
-  /** Where the video was when a new element took over, which it seeks to once its metadata has loaded. */
+  /** The video's stream, which a new element takes over. */
+  let videoStream: PlaybackStream | null = null;
+  /**
+   * Where the video starts: where it was left, for a library play, or where it was, for a fresh session or a new element
+   * that took over. It seeks there once its metadata has loaded, or, while it jumps there, once it first plays.
+   */
   let resumeAt: number | null = null;
+  /**
+   * A copied stream that the browser plays itself, resuming partway, plays from its start, silent and unseen, and jumps
+   * to `resumeAt` once it plays (`waiting`), then shows and sounds once that seek ends (`seeking`): Safari stalled on
+   * such a stream started partway, and played it from the start, and once playing, seeked anywhere in it. Its picture
+   * meanwhile is the one held, if any, or the stage's black. A video held paused at its metadata seeks then instead.
+   */
+  let jump: "waiting" | "seeking" | null = null;
   /** Where the video was, and whether it played, when a new element was asked for. */
   let renewal: { position: number; playing: boolean } | null = null;
   /** The attempt playing now is a reload's reopen whose media hasn't played yet, so a failure empties the player. */
@@ -514,7 +615,7 @@ export function createPlayer(options: PlayerOptions): Player {
     if (store.noLibrary.peek() || !store.recordsPlays.peek()) return;
     const duration = elements.video.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
-    const position = Math.min(options.at ?? resumeAt ?? elements.video.currentTime, duration);
+    const position = Math.min(options.at ?? videoPosition(), duration);
     if (settles) {
       resumeSaves.settled(attempt.itemId, position, duration, options.keepalive);
     } else {
@@ -571,6 +672,11 @@ export function createPlayer(options: PlayerOptions): Player {
    * video, and the video plays from there. Whether the browser repeats the video itself follows.
    */
   function seekVideoTo(position: number): void {
+    // Before the jump, the video plays only to ready the stream, so a seek moves where it jumps to.
+    if (jump === "waiting") {
+      resumeAt = position;
+      return;
+    }
     if (!stretching) {
       moveVideo(position);
       return;
@@ -580,8 +686,23 @@ export function createPlayer(options: PlayerOptions): Player {
     syncVideo();
   }
 
-  /** Every move the player makes of the video's position, a seek or a repeat, which its check of the end marker starts from. */
+  /**
+   * Where the video is, or, while it's yet to reach its place, as before its metadata or its jump, where it's headed,
+   * which the time, the bar, a skip, and the place saved all go by.
+   */
+  function videoPosition(): number {
+    return resumeAt ?? elements!.video.currentTime;
+  }
+
+  /**
+   * Every move the player makes of the video's position, a seek or a repeat, which its check of the end marker starts
+   * from. Before its jump, the video plays only to ready the stream, so a move moves where it jumps to.
+   */
   function moveVideo(position: number): void {
+    if (jump === "waiting") {
+      resumeAt = position;
+      return;
+    }
     elements!.video.currentTime = position;
     checkedAt = position;
   }
@@ -706,7 +827,7 @@ export function createPlayer(options: PlayerOptions): Player {
       }
     }
     stretching = applies;
-    if (videoTimerApplies() && videoStarted && !videoPaused() && failurePhase === "none") {
+    if (videoTimerApplies() && videoStarted && !videoPaused() && recovery.phase === "none") {
       videoTimer.resume();
     } else {
       videoTimer.hold();
@@ -800,7 +921,7 @@ export function createPlayer(options: PlayerOptions): Player {
    */
   function followMarksChange(): void {
     const stretch = markedStretch();
-    const position = stretch ? positionAfterMarksChange(elements!.video.currentTime, stretch) : null;
+    const position = stretch ? positionAfterMarksChange(videoPosition(), stretch) : null;
     if (position !== null) {
       moveVideo(position);
       showTime();
@@ -859,7 +980,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const play = playButton.peek();
     // The browser pauses a video at its end just before its `ended`, which repeats it or moves on, so that pause
     // doesn't wait for the user. Neither does the time between items, once an item starts and before its media shows,
-    // as while a history step waits for its fresh media URL.
+    // as while a history step waits for its fresh session.
     const movesOn = videoShown() && elements!.video.ended && (stretching || hasLoopMarks(marks) || autoplayGoesOn());
     const betweenItems = !!store.current.peek() && !videoShown() && !photoShown();
     paused.value = !play.disabled && !play.showsPause && !movesOn && !betweenItems;
@@ -883,7 +1004,8 @@ export function createPlayer(options: PlayerOptions): Player {
     frameId = null;
     if (photoShown()) {
       showPhotoTime();
-    } else {
+    } else if (jump !== "waiting") {
+      // The play from the start before a jump readies the stream, so the bar keeps the place it jumps to.
       repeatStretch();
       repeatMarkedStretch();
       showTime();
@@ -971,7 +1093,7 @@ export function createPlayer(options: PlayerOptions): Player {
    * by the new source.
    */
   function playRefused(attemptId: number): void {
-    if (store.playAttemptId.peek() === attemptId && failurePhase === "none") {
+    if (store.playAttemptId.peek() === attemptId && recovery.phase === "none") {
       mediaSettled();
     }
   }
@@ -986,11 +1108,18 @@ export function createPlayer(options: PlayerOptions): Player {
     return armed?.mediaType === mediaType ? armed : null;
   }
 
+  /** Traces a loading event of the playing attempt's video, as {@link createVideoEventTrace} says. */
+  function traceLoading(event: TracedVideoEvent): void {
+    const attempt = armedFor("video");
+    if (!attempt || isStale(attempt) || !elements) return;
+    traceVideoEvent(attempt.attemptId, event, elements.video);
+  }
+
   function showTime(): void {
     if (!elements || !elements.video.duration) return;
-    const { video } = elements;
-    timeText.value = formatPlaybackPosition(video.currentTime, video.duration);
-    setSeekBar(videoLengthUnknown() ? "0" : String(video.currentTime));
+    const position = videoPosition();
+    timeText.value = formatPlaybackPosition(position, elements.video.duration);
+    setSeekBar(videoLengthUnknown() ? "0" : String(position));
   }
 
   /** Sets the scrub bar's value, and its length when given, with the orange its track draws up to the value. */
@@ -1038,9 +1167,11 @@ export function createPlayer(options: PlayerOptions): Player {
     videoTimer.clear();
     videoStarted = false;
     videoTimerDone = false;
-    failurePhase = "none";
-    recovered = false;
-    stepWaiting = false;
+    recovery.reset();
+    sessionWaiting = false;
+    // The item a held failure was of is gone, and a library choice going ahead now plays, or gave way to this play.
+    choiceStarting = false;
+    heldFailure = null;
     // What Auto-Pause held of the last item has nothing left to resume.
     dropAutoPaused();
     // A new item's stretch starts at its start, its frames are timed anew, and the seek indicator's total starts over. It
@@ -1054,7 +1185,6 @@ export function createPlayer(options: PlayerOptions): Player {
     marksBeforeDrag = null;
     checkedAt = 0;
     armed = null;
-    mediaFailed.value = false;
     resumeAt = null;
     reopening = false;
     uncountedPlay = null;
@@ -1066,6 +1196,9 @@ export function createPlayer(options: PlayerOptions): Player {
     // The last item stops at once, so a pause still fading out has nothing left to do.
     audio.cancelPause();
     video.pause();
+    videoSource.release(video);
+    stopStartLimit();
+    endJump();
     video.src = "";
     photo.src = "";
     // The bar starts empty, so it never shows the last item's time, nor the last item's stretch or loop markers.
@@ -1073,18 +1206,136 @@ export function createPlayer(options: PlayerOptions): Player {
     showStretch();
   }
 
+  /** Plays `stream` in `video` from `resumeAt`, or its start, as the stream a new element takes over. */
+  function playStream(video: VideoElement, stream: PlaybackStream): void {
+    videoStream = stream;
+    videoSource.attach(video, stream, api.url(stream.streamUrl), { startAt: resumeAt ?? 0, failed: hlsFailed });
+    endJump();
+    if (resumeAt !== null && resumeAt > 0 && !stream.encodesVideo && videoSource.playsItself(stream)) {
+      jump = "waiting";
+      video.style.visibility = "hidden";
+      audio.setSilenced(true);
+    }
+    stopStartLimit();
+    const until = stream.delivery === "progressive" ? "metadata" : stream.encodesVideo ? null : "place";
+    if (until === null) return;
+    const timer = setTimeout(() => {
+      startLimit = null;
+      // It never played at its place, so it fails as a video that hasn't played, which retries it through a stream that
+      // encodes it, rather than as one that had, which would play on through the same stream.
+      videoStarted = false;
+      videoSourceFailed(until === "metadata" ? "video-load-timeout" : "video-start-timeout", { timeoutMs: VIDEO_START_LIMIT_MS });
+    }, VIDEO_START_LIMIT_MS);
+    startLimit = { timer, until };
+  }
+
+  /** The video shows and sounds again, its jump done, or its stream let go of. */
+  function endJump(): void {
+    if (jump === null) return;
+    jump = null;
+    if (elements) elements.video.style.visibility = "";
+    audio.setSilenced(false);
+  }
+
   /**
-   * Shows the attempt's photo, or loads and plays its video, from the item's media URL. While Auto-Pause holds playback,
-   * the video loads paused and the photo's timer holds, for Auto-Resume to play, and Loading… ends, as Auto-Pause ends a
-   * media load's wait. `paused` loads it paused the same way, as the user left it, for the user's own play.
+   * Moves the video to `resumeAt`: a play that resumes, or a reload's reopen, starts there, with Timer mode's stretch
+   * from there, as a seek does; a fresh source for a video already playing goes on from where it was, in its stretch.
    */
-  function loadMedia(item: PlayingItem, attemptId: number, { paused = false }: { paused?: boolean } = {}): void {
+  function seekToResume(): void {
+    const position = resumeAt!;
+    resumeAt = null;
+    if (jump !== null) jump = "seeking";
+    if (videoStarted) {
+      moveVideo(position);
+    } else {
+      seekVideoTo(position);
+    }
+  }
+
+  /** The attempt's video plays at its place, as its `playing` event says, or a jump's seek that ended with the data to play on. */
+  function playedAtPlace(): void {
+    startedAtPlace(true);
+    heldFrame!.release();
+    // A repeat from the video's end only plays on, so it relays nothing.
+    const repeat = restartingFromEnd;
+    restartingFromEnd = false;
+    if (!repeat) {
+      trace("info", "video-onplaying");
+    }
+    mediaSettled();
+    if (!repeat) {
+      store.relayStatus("Playing");
+    }
+    // A file loaded, so the files skipped before it no longer count as in a row, and a reopen has played.
+    skips = 0;
+    reopening = false;
+    videoStarted = true;
+    mediaStarted();
+    // Once it plays again after a recovery, a later failure, such as another server restart, recovers too.
+    recovery.videoPlayed();
+    syncVideo();
+  }
+
+  /** Stops the video's start limit, once it has started, its source failed, or it was let go of. */
+  function stopStartLimit(): void {
+    if (startLimit === null) return;
+    clearTimeout(startLimit.timer);
+    startLimit = null;
+  }
+
+  /**
+   * A copied stream started once it can play at its place: with its resume seek made and done, and the data to play on,
+   * whether it plays or Auto-Pause or the user holds it. `hasData` is whether the event says so, as `playing` and
+   * `canplay` do. A video held paused, which iOS's Safari may never buffer ahead for, started once its seek ends with the
+   * picture at its place.
+   */
+  function startedAtPlace(hasData: boolean): void {
+    if (startLimit?.until !== "place" || !elements) return;
+    const { video } = elements;
+    const ready = video.paused ? HAVE_CURRENT_DATA : HAVE_FUTURE_DATA;
+    if (resumeAt === null && !video.seeking && (hasData || video.readyState >= ready)) {
+      stopStartLimit();
+    }
+  }
+
+  /**
+   * hls.js gave up on the video's playlist, which fails the video as its element's error does, and a `503` as the
+   * server's refusal of the stream.
+   */
+  function hlsFailed({ details, statusCode }: HlsFailure): void {
+    videoSourceFailed("hls-error", statusCode === undefined ? { error: details } : { error: details, statusCode }, statusCode === 503);
+  }
+
+  /**
+   * The video's source failed, as `event` says, which fails its attempt unless a newer one has taken over. `refused` says
+   * the server refused its stream, as `PlaybackRecovery.handleFailure` takes it.
+   */
+  function videoSourceFailed(event: string, context?: Record<string, unknown>, refused = false): void {
+    stopStartLimit();
+    const attempt = armedFor("video");
+    if (!attempt) return;
+    if (isStale(attempt)) {
+      trace("info", `${event}-stale`, { expectedPlayAttemptId: attempt.attemptId });
+      return;
+    }
+    trace("warn", event, context);
+    // A source that fails fires no pause, so the video still reads as playing; its bar has nothing more to show.
+    mediaFailedNow(attempt, refused);
+  }
+
+  /**
+   * Shows the attempt's photo, or loads and plays its video, from `stream`, which becomes the item's. While Auto-Pause
+   * holds playback, the video loads paused and the photo's timer holds, for Auto-Resume to play, and Loading… ends, as
+   * Auto-Pause ends a media load's wait. `paused` loads it paused the same way, as the user left it, for the user's own
+   * play.
+   */
+  function loadMedia(item: PlayingItem, stream: PlaybackStream, attemptId: number, { paused = false }: { paused?: boolean } = {}): void {
     const { video, photo } = elements!;
-    const mediaUrl = api.url(item.mediaUrl);
+    item.stream = stream;
 
     if (item.mediaType === "photo") {
       armed = { mediaType: "photo", itemId: item.itemId, attemptId };
-      photo.src = mediaUrl;
+      photo.src = api.url(stream.streamUrl);
       photo.style.display = "block";
       if (photoTimerRuns()) {
         photoTimer.start(advanceAfterMs());
@@ -1097,8 +1348,7 @@ export function createPlayer(options: PlayerOptions): Player {
     } else {
       // Until its metadata gives its length.
       timeText.value = NO_TIME;
-      videoSource = mediaUrl;
-      video.src = mediaUrl;
+      playStream(video, stream);
       video.style.display = "block";
       armed = { mediaType: "video", itemId: item.itemId, attemptId };
       // Held until the video first plays.
@@ -1122,59 +1372,94 @@ export function createPlayer(options: PlayerOptions): Player {
     showPlayState();
   }
 
-  /** Plays the current item from where `origin` says it came from. */
+  /**
+   * Plays the current item from where `origin` says it came from: with the stream its session's start gave it, as a
+   * library choice's did, or, as for a random pick, once a fresh session starts.
+   */
   function play(origin: AttemptOrigin): void {
     const item = store.current.peek();
     if (!item || !elements) return;
     const attemptId = beginAttempt(item, origin);
-    // A library play resumes where the video was left, on any device, while a random pick starts from the beginning.
+    if (!item.stream) {
+      // A random pick starts from the beginning.
+      playWithSession(item, attemptId, { resumes: false });
+      return;
+    }
+    // A library play resumes where the video was left, on any device.
     if (origin === "library") {
       resumeFrom(item);
     }
-    loadMedia(item, attemptId);
+    loadMedia(item, item.stream, attemptId);
   }
 
-  /** The video starts at the place the server keeps for it, from its play's answer, once its metadata loads. */
-  function resumeFrom(answered: PlayingItem): void {
+  /** The video starts at the place the server keeps for it, from its session's answer, once its metadata loads. */
+  function resumeFrom(answered: PlaybackItem): void {
     if (answered.mediaType === "video" && answered.resumePosition) {
       resumeAt = answered.resumePosition.positionSeconds;
     }
   }
 
   /**
-   * Steps through the history, forward or back, and plays the entry with a fresh media URL from the server, counting its
-   * one play once its media starts, unless Don't record plays is on. Returns false at either end of the history. While
-   * the server runs without a library, it plays nothing, so the entry plays with the URL it has and nothing is recorded.
+   * Steps through the history, forward or back, and plays the entry once a fresh session starts, counting its one play
+   * once its media starts, unless Don't record plays is on. Returns false at either end of the history. While the server
+   * runs without a library, it starts no session, so an entry plays with the stream it has, and nothing is recorded.
    */
   function stepHistory(step: -1 | 1): boolean {
     if (!store.stepHistory(step)) return false;
     if (!elements) return true;
     const item = store.current.peek()!;
     const attemptId = beginAttempt(item, step < 0 ? "back" : "forward");
-    if (store.noLibrary.peek()) {
-      loadMedia(item, attemptId);
+    if (store.noLibrary.peek() && item.stream) {
+      loadMedia(item, item.stream, attemptId);
     } else {
-      stepWaiting = true;
-      void playFresh(item, attemptId);
+      playWithSession(item, attemptId, { resumes: true });
     }
     return true;
   }
 
-  /** What the server answered a play request for an item: played, the item as the answer gives it, with its media URL. */
-  type PlayAnswer =
-    | { kind: "played"; item: PlayingItem }
-    | { kind: "refused"; result: PlayItemFailure }
-    | { kind: "unauthorized" }
-    | { kind: "unreachable" }
-    | { kind: "timedOut" }
-    | { kind: "error"; error: string };
+  /** The hints each session's start sends, read the first time one asks, and written to `last.log` then. */
+  function playbackHints(): PlaybackHints {
+    if (!hints) {
+      hints = readPlaybackHints(canPlayType);
+      trace("info", "playback-hints", {
+        containers: hints.containers.join(",") || "none",
+        videoCodecs: hints.videoCodecs.join(",") || "none",
+        audioCodecs: hints.audioCodecs.join(",") || "none"
+      });
+    }
+    return hints;
+  }
 
   /**
-   * Asks the server for a fresh media URL for an item through `POST /api/play/{itemId}`, which counts no play, with the
-   * same time limit as the probe.
+   * A session start for the item `itemId` from this page, with the browser's hints, saying with `playbackFailed` that the
+   * browser failed to play the item's last session.
    */
-  async function requestPlay(itemId: string): Promise<PlayAnswer> {
-    const outcome = await requestPlayItem(api, itemId);
+  function sessionRequest(itemId: string, { playbackFailed = false }: { playbackFailed?: boolean } = {}): SessionStartRequest {
+    const { clientId, sessionId } = store.identity;
+    return { itemId, hints: playbackHints(), ...(playbackFailed ? { playbackFailed } : {}), clientId, sessionId };
+  }
+
+  /**
+   * Starts a fresh session for the item `itemId` with the browser's hints, which counts no play, and loads what its stream
+   * needs to play here, such as hls.js. A chunk that doesn't load fails the start, as one that can't reach the server does.
+   */
+  async function requestSession(itemId: string, options: { playbackFailed?: boolean } = {}): Promise<TimedOutcome<SessionStartResult>> {
+    const outcome = await startPlaybackSession(api, sessionRequest(itemId, options));
+    if (outcome.kind !== "answered" || !outcome.value.ok) return outcome;
+    try {
+      await videoSource.prepare(sessionStream(outcome.value.started));
+    } catch (error) {
+      trace("warn", "hls-load-failed", { error: errorType(error) });
+      return { kind: "failed", error };
+    }
+    return outcome;
+  }
+
+  async function startSession(itemId: string, options: { playbackFailed?: boolean } = {}): Promise<SessionAnswer> {
+    return sessionAnswer(await requestSession(itemId, options));
+  }
+
+  function sessionAnswer(outcome: TimedOutcome<SessionStartResult>): SessionAnswer {
     if (outcome.kind === "timedOut") return { kind: "timedOut" };
     if (outcome.kind === "failed") {
       if (outcome.error instanceof UnauthorizedError) return { kind: "unauthorized" };
@@ -1182,12 +1467,11 @@ export function createPlayer(options: PlayerOptions): Player {
       return { kind: "error", error: errorType(outcome.error) };
     }
     const result = outcome.value;
-    if (!result.ok) return { kind: "refused", result };
-    return result.response?.mediaUrl ? { kind: "played", item: result.response } : { kind: "error", error: "NoMediaUrl" };
+    return result.ok ? { kind: "started", start: result.started } : { kind: "refused", result };
   }
 
-  /** The favorite, blacklist, rating, title, and path a play answer gives its item. */
-  function answerRead(answered: PlayingItem): ItemRead {
+  /** The favorite, blacklist, rating, title, and path a session's start gives its item. */
+  function answerRead(answered: PlaybackItem): ItemRead {
     return {
       isFavorite: answered.isFavorite === true,
       isBlacklisted: answered.isBlacklisted === true,
@@ -1198,10 +1482,10 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * A play request the server refused or didn't answer: a 404 means the file is missing, a 5xx or no answer that it
+   * A session start the server refused or didn't answer: a 404 means the file is missing, a 5xx or no answer that it
    * couldn't load, and anything else stops on the library play's message for it. A 401 shows only the pairing prompt.
    */
-  function playRequestFailed(attempt: ArmedAttempt, answer: Exclude<PlayAnswer, { kind: "played" }>, event: string): void {
+  function sessionStartFailed(attempt: ArmedAttempt, answer: Exclude<SessionAnswer, { kind: "started" }>, event: string): void {
     switch (answer.kind) {
       case "unauthorized":
         stopSilently();
@@ -1220,7 +1504,7 @@ export function createPlayer(options: PlayerOptions): Player {
         return;
       }
       case "timedOut":
-        trace("warn", event, { timeoutMs: PLAYBACK_REQUEST_TIMEOUT_MS });
+        trace("warn", event, { timeoutMs: SESSION_START_TIMEOUT_MS });
         failed(attempt, "unreadable");
         return;
       case "unreachable":
@@ -1235,17 +1519,23 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * A history step's play, which waits for the profile's values, so its play counts as `recordsPlays` says once its media
-   * starts: its fresh media URL replaces the entry's, and its media loads with it. Its favorite, blacklist, and rating
-   * become the entry's, so a change made while the entry wasn't playing shows.
+   * Plays an attempt that has no stream yet, a random pick or a history step, once a fresh session starts. It waits for
+   * the profile's values, so its play counts as `recordsPlays` says once its media starts. The session's item becomes
+   * the entry's favorite, blacklist, and rating, so a change made while the entry wasn't playing shows, and with
+   * `resumes`, as for a history step, a video resumes where it was left, as a library play does.
    */
-  async function playFresh(item: PlayingItem, attemptId: number): Promise<void> {
+  function playWithSession(item: PlayingItem, attemptId: number, { resumes }: { resumes: boolean }): void {
+    sessionWaiting = true;
+    void startAndLoad(item, attemptId, resumes);
+  }
+
+  async function startAndLoad(item: PlayingItem, attemptId: number, resumes: boolean): Promise<void> {
     const attempt: ArmedAttempt = { mediaType: item.mediaType, itemId: item.itemId, attemptId };
     const stale = () => {
       if (elements && !isStale(attempt)) {
         return false;
       }
-      trace("info", "step-play-stale", { expectedPlayAttemptId: attemptId });
+      trace("info", "session-start-stale", { expectedPlayAttemptId: attemptId });
       return true;
     };
     if (!store.profileReady.peek()) {
@@ -1254,127 +1544,53 @@ export function createPlayer(options: PlayerOptions): Player {
         return;
       }
       if (!loadedOrNotice(dialogs, load)) {
-        stepWaiting = false;
+        sessionWaiting = false;
         stopSilently();
         return;
       }
     }
-    const answer = await requestPlay(item.itemId);
+    const answer = await startSession(item.itemId);
     if (!isStale(attempt)) {
-      stepWaiting = false;
+      sessionWaiting = false;
     }
     if (stale()) {
       return;
     }
-    if (answer.kind !== "played") {
-      playRequestFailed(attempt, answer, "step-play-failed");
+    if (answer.kind !== "started") {
+      sessionStartFailed(attempt, answer, "session-start-failed");
       return;
     }
-    item.mediaUrl = answer.item.mediaUrl;
-    takeItemRead(item.itemId, answerRead(answer.item));
-    // A step back to a video, or on to it, resumes where it was left, as a library play does.
-    resumeFrom(answer.item);
-    loadMedia(item, attemptId);
-  }
-
-  /**
-   * Resolves once the connection is back: Reconnecting… has shown and ended, or, while it doesn't show, after
-   * `RECOVERY_RETRY_MS`, since the connection may not yet know the server is down.
-   */
-  function connectionBack(): Promise<void> {
-    return new Promise((resolve) => {
-      let wasDown = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let unsubscribe = () => {};
-      const finish = () => {
-        clearTimeout(timer);
-        unsubscribe();
-        resolve();
-      };
-      // Called at once with whether it shows now, which can't finish the wait.
-      unsubscribe = store.reconnecting.subscribe((down) => {
-        if (down) {
-          wasDown = true;
-          clearTimeout(timer);
-        } else if (wasDown) {
-          finish();
-        }
-      });
-      if (!wasDown) {
-        timer = setTimeout(finish, RECOVERY_RETRY_MS);
-      }
-    });
-  }
-
-  /**
-   * A video that had played failed, as when a server restart drops its media token: it gets a fresh media URL that
-   * counts no second play, and plays on from where it was, playing or paused as it was. While the server can't be
-   * reached it waits for the connection, with no dialog. A refused request goes on as a history step's does.
-   */
-  async function recover(attempt: ArmedAttempt): Promise<void> {
-    const item = store.current.peek()!;
-    const position = elements!.video.currentTime;
-    failurePhase = "recovering";
-    recovered = true;
-    syncVideo();
-    store.loading.hold("media");
-    trace("info", "recover-start");
-    let answer: PlayAnswer;
-    for (;;) {
-      if (store.reconnecting.peek()) {
-        trace("info", "recover-wait");
-        await connectionBack();
-        if (!elements || isStale(attempt)) {
-          trace("info", "recover-stale", { expectedPlayAttemptId: attempt.attemptId });
-          return;
-        }
-      }
-      answer = await requestPlay(item.itemId);
-      if (!elements || isStale(attempt)) {
-        trace("info", "recover-stale", { expectedPlayAttemptId: attempt.attemptId });
-        return;
-      }
-      if (answer.kind !== "unreachable") break;
-      trace("info", "recover-wait");
-      await connectionBack();
-      if (!elements || isStale(attempt)) {
-        trace("info", "recover-stale", { expectedPlayAttemptId: attempt.attemptId });
-        return;
-      }
+    takeItemRead(item.itemId, answerRead(answer.start.item));
+    if (resumes) {
+      resumeFrom(answer.start.item);
     }
-    if (answer.kind !== "played") {
-      playRequestFailed(attempt, answer, "recover-failed");
-      return;
-    }
-    trace("info", "recover");
-    takeItemRead(item.itemId, answerRead(answer.item));
-    playFreshUrl(attempt, item, answer.item.mediaUrl, position);
+    loadMedia(item, sessionStream(answer.start), attemptId);
   }
 
   /**
-   * Plays the attempt's media on from a fresh media URL: a photo shows again, and a video goes on from `position`,
-   * playing unless the user or Auto-Pause paused it while it waited.
+   * Plays the attempt's media on from a fresh session's stream: a photo shows again, and a video goes on from
+   * `position`, playing unless the user or Auto-Pause paused it while it waited.
    */
-  function playFreshUrl(attempt: ArmedAttempt, item: PlayingItem, mediaUrl: string, position: number): void {
-    item.mediaUrl = mediaUrl;
-    failurePhase = "none";
-    mediaFailed.value = false;
+  function playFreshStream(attempt: ArmedAttempt, item: PlayingItem, stream: PlaybackStream, position: number): void {
     if (attempt.mediaType === "photo") {
-      loadMedia(item, attempt.attemptId);
+      loadMedia(item, stream, attempt.attemptId);
       return;
     }
+    item.stream = stream;
     const { video } = elements!;
     // A source that fails fires no pause, so the video reads as paused only once the user or Auto-Pause paused it.
     const playing = !videoPaused();
     // A new source pauses the video, so playing it again plays it on.
     audio.cancelPause();
     video.pause();
-    // A new source empties the picture until it shows its own, at its place, so the picture held until then stands in.
-    heldFrame!.hold(video);
-    videoSource = api.url(item.mediaUrl);
-    video.src = videoSource;
+    // A new source empties the picture until it shows its own, at its place, so the picture held until then stands in,
+    // or, during a jump, whatever stood in for it, since the video's own picture is still the stream's start.
+    if (jump === null) {
+      heldFrame!.hold(video);
+    }
     // Its metadata seeks it to where it was.
     resumeAt = position;
+    playStream(video, stream);
     if (playing) {
       void audio.play(video).catch(() => playRefused(attempt.attemptId));
     } else {
@@ -1385,63 +1601,17 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Asks the server about the file whose media failed, keeping Loading… up, and goes on from its answer, unless another
-   * play has started by then. The server answers 404 for a media token it no longer knows, as after a restart, as well
-   * as for a missing file, so a 404 for a media URL that hasn't been renewed since the media last played asks the play
-   * route first.
+   * The media of the attempt playing now failed: its timers hold and its bar stops, and failure recovery decides what
+   * follows.
    */
-  async function probe(attempt: ArmedAttempt): Promise<void> {
-    const item = store.current.peek()!;
-    failurePhase = "failing";
-    store.loading.hold("media");
-    const result = await probeMedia(api.request, api.url(item.mediaUrl));
-    if (!elements || isStale(attempt)) {
-      trace("info", "media-probe-stale", { expectedPlayAttemptId: attempt.attemptId });
+  function mediaFailedNow(attempt: ArmedAttempt, refused = false): void {
+    // A library choice's session start may have ended this stream, so its failure waits for the start's answer.
+    if (choiceStarting) {
+      heldFailure = attempt;
       return;
     }
-    if (result.outcome === "unauthorized") {
-      trace("warn", "media-probe", { mediaType: attempt.mediaType, statusCode: 401 });
-      stopSilently();
-      return;
-    }
-    const { outcome, ...answer } = result;
-    trace("warn", "media-probe", { mediaType: attempt.mediaType, ...answer, failure: outcome });
-    if (outcome === "missing" && !recovered) {
-      await recheck(attempt, item);
-      return;
-    }
-    failed(attempt, outcome);
-  }
-
-  /**
-   * Asks the play route about a file whose range request answered 404, for a fresh media URL: its 404 means the file is
-   * missing, and a fresh URL plays on, since only the media's token was stale. Any other answer goes on as a history
-   * step's does.
-   */
-  async function recheck(attempt: ArmedAttempt, item: PlayingItem): Promise<void> {
-    recovered = true;
-    const position = elements!.video.currentTime;
-    const answer = await requestPlay(item.itemId);
-    if (!elements || isStale(attempt)) {
-      trace("info", "media-recheck-stale", { expectedPlayAttemptId: attempt.attemptId });
-      return;
-    }
-    if (answer.kind !== "played") {
-      playRequestFailed(attempt, answer, "media-recheck-failed");
-      return;
-    }
-    trace("info", "media-recheck");
-    takeItemRead(item.itemId, answerRead(answer.item));
-    playFreshUrl(attempt, item, answer.item.mediaUrl, position);
-  }
-
-  /**
-   * The media of the attempt playing now failed: its timers hold, its bar stops, and ambient mode's glow hides. A video
-   * that had played recovers first, once; anything else asks the server about the file.
-   */
-  function mediaFailedNow(attempt: ArmedAttempt): void {
     // A failure already handled, such as one from an element a new one took over from, changes nothing.
-    if (failurePhase !== "none") return;
+    if (recovery.phase !== "none") return;
     // A fresh source that fails too shows no picture of its own, so the held one would stay over it.
     heldFrame!.release();
     stopMovingBar();
@@ -1450,12 +1620,7 @@ export function createPlayer(options: PlayerOptions): Player {
     if (photoShown()) {
       showPlayState();
     }
-    if (attempt.mediaType === "video" && videoStarted && !recovered) {
-      void recover(attempt);
-      return;
-    }
-    mediaFailed.value = true;
-    void probe(attempt);
+    recovery.handleFailure(attempt, refused);
   }
 
   /**
@@ -1470,7 +1635,7 @@ export function createPlayer(options: PlayerOptions): Player {
       empty();
       return;
     }
-    failurePhase = "failing";
+    recovery.goOn();
     const fileName = playingFileName(store.current.peek()!);
     const atOldest = attemptOrigin === "back" && store.historyIndex.peek() <= 0;
     const chosen = attemptOrigin === "library" || attemptOrigin === "reopened";
@@ -1487,6 +1652,20 @@ export function createPlayer(options: PlayerOptions): Player {
     } else {
       advance();
     }
+  }
+
+  /**
+   * The server can't make the attempt's stream, such as with an ffmpeg without libx264, so the player stops on its reason,
+   * as a reload's reopen empties the player instead.
+   */
+  function streamFailed(refusal: HttpStatusError): void {
+    if (reopening) {
+      trace("warn", "reopen-failed", { failure: "streamFailed" });
+      empty();
+      return;
+    }
+    const { text, logText } = requestFailure("Playback failed", refusal);
+    stopOn(text, logText);
   }
 
   /**
@@ -1516,8 +1695,7 @@ export function createPlayer(options: PlayerOptions): Player {
    */
   function stopSilently(): void {
     dropAutoPaused();
-    failurePhase = "stopped";
-    mediaFailed.value = true;
+    recovery.stop();
     stopMovingBar();
     photoTimer.hold();
     videoTimer.hold();
@@ -1616,11 +1794,13 @@ export function createPlayer(options: PlayerOptions): Player {
       // The media holds Loading… before the pick lets go of it, so a pick and its media load are one loading period.
       // A pick goes at the end of history, or right after the playing item, keeping every entry either way, wherever in
       // it the press came from.
+      // Its session starts once it plays.
+      const picked: PlayingItem = { ...outcome.item, stream: null };
       if (placement === "afterCurrent") {
-        store.insertHistory(outcome.item);
+        store.insertHistory(picked);
         play("inserted");
       } else {
-        store.appendHistory(outcome.item);
+        store.appendHistory(picked);
         play("forward");
       }
     } finally {
@@ -1633,9 +1813,8 @@ export function createPlayer(options: PlayerOptions): Player {
    * nothing loading and nothing for Auto-Pause to resume.
    */
   function settleFailedMedia(): void {
-    if (failurePhase === "failing") {
+    if (recovery.settle()) {
       dropAutoPaused();
-      failurePhase = "stopped";
       videoTimer.hold();
       mediaSettled();
     }
@@ -1721,6 +1900,11 @@ export function createPlayer(options: PlayerOptions): Player {
     },
 
     detach() {
+      if (elements) {
+        videoSource.release(elements.video);
+      }
+      stopStartLimit();
+      endJump();
       frameClock.follow(null);
       seekIndicator.clear();
       photoTimer.clear();
@@ -1734,17 +1918,19 @@ export function createPlayer(options: PlayerOptions): Player {
 
     renewVideo() {
       if (!elements) return;
-      renewal = { position: elements.video.currentTime, playing: !videoPaused() };
+      // A video yet to reach its place, such as before its jump, moves there on the new element.
+      renewal = { position: videoPosition(), playing: !videoPaused() };
       videoKey.value += 1;
     },
 
     takeOverVideo(next) {
       if (!elements || elements.video === next) return;
       const previous = elements.video;
-      const { position, playing } = renewal ?? { position: previous.currentTime, playing: !videoPaused() };
+      const { position, playing } = renewal ?? { position: videoPosition(), playing: !videoPaused() };
       renewal = null;
       audio.cancelPause();
       previous.pause();
+      videoSource.release(previous);
       previous.removeAttribute("src");
       previous.load();
       elements.video = next;
@@ -1752,9 +1938,9 @@ export function createPlayer(options: PlayerOptions): Player {
       next.style.display = previous.style.display;
       // Only a video playing now, loaded or still loading, moves to the new element; a photo, or nothing yet, leaves it
       // empty.
-      if (armedFor("video") && videoShown()) {
-        next.src = videoSource;
+      if (armedFor("video") && videoShown() && videoStream) {
         resumeAt = position;
+        playStream(next, videoStream);
         if (playing) {
           const attemptId = store.playAttemptId.peek();
           store.loading.hold("media");
@@ -1767,6 +1953,21 @@ export function createPlayer(options: PlayerOptions): Player {
       }
       showPlayState();
       syncVideo();
+    },
+
+    async startChoice(itemId) {
+      choiceStarting = true;
+      const outcome = await requestSession(itemId);
+      if (outcome.kind !== "answered" || !outcome.value.ok) {
+        // Nothing plays in its place, so the playing item's failure goes on.
+        const held = heldFailure;
+        choiceStarting = false;
+        heldFailure = null;
+        if (held && !isStale(held)) {
+          mediaFailedNow(held);
+        }
+      }
+      return outcome;
     },
 
     playCurrent(playOptions = {}) {
@@ -1840,7 +2041,7 @@ export function createPlayer(options: PlayerOptions): Player {
 
     place() {
       const item = store.current.peek();
-      if (!item?.itemId || !elements || mediaFailed.peek() || failurePhase === "failing" || failurePhase === "stopped") {
+      if (!item?.itemId || !elements || mediaFailed.peek() || recovery.phase === "failing" || recovery.phase === "stopped") {
         return null;
       }
       if (item.mediaType === "photo") {
@@ -1850,8 +2051,8 @@ export function createPlayer(options: PlayerOptions): Player {
       // there.
       return {
         itemId: item.itemId,
-        position: resumeAt ?? elements.video.currentTime,
-        playing: stepWaiting || !videoPaused() || autoPausedVideo,
+        position: videoPosition(),
+        playing: sessionWaiting || !videoPaused() || autoPausedVideo,
         autoPaused: autoPausedVideo
       };
     },
@@ -1879,25 +2080,26 @@ export function createPlayer(options: PlayerOptions): Player {
           return;
         }
       }
-      const answer = await requestPlay(place.itemId);
+      const answer = await startSession(place.itemId);
       if (dropped()) return;
-      if (answer.kind !== "played") {
+      if (answer.kind !== "started") {
         const { kind } = answer;
         trace("warn", "reopen-failed", kind === "refused" ? { statusCode: answer.result.refusal.status } : { error: kind });
         return;
       }
-      trace("info", "reopen", { mediaType: answer.item.mediaType });
-      store.appendHistory(answer.item);
-      const attemptId = beginAttempt(answer.item, "reopened");
+      const item = startedItem(answer.start);
+      trace("info", "reopen", { mediaType: item.mediaType });
+      store.appendHistory(item);
+      const attemptId = beginAttempt(item, "reopened");
       reopening = true;
-      if (answer.item.mediaType === "video" && place.position > 0) {
+      if (item.mediaType === "video" && place.position > 0) {
         resumeAt = place.position;
       }
       // What Auto-Pause held stays held while it still wants playback paused, as the panel or admin a reload reopens does.
       if (place.autoPaused && autoPauseWants()) {
         autoPauseHolds = true;
       }
-      loadMedia(answer.item, attemptId, { paused: !place.playing });
+      loadMedia(item, item.stream, attemptId, { paused: !place.playing });
     },
 
     toggleLoop() {
@@ -1939,7 +2141,7 @@ export function createPlayer(options: PlayerOptions): Player {
     seekBy(seconds) {
       const video = seekableVideo();
       if (!video) return;
-      seekVideoTo(Math.min(video.duration, Math.max(0, video.currentTime + seconds)));
+      seekVideoTo(Math.min(video.duration, Math.max(0, videoPosition() + seconds)));
       showTime();
       seekIndicator.seeked(seconds);
     },
@@ -1962,7 +2164,7 @@ export function createPlayer(options: PlayerOptions): Player {
 
     setLoopMarkHere(which) {
       const video = seekableVideo();
-      if (video) markAt(which, video.currentTime);
+      if (video) markAt(which, videoPosition());
     },
 
     clearLoopMarks() {
@@ -1988,7 +2190,7 @@ export function createPlayer(options: PlayerOptions): Player {
     autoPause() {
       autoPauseHolds = true;
       // Nothing shows yet: the step's media loads paused once the server answers, and Loading… waits for that.
-      if (stepWaiting) return;
+      if (sessionWaiting) return;
       mediaSettled();
       if (photoShown()) {
         autoHeldPhoto = photoTimer.running;
@@ -2026,6 +2228,10 @@ export function createPlayer(options: PlayerOptions): Player {
       if (autoPauseHolds && !videoPaused()) {
         handBackToUser();
       }
+      // A video paused before its jump plays nothing more, so it jumps now, as one loaded paused does.
+      if (jump === "waiting" && resumeAt !== null && elements?.video.paused && elements.video.readyState >= HAVE_METADATA) {
+        seekToResume();
+      }
       // A pause, the user's or Auto-Pause's, settles the video's place.
       if (elements?.video.paused) {
         savePlace(true);
@@ -2041,50 +2247,28 @@ export function createPlayer(options: PlayerOptions): Player {
         trace("info", "video-onplaying-stale", { expectedPlayAttemptId: attempt.attemptId });
         return;
       }
-      heldFrame!.release();
-      // A repeat from the video's end only plays on, so it relays nothing.
-      const repeat = restartingFromEnd;
-      restartingFromEnd = false;
-      if (!repeat) {
-        trace("info", "video-onplaying");
+      if (jump === "waiting" && resumeAt !== null) {
+        trace("info", "resume-jump", { position: resumeAt.toFixed(2) });
+        seekToResume();
+        return;
       }
-      mediaSettled();
-      if (!repeat) {
-        store.relayStatus("Playing");
-      }
-      // A file loaded, so the files skipped before it no longer count as in a row, and a reopen has played.
-      skips = 0;
-      reopening = false;
-      videoStarted = true;
-      mediaStarted();
-      // Once it plays again after a recovery, a later failure, such as another server restart, recovers too.
-      recovered = false;
-      syncVideo();
+      playedAtPlace();
     },
 
     videoFailed() {
-      const attempt = armedFor("video");
-      if (!attempt) return;
-      if (isStale(attempt)) {
-        trace("info", "video-onerror-stale", { expectedPlayAttemptId: attempt.attemptId });
-        return;
-      }
-      trace("warn", "video-onerror");
-      // A source that fails fires no pause, so the video still reads as playing; its bar has nothing more to show.
-      mediaFailedNow(attempt);
+      // The browser's reason, for troubleshooting a stream it rejects, such as an init segment it can't read.
+      const error = elements?.video.error;
+      videoSourceFailed("video-onerror", error ? { mediaErrorCode: error.code, mediaErrorMessage: error.message } : undefined);
     },
 
     videoMetadataLoaded() {
+      if (startLimit?.until === "metadata") {
+        stopStartLimit();
+      }
       if (!armedFor("video") || !elements) return;
-      // A play that resumes, or a reload's reopen, starts there, with Timer mode's stretch from there, as a seek does; a new
-      // element that took over a video already playing goes on from where the one before it was, in its stretch.
-      if (resumeAt !== null) {
-        if (videoStarted) {
-          moveVideo(resumeAt);
-        } else {
-          seekVideoTo(resumeAt);
-        }
-        resumeAt = null;
+      // A video that jumps to its place waits until it plays, unless it's held paused, which plays nothing until then.
+      if (resumeAt !== null && !(jump === "waiting" && !videoPaused())) {
+        seekToResume();
       }
       if (!videoLengthUnknown()) {
         setSeekBar(elements.seekSlider.value, String(elements.video.duration || 100));
@@ -2096,14 +2280,33 @@ export function createPlayer(options: PlayerOptions): Player {
       syncVideo();
     },
 
+    videoLoadingEvent(event) {
+      traceLoading(event.type as TracedVideoEvent);
+      if (event.type === "canplay" && armedFor("video")) {
+        startedAtPlace(true);
+      }
+    },
+
     videoSeeked() {
+      traceLoading("seeked");
       // The video shows its own picture at its place, a fresh source's after its metadata moved it there.
-      if (!armedFor("video") || !elements) return;
+      if (!armedFor("video") || !elements || jump === "waiting") return;
       heldFrame!.release();
+      if (jump === "seeking") {
+        endJump();
+        // A seek that ended with the data to play on may fire no `playing` after it.
+        const { video } = elements;
+        if (!video.paused && video.readyState >= HAVE_FUTURE_DATA) {
+          playedAtPlace();
+          return;
+        }
+      }
+      startedAtPlace(false);
     },
 
     videoTimeUpdated() {
-      if (!armedFor("video") || !elements) return;
+      // The play from the start before a jump readies the stream and counts for nothing.
+      if (!armedFor("video") || !elements || jump === "waiting") return;
       repeatStretch();
       repeatMarkedStretch();
       showTime();

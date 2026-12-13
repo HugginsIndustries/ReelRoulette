@@ -61,17 +61,6 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 
 ## Player
 
-### A video that fails at the same point mid-file may recover without end
-
-- **What goes wrong**: A video that fails after it has played gets a fresh media URL and plays on from where it failed. The flag that allows one recovery clears on every `playing` event, so when the video plays again from there and fails at the same point, it recovers again, without end, and never reaches the range request that shows a message or skips the file (inferred).
-- **How to make it happen**: Play a video whose decoding fails at a fixed point after it has started, in a browser that plays it up to there (inferred). The files measured so far all failed at load, before they played.
-- **How much it matters**: Low. It takes a file that fails partway through, but then the player keeps reloading it from that point, sending `POST /api/play/{itemId}` each time, instead of showing a message or moving on (inferred).
-- **Since**: v0.15.0, whose WebUI recovers a video that fails after it has played.
-- **Where**:
-  - `mediaFailedNow` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts` recovers a video that has played while `recovered` is false.
-  - `recover` sets `recovered` and plays the fresh URL from the failed position, and `videoPlaying` clears `recovered` on every `playing` event.
-- **Intended fix**: WebUI Playback Cutover and Format Resilience sends a video that fails again at the place it recovered from to the range-request probe, and so to its transcode retry, instead of recovering it again.
-
 ### The sound drifts out of sync on iOS with Enhanced audio on
 
 - **What goes wrong**: On the iPad, with Enhanced audio on, a video's sound drifts out of sync with its picture, most of all once the video loops (measured, on the user's iPad). Pause then Play doesn't reliably bring it back in sync (measured).

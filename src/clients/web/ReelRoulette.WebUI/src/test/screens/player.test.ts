@@ -50,6 +50,7 @@ import {
   resetPage,
   rightClick,
   serveControlFromAnotherMachine,
+  sessionAnswer,
   settle,
   setViewport,
   starsShown,
@@ -79,7 +80,6 @@ const VIDEO_ITEM = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -90,7 +90,6 @@ const SECOND_VIDEO = {
   fileName: "sunset.mp4",
   mediaType: "video",
   durationSeconds: 30,
-  mediaUrl: "/api/media/item-video-2?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -101,7 +100,6 @@ const PHOTO_ITEM = {
   fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
-  mediaUrl: "/api/media/item-photo?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -118,7 +116,7 @@ function answerRandom(server: FakeServer, ...items: unknown[]): void {
 }
 
 function serverPicking(...items: unknown[]): FakeServer {
-  const server = new FakeServer().playsItems(...items);
+  const server = new FakeServer();
   answerRandom(server, ...items);
   server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
   server.on("GET", "/api/sources", () => json([]));
@@ -268,7 +266,7 @@ function randomPicks(server: FakeServer): number {
   return server.requests("POST", "/api/random").length;
 }
 
-/** The plays the page recorded, each once its media started. The play route counts none. */
+/** The plays the page recorded, each once its media started. A session's start counts none. */
 function playRecords(server: FakeServer): number {
   return server.requests("POST", "/api/record-playback").length;
 }
@@ -335,7 +333,7 @@ async function pressStar(): Promise<void> {
   await click(ratingButton());
 }
 
-/** An item as the random pick and the play route give it with its rating. */
+/** An item as the random pick and a session's start give it with its rating. */
 function rated<T extends object>(item: T, rating: number): T & { rating: number } {
   return { ...item, rating };
 }
@@ -345,17 +343,36 @@ beforeEach(() => {
 });
 
 /**
- * Fails a video that had played, and then the fresh media URL its recovery sets, running `between` after the first
- * failure. A source that fails never plays, though happy-dom's play() fires playing at once, so the element's play is
- * held until both have failed.
+ * Fails a video that had played, and then the fresh session's stream its recovery sets, running `between` after the
+ * first failure. A source that fails never plays, though happy-dom's play() fires playing at once, so the element's play
+ * is held until both have failed.
  */
-async function failVideoAndItsFreshUrl(between?: () => void): Promise<void> {
+async function failVideoAndItsFreshSession(between?: () => void): Promise<void> {
   const element = video();
   element.play = async () => {};
   try {
     fireEvent.error(element);
     await flush();
     between?.();
+    fireEvent.error(element);
+    await flush();
+  } finally {
+    delete (element as unknown as { play?: unknown }).play;
+  }
+}
+
+/**
+ * Fails the video as a file this browser can't play does: it fails, its fresh session's stream fails too, and once its
+ * retry, through a fresh session for the item `itemId` that says playback failed, has started, that fails as well.
+ */
+async function failVideoThroughItsRetry(server: FakeServer, itemId: string): Promise<void> {
+  const retries = () => server.sessionStarts(itemId).filter((call) => call.body.playbackFailed === true).length;
+  await failVideoAndItsFreshSession();
+  const element = video();
+  element.play = async () => {};
+  try {
+    await waitFor(() => expect(retries()).toBe(1));
+    await flush();
     fireEvent.error(element);
     await flush();
   } finally {
@@ -431,7 +448,11 @@ describe("random pick", () => {
 
   it("plays a photo in place of the video, reports when it loads, and skips it once the server says it is missing", async () => {
     const server = serverPicking(PHOTO_ITEM, SECOND_VIDEO);
-    server.on("POST", "/api/play/item-photo", () => json({ error: "Media not found", code: "play_media_missing" }, 404));
+    // The pick's session starts, and the recheck's start finds the file missing.
+    let photoStarts = 0;
+    server.onSession("item-photo", () =>
+      photoStarts++ === 0 ? sessionAnswer(PHOTO_ITEM) : json({ error: "Media not found", code: "play_media_missing" }, 404)
+    );
     await mountAndPlay(server);
 
     expect(photo().src).toBe(PHOTO_URL);
@@ -442,12 +463,12 @@ describe("random pick", () => {
     fireEvent.load(photo());
     await flush();
     await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", PHOTO_ITEM, 1)));
-    // The server answers the range request for the file 404, and its play route says the file is missing too, so the
-    // random pick is skipped.
+    // The server answers the range request for the file 404, and a fresh session's start says the file is missing too,
+    // so the random pick is skipped.
     fireEvent.error(photo());
     await flush();
     expect(probes(server)).toEqual(["/api/media/item-photo bytes=0-0"]);
-    expect(server.requests("POST", "/api/play/item-photo")).toHaveLength(1);
+    expect(server.sessionStarts("item-photo")).toHaveLength(2);
     expect(openNotices()).toEqual([]);
     expect(popups()).toEqual([{ text: "Skipped a missing file.", detail: "beach.jpg" }]);
     expect(randomPicks(server)).toBe(2);
@@ -468,13 +489,13 @@ describe("random pick", () => {
     expect(server.logLines().some((line) => line.includes("beach") || line.includes("token"))).toBe(false);
   });
 
-  it("says a video the server can't read couldn't load, and stops, once a fresh media URL fails too", async () => {
+  it("says a video the server can't read couldn't load, and stops, once a fresh session's stream fails too", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     server.on("GET", "/api/media/item-video", () => json({ error: "Media can't be read" }, 503));
     await mountAndPlay(server);
 
-    // The video had played, so it first gets a fresh media URL, which fails too, before it plays.
-    await failVideoAndItsFreshUrl(() => expect(openNotices()).toEqual([]));
+    // The video had played, so it first gets a fresh session, whose stream fails too, before it plays.
+    await failVideoAndItsFreshSession(() => expect(openNotices()).toEqual([]));
     expect(openNotices()).toEqual(["This video couldn't load. The server may be waiting on a slow or disconnected drive or share."]);
     expect(probes(server)).toEqual(["/api/media/item-video bytes=0-0"]);
     expect(randomPicks(server)).toBe(1);
@@ -605,17 +626,17 @@ describe("transport", () => {
     expect(randomPicks(server)).toBe(2);
     expect(video().src).toBe(SECOND_VIDEO_URL);
 
-    // A history step asks the play route for a fresh media URL, and its one play counts once its video plays.
+    // A history step starts a fresh session, after the pick's own, and its one play counts once its video plays.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(randomPicks(server)).toBe(2);
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+    expect(server.sessionStarts("item-video")).toHaveLength(2);
     expect(playRecords(server)).toBe(3);
 
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
     expect(randomPicks(server)).toBe(2);
-    expect(server.requests("POST", "/api/play/item-video-2")).toHaveLength(1);
+    expect(server.sessionStarts("item-video-2")).toHaveLength(2);
     expect(playRecords(server)).toBe(4);
 
     await click(button("Next"));
@@ -626,7 +647,7 @@ describe("transport", () => {
 });
 
 describe("a file that can't play", () => {
-  const MKV_ITEM = { ...SECOND_VIDEO, id: "C:\\media\\Holiday.MKV", itemId: "item-mkv", fileName: "Holiday.MKV", mediaUrl: "/api/media/item-mkv?token=t" };
+  const MKV_ITEM = { ...SECOND_VIDEO, id: "C:\\media\\Holiday.MKV", itemId: "item-mkv", fileName: "Holiday.MKV" };
 
   it("is skipped when Previous reaches it in the history, with a Skipped files popup naming it", async () => {
     const server = serverPicking(VIDEO_ITEM, MKV_ITEM, SECOND_VIDEO);
@@ -638,10 +659,10 @@ describe("a file that can't play", () => {
 
     await click(button("Previous"));
     expect(video().src).toContain("item-mkv");
-    // happy-dom plays any source, so the video reads as having played and first gets a fresh media URL, which fails too.
-    await failVideoAndItsFreshUrl();
+    // happy-dom plays any source, so the video reads as having played and first gets a fresh session, whose stream fails too.
+    await failVideoThroughItsRetry(server, "item-mkv");
 
-    expect(probes(server)).toEqual(["/api/media/item-mkv bytes=0-0"]);
+    expect(probes(server)).toEqual(["/api/media/item-mkv bytes=0-0", "/api/media/item-mkv bytes=0-0"]);
     expect(popups()).toEqual([{ text: "Skipped a file this browser can't play.", detail: "Holiday.MKV" }]);
     expect(openNotices()).toEqual([]);
     expect(video().src).toBe(VIDEO_URL);
@@ -660,7 +681,7 @@ describe("a file that can't play", () => {
         searchBaselineCount: 1
       })
     );
-    server.on("POST", "/api/play/item-mkv", () => json(MKV_ITEM));
+    server.onSession("item-mkv", () => sessionAnswer(MKV_ITEM));
     server.on("GET", "/api/media/item-mkv", () => new Response("x", { status: 200 }));
     mountPage({ server });
     await pageReady(server);
@@ -671,8 +692,8 @@ describe("a file that can't play", () => {
       return found!;
     });
     await click(tile);
-    // happy-dom plays any source, so the video reads as having played and first gets a fresh media URL, which fails too.
-    await failVideoAndItsFreshUrl();
+    // happy-dom plays any source, so the video reads as having played and first gets a fresh session, whose stream fails too.
+    await failVideoThroughItsRetry(server, "item-mkv");
 
     expect(openNotices()).toEqual(["This video's format (.mkv) isn't supported in this browser."]);
     expect(popups()).toEqual([]);
@@ -682,8 +703,8 @@ describe("a file that can't play", () => {
   it("keeps a video playing from where it was when its media token is lost, as on a server restart, with no message", async () => {
     const server = serverPicking(VIDEO_ITEM);
     const freshUrl = "/api/media/item-video?token=fresh";
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, mediaUrl: freshUrl }));
     await mountAndPlay(server);
+    server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM, freshUrl));
     stubElementProperty(video(), "duration", 65);
     video().currentTime = 40;
 
@@ -696,17 +717,18 @@ describe("a file that can't play", () => {
 
     expect(video().currentTime).toBe(40);
     expect(video().paused).toBe(false);
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+    // The pick's session, and the one the recovery started.
+    expect(server.sessionStarts("item-video")).toHaveLength(2);
     expect(playRecords(server)).toBe(1);
     expect(openNotices()).toEqual([]);
     expect(popups()).toEqual([]);
     expect(probes(server)).toEqual([]);
   });
 
-  it("holds the video's picture while a paused video swaps to a fresh media URL, until it shows its place", async () => {
+  it("holds the video's picture while a paused video swaps to a fresh session's stream, until it shows its place", async () => {
     const server = serverPicking(VIDEO_ITEM);
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, mediaUrl: "/api/media/item-video?token=fresh" }));
     await mountAndPlay(server);
+    server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM, "/api/media/item-video?token=fresh"));
     stubElementProperty(video(), "duration", 65);
     video().currentTime = 40;
     await click(button("Play/Pause"));
@@ -734,8 +756,8 @@ describe("a file that can't play", () => {
   it("keeps it playing through a second server restart in the same video, once it has played again", async () => {
     const server = serverPicking(VIDEO_ITEM);
     let fresh = 0;
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, mediaUrl: `/api/media/item-video?token=fresh${++fresh}` }));
     await mountAndPlay(server);
+    server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM, `/api/media/item-video?token=fresh${++fresh}`));
     stubElementProperty(video(), "duration", 65);
 
     for (const [position, token] of [[20, "fresh1"], [50, "fresh2"]] as const) {
@@ -750,7 +772,8 @@ describe("a file that can't play", () => {
       expect(video().paused).toBe(false);
     }
 
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(2);
+    // The pick's session, and one for each recovery.
+    expect(server.sessionStarts("item-video")).toHaveLength(3);
     expect(playRecords(server)).toBe(1);
     expect(openNotices()).toEqual([]);
     expect(popups()).toEqual([]);
@@ -807,7 +830,7 @@ describe("favorite and blacklist", () => {
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
   });
 
-  it("show the play answer's flags on Previous after a resync, for an item whose flags changed on the server", async () => {
+  it("show the session start's flags on Previous after a resync, for an item whose flags changed on the server", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     server.on("POST", "/api/favorite", flagAnswer);
     const page = await mountAndPlay(server);
@@ -818,7 +841,7 @@ describe("favorite and blacklist", () => {
     // A change elsewhere that the server announced only with a resync: the first video is now blacklisted.
     page.stream().emit("resyncRequired", 3, { reason: "bulkItemStateChanged", lastEventId: 2, currentRevision: 3 });
     await flush();
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, isFavorite: false, isBlacklisted: true }));
+    server.onSession("item-video", () => sessionAnswer({ ...VIDEO_ITEM, isFavorite: false, isBlacklisted: true }));
 
     await click(button("Previous"));
     await waitFor(() => expect(video().src).toBe(VIDEO_URL));
@@ -909,8 +932,8 @@ describe("favorite and blacklist", () => {
     await flush();
     expect(isLit("Blacklist")).toBe(false);
 
-    // The server's play answer carries the state the event announced.
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, isBlacklisted: true }));
+    // The session's start carries the state the event announced.
+    server.onSession("item-video", () => sessionAnswer({ ...VIDEO_ITEM, isBlacklisted: true }));
     await click(button("Previous"));
     expect(isLit("Blacklist")).toBe(true);
     expect(isLit("Favorite")).toBe(false);
@@ -976,8 +999,8 @@ describe("favorite and blacklist", () => {
     expect(isLit("Blacklist")).toBe(false);
     expect(popupsShown()).toEqual(["Blacklisted 1,234 items on another device"]);
 
-    // The server's play answer carries the state the batch announced.
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, isBlacklisted: true }));
+    // The session's start carries the state the batch announced.
+    server.onSession("item-video", () => sessionAnswer({ ...VIDEO_ITEM, isBlacklisted: true }));
     await click(button("Previous"));
     expect(isLit("Blacklist")).toBe(true);
     expect(isLit("Favorite")).toBe(false);
@@ -2187,8 +2210,8 @@ describe("ambient mode", () => {
     server.on("GET", "/api/media/item-video", () => json({ error: "Media can't be read" }, 503));
     await mountAndPlay(server);
     expect(ambientLayer().hidden).toBe(false);
-    // The video had played, so it first gets a fresh media URL, which fails too, before it plays.
-    await failVideoAndItsFreshUrl(() => expect(ambientLayer().hidden).toBe(false));
+    // The video had played, so it first gets a fresh session, whose stream fails too, before it plays.
+    await failVideoAndItsFreshSession(() => expect(ambientLayer().hidden).toBe(false));
     expect(ambientLayer().hidden).toBe(true);
     await closeNotices();
     await click(button("Next"));
@@ -2580,7 +2603,7 @@ describe("the scrub bar's loop markers", () => {
     const server = serverPicking(VIDEO_ITEM);
     server.on("GET", "/api/media/item-video", () => json({ error: "Media can't be read" }, 503));
     await playOnPlacedBar(server);
-    await failVideoAndItsFreshUrl();
+    await failVideoAndItsFreshSession();
     expect(openNotices()).toEqual(["This video couldn't load. The server may be waiting on a slow or disconnected drive or share."]);
     await click(screen.getByRole("button", { name: "OK" }));
     rightClick(seekSlider(), 48, 10);
@@ -2705,6 +2728,8 @@ describe("Hide player controls", () => {
   it("moving the mouse, a tap or click on the player, a key press, the scroll wheel, and a two-finger drag show them and restart the countdown", async () => {
     useFakeClock();
     await mountAndPlay(serverPicking(VIDEO_ITEM));
+    // Its metadata loads, as a playing video's does, so the test's time doesn't pass the load limit.
+    fireEvent.loadedMetadata(video());
     await untilHidden();
 
     moveMouse();
@@ -3270,7 +3295,7 @@ describe("other screens", () => {
         searchBaselineCount: 1
       })
     );
-    server.on("POST", "/api/play/item-video", () => json(VIDEO_ITEM));
+    server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM));
     const page = mountPage({ server });
     await pageReady(server);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
@@ -3283,7 +3308,7 @@ describe("other screens", () => {
     });
     await click(tile);
 
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+    expect(server.sessionStarts("item-video")).toHaveLength(1);
     expect(video().src).toBe(VIDEO_URL);
     expect(panel().hidden).toBe(true);
     await waitFor(() => expect(playRecords(server)).toBe(1));
@@ -3299,7 +3324,7 @@ describe("other screens", () => {
     // Previous is a history step, whose play counts once its video plays, as the pick's did.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(2);
+    expect(server.sessionStarts("item-video")).toHaveLength(2);
     expect(playRecords(server)).toBe(3);
   });
 
@@ -3318,7 +3343,7 @@ describe("other screens", () => {
         searchBaselineCount: 1
       })
     );
-    server.on("POST", "/api/play/item-photo", () => json(PHOTO_ITEM));
+    server.onSession("item-photo", () => sessionAnswer(PHOTO_ITEM));
     mountPage({ server });
     await pageReady(server);
 
@@ -3386,10 +3411,10 @@ describe("Don't record plays in this profile", () => {
       expect(randomPicks(server)).toBe(2);
       expect(playRecords(server)).toBe(on ? 0 : 2);
 
-      // A history step asks the play route for a fresh media URL, and its play counts as the setting says once its video plays.
+      // A history step starts a fresh session, after the pick's own, and its play counts as the setting says once its video plays.
       await click(button("Previous"));
       expect(video().src).toBe(VIDEO_URL);
-      expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+      expect(server.sessionStarts("item-video")).toHaveLength(2);
       expect(playRecords(server)).toBe(on ? 0 : 3);
     });
 
@@ -3417,7 +3442,7 @@ describe("Don't record plays in this profile", () => {
           searchBaselineCount: 1
         })
       );
-      server.on("POST", "/api/play/item-video", () => json(VIDEO_ITEM));
+      server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM));
       mountPage({ server });
       await pageReady(server);
       await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
@@ -3430,7 +3455,7 @@ describe("Don't record plays in this profile", () => {
       });
       await click(tile);
 
-      expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+      expect(server.sessionStarts("item-video")).toHaveLength(1);
       expect(video().src).toBe(VIDEO_URL);
       fireEvent.playing(video());
       await flush();
@@ -3454,7 +3479,7 @@ describe("Don't record plays in this profile", () => {
     expect(playRecords(server)).toBe(1);
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
-    expect(server.requests("POST", "/api/play/item-video")).toHaveLength(1);
+    expect(server.sessionStarts("item-video")).toHaveLength(2);
     expect(playRecords(server)).toBe(1);
   });
 
@@ -4191,7 +4216,7 @@ describe("the player's rating", () => {
     expect(server.logLines().some((line) => line.includes("Rated 1 item"))).toBe(false);
   });
 
-  it("shows the rating a history step's play answer gives, so a change made while the item wasn't playing shows after a resync", async () => {
+  it("shows the rating a history step's session start gives, so a change made while the item wasn't playing shows after a resync", async () => {
     const { page, server } = await playRated(rated(VIDEO_ITEM, 2), SECOND_VIDEO);
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
@@ -4201,7 +4226,7 @@ describe("the player's rating", () => {
     await flush();
     page.stream().emit("resyncRequired", 3, {});
     await flush();
-    server.on("POST", "/api/play/item-video", () => json(rated(VIDEO_ITEM, 4)));
+    server.onSession("item-video", () => sessionAnswer(rated(VIDEO_ITEM, 4)));
 
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
@@ -4653,8 +4678,8 @@ describe("the player's menu", () => {
     await pick("Copy path");
     expect(writeText.mock.calls.at(-1)).toEqual([moved]);
 
-    // Its old media URL fails once the file has moved, and it plays on from a fresh one as the same item's play.
-    server.on("POST", "/api/play/item-video", () => json({ ...VIDEO_ITEM, id: moved, mediaUrl: freshUrl }));
+    // Its old stream fails once the file has moved, and it plays on from a fresh session's as the same item's play.
+    server.onSession("item-video", () => sessionAnswer({ ...VIDEO_ITEM, id: moved }, freshUrl));
     stubElementProperty(video(), "duration", 65);
     video().currentTime = 40;
     fireEvent.error(video());
@@ -4822,6 +4847,7 @@ describe("the player's menu", () => {
     it("leaves hidden controls hidden while a long press keeps it open", async () => {
       useFakeClock();
       await mountAndPlay(menuServer());
+      fireEvent.loadedMetadata(video());
       await pass(3000);
       expect(controlsShown()).toBe(false);
 
@@ -4966,7 +4992,7 @@ describe("Stop", () => {
     await click(emptyState());
     await click(button("Next"));
     const held: Array<() => void> = [];
-    server.on("POST", "/api/play/item-video", () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    server.onSession("item-video", () => new Promise<Response>((resolve) => held.push(() => resolve(sessionAnswer(VIDEO_ITEM)))));
     await click(button("Previous"));
     expect(held).toHaveLength(1);
 
@@ -4990,9 +5016,9 @@ describe("a reload", () => {
     return next;
   }
 
-  /** The play route's requests for `itemId`: these tests play it by a random pick, which asks the play route nothing, so each is a reopen's. */
+  /** The session starts for `itemId` after its random pick's own: these tests play it by one pick first, so each is a reopen's. */
   function reopenRequests(server: FakeServer, itemId: string): number {
-    return server.requests("POST", `/api/play/${itemId}`).length;
+    return server.sessionStarts(itemId).length - 1;
   }
 
   /** Gives the playing video its length, as its metadata does. */
@@ -5109,7 +5135,7 @@ describe("a reload", () => {
   it("leaves the player empty, with a line and no notice, for an item that can't be reopened", async () => {
     const server = serverPicking(VIDEO_ITEM);
     const page = await mountAndPlay(server);
-    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => json({ error: "The file is no longer in the library." }, 404));
+    server.onSession(VIDEO_ITEM.itemId, () => json({ error: "The file is no longer in the library." }, 404));
 
     await reload(page, server);
 
@@ -5122,7 +5148,7 @@ describe("a reload", () => {
     server.on("GET", "/api/media/item-video", () => status(404));
     const page = await mountAndPlay(server);
     const held: Array<() => void> = [];
-    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    server.onSession(VIDEO_ITEM.itemId, () => new Promise<Response>((resolve) => held.push(() => resolve(sessionAnswer(VIDEO_ITEM)))));
 
     await reload(page, server);
     await waitFor(() => expect(held).toHaveLength(1));
@@ -5130,10 +5156,10 @@ describe("a reload", () => {
     video().play = async () => {};
     held.splice(0).forEach((answer) => answer());
     await waitFor(() => expect(video().src).toBe(VIDEO_URL));
-    // Its fresh media URL, which a 404 for a URL not renewed asks for, fails too.
-    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => json(VIDEO_ITEM));
+    // Its fresh session's stream, which a 404 for a stream not renewed asks for, fails too.
+    server.onSession(VIDEO_ITEM.itemId, () => sessionAnswer(VIDEO_ITEM));
     fireEvent.error(video());
-    await waitFor(() => expect(server.requests("POST", `/api/play/${VIDEO_ITEM.itemId}`)).toHaveLength(2));
+    await waitFor(() => expect(reopenRequests(server, VIDEO_ITEM.itemId)).toBe(2));
     await flush();
     fireEvent.error(video());
 
@@ -5212,10 +5238,10 @@ describe("a reload", () => {
     expect([video().currentTime, reopenRequests(server, VIDEO_ITEM.itemId)]).toEqual([42, 1]);
   });
 
-  /** Holds the reopen's play requests for the video until the test answers them, and answers the ones held. */
+  /** Holds the reopen's session starts for the video until the test answers them, and answers the ones held. */
   function holdReopens(server: FakeServer): () => void {
     const held: Array<() => void> = [];
-    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    server.onSession(VIDEO_ITEM.itemId, () => new Promise<Response>((resolve) => held.push(() => resolve(sessionAnswer(VIDEO_ITEM)))));
     return () => held.splice(0).forEach((answer) => answer());
   }
 
@@ -5264,7 +5290,7 @@ describe("a reload", () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     const page = await mountAndPlay(server);
     const held: Array<() => void> = [];
-    server.on("POST", `/api/play/${VIDEO_ITEM.itemId}`, () => new Promise<Response>((resolve) => held.push(() => resolve(json(VIDEO_ITEM)))));
+    server.onSession(VIDEO_ITEM.itemId, () => new Promise<Response>((resolve) => held.push(() => resolve(sessionAnswer(VIDEO_ITEM)))));
 
     await reload(page, server);
     await waitFor(() => expect(held).toHaveLength(1));

@@ -4,6 +4,25 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-12
 
+### M15e1 - WebUI Playback Cutover and Format Resilience
+
+- The WebUI starts a fresh playback session for every play, history step, recovery, recheck, retry, and reload's reopen, through `POST /api/playback/sessions`, which answers the session and the item together; `POST /api/play/{itemId}` is gone, and media tokens are issued only for sessions.
+- A video the browser can't play, or says it plays and then rejects, retries once through a session marked `playbackFailed`, which the server transcodes from where it stopped; a direct play with no metadata after 10 s, or a copied stream not playing at its place after 10 s, retries the same way, and only a failed retry shows the format notice or is skipped.
+- Remux and transcode sessions play their HLS playlists natively where the browser plays HLS, and through hls.js's light build, loaded on demand, elsewhere.
+- The developer's full pass on the iPad found films failing to start or resume ("so roughly 15% of my movie library had some kind of issue"), from the streams: copy runs now restart at a seek's keyframe and pause 5 minutes ahead, copy only the audio Apple's HLS specification lists, and leave out chapter and VobSub tracks, and every playlist is marked as independent segments.
+- In the retest, 11 of 16 resumes of copied streams on the iPad stalled for 6–156 s while seeks during playback all played (measured 2026-12-11, from the server's log), so on Safari's native HLS a copied stream that starts partway plays hidden and silent from its start and jumps to its place once it plays; after that, every film rechecked loaded and resumed.
+- Two of 11 resume jumps, deep into a 10 s GOP, fall back to an encode because Safari re-fetches the segment until the start limit retries it; `fastSeek` is an open question in the design doc. Ex Machina's AV1 marks no keyframes and falls back the same way, and the Star Wars and Cloverfield failures were damage in the files themselves.
+- Reviews found and fixed a busy encode limit ending as "format isn't supported", a slow older session start ending the newer one, a pause during the jump falling back to an encode, and the bar showing the hidden play's time.
+- Tested together with Playback Concurrency, Diagnostics, and Hardening; the developer's final test passed on the phone, the desktop, and the iPad: "desktop and ipad done, all good. movies resumed across all devices fine." Its log held 37 sessions and no failed streams.
+
+### M15e2 - Playback Concurrency, Diagnostics, and Hardening
+
+- Stream runs that encode the video share a limit, `maxConcurrentVideoEncodes`, 2 by default, set from the admin section's new Playback card; a request past it waits its turn, and after a minute the play stops on the server's reason without retrying.
+- A page's new session ends its earlier remux and transcode sessions in the order the starts arrived, by a ticket each start takes on arrival, so skipping through videos keeps one conversion going.
+- `GET /control/playback/diagnostics` lists the live sessions and the encode slots, shown in the Activity tab's new Playback sessions card.
+- Ending a page's conversion when it stops playback or closes, rather than at its next start, is an open question in the design doc, for slow servers such as a NAS.
+- Tested together with WebUI Playback Cutover and Format Resilience, and passed in the same final test.
+
 ### Docs: Add 5.1 HE-AAC to the choppy surround sound issue
 
 - The final test of WebUI Playback Cutover and Format Resilience found The Hobbit: The Desolation of Smaug's 5.1 HE-AAC sound choppy in Firefox with Enhanced audio on, played directly, so the known issue and Enhanced Audio for Surround Sound's test now cover 5.1 HE-AAC, cut from that film since ffmpeg here can't encode HE-AAC.

@@ -59,7 +59,6 @@ const VIDEO_ITEM = {
   fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
-  mediaUrl: "/api/media/item-1?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -70,7 +69,6 @@ const PHOTO_ITEM = {
   fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
-  mediaUrl: "/api/media/item-photo?token=t",
   isFavorite: false,
   isBlacklisted: false
 };

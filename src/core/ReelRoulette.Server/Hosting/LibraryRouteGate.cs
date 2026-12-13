@@ -21,6 +21,7 @@ public static class LibraryRouteGate
         "/api/backup/settings",
         "/api/refresh/settings",
         "/api/resume/settings",
+        "/api/playback/settings",
         "/api/logs/client",
         "/api/library/import",
         "/api/library/backups",

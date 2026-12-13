@@ -26,10 +26,24 @@ public sealed class FragmentedMp4FilesFixture : IDisposable
         ];
         Video = Path.Combine(_dir.Path, "video.mp4");
         MediaRun.Ffmpeg(["-i", source, "-map", "0:V:0", "-map", "0:a:0", .. muxer, Video]);
+
+        // Audio running 1.5 s past the video's end, as a film's may, which the muxer cuts into fragments of its own.
+        ShortFragments = Path.Combine(_dir.Path, "short-fragments.mp4");
+        MediaRun.Ffmpeg(
+        [
+            "-i", source, "-f", "lavfi", "-i", "sine=frequency=440:duration=11.5", "-map", "0:V:0", "-map", "1:a:0",
+            .. muxer, "-c:a", "aac", "-frag_duration", "1000000", ShortFragments
+        ]);
     }
 
     /// <summary>A 10-second open-GOP H.264 and AAC video, fragmented at each keyframe.</summary>
     public string Video { get; }
+
+    /// <summary>
+    /// The same video with 11.5 seconds of AAC, fragmented at each keyframe and every second within a GOP, as a run that
+    /// copies the video writes it.
+    /// </summary>
+    public string ShortFragments { get; }
 
     public void Dispose() => _dir.Dispose();
 }
@@ -80,7 +94,31 @@ public sealed class FragmentedMp4Tests(FragmentedMp4FilesFixture files) : IClass
         Assert.Equal(keyframes.Count, index.Fragments.Count);
         for (var position = 0; position < keyframes.Count; position++)
         {
-            Assert.Equal(keyframes[position], index.Fragments[position].StartSeconds, precision: 6);
+            Assert.Equal(keyframes[position], index.Fragments[position].StartSeconds!.Value, precision: 6);
+            Assert.True(index.Fragments[position].StartsAtKeyframe);
         }
+    }
+
+    [Fact]
+    public async Task AFragmentCutWithinAGop_DoesntStartAtAKeyframe_AndOneOfAudioAlone_HasNoStart()
+    {
+        var index = new FragmentedMp4();
+        await using (var file = File.OpenRead(files.ShortFragments))
+        {
+            Assert.True(await index.ReadAsync(file, CancellationToken.None));
+        }
+
+        var keyframes = MediaRun.KeyframeTimes(files.ShortFragments);
+        var withVideo = index.Fragments.TakeWhile(fragment => fragment.StartSeconds is not null).ToList();
+        Assert.True(withVideo.Count > keyframes.Count, $"{withVideo.Count} fragments with video for {keyframes.Count} keyframes.");
+        Assert.All(withVideo, fragment => Assert.Equal(
+            keyframes.Any(keyframe => Math.Abs(keyframe - fragment.StartSeconds!.Value) < 0.000001),
+            fragment.StartsAtKeyframe));
+        Assert.Equal(keyframes.Count, withVideo.Count(fragment => fragment.StartsAtKeyframe));
+
+        // The audio past the video's end is in the last fragments, without video.
+        var audioAlone = index.Fragments.Skip(withVideo.Count).ToList();
+        Assert.NotEmpty(audioAlone);
+        Assert.All(audioAlone, fragment => Assert.Equal((null, false), (fragment.StartSeconds, fragment.StartsAtKeyframe)));
     }
 }

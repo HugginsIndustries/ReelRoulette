@@ -263,6 +263,34 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /control/playback/diagnostics:
+    get:
+      summary: Read the live playback sessions and the encode slots
+      description: >
+        Every live playback session, the most recently used first, with what its stream is doing, and how many runs that
+        encode the video may go at once, how many are going, and how many requests wait for a slot. Reading it is no use
+        of any session, so it keeps none alive. It reads no library, so it answers without one.
+      operationId: getControlPlaybackDiagnostics
+      responses:
+        "200":
+          description: The live sessions and the encode slots
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackDiagnosticsResponse"
+        "401":
+          description: Unauthorized when a non-local request has no control session or control token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden when the request is from another device and remote connections are off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /control/settings:
     get:
       summary: Get control-plane settings
@@ -2104,100 +2132,6 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
-  /api/play/{itemId}:
-    post:
-      summary: Request playback for a specific library item
-      description: |
-        Starts server-authoritative play for the item identified by its persisted library `id` (the same
-        `id` field exposed in library projection). The route value must be that stable id — not `fullPath`
-        (paths are not valid here). Blacklist state does not block this endpoint when the user explicitly
-        selects an item. It records no play: the client records one through `POST /api/record-playback` once the
-        item's media starts, so a file that fails to load counts none.
-      operationId: postPlayItem
-      parameters:
-        - name: itemId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Persisted library item `id` (path-safe). Not a filesystem path.
-      responses:
-        "200":
-          description: The item to play, as a random pick's `item` gives it
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PlaybackItemResponse"
-        "400":
-          description: Missing or blank item id
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                invalidId:
-                  value:
-                    error: itemId is required
-                    code: play_item_id_invalid
-        "401":
-          description: Unauthorized when auth is required and request is not paired
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: >
-            Unknown item id (code play_item_not_found), or media missing on disk (code play_media_missing).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                notFound:
-                  value:
-                    error: Item not found
-                    code: play_item_not_found
-                mediaMissing:
-                  value:
-                    error: Media file not found
-                    code: play_media_missing
-        "409":
-          description: Item exists but its source is disabled (code play_source_disabled).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                sourceDisabled:
-                  value:
-                    error: Source is disabled for this item
-                    code: play_source_disabled
-        "415":
-          description: File extension is not a supported playable type (code play_unsupported_media).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                unsupported:
-                  value:
-                    error: Unsupported media type
-                    code: play_unsupported_media
-        "503":
-          description: >
-            The server is running without a library, with `code` `library_newer`, `library_damaged`,
-            `library_missing`, or `library_unreadable` and an `error` that says why and what to do; or the item's
-            file exists but can't be read, such as on a stalled drive or share (code play_media_unreadable).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                mediaUnreadable:
-                  value:
-                    error: Media file can't be read
-                    code: play_media_unreadable
-
   /api/show-in-file-manager/{itemId}:
     post:
       summary: Open the server machine's file manager at a library item's file
@@ -2285,9 +2219,9 @@ paths:
     get:
       summary: Stream media by an issued media token
       description: |
-        Streams the file a media token names, with range requests. `POST /api/random` and `POST /api/play/{itemId}` issue
-        the token in their `mediaUrl`, and a direct playback session's `streamUrl` names its id, which is its token. A
-        remux or transcode session's token streams nothing here: its stream is its playlist and segments beneath. A token
+        Streams the file a media token names, with range requests. A direct playback session's `streamUrl` names its id,
+        which is its token. A remux or transcode session's token streams nothing here: its stream is its playlist and
+        segments beneath. A token
         lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending,
         or a read of its session. The server keeps at most 1,000 tokens, dropping the one unused the longest, and none
         outlasts a restart. An expired token answers as one never issued. A catalog item id or a full path is not a token.
@@ -2298,7 +2232,7 @@ paths:
           required: true
           schema:
             type: string
-          description: A media token, from a `mediaUrl` or a playback session's `streamUrl`.
+          description: A media token, from a playback session's `streamUrl`.
       responses:
         "200":
           description: Media stream response with range support
@@ -2340,8 +2274,10 @@ paths:
         The HLS playlist of the remux or transcode session whose id is the token, its `streamUrl`. It lists every segment
         up front, with their lengths, so a player knows the whole video's length and can seek anywhere; it names the init
         segment `init.mp4` and each segment `{index}.m4s`, beside it. Asking for it checks that the server's ffmpeg can
-        make the stream. Each request on a session's stream counts as a use of its token, and holds it while it's open,
-        as `GET /api/media/{token}` does.
+        make the stream. After a request on the stream waits more than a minute, for an encode slot or its segment, the
+        playlist answers 503 with why until a later request on the stream is answered, so a player that gives up on the
+        segment learns why. Each request on a session's stream counts as a use of its token, and holds it while it's
+        open, as `GET /api/media/{token}` does.
       operationId: getMediaStreamPlaylist
       parameters:
         - $ref: "#/components/parameters/MediaStreamToken"
@@ -2392,8 +2328,10 @@ paths:
         encodes the video starts making it at the first segment asked for, and again at one asked for before where it
         started or well past what it has written, so a seek is quick, but never for a request older than the one its run
         was started for, which waits on the run when its segment is within reach and is otherwise not found. A stream
-        that copies the video makes it once, from the start, so a segment ahead of it waits until it's written. A segment
-        not written within a minute fails the stream's request.
+        that copies the video does the same once it has written the video's first keyframe, which its segments' listed
+        starts count from, and stops about 5 minutes past the newest segment asked for, keeping what it wrote, until a
+        segment past that is asked for. A request that waits more than a minute, for an encode slot or its segment,
+        fails.
       operationId: getMediaStreamSegment
       parameters:
         - $ref: "#/components/parameters/MediaStreamToken"
@@ -2849,12 +2787,15 @@ paths:
         Decides how the item plays in this browser, from the video's formats, which the refresh's probe stage keeps in
         the library, and the browser's `hints`: directly, through a remux into a container the browser plays, or through
         a transcode. A video without a probe result, or whose file changed since its result was read, is probed first,
-        and its result is kept. With `directPlaybackFailed`, the session transcodes, since a file the browser rejected
-        can have a container and codecs like one it plays; nothing remembers it, so the next session for the item tries
-        direct playback again. The item is refused as `POST /api/play/{itemId}` refuses it, with the same codes. A
-        session records no play and publishes no event. Each decision is a `last.log` entry, without file names or
-        paths. A session's id is its media token, so the session lasts as its token does, by the rules of
-        `GET /api/media/{token}`, and a remux or transcode session's token streams its HLS playlist and segments.
+        and its result is kept. With `playbackFailed`, the session transcodes, since a file the browser rejected can
+        have a container and codecs like one it plays; nothing remembers it, so the next session for the item decides
+        afresh. A session with a `sessionId` ends that page's earlier remux and transcode sessions, stopping their
+        conversions, since a page plays one video at a time. It answers the item with the session, with where the video
+        was left, and is the one way to get an item's stream. Blacklist state doesn't refuse the item. A session records no play and publishes no event: the
+        client records one through `POST /api/record-playback` once the item's media starts, so a file that fails to
+        load counts none. Each decision is a `last.log` entry, without file names or paths. A session's id is its media
+        token, so the session lasts as its token does, by the rules of `GET /api/media/{token}`, and a remux or
+        transcode session's token streams its HLS playlist and segments.
       operationId: postPlaybackSession
       requestBody:
         required: true
@@ -2864,17 +2805,22 @@ paths:
               $ref: "#/components/schemas/PlaybackSessionCreateRequest"
       responses:
         "200":
-          description: The session, with the server's decision
+          description: The session, with the server's decision, and the item it plays
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PlaybackSessionResponse"
+                $ref: "#/components/schemas/PlaybackStartResponse"
         "400":
-          description: Missing or blank item id (code play_item_id_invalid).
+          description: Missing or blank item id
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidId:
+                  value:
+                    error: itemId is required
+                    code: play_item_id_invalid
         "401":
           description: Unauthorized when auth is required and request is not paired
           content:
@@ -2882,23 +2828,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Unknown item id (code play_item_not_found), or media missing on disk (code play_media_missing).
+          description: >
+            Unknown item id (code play_item_not_found), or media missing on disk (code play_media_missing).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                notFound:
+                  value:
+                    error: Item not found
+                    code: play_item_not_found
+                mediaMissing:
+                  value:
+                    error: Media file not found
+                    code: play_media_missing
         "409":
           description: Item exists but its source is disabled (code play_source_disabled).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                sourceDisabled:
+                  value:
+                    error: Source is disabled for this item
+                    code: play_source_disabled
         "415":
           description: File extension is not a supported playable type (code play_unsupported_media).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                unsupported:
+                  value:
+                    error: Unsupported media type
+                    code: play_unsupported_media
         "503":
           description: >
             The server is running without a library, with `code` `library_newer`, `library_damaged`,
@@ -2908,6 +2874,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                mediaUnreadable:
+                  value:
+                    error: Media file can't be read
+                    code: play_media_unreadable
 
   /api/playback/sessions/{playbackSessionId}:
     get:
@@ -2915,7 +2886,7 @@ paths:
       description: >
         The session as it started, which counts as a use of its media token. A session lasts as its token does, so one
         unused for an hour, dropped when the server reached its cap of tokens, or given before the server last started,
-        is no longer known.
+        is no longer known, and neither is a remux or transcode session whose page has started another session.
       operationId: getPlaybackSession
       parameters:
         - name: playbackSessionId
@@ -2937,13 +2908,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: No session has this id, or it expired (code playback_session_not_found).
+          description: No session has this id, or it ended (code playback_session_not_found).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
+
+  /api/playback/settings:
+    get:
+      summary: Get the playback settings
+      operationId: getPlaybackSettings
+      responses:
+        "200":
+          description: Playback settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackSettingsSnapshot"
+    post:
+      summary: Update the playback settings
+      description: |
+        Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
+        `maxConcurrentVideoEncodes` to 1–16, persists the result, and returns the stored snapshot. A new limit applies at
+        once: a raised one starts runs waiting for a slot, and a lowered one stops no run, so runs past it go on until they
+        end. It publishes nothing.
+      operationId: postPlaybackSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaybackSettingsUpdateRequest"
+      responses:
+        "200":
+          description: Stored playback settings after clamping
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackSettingsSnapshot"
 
   /api/tag-editor/model:
     post:
@@ -3752,7 +3756,7 @@ components:
         code:
           type: string
           nullable: true
-          description: Machine-readable error code when applicable (e.g. `POST /api/play/{itemId}`).
+          description: Machine-readable error code when applicable (e.g. `POST /api/playback/sessions`).
 
     VersionResponse:
       type: object
@@ -5197,7 +5201,6 @@ components:
         - itemId
         - fileName
         - mediaType
-        - mediaUrl
         - isFavorite
         - isBlacklisted
         - rating
@@ -5234,9 +5237,6 @@ components:
           format: double
           nullable: true
           description: The true peak the loudness scan measured, in dBTP, or null when the scan hasn't measured one. A video without audio, a digitally silent one included, has none.
-        mediaUrl:
-          type: string
-          description: The file's media URL, which `GET /api/media/{token}` streams for as long as its token lasts.
         isFavorite:
           type: boolean
         isBlacklisted:
@@ -5251,8 +5251,8 @@ components:
             - $ref: "#/components/schemas/ResumePosition"
           nullable: true
           description: >-
-            Where the video was left, for a play request to resume from. Null for a photo, a video without a saved place,
-            and a random pick, which starts from the beginning.
+            Where the video was left, for a play to resume from. Null for a photo, a video without a saved place, and a
+            random pick, which starts from the beginning.
 
     ResumePosition:
       type: object
@@ -5324,10 +5324,20 @@ components:
           description: Catalog item id. Not a filesystem path.
         hints:
           $ref: "#/components/schemas/PlaybackHints"
-        directPlaybackFailed:
+        playbackFailed:
           type: boolean
           default: false
-          description: The browser failed to play the item directly, so the session transcodes it.
+          description: The browser failed to play the item's last session, so this one transcodes it.
+        clientId:
+          type: string
+          nullable: true
+          description: The client's installation, the WebUI's per browser, as the event stream's `clientId` names it.
+        sessionId:
+          type: string
+          nullable: true
+          description: >
+            The client's page, the WebUI's per tab, as the event stream's `sessionId` names it. A session from a page ends
+            that page's earlier remux and transcode sessions and leaves its direct ones. A session without one ends none.
 
     PlaybackHints:
       type: object
@@ -5404,6 +5414,7 @@ components:
         - delivery
         - reason
         - streamUrl
+        - encodesVideo
       properties:
         playbackSessionId:
           type: string
@@ -5422,6 +5433,22 @@ components:
           description: >
             The item's media URL, `/api/media/{playbackSessionId}`, streamed by `GET /api/media/{token}`, for a direct
             session; for a remux or transcode session, its HLS playlist, `/api/media/{playbackSessionId}/index.m3u8`.
+        encodesVideo:
+          type: boolean
+          description: >
+            Whether the session's stream encodes the video, which can keep its first segment waiting for an encode slot
+            and the encode. False for a direct session, a remux, and a transcode of only the audio.
+
+    PlaybackStartResponse:
+      type: object
+      required:
+        - session
+        - item
+      properties:
+        session:
+          $ref: "#/components/schemas/PlaybackSessionResponse"
+        item:
+          $ref: "#/components/schemas/PlaybackItemResponse"
 
     PlaybackMode:
       type: string
@@ -5441,16 +5468,21 @@ components:
     PlaybackDecisionReason:
       type: string
       description: >
-        Why the session plays as it does, for troubleshooting: a photo; the browser's direct playback failed; the video
-        couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but doesn't play their
-        container; or it plays the container and decodes the codecs.
+        Why the session plays as it does, for troubleshooting: a photo; the browser failed to play the item's last
+        session; the video couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but
+        doesn't play their container; it plays the container and decodes the codecs, but the file has a VobSub subtitle
+        track, which a browser can hang on; it decodes the codecs, but the video plays as a stream, for its container or a
+        subtitle track, which copies its video but encodes its audio, since a stream can't copy that audio as it is
+        (`audioNotCopyable`); or it plays the container and decodes the codecs.
       enum:
         - photo
-        - directPlaybackFailed
+        - playbackFailed
         - noProbeResult
         - videoCodecNotPlayable
         - audioCodecNotPlayable
         - containerNotPlayable
+        - subtitleTrackNotPlayable
+        - audioNotCopyable
         - directPlayable
 
     FavoriteRequest:
@@ -6869,6 +6901,104 @@ components:
           nullable: true
           description: Clamped to 0-365.
 
+    PlaybackSettingsSnapshot:
+      type: object
+      required: [maxConcurrentVideoEncodes]
+      properties:
+        maxConcurrentVideoEncodes:
+          type: integer
+          format: int32
+          description: >
+            How many remux and transcode runs that encode the video may go at once, from every device (1-16). 2 by
+            default. A request that would start one past it waits for a slot, first come, first served. A remux and a
+            transcode of only the audio don't wait. A seek's run takes over its session's slot while that session's run
+            still encodes, and waits like any request once it has finished.
+
+    PlaybackSettingsUpdateRequest:
+      type: object
+      description: A playback settings save. Each field left out or null keeps its stored value.
+      properties:
+        maxConcurrentVideoEncodes:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 1-16.
+
+    PlaybackDiagnosticsResponse:
+      type: object
+      required: [maxConcurrentVideoEncodes, videoEncodesRunning, videoEncodesWaiting, sessions]
+      properties:
+        maxConcurrentVideoEncodes:
+          type: integer
+          format: int32
+          description: How many runs that encode the video may go at once, the playback settings' limit.
+        videoEncodesRunning:
+          type: integer
+          format: int32
+          description: How many runs that encode the video are going now. It can pass the limit for a while after the limit is lowered.
+        videoEncodesWaiting:
+          type: integer
+          format: int32
+          description: How many requests wait for a slot, to start a run that encodes the video.
+        sessions:
+          type: array
+          description: The live sessions, the most recently used first.
+          items:
+            $ref: "#/components/schemas/PlaybackSessionDiagnostics"
+
+    PlaybackSessionDiagnostics:
+      type: object
+      description: One live playback session. It leaves out the session's id, which is its media token.
+      required: [itemId, fileName, title, mode, reason, clientId, sessionId, lastUsedUtc, conversion, encodesVideo]
+      properties:
+        itemId:
+          type: string
+          description: Catalog item id.
+        fileName:
+          type: string
+          description: The item's file name, as the session started.
+        title:
+          type: string
+          nullable: true
+          description: The item's title as the session started, or null when it had none, so it shows by its file's name, as the Library shows it.
+        mode:
+          $ref: "#/components/schemas/PlaybackMode"
+        reason:
+          $ref: "#/components/schemas/PlaybackDecisionReason"
+        clientId:
+          type: string
+          nullable: true
+          description: The installation that started the session, or null when its request didn't say.
+        sessionId:
+          type: string
+          nullable: true
+          description: The page that started the session, or null when its request didn't say.
+        lastUsedUtc:
+          type: string
+          format: date-time
+          description: When the session's media token was last used; a session unused for an hour ends.
+        conversion:
+          $ref: "#/components/schemas/PlaybackConversion"
+        encodesVideo:
+          type: boolean
+          description: Whether the session's runs encode the video, so each takes an encode slot. False for a direct session, a remux, and a transcode of only the audio.
+
+    PlaybackConversion:
+      type: string
+      description: >
+        What a session's stream is doing: no run, as for a direct session or a stream not yet asked for (`none`); a
+        request waiting for an encode slot (`waiting`); ffmpeg writing segments (`running`); a run copying the video
+        stopped far enough ahead of the player, serving what it wrote until the player asks past it (`paused`); ffmpeg
+        done to the video's end (`finished`); or the stream can't be served, or its ffmpeg ended with an error
+        (`failed`).
+      enum:
+        - none
+        - waiting
+        - running
+        - paused
+        - finished
+        - failed
+
     ResumeSettingsSnapshot:
       type: object
       required: [enabled, startWindowPercent, endWindowPercent, minimumLengthMinutes, retentionDays]
@@ -7967,7 +8097,7 @@ components:
     MediaStreamFailed:
       description: >
         The server can't make the stream (code playback_stream_failed), such as when its ffmpeg has no H.264 encoder, or
-        a segment took more than a minute; `error` says why. Or the server is running without a library, with `code`
+        a request waited more than a minute for an encode slot or its segment; `error` says why. Or the server is running without a library, with `code`
         `library_newer`, `library_damaged`, `library_missing`, or `library_unreadable`, and an `error` that says why and
         what to do.
       content:

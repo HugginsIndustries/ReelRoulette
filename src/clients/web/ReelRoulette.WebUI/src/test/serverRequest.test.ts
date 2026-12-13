@@ -92,9 +92,8 @@ describe("requestRoute", () => {
     expect(requestRoute("https://host/reelroulette/api/library/query?offset=200", { method: "POST" })).toBe(
       "POST /api/library/query"
     );
-    expect(requestRoute("http://server/api/play/item%2042", { method: "POST" })).toBe("POST /api/play/{itemId}");
     expect(requestRoute(new URL("http://server/api/version"))).toBe("GET /api/version");
-    expect(requestRoute(new Request("http://server/api/play/item-1", { method: "POST" }))).toBe("POST /api/play/{itemId}");
+    expect(requestRoute(new Request("http://server/api/playback/sessions", { method: "POST" }))).toBe("POST /api/playback/sessions");
     expect(requestRoute("https://host/reelroulette/api/show-in-file-manager/item%2F42", { method: "POST" })).toBe(
       "POST /api/show-in-file-manager/{itemId}"
     );
@@ -118,9 +117,11 @@ describe("requestRoute", () => {
     expect(requestRoute("http://server/api/profiles")).toBe("GET /api/profiles");
   });
 
-  it("names a media route's token as {token}, so a log line never carries it", () => {
+  it("names a media route's token as {token}, so a log line never carries it, keeping a stream file's name beneath it", () => {
     expect(requestRoute("http://server/api/media/3f9a2c71-tok", { method: "GET" })).toBe("GET /api/media/{token}");
     expect(requestRoute("https://host/reelroulette/api/media/3f9a2c71-tok?x=1")).toBe("GET /api/media/{token}");
+    expect(requestRoute("http://server/api/media/3f9a2c71-tok/index.m3u8")).toBe("GET /api/media/{token}/index.m3u8");
+    expect(requestRoute("http://server/api/media/3f9a2c71-tok/segment-12.m4s?x=1")).toBe("GET /api/media/{token}/segment-12.m4s");
   });
 
   it("logs a 401 with its route as the one line for it", () => {

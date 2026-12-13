@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
 using Xunit;
@@ -23,7 +22,7 @@ public sealed class MediaResponseTests : IDisposable
         var mediaPath = Path.Combine(_appData, "clip.mp4");
         File.WriteAllBytes(mediaPath, new byte[1024 * 1024]);
         var tokens = new ServerMediaTokenStore();
-        var token = tokens.CreateToken(mediaPath);
+        var token = tokens.StartDirectSession(mediaPath);
 
         var connection = new Connection();
         var player = new StalledPlayer();
@@ -53,19 +52,14 @@ public sealed class MediaResponseTests : IDisposable
     {
         var mediaPath = Path.Combine(_appData, "clip.mp4");
         File.WriteAllBytes(mediaPath, [0x01, 0x02, 0x03]);
-        CatalogSeed.Write(
-            _appData,
-            sources: [new SeedSource("s1", _appData)],
-            items: [new SeedItem("item-1", mediaPath) { SourceId = "s1", FileName = "clip.mp4" }]);
         var tokens = new ServerMediaTokenStore();
-        var playback = new LibraryPlaybackService(tokens, NullLogger<LibraryPlaybackService>.Instance, CatalogOpen.Host(_appData));
-        Assert.True(playback.TryPlayItem("item-1", out var played, out _, out _, out _));
-        var token = played!.MediaUrl["/api/media/".Length..];
+        // The session's token streams its file; the item id it plays, "video", is not a token.
+        var token = tokens.StartDirectSession(mediaPath);
 
         var (tokenStatus, tokenBody) = await Serve(token);
         Assert.Equal(StatusCodes.Status200OK, tokenStatus);
         Assert.Equal([0x01, 0x02, 0x03], tokenBody);
-        Assert.Equal(StatusCodes.Status404NotFound, (await Serve("item-1")).Status);
+        Assert.Equal(StatusCodes.Status404NotFound, (await Serve("video")).Status);
         Assert.Equal(StatusCodes.Status404NotFound, (await Serve(mediaPath)).Status);
 
         async Task<(int Status, byte[] Body)> Serve(string requested)
@@ -91,8 +85,8 @@ public sealed class MediaResponseTests : IDisposable
         var mediaPath = Path.Combine(_appData, "secret-clip.mp4");
         File.WriteAllBytes(mediaPath, [0x01, 0x02, 0x03, 0x04]);
         var tokens = new ServerMediaTokenStore();
-        var token = tokens.CreateToken(mediaPath);
-        var missingToken = tokens.CreateToken(Path.Combine(_appData, "gone.mp4"));
+        var token = tokens.StartDirectSession(mediaPath);
+        var missingToken = tokens.StartDirectSession(Path.Combine(_appData, "gone.mp4"));
         var logDirectory = Path.Combine(_appData, "logs");
         var logs = new ServerLogService(logDirectory);
 

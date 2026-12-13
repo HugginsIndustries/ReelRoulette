@@ -50,8 +50,17 @@ export const PRESET_MENU_LOADING = "Loading…";
 export const PRESET_MENU_LOAD_FAILED = "Error loading presets";
 export const PRESET_MENU_NO_LIBRARY = "Running without a library";
 
-/** The playing item, as the play response and a random pick's item describe it. */
-export type PlayingItem = components["schemas"]["PlaybackItemResponse"];
+/** An item to play, as a session's start or a random pick describes it. */
+export type PlaybackItem = components["schemas"]["PlaybackItemResponse"];
+
+/** A playback session's stream: its URL, whether it is one file or an HLS playlist, and whether it encodes the video. */
+export type PlaybackStream = Pick<components["schemas"]["PlaybackSessionResponse"], "streamUrl" | "delivery" | "encodesVideo">;
+
+/**
+ * An item in the history: its details, as its latest session's start or the random pick that found it gave them, and
+ * the stream of its latest session, null until its first session starts.
+ */
+export type PlayingItem = PlaybackItem & { stream: PlaybackStream | null };
 
 /** A profile's Shuffle cycle: the eligible files picked within the window, the eligible files, and those remaining. */
 export type RandomCycle = components["schemas"]["RandomPickCycleResponse"];

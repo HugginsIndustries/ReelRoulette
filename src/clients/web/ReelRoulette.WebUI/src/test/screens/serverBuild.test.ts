@@ -30,7 +30,6 @@ const VIDEO = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -54,7 +53,7 @@ interface FollowingPage {
 
 /** Mounts a connected page whose reload is a stand-in, which notes the `last.log` lines the page had sent by then. */
 async function mountFollowing(setup: (server: FakeServer) => void = () => {}): Promise<FollowingPage> {
-  const server = new FakeServer().playsItems(VIDEO);
+  const server = new FakeServer().startsSessionsFor(VIDEO);
   server.on("POST", "/api/random", () => randomAnswer(VIDEO));
   server.on("POST", "/api/tag-editor/model", () => json(CATALOG));
   server.on("GET", "/api/sources", () => json([]));

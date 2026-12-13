@@ -39,19 +39,28 @@ public static class PlaybackMediaKeys
     public static IReadOnlyList<string> AudioCodecs { get; } = ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"];
 
     /// <summary>
-    /// The video codecs a remux or transcode copies into fMP4: each has a sample entry registered for MP4
-    /// (https://mp4ra.org/registered-types/codecs), and ffmpeg's MP4 muxer writes it. VP8's <c>vp08</c> is registered, but
-    /// ffmpeg's muxer refuses VP8 (measured 2026-12-10, ffmpeg n9.1 on the developer's desktop), so VP8 is encoded again.
+    /// The video codecs a remux or transcode copies into its HLS stream's fMP4 segments: each has a sample entry registered
+    /// for MP4 (https://mp4ra.org/registered-types/codecs), and ffmpeg's MP4 muxer writes it. VP8's <c>vp08</c> is
+    /// registered, but ffmpeg's muxer refuses VP8 (measured 2026-12-10, ffmpeg n9.1 on the developer's desktop), so VP8 is
+    /// encoded again.
     /// </summary>
-    private static readonly HashSet<string> Fmp4VideoCodecs = new(StringComparer.Ordinal) { "h264", "hevc", "vp9", "av1" };
+    private static readonly HashSet<string> HlsVideoCodecs = new(StringComparer.Ordinal) { "h264", "hevc", "vp9", "av1" };
 
     /// <summary>
-    /// The audio codecs a remux or transcode copies into fMP4: each is registered for MP4 (https://mp4ra.org/registered-types/codecs,
-    /// with MP3 as MPEG-4 audio's object type 0x6B, https://mp4ra.org/registered-types/object-types). Vorbis isn't, though
-    /// ffmpeg's muxer writes it (measured 2026-12-10, ffmpeg n9.1 on the developer's desktop), so no player is counted on
-    /// to read it there.
+    /// The audio codecs a remux or transcode copies into its HLS stream: the ones Apple's HLS Authoring Specification
+    /// lists for stereo and multichannel audio (sections 2.2 and 2.5,
+    /// https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices), since
+    /// Safari plays HLS itself, and hls.js plays them in every other browser. Opus and MP3 aren't among them, though a
+    /// browser can decode them, and Safari on the iPad loaded nothing of a stream that copied Opus 5.1 or 7.1 AAC, so
+    /// they're encoded, as Vorbis is, which MP4 has no registered sample entry for.
     /// </summary>
-    private static readonly HashSet<string> Fmp4AudioCodecs = new(StringComparer.Ordinal) { "aac", "mp3", "opus", "flac", "ac3", "eac3" };
+    private static readonly HashSet<string> HlsAudioCodecs = new(StringComparer.Ordinal) { "aac", "flac", "ac3", "eac3" };
+
+    /// <summary>
+    /// The most channels of AAC a remux or transcode copies into its HLS stream: 5.1, the most the specification's surround
+    /// table lists for AAC.
+    /// </summary>
+    private const int HlsAacChannelLimit = 6;
 
     // The video codecs with a 10-bit key; VP8 has none.
     private static readonly HashSet<string> TenBitVideoCodecs = new(StringComparer.Ordinal) { "h264", "hevc", "vp9", "av1" };
@@ -133,9 +142,13 @@ public static class PlaybackMediaKeys
         return TenBit420PixelFormats.Contains(stream.PixelFormat) && TenBitVideoCodecs.Contains(key) ? key + "-10bit" : null;
     }
 
-    /// <summary>Whether a video stream's codec can be copied as it is into an fMP4 stream.</summary>
-    public static bool CopiesIntoFmp4(VideoProbeStream stream) =>
-        stream.Kind == VideoProbeStreamKind.Video ? Fmp4VideoCodecs.Contains(stream.Codec) : Fmp4AudioCodecs.Contains(stream.Codec);
+    /// <summary>
+    /// Whether a remux or transcode copies a video's video or audio stream into its HLS stream as it is, rather than
+    /// encoding it, which is the same for every browser.
+    /// </summary>
+    public static bool CopiesIntoHls(VideoProbeStream stream) => stream.Kind == VideoProbeStreamKind.Video
+        ? HlsVideoCodecs.Contains(stream.Codec)
+        : HlsAudioCodecs.Contains(stream.Codec) && (stream.Codec != "aac" || stream.Channels <= HlsAacChannelLimit);
 
     /// <summary>An audio stream's codec key, or null for a codec without one.</summary>
     public static string? AudioCodec(VideoProbeStream stream) =>

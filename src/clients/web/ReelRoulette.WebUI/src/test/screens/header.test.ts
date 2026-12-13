@@ -108,7 +108,6 @@ describe("the now-playing name with a title", () => {
     title: "Rooftop at sunset",
     mediaType: "video",
     durationSeconds: 65,
-    mediaUrl: "/api/media/item-video?token=t",
     isFavorite: false,
     isBlacklisted: false
   };
@@ -157,7 +156,6 @@ describe("the now-playing name's menu", () => {
     fileName: LONG_NAME,
     mediaType: "video",
     durationSeconds: 65,
-    mediaUrl: "/api/media/item-video?token=t",
     isFavorite: false,
     isBlacklisted: false
   };
@@ -212,7 +210,7 @@ describe("the now-playing name's menu", () => {
     await settle();
     expect(contextMenuShown()).not.toBeNull();
 
-    const second = { ...ITEM, id: "C:\\media\\second.mp4", itemId: "item-second", fileName: "second.mp4", mediaUrl: "/api/media/item-second?token=t" };
+    const second = { ...ITEM, id: "C:\\media\\second.mp4", itemId: "item-second", fileName: "second.mp4" };
     server.on("POST", "/api/random", () => randomAnswer(second));
     // A click alone, with no press before it to close the menu.
     fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));

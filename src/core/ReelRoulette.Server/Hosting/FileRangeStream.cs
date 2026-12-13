@@ -2,11 +2,16 @@ namespace ReelRoulette.Server.Hosting;
 
 /// <summary>
 /// A read-only, seekable view of <paramref name="length"/> bytes of a file from <paramref name="start"/>, which a
-/// response serves as a whole resource, range requests included. It owns the file.
+/// response serves as a whole resource, range requests included. It owns the file, and counts the bytes read from it,
+/// which for a response are the bytes it sent.
 /// </summary>
 internal sealed class FileRangeStream(FileStream file, long start, long length) : Stream
 {
     private long _position;
+    private long _bytesRead;
+
+    /// <summary>The bytes read from the view so far, by every read.</summary>
+    public long BytesRead => Interlocked.Read(ref _bytesRead);
 
     public override bool CanRead => true;
 
@@ -29,6 +34,7 @@ internal sealed class FileRangeStream(FileStream file, long start, long length) 
         file.Position = start + _position;
         var read = file.Read(buffer[..Available(buffer.Length)]);
         _position += read;
+        Interlocked.Add(ref _bytesRead, read);
         return read;
     }
 
@@ -40,6 +46,7 @@ internal sealed class FileRangeStream(FileStream file, long start, long length) 
         file.Position = start + _position;
         var read = await file.ReadAsync(buffer[..Available(buffer.Length)], cancellationToken);
         _position += read;
+        Interlocked.Add(ref _bytesRead, read);
         return read;
     }
 

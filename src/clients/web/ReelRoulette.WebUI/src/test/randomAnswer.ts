@@ -2,8 +2,8 @@ import type { RandomCycle } from "../state/appStore";
 
 /**
  * A `POST /api/random` answer: the picked item, or null when nothing is eligible, with the profile's cycle numbers,
- * by default one picked of one eligible with a pick and none without. `POST /api/play/{itemId}` answers with the item
- * alone, so item fixtures stay unwrapped.
+ * by default one picked of one eligible with a pick and none without. A session's start answers with the item beside
+ * its session, so item fixtures stay unwrapped.
  */
 export function randomAnswer(item: unknown, cycle: RandomCycle = answerCycle(item)): Response {
   return new Response(JSON.stringify({ item, cycle }), { headers: { "Content-Type": "application/json" } });

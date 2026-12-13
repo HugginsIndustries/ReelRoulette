@@ -21,7 +21,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Randomization/RandomSelectionEngineCore.cs`
   - picks a random file for a profile: the filter decides the eligible files, Shuffle leaves out recent picks, Spread by folder leaves out recent folders, Favor and tag spread weigh the rest, and one weighted roll picks.
 - `src/core/ReelRoulette.Core/Playback/PlaybackDecisionEngine.cs` and `PlaybackMediaKeys.cs`
-  - how an item plays in a browser, direct, remux, or transcode, with its delivery, its reason, and the streams it copies, from its probe result, the browser's hints, whether direct playback failed, and whether its keyframe index can be read, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
+  - how an item plays in a browser, direct, remux, or transcode, with its delivery, its reason, and the streams it copies, from its probe result, the browser's hints, whether the browser failed to play the item's last session, and whether its keyframe index can be read, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
 - `src/core/ReelRoulette.Core/Playback/VideoProbe.cs`
   - the fields of a video's ffprobe output a decision needs, read from that output and kept as compact JSON.
 - `src/core/ReelRoulette.Core/Playback/KeyframeIndex.cs`, `MatroskaCues.cs`, `Mp4SampleTable.cs`, `Mp4Boxes.cs`, and `SeekableReads.cs`
@@ -119,10 +119,13 @@ Core/server domain services own business rules and persisted state semantics.
   - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, its keyframe index read when the decision copies the video, and each decision's `last.log` entry.
 - `src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`
   - playback sessions (`POST /api/playback/sessions`, `GET /api/playback/sessions/{playbackSessionId}`): each with its decision and its stream's URL, a media URL for a direct one and an HLS playlist for a remux or transcode, kept as a media token.
+  - ending a page's earlier remux and transcode sessions as the page starts another, through the token store's `replaces`, in the order the starts arrived, by the ticket each takes as its request arrives.
+  - the live sessions, each with what its stream is doing, and the encode slots' counts from the stream service, for `GET /control/playback/diagnostics`.
 - `src/core/ReelRoulette.Server/Services/PlaybackStreamService.cs`
-  - remux and transcode sessions' HLS streams: each playlist, the ffmpeg runs that each write one fragmented MP4 into `streams/`, beside the thumbnails, those of a stream that encodes the video starting again where a seek lands, each segment's byte range in a run's file, the libx264 check, each run's and failure's `last.log` entry, removing a session's files when it ends, the server stops, or a crash left them, and the minute's sweep of expired media tokens.
+  - remux and transcode sessions' HLS streams: each playlist, the ffmpeg runs that each write one fragmented MP4 into `streams/`, beside the thumbnails, starting again where a seek lands, those of a stream that copies the video at the segment's keyframe, each segment's byte range in a run's file, the libx264 check, each run's and failure's `last.log` entry, the encode slots (`EncodeSlots`) that runs encoding the video take and their first-come queue, with its wait's `last.log` entries, what each session's stream is doing for the diagnostics, removing a session's files when it ends, the server stops, or a crash left them, and the minute's sweep of expired media tokens.
 - `src/core/ReelRoulette.Server/Services/ServerMediaTokenStore.cs`
-  - media tokens, from plays, random picks, and playback sessions alike, with their lifetime and cap, the file each streams through `GET /api/media/{token}`, a session's held while its stream is read, a `last.log` entry each time the cap drops some, by count alone, and the ids of the sessions each removal ends.
+  - media tokens, one per playback session, its id, with their lifetime and cap, the file a direct session's streams through `GET /api/media/{token}`, a session's held while its stream is read, a `last.log` entry each time the cap drops some, by count alone, the ids of the sessions each removal ends, and the live sessions listed for the diagnostics without counting as a use.
+  - the tickets that order a page's session starts: a new session's `replaces`, which ends its page's sessions from earlier tickets that it names, with a `playback.tokens` `Replace` entry, and a start overtaken by a newer one from its page, whose session isn't kept, with an `Overtaken` entry.
 - `src/core/ReelRoulette.Server/Services/VideoProbeService.cs` and `MediaTools.cs`
   - ffprobe runs for a video's probe result: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
@@ -208,6 +211,7 @@ Core/server domain services own business rules and persisted state semantics.
   - core-owned runtime settings persistence/flow where applicable.
   - the server owner's TMDB token, in `core-settings.json`'s `tmdb` section, which no settings read returns; only TMDB's fetch and its check read it.
   - the resume settings, in `core-settings.json`'s `resume` section, which `ResumePositionService` reads at each save and read.
+  - the playback settings, in `core-settings.json`'s `playback` section, whose encode limit `PlaybackStreamService` follows as it changes (`GET` and `POST /api/playback/settings`).
 
 Boundary:
 
@@ -220,13 +224,13 @@ Boundary:
 `ReelRoulette.Server` remains a thin transport/composition layer.
 
 - `src/core/ReelRoulette.Server/Hosting/ServerHostComposition.cs`
-  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/play/{itemId}`, which records no play, and `POST /api/record-playback`, the one route that does).
+  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/playback/sessions`, which records no play, and `POST /api/record-playback`, the one route that does).
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.
-  - `GET /api/media/{token}/index.m3u8`, `init.mp4`, and `{index}.m4s`, which serve a remux or transcode session's stream from `PlaybackStreamService`, a segment through `FileRangeStream`, its byte range of a run's file.
+  - `GET /api/media/{token}/index.m3u8`, `init.mp4`, and `{index}.m4s`, which serve a remux or transcode session's stream from `PlaybackStreamService`, a segment through `FileRangeStream`, its byte range of the run's file that the service opened as it answered.
   - `GET /api/thumbnail/{itemId}` and `GET /api/poster/{itemId}`, which serve an item's thumbnail and its poster through one handler, refusing an id that isn't a file name, and the library query, which adds each item's thumbnail and poster fields and its resume position.
-  - `POST /api/resume/save`, which saves a place through `ResumePositionService` and publishes `resumePositionChanged` for a settling save that saved one and any save that cleared one, `GET` and `POST /api/resume/settings`, and the play answer's resume position.
+  - `POST /api/resume/save`, which saves a place through `ResumePositionService` and publishes `resumePositionChanged` for a settling save that saved one and any save that cleared one, `GET` and `POST /api/resume/settings`, and the resume position a session's start answers.
   - `POST /api/resume/clear`, Clear resume points…, which clears the named items' places through `ResumePositionService` and publishes `resumePositionsCleared` for those it cleared, or `resyncRequired` in its place past 1,000 items, and the item summary's `resumeCount`.
   - `POST /api/library/tmdb-fetch`, which has `TmdbMetadataService` fetch the named items' movies and answers its counts and problem, and `GET` and `POST /control/tmdb-settings`, which answer whether the TMDB token is set, never the token, and save it once TMDB accepts it or can't check it, refusing one TMDB refuses with 400.
   - `POST /api/library/delete-files` and `POST /api/duplicates/apply`, admin actions accepted by the `/control` check in `ServerPairingAuthMiddleware`, which publish `itemsRemoved`.
@@ -243,9 +247,9 @@ Boundary:
 - `src/core/ReelRoulette.Server/Hosting/IFileManagerLauncher.cs`
   - the hook ServerApp registers to open the server machine's file manager, whether it has a desktop to open one in, and how a try went; without one registered, Show in File Manager is unavailable.
 - `src/core/ReelRoulette.Server/SupportedMediaExtensions.cs`
-  - the video and photo extensions the refresh adds and the play route accepts (`415` otherwise). Which of them a browser can play is Core's `BrowserPlayableContainers`.
+  - the video and photo extensions the refresh adds and a playback session's start accepts (`415` otherwise). Which of them a browser can play is Core's `BrowserPlayableContainers`.
 - `src/core/ReelRoulette.Server/MediaFileProbe.cs`
-  - opens a media file to tell a missing one from one that is there but can't be read, for the media and play routes' `404` and `503`; reading a video's formats is `VideoProbeService`.
+  - opens a media file to tell a missing one from one that is there but can't be read, for the media route's and a session start's `404` and `503`; reading a video's formats is `VideoProbeService`.
 - `src/core/ReelRoulette.Server/Contracts/ApiContracts.cs`
   - request/response/event DTOs used on transport boundaries.
 - `src/core/ReelRoulette.Server/Contracts/ApiContractMapper.cs`
@@ -402,7 +406,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/Player.tsx`
   - the media area:
     - ambient mode's glow layer with its canvas, which comes first so it sits behind the picture.
-    - then video, the held-frame canvas, which holds the video's picture over it while the video swaps to a fresh media URL, photo, empty state.
+    - then video, the held-frame canvas, which holds the video's picture over it while the video swaps to a fresh session's stream, photo, empty state.
     - the player's indicator, which shows the first active lasting state from `src/state/lastingStates.ts` that isn't list-only, a long state ending in an ellipsis, and takes a tap only while it shows the update notice, which asks the services to reload for the update and goes no further.
     - Counts disabled while the store's Don't record plays is on.
     - the volume indicator and the seek indicator's back and forward sides, outside the controls.
@@ -530,16 +534,16 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - its answer pops up as Your actions, and a request that fails puts the rating back with a notice.
     - `itemRatingChanged` gives the rating the stars show, unless this device's own change waits or is on its way, and another device's pops up as Other devices under its own key, unless the active profile hides the item's source.
     - `bulkItemRatingChanged` keeps each changed item's rating the same way, and another device's batch pops up one Other devices message under `sync-bulk-rating`, counting the items it changed that the active profile shows, and none when it shows none of them.
-    - a resync forgets the ratings the server's answers and the events brought, but one for the playing item also becomes its read, as its favorite does, and a history step's play answer gives the playing item a new read.
+    - a resync forgets the ratings the server's answers and the events brought, but one for the playing item also becomes its read, as its favorite does, and a history step's session start gives the playing item a new read.
 - `src/clients/web/ReelRoulette.WebUI/src/rating/itemFlags.ts`
   - the playing item's favorite and blacklist, which the player creates and its buttons show and set:
-    - they follow the playing item and whatever the server gives for it, matched by its id: an answer, an event, or the flags the player passes from a play answer or a read.
+    - they follow the playing item and whatever the server gives for it, matched by its id: an answer, an event, or the flags the player passes from a session start or a read.
     - a toggle's answer, which shows only while the item it was for still plays and pops up as Your actions, or its failure in a notice.
     - `itemStateChanged`, popping up another device's change with the item's title, or else its file name without the extension, but not this device's own, whose change already popped up as Your actions, nor one in a source the active profile hides.
     - `bulkItemStateChanged`, popping up another device's batch as one Other devices message, with no file name, under `sync-bulk`, counting the items it changed that the active profile shows, and none when it shows none of them.
 - `src/clients/web/ReelRoulette.WebUI/src/rating/playerRating.ts`
   - the playing item's rating as the player's star, its popover, and the rating keys show and set it:
-    - the rating the ratings this device sets and shows give for the playing item, with the random or play response's `rating` as its read.
+    - the rating the ratings this device sets and shows give for the playing item, with the `rating` of the item its session start answers as its read.
     - whether the popover is open, which opens only while something plays and the server doesn't ask for pairing, hiding the volume indicator, and closes when another item plays or the volume indicator shows.
     - a set or a half-star step on the playing item, a key's sent once the keys pause, and nothing while nothing plays or while the server asks for pairing.
 - `src/clients/web/ReelRoulette.WebUI/src/info/infoTab.ts`
@@ -683,18 +687,19 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - admin, over the whole page, the header included: the in-app dialog with the overlay style it shares with Auto Tag and no outside to click, rendered in the stage; its bar with the Admin and Activity text tabs, the Admin tab's Edit Layout, and Close; and its popups.
   - Android's back gesture, the browser's cancel, or a close the browser makes closes it, as Close does.
   - the Admin tab's Edit Layout strip and its cards in columns, which `useCardLayout` measures and places as their sizes change, writing positions to their styles: their default columns or the saved ones, and while editing, a card's drag on the shared drag controller, which starts after a few pixels with a mouse and after a hold with a finger, and a cancelled pointer puts back, its drop target, the space or bar showing where it lands, the closing up of its own column, and a list card's resize by its bottom edge in steps.
-  - the Activity tab's Log Viewer beside Connected clients above API events.
+  - the Activity tab's Log Viewer beside Connected clients, Playback sessions, and API events.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminCards.tsx`
   - admin's cards, each always showing the same lines and controls, a control that can't be used disabled with its reason.
     - Server: its facts and its update line, each with a menu that copies it, the Library line with the server's message as its tooltip while there is no library, Refresh Status, Restart, Stop, and Updates with one line and three buttons.
     - Web access and Control, whose fields take the server's values as each loads or saves and use the field validation pattern.
     - TMDB: the token's password field, which never shows a saved token, with Save and Clear as icon buttons, the line saying whether a token is set, and TMDB's credit, its logo from `public/assets/tmdb-logo.svg` through an `<img>`, linking to TMDB, and its notice.
     - Sources: each source's row with its switch, name, path, statistics, Edit, and menu; the heading's Refresh sources and Add source icon buttons; and one dialog for Add Source and Edit Source, with the path, which the server checks as it is typed, when editing only once it names another folder, which moves the source and waits for a running refresh, the name, optional when adding with the folder's name from the check as its placeholder, the media types, and what the source holds.
-    - Connected clients and API events, each box with a menu that copies all of it.
+    - Connected clients (`ClientsCard`) and Playback sessions (`PlaybackSessionsCard`), both built from one list card with counts as chips, rows, and Copy, and API events, each box with a menu that copies all of it.
   - `ReasonButton`, exported for the library cards, a text button disabled with its reason as its tooltip, with a red `danger` variant.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/AdminLibraryCards.tsx`
   - admin's library cards: Library refresh (its line, Refresh Now, the refresh settings, and Clear All Playback Stats…), Library transfer (its hint, Export Library, Import Library…, and the import line), Backups (the backup settings and the restore list, each backup's row with its label and Restore…, which its menu holds too), and Duplicates (the scan's scope, Scan, where each group starts, and its line).
   - the Resume card (`ResumeCard`), after Backups: the resume settings, built as the Backups card is, its values and checks in `admin/adminModel.ts` and its load and save in `admin/admin.ts` (`saveResumeSettings`), at layout key `resume`.
+  - the Playback card (`PlaybackCard`), after Resume: the encode limit, built as the Resume card is, its value and check in `admin/adminModel.ts` and its load and save in `admin/admin.ts` (`savePlaybackSettings`), at layout key `playback`.
   - the settings cards' shared pieces: fields holding only the user's edits over the settings as last read, a whole-number field with its unit and hint, and Save, held by a flagged field and disabled by an empty one.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/DuplicateReview.tsx`
   - duplicate review, in place of admin's bar and tabs: its bar, each group with Keep All, each file's card with its thumbnail, details, rating, Keep this one, and menu, and the footer with its summary, Cancel, and the red delete button.
@@ -836,7 +841,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - random pick, which sends the store's options, takes the profile's Shuffle cycle numbers from each answer that comes before a profile switch, and goes at the end of history from anywhere in it, or, for Random and R with Play behavior's Insert, right after the playing item, where a file that can't play is skipped by picking again with Insert.
     - Previous and Next through history.
     - Stop, which unloads the playing item as a new play unloads the last, without Loading… or a play recorded, empties the history, and drops a random pick or history step still waiting, as a play the user started.
-    - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, with a fresh media URL that counts no play, and empties the player silently when it can't be reopened or its media fails before it plays.
+    - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, through a fresh session that counts no play, and empties the player silently when it can't be reopened or its media fails before it plays.
     - counting each play once its media starts, through `POST /api/record-playback`, once per attempt, but a reopen's.
     - resuming a library play and a history step at the place their answer carries, and saving where a video was left as it plays and as it settles, through `resumeSaves.ts`, a looping video by the same rules, with `settlePlace` for the page going.
     - whether playback waits for the user as Play shows, though not while a video moves on from its end as it repeats or autoplay goes on.
@@ -863,22 +868,40 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - Auto-Pause's pause and resume, which resume a photo's timer with the time it had left without loading or recording the photo again, and hold playback in between, so an item that starts meanwhile starts paused for the resume to play, while a play, pause, or start the user makes since stands and ends the hold.
   - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
-  - A step through the history gets a fresh media URL through the play route, which counts no play, and the rating the route gives becomes the item's read.
-  - When an item's media fails, a video that had played gets a fresh URL that counts no play and plays on from where it was, waiting for the connection when needed, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
-  - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a URL not renewed since the media last played gets a fresh URL first.
+  - Every play starts a fresh session with `playbackSessions.ts`, which counts no play: a random pick once it joins the history, a step through the history, a recovery, a recheck, and a reopen, and a library choice through `startChoice` while the playing item goes on, holding that item's failure until the start answers. The favorite, blacklist, and rating its item carries become the item's read.
+  - It reads the browser's hints with `playbackHints.ts` once, at the first session start, and relays them once to `last.log`.
+  - It plays each stream through `videoSource.ts`, which loads hls.js before a stream that needs it plays, and fails the video when hls.js gives up, as its element's error does.
+  - A video playing its file directly fails once its metadata hasn't loaded within 10 s, as its element's error does, and a stream that copies the video once it hasn't started at its place within 10 s, its resume seek done, or, held paused, its seek ended with the picture there.
+  - A copied stream starting partway where the browser plays HLS itself, as a resume, a reload's reopen, or a new element's takeover does, plays hidden and silent from its start and jumps to its place once it plays, or at once when it's paused first. The time, the bar, a skip, the loop markers, and the place saved go by where it jumps to (`videoPosition`).
+  - When an item's media fails, it holds the item's timers and Loading…, lets `playbackRecovery.ts` decide what follows, and plays the fresh session's stream from where the video was, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
-  - It holds Loading… while a pick waits, while a history step waits for its fresh media URL, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or given it a fresh URL.
+  - It holds Loading… while a pick waits, while a pick or history step waits for its session, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or started a fresh session.
   - Records each play once its media starts, through `POST /api/record-playback`, unless Don't record plays is on, and relays playback steps to `last.log` without file names.
-  - Each play answer's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
+  - Each session start's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/playbackSessions.ts`
+  - a playback session's start, `POST /api/playback/sessions`, 20 s at most, which counts no play, its refusal, and the stream and item a started session gives a history entry.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/playbackHints.ts`
+  - the browser's playback hints: the contract's container, video codec, and audio codec keys whose media type `canPlayType` doesn't answer with "".
+- `src/clients/web/ReelRoulette.WebUI/src/playback/videoSource.ts`
+  - a stream in the `<video>` element: a progressive file, or an HLS playlist where the browser plays HLS itself, as its source, and a playlist anywhere else through hls.js, loaded on demand once a page and stopped when the element plays another stream or is let go of.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/hlsStream.ts`
+  - hls.js's light build, a chunk of its own, playing a playlist from where the video starts, with segment loads that outwait the server's minute and aren't asked again after the server's `503`, and telling of the errors it gives up on.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/playbackRecovery.ts`
+  - what follows an item's failed media:
+    - a video that had played, and hasn't failed within 10 s of where its last fresh session played on, starts a fresh session that counts no play, waiting for the connection when needed.
+    - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a stream not renewed since the media last played starts a fresh session first.
+    - a video the range request answers `200` or `206`, once, starts the retry: a fresh session saying playback failed, from where the video failed or was headed, after which every fresh session it gets says so too.
+    - a stream the server can't make stops on its reason, or empties the player during a reload's reopen.
+  - the failure's phase, which the player reads: recovering, waiting on the server's answer, or stopped on a message.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/resumeSaves.ts`
   - the throttle of a playing video's place saves, one per 10 s of its time, and the settling saves, skipping one that repeats the last settled place once it has gone; one save goes at a time, each video's latest place waiting, a save unanswered after 10 s aborted, and as the page goes every waiting place goes at once with `keepalive`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/heldFrame.ts`
-  - the video's picture, copied onto a canvas over it while the player swaps the video to a fresh media URL, and the canvas's pixels let go once the video shows its own.
+  - the video's picture, copied onto a canvas over it while the player swaps the video to a fresh session's stream, and the canvas's pixels let go once the video shows its own.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/videoPicture.ts`
   - the `readyState` a video has a picture at, which the held frame and ambient mode share.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/mediaFailure.ts`
-  - why a file's media failed, from the server's answer to a `Range: bytes=0-0` request to its media URL (format, missing, or couldn't load), the messages and Skipped files texts for each, and the ten-skip limit.
+  - why a file's media failed, from the server's answer to a `Range: bytes=0-0` request to its media URL (format, missing, a stream the server can't make, or couldn't load), the messages and Skipped files texts for each, and the ten-skip limit.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/frameStep.ts`
   - the frame clock for a frame step:
     - following the shown video's frames through `requestVideoFrameCallback` where the browser offers it, moving to a new element and timing a new item anew.
@@ -899,6 +922,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the volume, from 1 to 100% and 100% by default, which Mute remembers, Mute, both kept on this device as `player.volume` and `player.muted`, and Enhanced audio, on by default, and the volume step, 1, 2, 5, or 10% and 5 by default, kept in the profile as `audio.enhanced` and `audio.volumeStep`.
     - Enhanced audio as the profile's values turn it off, at once, or on, at the next tap or key, or in the same press when Discard changes or Load does (`startInPress`).
     - the notice for a gain stage that can't start, whose Turn off Enhanced audio is saved at once.
+    - silencing the video whatever the volume and Mute (`setSilenced`), as while a resume jump plays it from its start out of sight, through the element's mute or the gain stage, its sound gliding back after.
     - the muted-volume rules, with the volume the slider shows, 0 while muted, which the volume indicator shows as Muted: raising it while muted unmutes from 0, lowering it while muted changes nothing, and lowering it to 0 mutes, unmuting then restoring the volume from before the change, which a slider drag or a two-finger drag holds from its start to its end and each step or key step makes on its own.
     - a step of the wheel, a two-finger drag, or the [ and ] keys, and M, showing the volume indicator until 800 ms after the last, which the Mute button doesn't, and hiding it at once when the rating's popover opens.
     - the Web Audio gain stage it starts on the page's first `pointerup` or `keydown`, routing the video through:
@@ -970,7 +994,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/MetadataFields.tsx`
   - an editor's fields, with Keep current, X, and undo for several items, and Discard changes and Save, icon buttons.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingDetails.ts`
-  - the playing item's title and path, and each history entry's for the same item, kept in place from `itemMetadataChanged`, which gives the title, and a history step's play answer and the player's read after a resync, which give both, with a count of its changes that the header, the Info tab, and the Tags tab read.
+  - the playing item's title and path, and each history entry's for the same item, kept in place from `itemMetadataChanged`, which gives the title, and a history step's session start and the player's read after a resync, which give both, with a count of its changes that the header, the Info tab, and the Tags tab read.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playingItemMenus.ts`
   - the menus on the playing item, each closing when another item plays:
     - a menu over the player (`showOverPlayer`), which holds the controls while it is open and shows them as it closes only when the user closed it, for the scrub bar's menu and the picture's.
@@ -1002,7 +1026,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the tag catalog for the Random line, loaded once the server is ready while By category has categories chosen and none has loaded.
     - the Filter and Randomization tabs shown from the Filters and Random lines.
     - a later page's failure, which pops up and keeps the tiles already loaded.
-    - tile play through `POST /api/play/{itemId}`, which holds Loading… while it waits, 10 s at most, joins history where Play behavior says, right after the playing item or at the end, closes the panel as the overlay, and hands the item to the player, or shows its failure in the notice.
+    - tile play through the player's `startChoice`, which starts the tile's playback session and holds Loading… while it waits, 20 s at most, joins history where Play behavior says, right after the playing item or at the end, closes the panel as the overlay, and hands the item to the player, or shows its failure in the notice.
   - It holds the selection:
     - a tile click that plays or selects, Select in a tile's menu.
     - Select all through `POST /api/library/query-ids` with the window's search and filter, whose answer a selection ending drops.
@@ -1223,6 +1247,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the random pick request body, with the applied filter and the Randomization tab's options, built from the store as it is now for a pick and a cycle read, and random pick requests, whose answer's item and cycle numbers it reads, cancelled after 10 seconds without an answer; an answer that arrives after that is not used.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackTrace.ts`
   - the `last.log` line for a playback step, which the player and the library send.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/videoEventTrace.ts`
+  - the lines for a video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, with its place, `readyState`, and the buffered ranges around the place, a burst of them each play and one more every 10 s.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryItemRead.ts`
   - the read of one item with `POST /api/library/item`, null for a 404, for the player, the Info tab, and the library, which each handle other failures their own way.
 - `src/clients/web/ReelRoulette.WebUI/src/shell.tsx`
@@ -1234,7 +1260,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/api/routes.ts`
   - the contract's routes and, by route, the values that fill each one's path and query and its answer's type, from the generated `paths`, and the path a request asks for, built from its route and values.
 - `src/clients/web/ReelRoulette.WebUI/src/api/coreApi.ts`
-  - client and session ids (`rr_clientId` in `localStorage`, `rr_sessionId` in `sessionStorage`, reached through `browserStorage`), client type and device name, and `requestPlayItem`, 10 s at most, for library tile play, history steps, and fresh media URLs that count no play.
+  - client and session ids (`rr_clientId` in `localStorage`, `rr_sessionId` in `sessionStorage`, reached through `browserStorage`), client type and device name.
 - `src/clients/web/ReelRoulette.WebUI/src/api/serverRequest.ts`
   - sending requests and reading their JSON, with one wording for each way they fail: a request that couldn't reach the server, whatever the browser calls it, a success whose body isn't JSON, which names its content type, and a failed status, which carries the server's reason and code for a refusal read from its `{ "error": ..., "code": ... }` body (`refusalError`), as a refused play's result does too.
   - Every 401 is handled here once: it asks for pairing with the request's route without item, preset, or profile ids or a media token, for the one `last.log` line the page sends, which the server refuses from a device that isn't paired, and throws an `UnauthorizedError`, for which no screen shows or logs a failure of its own.
@@ -1252,8 +1278,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/admin.ts`
   - the admin service.
     - Opening behind the control access, and the page shown.
-    - What it has read: status, update status, web, control, startup, TMDB, refresh, and backup settings, the library's totals, and the last refresh's status.
-    - Reading the status every 3 seconds and the update status every 15 while it shows, and reading the totals again on source changes, finished refreshes, removed items, and resyncs.
+    - What it has read: status, update status, web, control, startup, TMDB, refresh, backup, resume, and playback settings, the library's totals, the last refresh's status, and the playback sessions.
+    - Reading the status every 3 seconds and the update status every 15 while it shows, the playback sessions as Activity shows and every 3 seconds while it does, a tick asking for nothing while a read is still out, and reading the totals again on source changes, finished refreshes, removed items, and resyncs.
     - Asking for the token again when the control session ends.
     - The update actions with this page's download under way, restart, stop, and starting a refresh.
     - Checking a source's path, adding a source, saving its folder, which moves the source, its name, media types, and contents (asking first when that removes items), turning it on or off, and removing it after asking.
@@ -1266,7 +1292,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/admin/logViewer.ts`
   - the Log Viewer's service: its filters, reading the first page for its filters, the next older page as the list nears its end, polling for the entries written since while it is live and Activity shows, replacing the rows held when more than a page came, dropping those from before the time window's start, its chips, and an entry's time.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminModel.ts`
-  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' rows, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, what a source can hold, and the values each settings field accepts through one whole-number check.
+  - admin's wording and checks: the update line and each update button's reason by phase, Running for, the Library line, the Library refresh line and why a refresh can't start, the refresh and backup settings as fields hold them and the saves of only their changed fields, the operating system a user agent names, the connected clients' and playback sessions' rows, the playback counts, API event lines, a source's statistics, the media types a source can take, with the Filter tab's labels, the question asked before a change to them removes items, what a source can hold, and the values each settings field accepts through one whole-number check.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminColumns.ts`
   - the Admin tab's columns: how many fit and where, the default columns, each card into the shortest, a saved layout merged with the cards there are, placing the columns with room for a dragged card and wrapping whole columns to new rows, where a dragged card lands, and the columns after the drop.
 - `src/clients/web/ReelRoulette.WebUI/src/admin/adminLayout.ts`

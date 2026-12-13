@@ -1,7 +1,9 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Auth;
@@ -226,6 +228,8 @@ public static class ServerHostComposition
 
         app.MapGet("/control/status", GetControlStatus);
 
+        app.MapGet("/control/playback/diagnostics", GetPlaybackDiagnostics);
+
         app.MapGet("/control/settings", (CoreSettingsService settings) =>
         {
             return Results.Ok(settings.GetControlRuntimeSettings());
@@ -312,8 +316,6 @@ public static class ServerHostComposition
 
         app.MapPost("/api/random/reset", ResetRandom);
 
-        app.MapPost("/api/play/{itemId}", PlayItem);
-
         app.MapPost("/api/show-in-file-manager/{itemId}", ShowInFileManager);
 
         app.MapGet("/api/media/{token}", (HttpContext context, string token, ServerMediaTokenStore tokens, IHostApplicationLifetime lifetime) =>
@@ -360,6 +362,10 @@ public static class ServerHostComposition
         app.MapPost("/api/playback/sessions", StartPlaybackSession);
 
         app.MapGet("/api/playback/sessions/{playbackSessionId}", GetPlaybackSession);
+
+        app.MapGet("/api/playback/settings", GetPlaybackSettings);
+
+        app.MapPost("/api/playback/settings", UpdatePlaybackSettings);
 
         app.MapPost("/api/tag-editor/model", (TagEditorModelRequest request, LibraryOperationsService operations) =>
         {
@@ -565,21 +571,6 @@ public static class ServerHostComposition
         }
     }
 
-    /// <summary>
-    /// Answers the item to play with a fresh media URL and where the video was left. It records no play: the WebUI records
-    /// one through <c>POST /api/record-playback</c> once the item's media starts, so a file that fails to load counts none.
-    /// </summary>
-    internal static IResult PlayItem(string itemId, LibraryPlaybackService playback, ResumePositionService resume)
-    {
-        if (!playback.TryPlayItem(itemId, out var playResponse, out var statusCode, out var error, out var errorCode))
-        {
-            return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
-        }
-
-        playResponse!.ResumePosition = resume.ReadPosition(playResponse.ItemId);
-        return Results.Ok(playResponse);
-    }
-
     internal const string PlaybackStreamFailedCode = "playback_stream_failed";
 
     // RFC 8216 requires a playlist's type, https://www.rfc-editor.org/rfc/rfc8216#section-4, and Apple's HLS authoring
@@ -596,7 +587,14 @@ public static class ServerHostComposition
         ServerMediaTokenStore tokens,
         PlaybackStreamService streams,
         CancellationToken serverStopping) =>
-        ServeStream(context, token, tokens, serverStopping, PlaylistContentType, cancellationToken => streams.ReadPlaylistAsync(token, cancellationToken));
+        ServeStream(
+            context,
+            token,
+            tokens,
+            serverStopping,
+            PlaylistContentType,
+            streams.StartRequest(token, PlaybackStreamPart.Playlist, segment: 0, Range(context)),
+            cancellationToken => streams.ReadPlaylistAsync(token, cancellationToken));
 
     /// <summary>A remux or transcode session's init segment, which starts its run when none has started.</summary>
     internal static Task<IResult> ServeStreamInit(
@@ -605,7 +603,14 @@ public static class ServerHostComposition
         ServerMediaTokenStore tokens,
         PlaybackStreamService streams,
         CancellationToken serverStopping) =>
-        ServeStream(context, token, tokens, serverStopping, InitSegmentContentType, cancellationToken => streams.OpenInitAsync(token, cancellationToken));
+        ServeStream(
+            context,
+            token,
+            tokens,
+            serverStopping,
+            InitSegmentContentType,
+            streams.StartRequest(token, PlaybackStreamPart.Init, segment: 0, Range(context)),
+            cancellationToken => streams.OpenInitAsync(token, cancellationToken));
 
     /// <summary>A remux or transcode session's segment, once its run has written it.</summary>
     internal static Task<IResult> ServeStreamSegment(
@@ -615,11 +620,24 @@ public static class ServerHostComposition
         ServerMediaTokenStore tokens,
         PlaybackStreamService streams,
         CancellationToken serverStopping) =>
-        ServeStream(context, token, tokens, serverStopping, SegmentContentType, cancellationToken => streams.OpenSegmentAsync(token, index, cancellationToken));
+        ServeStream(
+            context,
+            token,
+            tokens,
+            serverStopping,
+            SegmentContentType,
+            streams.StartRequest(token, PlaybackStreamPart.Segment, index, Range(context)),
+            cancellationToken => streams.OpenSegmentAsync(token, index, cancellationToken));
+
+    /// <summary>The request's <c>Range</c> header, or null without one.</summary>
+    private static string? Range(HttpContext context) =>
+        StringValues.IsNullOrEmpty(context.Request.Headers.Range) ? null : context.Request.Headers.Range.ToString();
 
     /// <summary>
     /// Answers a request on a session's stream, holding its media token while the response is open, as the media route
-    /// does. An unknown token answers as the media route does, and a stream that failed with its reason.
+    /// does, and logging it through <paramref name="request"/> once the response ends. An unknown token answers as the
+    /// media route does, and a stream that failed with its reason. A request the player gives up on before its answer, as
+    /// on a seek, gets an empty one.
     /// </summary>
     private static async Task<IResult> ServeStream(
         HttpContext context,
@@ -627,6 +645,7 @@ public static class ServerHostComposition
         ServerMediaTokenStore tokens,
         CancellationToken serverStopping,
         string contentType,
+        PlaybackStreamService.StreamRequest? request,
         Func<CancellationToken, Task<PlaybackStreamAnswer>> read)
     {
         if (!tokens.TryHoldSession(token, out var lease))
@@ -635,7 +654,28 @@ public static class ServerHostComposition
         }
 
         HoldForResponse(context, lease, serverStopping);
-        var answer = await read(context.RequestAborted);
+        FileRangeStream? body = null;
+        long playlistBytes = 0;
+        if (request is not null)
+        {
+            context.Response.OnCompleted(() =>
+            {
+                request.End(body?.BytesRead ?? playlistBytes, context.RequestAborted.IsCancellationRequested);
+                return Task.CompletedTask;
+            });
+        }
+
+        PlaybackStreamAnswer answer;
+        try
+        {
+            answer = await read(context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.Empty;
+        }
+
+        request?.Answered(answer);
         if (answer.Kind == PlaybackStreamAnswerKind.Failed)
         {
             return Results.Json(
@@ -650,38 +690,36 @@ public static class ServerHostComposition
 
         if (answer.Playlist is { } playlist)
         {
+            playlistBytes = Encoding.UTF8.GetByteCount(playlist);
             return Results.Text(playlist, contentType);
         }
 
+        // The response disposes the stream, letting go of the file the answer opened.
         var range = answer.Range!;
-        FileStream file;
-        try
-        {
-            // A run replaced since its answer removes its file, and ffmpeg may still be writing past the range.
-            file = new FileStream(
-                range.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, useAsync: true);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return MediaNotFound();
-        }
-
-        return Results.Stream(new FileRangeStream(file, range.Offset, range.Length), contentType, enableRangeProcessing: true);
+        body = new FileRangeStream(range.File, range.Offset, range.Length);
+        return Results.Stream(body, contentType, enableRangeProcessing: true);
     }
 
-    internal const string PlaybackSessionNotFound = "This playback session has ended, since it went unused for a while or the server restarted.";
+    internal const string PlaybackSessionNotFound =
+        "This playback session has ended, since it went unused for a while, its page started another, or the server restarted.";
     internal const string PlaybackSessionNotFoundCode = "playback_session_not_found";
 
     /// <summary>
-    /// Starts a playback session for an item that can play, refused as the play route refuses one that can't, with the
-    /// server's decision for the browser's hints. It records no play.
+    /// Starts a playback session for an item that can play, with the server's decision for the browser's hints, ending
+    /// the earlier remux and transcode sessions of the page the request names, and answers it with the item and where the
+    /// video was left. An item that can't play is refused with its code. It records no play: the WebUI records one through
+    /// <c>POST /api/record-playback</c> once the item's media starts, so a file that fails to load counts none. It takes
+    /// the start's ticket as the request arrives, before checking the item's file, which can be slow on a network share,
+    /// so the page's starts keep the order they arrived in.
     /// </summary>
     internal static async Task<IResult> StartPlaybackSession(
         PlaybackSessionCreateRequest request,
         LibraryPlaybackService playback,
         PlaybackSessionService sessions,
+        ResumePositionService resume,
         CancellationToken cancellationToken)
     {
+        var ticket = sessions.TakeTicket();
         if (!playback.TryReadPlayableItem(request.ItemId, out var item, out var statusCode, out var error, out var errorCode))
         {
             return Results.Json(new { error, code = errorCode }, statusCode: statusCode);
@@ -690,9 +728,14 @@ public static class ServerHostComposition
         var session = await sessions.StartAsync(
             item!,
             ApiContractMapper.MapPlaybackHints(request.Hints),
-            request.DirectPlaybackFailed,
+            request.PlaybackFailed,
+            request.ClientId,
+            request.SessionId,
+            ticket,
             cancellationToken);
-        return Results.Ok(ApiContractMapper.MapPlaybackSession(session));
+        var playing = LibraryPlaybackService.PlaybackResponse(item!);
+        playing.ResumePosition = resume.ReadPosition(playing.ItemId);
+        return Results.Ok(new PlaybackStartResponse { Session = ApiContractMapper.MapPlaybackSession(session), Item = playing });
     }
 
     internal static IResult GetPlaybackSession(string playbackSessionId, PlaybackSessionService sessions)
@@ -703,6 +746,16 @@ public static class ServerHostComposition
                 new { error = PlaybackSessionNotFound, code = PlaybackSessionNotFoundCode },
                 statusCode: StatusCodes.Status404NotFound);
     }
+
+    /// <summary>The live playback sessions and the encode slots, read without counting as a use of any session.</summary>
+    internal static IResult GetPlaybackDiagnostics(PlaybackSessionService sessions) =>
+        Results.Ok(ApiContractMapper.MapPlaybackDiagnostics(sessions.Diagnostics()));
+
+    internal static IResult GetPlaybackSettings(CoreSettingsService settings) => Results.Ok(settings.GetPlaybackSettings());
+
+    /// <summary>Saves the playback settings sent, clamped, and returns the stored snapshot. A new limit applies at once.</summary>
+    internal static IResult UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request, CoreSettingsService settings) =>
+        Results.Ok(settings.UpdatePlaybackSettings(request));
 
     internal static IResult GetPresets(LibraryPresetService presets)
     {

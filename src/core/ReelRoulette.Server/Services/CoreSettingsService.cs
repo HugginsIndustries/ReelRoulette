@@ -33,8 +33,12 @@ public sealed class CoreSettingsService
     private readonly WebRuntimeSettingsSnapshot _webRuntimeSettings;
     private readonly ControlRuntimeSettingsSnapshot _controlRuntimeSettings;
     private readonly ResumeSettingsSnapshot _resumeSettings;
+    private readonly PlaybackSettingsSnapshot _playbackSettings;
     private readonly TmdbSettings _tmdbSettings;
     public event Action<WebRuntimeSettingsSnapshot>? WebRuntimeSettingsChanged;
+
+    /// <summary>Raised outside the lock when a save changes the playback settings.</summary>
+    public event Action<PlaybackSettingsSnapshot>? PlaybackSettingsChanged;
 
     /// <summary>
     /// What the user is told while the server runs with default settings because it couldn't read its settings file as it
@@ -64,7 +68,7 @@ public sealed class CoreSettingsService
         _backupDirectory = Path.Combine(dataDirectory, "backups");
         _openForWrite = openForWrite;
         var loaded = LoadSettings(options);
-        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings, _resumeSettings, _tmdbSettings) = loaded.Settings;
+        (_refreshSettings, _backupSettings, _webRuntimeSettings, _controlRuntimeSettings, _resumeSettings, _playbackSettings, _tmdbSettings) = loaded.Settings;
         var needsPersist = loaded.NeedsStartupBackfillPersist;
         if (!string.Equals(_controlRuntimeSettings.AdminAuthMode, ControlAuthMode, StringComparison.Ordinal))
         {
@@ -215,6 +219,45 @@ public sealed class CoreSettingsService
         if (retentionDays is { } days)
         {
             settings.RetentionDays = Math.Clamp(days, 1, 3650);
+        }
+    }
+
+    public PlaybackSettingsSnapshot GetPlaybackSettings()
+    {
+        lock (_lock)
+        {
+            return new PlaybackSettingsSnapshot { MaxConcurrentVideoEncodes = _playbackSettings.MaxConcurrentVideoEncodes };
+        }
+    }
+
+    /// <summary>Saves the fields the request sends, each one left out or null keeping its stored value.</summary>
+    public PlaybackSettingsSnapshot UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request)
+    {
+        PlaybackSettingsSnapshot updated;
+        bool changed;
+        lock (_lock)
+        {
+            var before = _playbackSettings.MaxConcurrentVideoEncodes;
+            SetPlaybackValues(_playbackSettings, request.MaxConcurrentVideoEncodes);
+            changed = _playbackSettings.MaxConcurrentVideoEncodes != before;
+            PersistSettings();
+            updated = GetPlaybackSettings();
+        }
+
+        if (changed)
+        {
+            PlaybackSettingsChanged?.Invoke(updated);
+        }
+
+        return updated;
+    }
+
+    /// <summary>Sets each playback value given, kept within its limits: from 1 to 16 video encodes at once.</summary>
+    private static void SetPlaybackValues(PlaybackSettingsSnapshot settings, int? maxConcurrentVideoEncodes)
+    {
+        if (maxConcurrentVideoEncodes is { } encodes)
+        {
+            settings.MaxConcurrentVideoEncodes = Math.Clamp(encodes, 1, 16);
         }
     }
 
@@ -372,7 +415,7 @@ public sealed class CoreSettingsService
 
     private static string? StoredToken(string? token) => string.IsNullOrWhiteSpace(token) ? null : token.Trim();
 
-    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime, ResumeSettingsSnapshot Resume, TmdbSettings Tmdb) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
+    private ((RefreshSettingsSnapshot Refresh, BackupSettingsSnapshot Backup, WebRuntimeSettingsSnapshot WebRuntime, ControlRuntimeSettingsSnapshot ControlRuntime, ResumeSettingsSnapshot Resume, PlaybackSettingsSnapshot Playback, TmdbSettings Tmdb) Settings, bool NeedsStartupBackfillPersist) LoadSettings(ServerRuntimeOptions options)
     {
         var refresh = new RefreshSettingsSnapshot
         {
@@ -396,6 +439,7 @@ public sealed class CoreSettingsService
             AdminSharedToken = string.IsNullOrWhiteSpace(options.ControlAdminSharedToken) ? null : options.ControlAdminSharedToken.Trim()
         };
         var resume = new ResumeSettingsSnapshot();
+        var playback = new PlaybackSettingsSnapshot();
         var tmdb = new TmdbSettings();
         var needsStartupBackfillPersist = !File.Exists(_settingsPath);
         if (File.Exists(_settingsPath))
@@ -461,9 +505,14 @@ public sealed class CoreSettingsService
                         parsed.Resume.RetentionDays);
                 }
 
+                if (parsed.Playback != null)
+                {
+                    SetPlaybackValues(playback, parsed.Playback.MaxConcurrentVideoEncodes);
+                }
+
                 tmdb.ApiReadAccessToken = StoredToken(parsed.Tmdb?.ApiReadAccessToken);
                 MinimumLogLevel = ReadMinimumLogLevel(parsed.Logging?.MinimumLevel);
-                return ((refresh, backup, webRuntime, controlRuntime, resume, tmdb), needsStartupBackfillPersist);
+                return ((refresh, backup, webRuntime, controlRuntime, resume, playback, tmdb), needsStartupBackfillPersist);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
@@ -473,7 +522,7 @@ public sealed class CoreSettingsService
             }
         }
 
-        return ((refresh, backup, webRuntime, controlRuntime, resume, tmdb), needsStartupBackfillPersist);
+        return ((refresh, backup, webRuntime, controlRuntime, resume, playback, tmdb), needsStartupBackfillPersist);
     }
 
     /// <summary>The level a setting names, ignoring case, or <c>info</c> without one or, with a warning, for an unknown name.</summary>
@@ -533,6 +582,7 @@ public sealed class CoreSettingsService
             WebRuntime = _webRuntimeSettings,
             ControlRuntime = _controlRuntimeSettings,
             Resume = _resumeSettings,
+            Playback = _playbackSettings,
             Tmdb = _tmdbSettings,
             Logging = new LoggingSettings { MinimumLevel = MinimumLogLevel.ToString().ToLowerInvariant() }
         }, JsonOptions);
@@ -609,6 +659,11 @@ public sealed class CoreSettingsService
                 !HasObjectProperty(resume, "endWindowPercent") ||
                 !HasObjectProperty(resume, "minimumLengthMinutes") ||
                 !HasObjectProperty(resume, "retentionDays"))
+            {
+                return true;
+            }
+
+            if (!root.TryGetProperty("playback", out var playback) || !HasObjectProperty(playback, "maxConcurrentVideoEncodes"))
             {
                 return true;
             }
@@ -695,6 +750,7 @@ public sealed class CoreSettingsService
         public WebRuntimeSettingsSnapshot? WebRuntime { get; set; }
         public ControlRuntimeSettingsSnapshot? ControlRuntime { get; set; }
         public ResumeSettingsSnapshot? Resume { get; set; }
+        public PlaybackSettingsSnapshot? Playback { get; set; }
         public TmdbSettings? Tmdb { get; set; }
         public LoggingSettings? Logging { get; set; }
     }

@@ -405,8 +405,9 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
 - **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished and clears its place, the shortest video that keeps one, and how many days a place is kept.
+- **Playback:** **Videos encoded at once**, how many videos ReelRoulette re-encodes at once for devices that can't play them as they are. Videos past it wait their turn to start. Lower it if playback stutters while several devices play.
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
-- **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, and **API events**, the server's recent incoming and outgoing events.
+- **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, **Playback sessions**, what each device is playing and whether it's being converted or waiting its turn, and **API events**, the server's recent incoming and outgoing events.
 
 ### Running in the background
 
@@ -463,7 +464,7 @@ In the data folder:
 
 ### A video won't play, or sounds wrong
 
-- Some formats play in one browser and not another. ReelRoulette says when this browser can't play a file, and skips such files during Autoplay, Next, and Random. **Only files this browser can play** in the Filter tab leaves them out.
+- Some formats play in one browser and not another. ReelRoulette converts a video this browser can't play, and says it can't play the file, or skips it during Autoplay, Next, and Random, only when the conversion fails too. **Only files this browser can play** in the Filter tab leaves out the files this browser can't play as they are.
 - "This video couldn't load" usually means the server is waiting on a slow or disconnected drive or network share.
 - If sound is missing or odd on one device, turn off **Enhanced audio** in Settings. ReelRoulette offers this itself when its audio processing fails.
 
@@ -532,5 +533,7 @@ ReelRoulette uses **FFmpeg** (including **ffprobe**) to read media files.
   - Its license text ships beside them as `runtimes/win-x64/native/FFmpeg-LICENSE.txt`, and is `licenses/GPL-3.0.txt` in this repository.
   - FFmpeg's source code is at [https://ffmpeg.org](https://ffmpeg.org), and the build's scripts are in the BtbN repository.
 - **Linux** packages bundle **no** FFmpeg; install **ffmpeg** and **ffprobe** from your distribution.
+
+ReelRoulette plays a converted video in a browser that doesn't play HLS streams itself, such as Firefox, through the light build of [hls.js](https://github.com/video-dev/hls.js), copyright Dailymotion, with parts derived from Brightcove's [videojs-contrib-hls](https://github.com/videojs/videojs-contrib-hls), licensed under the **Apache License 2.0**. Its license, and those of the other libraries the web app bundles, ship beside the web app as `wwwroot/third-party-licenses.md`.
 
 ReelRoulette uses the [TMDB](https://www.themoviedb.org/) API for movies' metadata, with the token of the server's owner, but is not endorsed or certified by TMDB. The admin section's **TMDB** card shows TMDB's logo and notice.

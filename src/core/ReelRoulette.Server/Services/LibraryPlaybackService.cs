@@ -9,7 +9,6 @@ namespace ReelRoulette.Server.Services;
 public sealed class LibraryPlaybackService
 {
     private readonly LibraryCatalogHost _catalog;
-    private readonly ServerMediaTokenStore _tokenStore;
     private readonly ILogger<LibraryPlaybackService> _logger;
     private readonly ServerLogService? _serverLog;
     private readonly Random _random;
@@ -19,14 +18,12 @@ public sealed class LibraryPlaybackService
     private readonly object _randomizationLock = new();
 
     public LibraryPlaybackService(
-        ServerMediaTokenStore tokenStore,
         ILogger<LibraryPlaybackService> logger,
         LibraryCatalogHost catalog,
         ServerLogService? serverLog = null,
         Random? random = null,
         TimeProvider? time = null)
     {
-        _tokenStore = tokenStore;
         _logger = logger;
         _catalog = catalog;
         _serverLog = serverLog;
@@ -337,34 +334,18 @@ public sealed class LibraryPlaybackService
         return on.Count == 0 ? "none" : string.Join(',', on);
     }
 
-    public const string PlayItemErrorInvalidId = "play_item_id_invalid";
-    public const string PlayItemErrorNotFound = "play_item_not_found";
-    public const string PlayItemErrorMediaMissing = "play_media_missing";
-    public const string PlayItemErrorSourceDisabled = "play_source_disabled";
-    public const string PlayItemErrorUnsupportedMedia = "play_unsupported_media";
-    public const string PlayItemErrorMediaUnreadable = "play_media_unreadable";
-
-    public bool TryPlayItem(
-        string itemId,
-        out PlaybackItemResponse? response,
-        out int statusCode,
-        out string? error,
-        out string? errorCode)
-    {
-        response = null;
-        if (!TryReadPlayableItem(itemId, out var item, out statusCode, out error, out errorCode))
-        {
-            return false;
-        }
-
-        response = PlaybackResponse(item!);
-        return true;
-    }
+    // The codes a playback session's start answers for an item that can't play.
+    public const string PlaybackStartErrorInvalidId = "play_item_id_invalid";
+    public const string PlaybackStartErrorNotFound = "play_item_not_found";
+    public const string PlaybackStartErrorMediaMissing = "play_media_missing";
+    public const string PlaybackStartErrorSourceDisabled = "play_source_disabled";
+    public const string PlaybackStartErrorUnsupportedMedia = "play_unsupported_media";
+    public const string PlaybackStartErrorMediaUnreadable = "play_media_unreadable";
 
     /// <summary>
     /// The item with this catalog id when it can play: in the library, in an enabled source, with its file there and
-    /// readable, and of a type the server supports. Otherwise the refusal's status, reason, and code, which the play route
-    /// and a playback session's start answer with.
+    /// readable, and of a type the server supports. Otherwise the refusal's status, reason, and code, which a playback
+    /// session's start answers with.
     /// </summary>
     public bool TryReadPlayableItem(
         string itemId,
@@ -382,7 +363,7 @@ public sealed class LibraryPlaybackService
         {
             statusCode = StatusCodes.Status400BadRequest;
             error = "itemId is required";
-            errorCode = PlayItemErrorInvalidId;
+            errorCode = PlaybackStartErrorInvalidId;
             return false;
         }
 
@@ -392,7 +373,7 @@ public sealed class LibraryPlaybackService
         {
             statusCode = StatusCodes.Status404NotFound;
             error = "Item not found";
-            errorCode = PlayItemErrorNotFound;
+            errorCode = PlaybackStartErrorNotFound;
             return false;
         }
 
@@ -400,7 +381,7 @@ public sealed class LibraryPlaybackService
         {
             statusCode = StatusCodes.Status409Conflict;
             error = "Source is disabled for this item";
-            errorCode = PlayItemErrorSourceDisabled;
+            errorCode = PlaybackStartErrorSourceDisabled;
             return false;
         }
 
@@ -409,7 +390,7 @@ public sealed class LibraryPlaybackService
         {
             statusCode = StatusCodes.Status404NotFound;
             error = "Media file not found";
-            errorCode = PlayItemErrorMediaMissing;
+            errorCode = PlaybackStartErrorMediaMissing;
             return false;
         }
 
@@ -418,7 +399,7 @@ public sealed class LibraryPlaybackService
             _serverLog?.Append(ServerLogLevel.Warn, $"Play media read failed item={match.Id} error={readError?.GetType().Name}.");
             statusCode = StatusCodes.Status503ServiceUnavailable;
             error = "Media file can't be read";
-            errorCode = PlayItemErrorMediaUnreadable;
+            errorCode = PlaybackStartErrorMediaUnreadable;
             return false;
         }
 
@@ -426,7 +407,7 @@ public sealed class LibraryPlaybackService
         {
             statusCode = StatusCodes.Status415UnsupportedMediaType;
             error = "Unsupported media type";
-            errorCode = PlayItemErrorUnsupportedMedia;
+            errorCode = PlaybackStartErrorUnsupportedMedia;
             return false;
         }
 
@@ -434,8 +415,8 @@ public sealed class LibraryPlaybackService
         return true;
     }
 
-    /// <summary>A random pick's or a direct play's answer: the item, with a media token for its file.</summary>
-    private PlaybackItemResponse PlaybackResponse(CatalogPlaybackItem item)
+    /// <summary>The item as a random pick and a playback session's start answer it.</summary>
+    internal static PlaybackItemResponse PlaybackResponse(CatalogPlaybackItem item)
     {
         return ApiContractMapper.MapPlaybackItem(
             id: item.FullPath,
@@ -446,7 +427,6 @@ public sealed class LibraryPlaybackService
             durationSeconds: DurationSeconds(item.DurationTicks),
             integratedLoudness: item.IntegratedLoudness,
             peakDb: item.PeakDb,
-            mediaUrl: ServerMediaTokenStore.MediaUrl(_tokenStore.CreateToken(item.FullPath)),
             isFavorite: item.IsFavorite,
             isBlacklisted: item.IsBlacklisted,
             ratingHalfStars: item.RatingHalfStars);

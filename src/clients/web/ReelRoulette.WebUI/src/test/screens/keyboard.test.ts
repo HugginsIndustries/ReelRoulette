@@ -36,7 +36,6 @@ const VIDEO_ITEM = {
   fileName: "holiday clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
@@ -45,16 +44,14 @@ const SECOND_VIDEO = {
   ...VIDEO_ITEM,
   id: "C:\\media\\sunset.mp4",
   itemId: "item-video-2",
-  fileName: "sunset.mp4",
-  mediaUrl: "/api/media/item-video-2?token=t"
+  fileName: "sunset.mp4"
 };
 
 const THIRD_VIDEO = {
   ...VIDEO_ITEM,
   id: "C:\\media\\harbor.mp4",
   itemId: "item-video-3",
-  fileName: "harbor.mp4",
-  mediaUrl: "/api/media/item-video-3?token=t"
+  fileName: "harbor.mp4"
 };
 
 const PHOTO_ITEM = {
@@ -63,14 +60,13 @@ const PHOTO_ITEM = {
   fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
-  mediaUrl: "/api/media/item-photo?token=t",
   isFavorite: false,
   isBlacklisted: false
 };
 
 /** A server that answers random picks with these items in order, then keeps answering with the last one. */
 function serverPicking(...items: unknown[]): FakeServer {
-  const server = new FakeServer().playsItems(...items);
+  const server = new FakeServer();
   let next = 0;
   server.on("POST", "/api/random", () => randomAnswer(items[Math.min(next++, items.length - 1)]));
   server.on("POST", "/api/favorite", flagAnswer);

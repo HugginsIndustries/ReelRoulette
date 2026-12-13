@@ -86,9 +86,12 @@ export function createServerRequester(send: typeof fetch, onUnauthorized: (route
 }
 
 /** Routes that end in an item id, which `requestRoute` names as `{itemId}`. */
-const ITEM_ID_ROUTES: readonly string[] = ["/api/play/", "/api/show-in-file-manager/"];
+const ITEM_ID_ROUTES: readonly string[] = ["/api/show-in-file-manager/"];
 
-/** The media route, whose token `requestRoute` names as `{token}`, so a log line never carries one. */
+/**
+ * The media route, whose token `requestRoute` names as `{token}`, so a log line never carries one, keeping the name of
+ * a remux or transcode stream's file beneath it, such as `index.m3u8`.
+ */
 const MEDIA_ROUTE = "/api/media/";
 
 /** The routes that name a preset by id, which `requestRoute` names as `{presetId}`. */
@@ -98,8 +101,9 @@ const PRESET_ID_ROUTE = /^\/api\/presets\/[^/]+\/(update|rename|delete)$/;
 const PROFILE_ID_ROUTE = /^\/api\/profiles\/[^/]+\/(update|delete|state|values|filter)$/;
 
 /**
- * The request's method and route, such as "POST /api/play/{itemId}": without the server, any path the server is
- * reached under before `/api/`, the query, an item, preset, or profile id, or a media token, so a log line can name it.
+ * The request's method and route, such as "POST /api/show-in-file-manager/{itemId}": without the server, any path the
+ * server is reached under before `/api/`, the query, an item, preset, or profile id, or a media token, so a log line can
+ * name it.
  */
 export function requestRoute(input: RequestInfo | URL, init?: RequestInit): string {
   const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
@@ -112,7 +116,8 @@ export function requestRoute(input: RequestInfo | URL, init?: RequestInit): stri
     return `${method} ${idRoute}{itemId}`;
   }
   if (route.startsWith(MEDIA_ROUTE)) {
-    return `${method} ${MEDIA_ROUTE}{token}`;
+    const file = route.indexOf("/", MEDIA_ROUTE.length);
+    return `${method} ${MEDIA_ROUTE}{token}${file >= 0 ? route.slice(file) : ""}`;
   }
   const presetRoute = PRESET_ID_ROUTE.exec(route);
   if (presetRoute) {

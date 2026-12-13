@@ -61,6 +61,7 @@ import {
   selectable,
   selectedPresetLabel,
   serveControlFromAnotherMachine,
+  sessionAnswer,
   settle,
   setViewport,
   shownDialogs,
@@ -138,7 +139,6 @@ function playResponse(index: number) {
     fileName: `clip ${index}.mp4`,
     mediaType: "video",
     durationSeconds: 60,
-    mediaUrl: `/api/media/item-${index}?token=t`,
     isFavorite: false,
     isBlacklisted: false
   };
@@ -1375,11 +1375,9 @@ describe("playing a tile", () => {
   it("a tile whose file the server can't read says it couldn't load, for a video and a photo", async () => {
     useOverlayWidth();
     const { server } = await mountLibrary([libraryItem(1), libraryItem(2, { mediaType: 1 })], (fake) => {
-      fake.fallback((call) =>
-        call.method === "POST" && call.path.startsWith("/api/play/")
-          ? json({ error: "Media can't be read: C:\\media\\clip.mp4", code: "play_media_unreadable" }, 503)
-          : null
-      );
+      for (const itemId of ["item-1", "item-2"]) {
+        fake.onSession(itemId, () => json({ error: "Media can't be read: C:\\media\\clip.mp4", code: "play_media_unreadable" }, 503));
+      }
     });
     await openLibrary();
 
@@ -1403,7 +1401,7 @@ describe("playing a tile", () => {
     useOverlayWidth();
     const replies: Response[] = [];
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
-      fake.on("POST", "/api/play/item-1", () => replies.shift()!);
+      fake.onSession("item-1", () => replies.shift()!);
     });
     await openLibrary();
 
@@ -1413,7 +1411,6 @@ describe("playing a tile", () => {
       [json({ error: "Unsupported" }, 415), "This file type is not supported."],
       [json({ error: "Disk C:\\media is offline" }, 500), "Playback failed: Disk C:\\media is offline"],
       [json({}, 500), "Playback failed."],
-      [json({ itemId: "item-1" }), "Playback failed."],
       [
         new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
         "Playback failed: The server sent an unexpected response."
@@ -1437,7 +1434,6 @@ describe("playing a tile", () => {
       expect.arrayContaining([
         statusLogLine("Playback failed (HTTP 404).", null, 0),
         statusLogLine("Playback failed (HTTP 500).", null, 0),
-        statusLogLine("Playback failed.", null, 0),
         statusLogLine("Playback failed: The server sent an unexpected response (text/html).", null, 0)
       ])
     );
@@ -1447,7 +1443,7 @@ describe("playing a tile", () => {
 
   it("an unauthorized play shows only the pairing prompt, and still relays its line", async () => {
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
-      fake.on("POST", "/api/play/item-1", () => status(401));
+      fake.onSession("item-1", () => status(401));
     });
     await openLibrary();
 
@@ -1456,7 +1452,7 @@ describe("playing a tile", () => {
     expect((document.getElementById("pair-section") as HTMLElement).style.display).toBe("flex");
     expect(screen.queryByText("Unauthorized. Pair first.")).toBeNull();
     expect(openNotices()).toEqual([]);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/play/{itemId}")));
+    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/playback/sessions")));
     await settle();
     expect(server.logLines()).not.toContain(statusLogLine("Unauthorized. Pair first.", null, 0));
     expect(server.logLines().some((line) => line.includes("item-1"))).toBe(false);
@@ -1466,21 +1462,21 @@ describe("playing a tile", () => {
     useOverlayWidth();
     let answer: () => void = () => {};
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
-      fake.on("POST", "/api/play/item-1", async () => {
+      fake.onSession("item-1", async () => {
         await new Promise<void>((resolve) => {
           answer = resolve;
         });
-        return json(playResponse(1));
+        return sessionAnswer(playResponse(1));
       });
-      fake.on("POST", "/api/play/item-2", () => json(playResponse(2)));
+      fake.onSession("item-2", () => sessionAnswer(playResponse(2)));
     });
     await openLibrary();
 
     await click(tile("item-1")!);
     await click(tile("item-1")!);
     await click(tile("item-2")!);
-    expect(server.requests("POST", "/api/play/item-1")).toHaveLength(1);
-    expect(server.requests("POST", "/api/play/item-2")).toHaveLength(0);
+    expect(server.sessionStarts("item-1")).toHaveLength(1);
+    expect(server.sessionStarts("item-2")).toHaveLength(0);
     // The play waits, so after half a second the player's indicator says Loading….
     await waitFor(() => expect(indicatorState()).toBe("loading"));
 
@@ -1502,18 +1498,18 @@ describe("playing a tile", () => {
         });
         return randomAnswer(playResponse(2));
       });
-      fake.on("POST", "/api/play/item-1", async () => {
+      fake.onSession("item-1", async () => {
         await new Promise<void>((resolve) => {
           answerPlay = resolve;
         });
-        return json(playResponse(1));
+        return sessionAnswer(playResponse(1));
       });
     });
     await openLibrary();
 
     await click(document.getElementById("random-btn")!);
     await click(tile("item-1")!);
-    expect(server.requests("POST", "/api/play/item-1")).toHaveLength(1);
+    expect(server.sessionStarts("item-1")).toHaveLength(1);
 
     answerPick();
     await flush();
@@ -1528,7 +1524,7 @@ describe("playing a tile", () => {
     async (wording) => {
       useOverlayWidth();
       const { server } = await mountLibrary(libraryItems(3), (fake) => {
-        fake.on("POST", "/api/play/item-1", () => {
+        fake.onSession("item-1", () => {
           throw new TypeError(wording);
         });
       });
@@ -1570,7 +1566,7 @@ describe("tiles", () => {
   it("add no browser storage keys while browsing and playing, besides the device's own, and not the search", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await mountLibrary(libraryItems(3), (fake) => {
-      fake.on("POST", "/api/play/item-1", () => json(playResponse(1)));
+      fake.onSession("item-1", () => sessionAnswer(playResponse(1)));
     });
     await openLibrary();
 
@@ -2057,8 +2053,8 @@ describe("tile icons and tooltip", () => {
   it("show the playing icon on the playing tile only, and move it to the next tile played", async () => {
     useStylesheet();
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
-      fake.on("POST", "/api/play/item-1", () => json(playResponse(1)));
-      fake.on("POST", "/api/play/item-2", () => json(playResponse(2)));
+      fake.onSession("item-1", () => sessionAnswer(playResponse(1)));
+      fake.onSession("item-2", () => sessionAnswer(playResponse(2)));
     });
     await openLibrary();
     const ids = ["item-1", "item-2", "item-3"];
@@ -2074,7 +2070,7 @@ describe("tile icons and tooltip", () => {
     await click(tile("item-2")!);
     await waitFor(() => expect(playingMarked()).toEqual(["item-2"]));
     expect(playingShown()).toEqual(["item-2"]);
-    expect(server.requests("POST", "/api/play/item-2")).toHaveLength(1);
+    expect(server.sessionStarts("item-2")).toHaveLength(1);
 
     // The tiles rendered again for a new order still mark it.
     await click(directionButton());
@@ -2174,7 +2170,7 @@ describe("selection", () => {
 
     await click(check("item-2").firstElementChild!);
 
-    expect(server.calls.filter((call) => call.path.startsWith("/api/play/"))).toEqual([]);
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
     expect(selecting()).toBe(true);
     expect(selectedTiles()).toEqual(["item-2"]);
     expect(check("item-2").title).toBe("Deselect");
@@ -2238,12 +2234,12 @@ describe("selection", () => {
     await flush();
     expect(selectedTiles()).toEqual(["item-2", "item-3", "item-4", "item-5", "item-6"]);
     expect(selectedCountText()).toBe("5 / 6 selected");
-    expect(server.calls.filter((call) => call.path.startsWith("/api/play/"))).toEqual([]);
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
   });
 
   it("a Shift, Ctrl, or Cmd+click starts selection with its tile, a plain click plays, and deselecting the last tile ends it", async () => {
     useOverlayWidth();
-    const { server } = await mountLibrary(libraryItems(3), (fake) => fake.playsItems(playResponse(3)));
+    const { server } = await mountLibrary(libraryItems(3), (fake) => fake.startsSessionsFor(playResponse(3)));
     await openLibrary();
 
     for (const held of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
@@ -2253,10 +2249,10 @@ describe("selection", () => {
       await click(tile("item-1")!);
       expect([selecting(), selectedTiles()]).toEqual([false, []]);
     }
-    expect(server.calls.filter((call) => call.path.startsWith("/api/play/"))).toEqual([]);
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
 
     await click(tile("item-3")!);
-    await waitFor(() => expect(server.requests("POST", "/api/play/item-3")).toHaveLength(1));
+    await waitFor(() => expect(server.sessionStarts("item-3")).toHaveLength(1));
   });
 
   it("Clear selection ends selection", async () => {
@@ -2363,7 +2359,7 @@ describe("selection", () => {
     expect(selectedTiles()).toEqual(["item-1", "item-2"]);
     await fingerPress(tile("item-1")!, 100);
     expect(selectedTiles()).toEqual(["item-2"]);
-    expect(server.calls.filter((call) => call.path.startsWith("/api/play/"))).toEqual([]);
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
   });
 
   it("Selection actions opens its menu above the bar, which a press outside it or a second press closes", async () => {
@@ -3784,7 +3780,7 @@ describe("a tile's menu", () => {
     await click(menuItemIn(contextMenuShown()!, "Select"));
     expect([contextMenuShown() !== null, selectedTiles()]).toEqual([true, []]);
     await flush();
-    expect(server.calls.filter((call) => call.path.startsWith("/api/play/"))).toEqual([]);
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
 
     // A scroll of the grid closes it.
     fireEvent.scroll(gridScroll());

@@ -303,6 +303,10 @@ export function Player() {
         onPlaying={player.videoPlaying}
         onError={player.videoFailed}
         onLoadedMetadata={player.videoMetadataLoaded}
+        onWaiting={player.videoLoadingEvent}
+        onStalled={player.videoLoadingEvent}
+        onSeeking={player.videoLoadingEvent}
+        onCanPlay={player.videoLoadingEvent}
         onSeeked={player.videoSeeked}
         onTimeUpdate={player.videoTimeUpdated}
         onEnded={player.videoEnded}

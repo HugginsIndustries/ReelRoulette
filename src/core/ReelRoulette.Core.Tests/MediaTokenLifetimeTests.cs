@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Http;
-using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Services;
 using Xunit;
 
@@ -27,7 +26,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     [Fact]
     public async Task AToken_LastsAnHourAfterItsLastUse()
     {
-        var token = _tokens.CreateToken(_clip);
+        var token = CreateSession();
 
         _clock.Advance(Lifetime - Minute);
         Assert.Equal(StatusCodes.Status200OK, (await MediaRequest.ServeAsync(_tokens, token)).Status);
@@ -40,7 +39,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     [Fact]
     public async Task AnOpenResponse_HoldsItsToken_AndItsHourRunsFromTheResponsesEnd()
     {
-        var token = _tokens.CreateToken(_clip);
+        var token = CreateSession();
         var reading = await MediaRequest.ServeOpenAsync(_tokens, token);
 
         _clock.Advance(TimeSpan.FromHours(3));
@@ -57,7 +56,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     [Fact]
     public async Task AnExpiredToken_AnswersAsOneNeverIssued()
     {
-        var token = _tokens.CreateToken(_clip);
+        var token = CreateSession();
         _clock.Advance(Lifetime);
 
         var expired = await MediaRequest.ServeAsync(_tokens, token);
@@ -73,27 +72,27 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     {
         for (var i = 0; i < 10; i++)
         {
-            _tokens.CreateToken(_clip);
+            CreateSession();
         }
 
-        var kept = _tokens.CreateToken(_clip);
+        var kept = CreateSession();
         _clock.Advance(Lifetime - Minute);
         Assert.True(_tokens.TryOpen(kept, out _, out var lease));
         lease.Dispose();
         _clock.Advance(Minute);
         Assert.Equal(11, _tokens.Count);
 
-        _tokens.CreateToken(_clip);
+        CreateSession();
 
         Assert.Equal(2, _tokens.Count);
     }
 
     [Fact]
-    public void TheSweep_RemovesTheExpiredTokens_AndNamesTheSessionsAmongThem()
+    public void TheSweep_RemovesTheExpiredTokens_AndNamesTheirSessions()
     {
         var ended = RecordEndedSessions();
-        _tokens.CreateToken(_clip);
-        var session = CreateSession();
+        var first = CreateSession();
+        var second = CreateSession();
         _clock.Advance(Lifetime - Minute);
         _tokens.RemoveExpired();
         Assert.Empty(ended);
@@ -101,7 +100,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
         _clock.Advance(Minute);
         _tokens.RemoveExpired();
 
-        Assert.Equal([session], Assert.Single(ended));
+        Assert.Equal(new[] { first, second }.Order(), Assert.Single(ended).Order());
         Assert.Equal(0, _tokens.Count);
     }
 
@@ -112,7 +111,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
         var session = CreateSession();
         _clock.Advance(Lifetime);
 
-        _tokens.CreateToken(_clip);
+        CreateSession();
 
         Assert.Equal([session], Assert.Single(ended));
     }
@@ -125,12 +124,12 @@ public sealed class MediaTokenLifetimeTests : IDisposable
         while (_tokens.Count < ServerMediaTokenStore.Capacity)
         {
             _clock.Advance(TimeSpan.FromSeconds(1));
-            _tokens.CreateToken(_clip);
+            CreateSession();
         }
 
         Assert.Empty(ended);
 
-        _tokens.CreateToken(_clip);
+        CreateSession();
 
         Assert.Equal([session], Assert.Single(ended));
     }
@@ -139,16 +138,16 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     public void TheCapDroppingATokenIsALastLogEntry_WithTheCountAndNoTokenOrPath()
     {
         var tokens = new ServerMediaTokenStore(_clock, TestLog.Logger<ServerMediaTokenStore>(_dir.Path));
-        var oldest = tokens.CreateToken(_clip);
+        var oldest = tokens.StartDirectSession(_clip);
         while (tokens.Count < ServerMediaTokenStore.Capacity)
         {
             _clock.Advance(TimeSpan.FromSeconds(1));
-            tokens.CreateToken(_clip);
+            tokens.StartDirectSession(_clip);
         }
 
         Assert.DoesNotContain(TestLog.Entries(_dir.Path), entry => entry.Comp == ServerMediaTokenStore.LogComponent);
 
-        tokens.CreateToken(_clip);
+        tokens.StartDirectSession(_clip);
 
         var entry = Assert.Single(TestLog.Entries(_dir.Path), entry => entry.Comp == ServerMediaTokenStore.LogComponent);
         Assert.Equal(ServerLogLevel.Info, entry.Lvl);
@@ -165,19 +164,19 @@ public sealed class MediaTokenLifetimeTests : IDisposable
     public async Task AtTheCap_TheTokenUnusedLongestGoes_NeverOneWithAResponseOpen()
     {
         // The token being read is the one used longest ago, and its response stays open throughout.
-        var held = _tokens.CreateToken(_clip);
+        var held = CreateSession();
         var reading = await MediaRequest.ServeOpenAsync(_tokens, held);
         var issued = new List<string>();
         while (_tokens.Count < ServerMediaTokenStore.Capacity)
         {
             _clock.Advance(TimeSpan.FromSeconds(1));
-            issued.Add(_tokens.CreateToken(_clip));
+            issued.Add(CreateSession());
         }
 
         Assert.Equal(StatusCodes.Status200OK, (await MediaRequest.ServeAsync(_tokens, issued[0])).Status);
 
-        _tokens.CreateToken(_clip);
-        _tokens.CreateToken(_clip);
+        CreateSession();
+        CreateSession();
 
         Assert.Equal(ServerMediaTokenStore.Capacity, _tokens.Count);
         Assert.Equal(StatusCodes.Status200OK, (await MediaRequest.ServeAsync(_tokens, held)).Status);
@@ -188,10 +187,7 @@ public sealed class MediaTokenLifetimeTests : IDisposable
         await reading.EndAsync();
     }
 
-    private string CreateSession() =>
-        _tokens.CreateSession(
-            _clip,
-            id => new PlaybackSession(id, "video", new PlaybackDecision(PlaybackMode.Direct, PlaybackDelivery.Progressive, PlaybackDecisionReason.DirectPlayable), ServerMediaTokenStore.MediaUrl(id))).Id;
+    private string CreateSession() => _tokens.StartDirectSession(_clip);
 
     /// <summary>Each list of session ids the store names as ended, in order.</summary>
     private List<IReadOnlyList<string>> RecordEndedSessions()

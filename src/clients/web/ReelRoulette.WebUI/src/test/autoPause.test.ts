@@ -13,6 +13,7 @@ import { memoryStorage } from "./memoryStorage";
 import type { ServerConnection } from "../state/serverConnection";
 import { enterProfile, LOADED_PROFILE, profileValues } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
+import { pickedItem, progressive, sessionAnswer } from "./sessionAnswer";
 
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
@@ -20,7 +21,7 @@ const VIDEO: PlayingItem = {
   fileName: "clip.mp4",
   mediaType: "video",
   durationSeconds: 65,
-  mediaUrl: "/api/media/item-video?token=t",
+  stream: progressive("/api/media/item-video?token=t"),
   isFavorite: false,
   isBlacklisted: false,
   rating: null,
@@ -34,7 +35,7 @@ const PHOTO: PlayingItem = {
   fileName: "beach.jpg",
   mediaType: "photo",
   durationSeconds: null,
-  mediaUrl: "/api/media/item-photo?token=t"
+  stream: progressive("/api/media/item-photo?token=t")
 };
 
 function json(body: unknown): Response {
@@ -76,10 +77,13 @@ function fakeVideo() {
     duration: Number.NaN,
     paused: true,
     ended: false,
+    error: null,
     readyState: 0,
+    buffered: { length: 0, start: () => 0, end: () => 0 },
+    seeking: false,
     videoWidth: 0,
     videoHeight: 0,
-    style: { display: "none" },
+    style: { display: "none", visibility: "" },
     play() {
       video.paused = false;
       return Promise.resolve();
@@ -98,10 +102,21 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
   const requests: string[] = [];
   /** Answers for a path that the test gives, in place of the default answer. */
   const replies = new Map<string, () => Promise<Response>>();
-  const fetchImpl = (async (input: RequestInfo | URL) => {
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     requests.push(path);
-    return replies.get(path)?.() ?? (path === "/api/random" ? randomAnswer(null) : json({ mediaUrl: null }));
+    const reply = replies.get(path);
+    if (reply) {
+      return reply();
+    }
+    if (path === "/api/random") {
+      return randomAnswer(null);
+    }
+    // A session's start streams the item's own media URL.
+    if (path === "/api/playback/sessions") {
+      return sessionAnswer({ ...VIDEO, itemId: JSON.parse(String(init?.body)).itemId, stream: null });
+    }
+    return json({});
   }) as typeof fetch;
   const device = createDeviceStore(null);
   const { values } = profileValues();
@@ -139,7 +154,8 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     ratings: { takeRead() {} },
     playingDetails: { take() {} },
     // No animation frames outside a browser; the bar's own tests run them.
-    frames: { request: () => 0, cancel: () => {} }
+    frames: { request: () => 0, cancel: () => {} },
+    canPlayType: () => ""
   });
   const video = fakeVideo();
   const photo = { src: "", style: { display: "none" } };
@@ -340,7 +356,7 @@ describe("Auto-Pause with the panel and the player", () => {
     page.player.next();
     page.panel.showTab("library");
 
-    answer(randomAnswer({ ...VIDEO, id: "/media/other.mp4", itemId: "item-other", mediaUrl: "/api/media/item-other?token=t" }));
+    answer(randomAnswer(pickedItem({ ...VIDEO, id: "/media/other.mp4", itemId: "item-other" })));
     await vi.waitFor(() => expect(page.video.src).toBe("http://server/api/media/item-other?token=t"));
     expect(page.playing()).toBe(false);
 

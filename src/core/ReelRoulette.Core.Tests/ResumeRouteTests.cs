@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
-using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
@@ -11,8 +10,8 @@ namespace ReelRoulette.Core.Tests;
 
 /// <summary>
 /// The resume routes: a save and the event it publishes, Clear resume points… and its event, the resume settings, the
-/// place a Library query's items and a play's answer carry, and the item summary's count of resume points, each checked
-/// against shared/api/openapi.yaml.
+/// place a Library query's items carry, and the item summary's count of resume points, each checked against
+/// shared/api/openapi.yaml. A playback session's start carries the place too, which PlaybackSessionRouteTests checks.
 /// </summary>
 public sealed class ResumeRouteTests : IDisposable
 {
@@ -33,8 +32,7 @@ public sealed class ResumeRouteTests : IDisposable
             sources: [new SeedSource("s1", _dir.Path)],
             items:
             [
-                // A title, so the play's answer carries every field its schema names.
-                new SeedItem("movie", movie) { SourceId = "s1", RelativePath = "Movie.mkv", Metadata = new ItemMetadata { Title = "Movie" } },
+                new SeedItem("movie", movie) { SourceId = "s1", RelativePath = "Movie.mkv" },
                 new SeedItem("sequel", Path.Combine(_dir.Path, "Sequel.mkv")) { SourceId = "s1", RelativePath = "Sequel.mkv" }
             ]);
         _host = CatalogOpen.Host(_dir.Path);
@@ -103,21 +101,6 @@ public sealed class ResumeRouteTests : IDisposable
 
         Assert.Equal(StatusCodes.Status400BadRequest, Status(result));
         Assert.Empty(Events());
-    }
-
-    [Fact]
-    public void ThePlay_CarriesTheSavedPlace_AndNoneWithoutOne()
-    {
-        var withoutPlace = Played();
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(withoutPlace), "PlaybackItemResponse");
-        Assert.Null(withoutPlace.ResumePosition);
-
-        _resume.Save("movie", TimeSpan.FromSeconds(1800), TimeSpan.FromSeconds(Movie));
-
-        var withPlace = Played();
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(withPlace), "PlaybackItemResponse");
-        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(withPlace.ResumePosition), "ResumePosition");
-        Assert.Equal((1800d, Movie), (withPlace.ResumePosition!.PositionSeconds, withPlace.ResumePosition.DurationSeconds));
     }
 
     [Fact]
@@ -214,13 +197,6 @@ public sealed class ResumeRouteTests : IDisposable
 
     private static ResumePositionSaveRequest Save(string itemId, double positionSeconds, bool settles) =>
         new() { ItemId = itemId, PositionSeconds = positionSeconds, DurationSeconds = Movie, Settles = settles };
-
-    private PlaybackItemResponse Played()
-    {
-        var playback = new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, _host);
-        var result = ServerHostComposition.PlayItem("movie", playback, _resume);
-        return Assert.IsType<PlaybackItemResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
-    }
 
     private ResumePosition? SavedPlace(string itemId) => _resume.ReadPosition(itemId);
 

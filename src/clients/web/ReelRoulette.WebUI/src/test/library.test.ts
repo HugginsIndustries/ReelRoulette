@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PLAYBACK_REQUEST_TIMEOUT_MS, unauthorizedLogText } from "../api/serverRequest";
+import { unauthorizedLogText } from "../api/serverRequest";
 import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, type BulkTarget, type ClearAction, type InfoTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
@@ -7,6 +7,8 @@ import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
 import type { LibraryGridController, LibraryGridCoverage, LibraryGridOptions } from "../library/libraryGridController";
 import type { NotifyRequest } from "../notifications/notifications";
+import type { PlaybackHints } from "../playback/playbackHints";
+import { SESSION_START_TIMEOUT_MS, startPlaybackSession } from "../playback/playbackSessions";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
@@ -23,6 +25,7 @@ import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues
 import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 import type { components } from "../types/openapi.generated";
 import { testItemResponse, testSource } from "./contractFixtures";
+import { progressive, sessionAnswer } from "./sessionAnswer";
 
 /** A clear action as a menu lists it while it is disabled, with its reason. */
 function disabledLabel(action: ClearAction): string {
@@ -35,7 +38,7 @@ const PLAYED: PlayingItem = {
   fileName: "clip 1.mp4",
   mediaType: "video",
   durationSeconds: 60,
-  mediaUrl: "/api/media/item-1?token=t",
+  stream: progressive("/api/media/item-1?token=t"),
   isFavorite: false,
   isBlacklisted: false,
   rating: null,
@@ -204,7 +207,9 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
       playCalls.push(`current=${store.current.peek()?.itemId} closeIfOverlay=${panel.closeIfOverlay.mock.calls.length} origin=${options?.origin}`);
     }),
     noteUserPlay: vi.fn(),
-    next: vi.fn()
+    next: vi.fn(),
+    // As the player does: a choice starts its session with the browser's hints.
+    startChoice: vi.fn((itemId: string) => startPlaybackSession(api, { itemId, hints: HINTS, clientId: store.identity.clientId, sessionId: store.identity.sessionId }))
   };
   const grids: Array<ReturnType<typeof fakeGrid>> = [];
   const frames: Array<() => void> = [];
@@ -283,6 +288,8 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     grids,
     queries: () => requests.filter((request) => request.path === "/api/library/query").map((request) => request.body),
     requests: (path: string) => requests.filter((request) => request.path === path),
+    /** The session starts sent for the item `itemId`. */
+    sessionStarts: (itemId: string) => requests.filter((request) => request.path === "/api/playback/sessions" && request.body?.itemId === itemId),
     emit: (event: keyof ServerConnectionEvents, payload?: unknown) =>
       listeners[event]?.forEach((listener) => listener(payload)),
     /** Shows the Library tab as the panel does: its page first, then the library's `open`. */
@@ -823,6 +830,9 @@ describe("search and sort", () => {
   });
 });
 
+/** What the library tests' browser says it plays. */
+const HINTS: PlaybackHints = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"] };
+
 /** A click on a tile away from its check icon, with no keys held, which plays it outside selection. */
 const PLAIN = { onCheck: false, shiftKey: false, ctrlKey: false, metaKey: false };
 
@@ -830,36 +840,36 @@ describe("play", () => {
   it("a tile's play waits for the profile's values and plays as they say, and starts nothing when they can't be read, saying why", async () => {
     const loads: ((load: ProfileLoad) => void)[] = [];
     const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => new Promise((resolve) => loads.push(resolve)) } });
-    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
     const failure = { text: "Profile load failed: Couldn't reach the server.", logText: "Profile load failed: Couldn't reach the server." };
     for (const failed of [failure, null]) {
       t.library.clickTile("item-1", PLAIN);
       loads.at(-1)!({ loaded: false, failure: failed });
       await settle();
     }
-    expect([t.notices, t.requests("/api/play/item-1"), t.player.playCurrent.mock.calls]).toEqual([[failure.text], [], []]);
+    expect([t.notices, t.sessionStarts("item-1"), t.player.playCurrent.mock.calls]).toEqual([[failure.text], [], []]);
 
     t.library.clickTile("item-1", PLAIN);
     t.library.clickTile("item-1", PLAIN);
     await settle();
-    expect([loads.length, t.requests("/api/play/item-1")]).toEqual([3, []]);
+    expect([loads.length, t.sessionStarts("item-1")]).toEqual([3, []]);
     enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "playback.playBehavior": "jump" } }));
     t.store.history.value = [{ ...PLAYED, itemId: "item-9" }, { ...PLAYED, itemId: "item-8" }];
     t.store.historyIndex.value = 0;
     loads.at(-1)!({ loaded: true });
     await settle();
-    expect(t.requests("/api/play/item-1")).toHaveLength(1);
+    expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.store.history.value.map((item) => item.itemId)).toEqual(["item-9", "item-8", PLAYED.itemId]);
   });
 
   it("joins history, closes the panel as the overlay, and then plays as a library choice", async () => {
     const t = setup();
-    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
     t.showTab();
 
     await t.library.clickTile("item-1", PLAIN);
 
-    expect(t.requests("/api/play/item-1")).toHaveLength(1);
+    expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.playCalls).toEqual(["current=item-1 closeIfOverlay=1 origin=library"]);
     expect(t.store.history.peek()).toHaveLength(1);
     expect(t.relayed.filter((line) => line.startsWith("playback="))).toEqual([
@@ -872,10 +882,10 @@ describe("play", () => {
     const t = setup();
     let answer: () => void = () => {};
     t.replies.set(
-      "/api/play/item-1",
+      "/api/playback/sessions",
       () =>
         new Promise<Response>((resolve) => {
-          answer = () => resolve(json(PLAYED));
+          answer = () => resolve(sessionAnswer(PLAYED));
         })
     );
 
@@ -884,7 +894,7 @@ describe("play", () => {
     answer();
     await first;
 
-    expect(t.requests("/api/play/item-1")).toHaveLength(1);
+    expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.player.playCurrent).toHaveBeenCalledTimes(1);
   });
 
@@ -896,7 +906,7 @@ describe("play", () => {
     // As the player does: every play attempt holds its media until it plays.
     t.player.playCurrent.mockImplementation(() => t.store.loading.hold("media"));
     let answer: () => void = () => {};
-    t.replies.set("/api/play/item-1", () => new Promise<Response>((resolve) => (answer = () => resolve(json(PLAYED)))));
+    t.replies.set("/api/playback/sessions", () => new Promise<Response>((resolve) => (answer = () => resolve(sessionAnswer(PLAYED)))));
 
     const play = t.library.clickTile("item-1", PLAIN);
     await vi.advanceTimersByTimeAsync(499);
@@ -917,7 +927,7 @@ describe("play", () => {
     vi.useFakeTimers();
     const t = setup();
     for (const answer of [() => json({}, 500), () => json({}, 401), () => Promise.reject(new TypeError("Failed to fetch"))]) {
-      t.replies.set("/api/play/item-1", answer);
+      t.replies.set("/api/playback/sessions", answer);
       const play = t.library.clickTile("item-1", PLAIN);
       await vi.advanceTimersByTimeAsync(500);
       await play;
@@ -926,26 +936,26 @@ describe("play", () => {
     expect(t.player.playCurrent).not.toHaveBeenCalled();
   });
 
-  it("gives up on a play the server doesn't answer within 10 seconds, saying so, and takes the next click", async () => {
+  it("gives up on a play the server doesn't answer within 20 seconds, saying so, and takes the next click", async () => {
     vi.useFakeTimers();
     const t = setup();
-    t.replies.set("/api/play/item-1", () => new Promise<Response>(() => {}));
+    t.replies.set("/api/playback/sessions", () => new Promise<Response>(() => {}));
 
     const play = t.library.clickTile("item-1", PLAIN);
-    await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS - 1);
+    await vi.advanceTimersByTimeAsync(SESSION_START_TIMEOUT_MS - 1);
     expect(t.store.loading.shown.value).toBe(true);
     await t.library.clickTile("item-1", PLAIN);
-    expect(t.requests("/api/play/item-1")).toHaveLength(1);
+    expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.notices).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await play;
     expect(t.notices).toEqual(["Playback failed: The server didn't answer in time."]);
-    expect(t.noticeLogs).toEqual(["Playback failed: no answer within 10000 ms."]);
-    expect(t.relayed).toContain("playback=library-play-timeout attempt=0 hasCurrent=false timeoutMs=10000");
+    expect(t.noticeLogs).toEqual(["Playback failed: no answer within 20000 ms."]);
+    expect(t.relayed).toContain("playback=library-play-timeout attempt=0 hasCurrent=false timeoutMs=20000");
     expect(t.store.loading.shown.value).toBe(false);
     expect(t.player.playCurrent).not.toHaveBeenCalled();
 
-    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
     await t.library.clickTile("item-1", PLAIN);
     expect(t.player.playCurrent).toHaveBeenCalledTimes(1);
   });
@@ -968,7 +978,7 @@ describe("play", () => {
       [500, () => json({}, 500), "Playback failed."]
     ];
     for (const [status, answer, notice] of plays) {
-      t.replies.set("/api/play/item-1", answer);
+      t.replies.set("/api/playback/sessions", answer);
       await t.library.clickTile("item-1", PLAIN);
       expect(t.notices.at(-1)).toBe(notice);
       // The server's text can name a file, so the log names only the status.
@@ -976,16 +986,12 @@ describe("play", () => {
     }
     expect(t.relayed).toContain("playback=library-play-failed attempt=0 hasCurrent=false statusCode=404 code=play_item_not_found");
 
-    t.replies.set("/api/play/item-1", () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }));
+    t.replies.set("/api/playback/sessions", () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }));
     await t.library.clickTile("item-1", PLAIN);
     expect([t.notices.at(-1), t.noticeLogs.at(-1)]).toEqual([
       "Playback failed: The server sent an unexpected response.",
       "Playback failed: The server sent an unexpected response (text/html)."
     ]);
-
-    t.replies.set("/api/play/item-1", () => json({ itemId: "item-1" }));
-    await t.library.clickTile("item-1", PLAIN);
-    expect([t.notices.at(-1), t.noticeLogs.at(-1)]).toEqual(["Playback failed.", "Playback failed."]);
     expect(t.statuses).toEqual([]);
     expect(t.notified).toEqual([]);
 
@@ -999,7 +1005,7 @@ describe("play", () => {
     t.fakeLibrary.items = libraryItems(1, { mediaType: 1 });
     t.emit("serverReady");
     await vi.waitFor(() => expect(t.library.session.snapshot().items).toHaveLength(1));
-    t.replies.set("/api/play/item-1", () => json({ error: "Media can't be read", code: "play_media_unreadable" }, 503));
+    t.replies.set("/api/playback/sessions", () => json({ error: "Media can't be read", code: "play_media_unreadable" }, 503));
 
     await t.library.clickTile("item-1", PLAIN);
 
@@ -1011,7 +1017,7 @@ describe("play", () => {
     "reads a play that couldn't reach the server, which the browser calls %j, the same in every browser",
     async (wording) => {
       const t = setup();
-      t.replies.set("/api/play/item-1", () => {
+      t.replies.set("/api/playback/sessions", () => {
         throw new TypeError(wording);
       });
       await t.library.clickTile("item-1", PLAIN);
@@ -1024,14 +1030,14 @@ describe("play", () => {
 
   it("shows only the pairing prompt for a play the server answers with 401, and still relays its line", async () => {
     const t = setup();
-    t.replies.set("/api/play/item-1", () => json({}, 401));
+    t.replies.set("/api/playback/sessions", () => json({}, 401));
     await t.library.clickTile("item-1", PLAIN);
 
     expect(t.store.pairingRequired.peek()).toBe(true);
     expect(t.notices).toEqual([]);
     expect(t.notified).toEqual([]);
     expect(t.relayed.filter((relayed) => relayed.includes("Unauthorized"))).toEqual([
-      "status=Unauthorized. Pair first. (POST /api/play/{itemId}) hasCurrent=false attempt=0"
+      "status=Unauthorized. Pair first. (POST /api/playback/sessions) hasCurrent=false attempt=0"
     ]);
   });
 });
@@ -1057,7 +1063,7 @@ describe("without a library", () => {
     expect(t.library.summary.peek()).toBeNull();
     expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
     expect(t.notices).toEqual([NO_LIBRARY_PLAY_NOTICE]);
-    expect(t.requests("/api/play/item-1")).toHaveLength(0);
+    expect(t.sessionStarts("item-1")).toHaveLength(0);
     expect(t.requests("/api/sources")).toHaveLength(0);
     expect(t.queries()).toHaveLength(0);
     expect(t.player.playCurrent).not.toHaveBeenCalled();
@@ -1325,18 +1331,18 @@ describe("selection", () => {
 
   it("a click plays a tile, and one on its check icon or with Shift, Ctrl, or Cmd held selects it instead", async () => {
     const t = await shown();
-    t.replies.set("/api/play/item-1", () => json(PLAYED));
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
 
     for (const click of [{ onCheck: true }, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
       t.library.clickTile("item-2", { ...PLAIN, ...click });
       expect([t.library.selection.active.peek(), t.library.selection.ids()]).toEqual([true, ["item-2"]]);
       t.library.selection.clear();
     }
-    expect(t.requests("/api/play/item-2")).toHaveLength(0);
+    expect(t.sessionStarts("item-2")).toHaveLength(0);
 
     t.library.clickTile("item-1", PLAIN);
     await settle();
-    expect(t.requests("/api/play/item-1")).toHaveLength(1);
+    expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.library.selection.active.peek()).toBe(false);
   });
 
@@ -1350,7 +1356,7 @@ describe("selection", () => {
     t.library.clickTile("item-2", { ...PLAIN, metaKey: true });
     expect(t.library.selection.ids()).toEqual(["item-1", "item-3"]);
     await settle();
-    expect(t.requests("/api/play/item-2")).toHaveLength(0);
+    expect(t.sessionStarts("item-2")).toHaveLength(0);
   });
 
   it("Shift+click adds the range from the last tile chosen in the loaded order", async () => {

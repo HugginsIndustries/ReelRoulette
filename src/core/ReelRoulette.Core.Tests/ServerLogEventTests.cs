@@ -105,7 +105,6 @@ public sealed class ServerLogEventTests : IDisposable
     {
         CatalogSeed.Write(_directory, items: [new SeedItem("one", Path.Combine(_directory, "one.mp4"))]);
         var playback = new LibraryPlaybackService(
-            new ServerMediaTokenStore(),
             TestLog.Logger<LibraryPlaybackService>(_directory),
             CatalogOpen.Host(_directory));
         if (countFails)

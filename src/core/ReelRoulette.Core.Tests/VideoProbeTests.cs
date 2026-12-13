@@ -6,7 +6,8 @@ namespace ReelRoulette.Core.Tests;
 
 /// <summary>
 /// Reading ffprobe's output for one-second clips made with ffmpeg n9.1: an MP4 and an MKV with cover art, a 10-bit HEVC
-/// MP4, an MPEG-4 Part 2 AVI, and a VP9 WebM.
+/// MP4, an MPEG-4 Part 2 AVI, a VP9 WebM, and an MP4 with chapters, whose output has a VobSub track's entry added as
+/// ffprobe n9.1 gave it for a film, since ffmpeg can't make bitmap subtitles from text.
 /// </summary>
 public sealed class VideoProbeTests
 {
@@ -31,6 +32,23 @@ public sealed class VideoProbeTests
         // Matroska gives no four-character codes, and the attached image's tags name its file.
         Assert.All(probe.Streams, stream => Assert.Null(stream.Tag));
         Assert.DoesNotContain("cover", probe.ToStoredJson());
+    }
+
+    [Fact]
+    public void FromFfprobeOutput_KeepsSubtitleAndDataStreams_ByTheirCodecAndTag()
+    {
+        var probe = Parse("h264-aac-vobsub-chapters.mp4");
+
+        Assert.Equal(
+            [
+                (VideoProbeStreamKind.Video, "h264"), (VideoProbeStreamKind.Audio, "aac"),
+                (VideoProbeStreamKind.Subtitle, "dvd_subtitle"), (VideoProbeStreamKind.Data, "bin_data")
+            ],
+            probe.Streams.Select(stream => (stream.Kind, stream.Codec)));
+        Assert.EndsWith(
+            """{"kind":"subtitle","codec":"dvd_subtitle","tag":"mp4s"},{"kind":"data","codec":"bin_data","tag":"text"}]}""",
+            probe.ToStoredJson());
+        Assert.Equal(probe.Streams, VideoProbe.FromStoredJson(probe.ToStoredJson())!.Streams);
     }
 
     [Fact]
@@ -77,7 +95,7 @@ public sealed class VideoProbeTests
             new HashSet<string> { "h264" },
             new HashSet<string> { "aac" });
 
-        var decision = PlaybackDecisionEngine.Decide(MediaTypeValue.Video, probe, ".mp4", hints, directPlaybackFailed: false);
+        var decision = PlaybackDecisionEngine.Decide(MediaTypeValue.Video, probe, ".mp4", hints, playbackFailed: false);
 
         Assert.Equal(PlaybackDecisionReason.DirectPlayable, decision.Reason);
     }

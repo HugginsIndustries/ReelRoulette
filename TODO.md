@@ -9,11 +9,14 @@ Small work that isn't a bug and is too small to be a milestone, and continuing w
 ## Library
 
 - Add an option, such as in Appearance, that shows a video's length on its Library tile (`src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`).
-- Revisit the Browser-Playable Filter (`src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`) once the server remuxes and transcodes, since every file then plays in every browser.
+- Revisit the Browser-Playable Filter (`src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`), since the server converts what a browser can't play: see the open question What Only files this browser can play means in [the design doc](docs/design.md#open-questions).
 
 ## Playback
 
+- End a page's conversion when it stops playback or closes, rather than only at its next session, once the open question When a page's conversion ends in [the design doc](docs/design.md#open-questions) is settled (`src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`).
+- On the iPad, a copied stream's resume jump deep into a large GOP can fall back to an encode, as Alien Romulus's and Terminator Salvation's did: Safari drops and asks again for the segment it lands in until the start limit retries the video. `fastSeek` is the candidate, which lands up to one GOP early: see the open question Where a copied stream's resume jump lands in [the design doc](docs/design.md#open-questions) (`src/clients/web/ReelRoulette.WebUI/src/playback/player.ts`, `seekToResume`).
 - Tone-map an HDR video to SDR when it's transcoded, such as with ffmpeg's `zscale` and `tonemap` filters, since the 8-bit H.264 transcode keeps its HDR colors untranslated (`src/core/ReelRoulette.Server/Services/PlaybackStreamService.cs`, `RunArguments`).
+- Carry an HDR10 video's mastering display and content light level metadata into a copied stream's init segment, which the MP4 muxer leaves out (no `mdcv` or `clli` box) though the video carries it in each keyframe, as Apple's HLS authoring specification asks (item 1.8, https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices) (`src/core/ReelRoulette.Server/Services/PlaybackStreamService.cs`, `RunArguments`).
 
 ## WebUI build
 

@@ -119,7 +119,7 @@ Reconnect/resync behavior:
 - The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, after a source's folder moves, with reason `sourceMoved`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
-- WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each play answer of a history step brings its item's flags and rating.
+- WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each session start of a history step brings its item's flags and rating.
 - Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, the source stage's fingerprinting included. The source stage also publishes as it reaches each source, in each listing, and each stage's completion event is always published.
 - WebUI Library tab: `resyncRequired` and the four source events reload the loaded list-query window whether the tab is shown or hidden, keeping its scroll position. The source events', a finished refresh's, `itemsRemoved`'s, and `itemPostersChanged`'s reloads go through one coalesced reload, one in flight at a time, and `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled. Favorite, blacklist, playback, tag, metadata, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
@@ -171,7 +171,7 @@ Reconnect/resync behavior:
 
 - Deterministic missing-media behavior returns:
   - `404 { "error": "Media not found" }` on `GET /api/media/{token}`.
-- A file that is there but can't be read, such as on a stalled drive or share or one the server isn't allowed to read, returns `503 { "error": "Media can't be read" }` on `GET /api/media/{token}`, and `503` with code `play_media_unreadable` on `POST /api/play/{itemId}`.
+- A file that is there but can't be read, such as on a stalled drive or share or one the server isn't allowed to read, returns `503 { "error": "Media can't be read" }` on `GET /api/media/{token}`, and `503` with code `play_media_unreadable` on `POST /api/playback/sessions`.
   - Both routes open the file to decide, so a `404` for a known token or id means the file is missing, and each writes a warning line to `last.log` naming the error's type, without the path.
   - A stalled share can hold the answer for as long as the open waits.
 - A `GET /api/media/{token}` response still being sent when the server starts stopping is cut off, so a player that has stopped reading does not hold up shutdown.
@@ -183,7 +183,7 @@ Reconnect/resync behavior:
   - `library_damaged` (the catalog is not a database, is corrupt, or has another schema, and was moved aside to `library.db.refused`, or a refused file from an earlier start is still there).
   - `library_missing` (there is no catalog, but catalog backups exist).
   - `library_unreadable` (a catalog file could not be opened or read at the moment, for example because another program has it locked, or the backup before its upgrade couldn't be written, and it was left unchanged).
-- Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/resume/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
+- Routes that work without a library stay open: `/api/version`, `/api/pair`, `/api/web-runtime/settings`, `/api/backup/settings`, `/api/refresh/settings`, `/api/resume/settings`, `/api/playback/settings`, `/api/logs/client`, the library import routes under `/api/library/import` and `GET /api/library/backups`, since an import or a restore is how a library comes back, and `POST /api/sources/check-path`, which an import's source folders use.
 - Events, sources, and presets are refused too.
 - A caller that is not paired still gets **401** first.
 - `GET /api/version` and `GET /control/status` report the same state, and `/control/*` routes, including restart, stop, and update, keep working.
@@ -219,7 +219,6 @@ Reconnect/resync behavior:
 - `POST /api/random`
 - `POST /api/random/cycle`
 - `POST /api/random/reset`
-- `POST /api/play/{itemId}`
 - `POST /api/resume/save`
 - `POST /api/playback/sessions`
 - `GET /api/playback/sessions/{playbackSessionId}`
@@ -463,32 +462,33 @@ Reconnect/resync behavior:
   - `shared/fixtures/profile-filter-projection.json` locks this rule.
 - In a profile, random picks' tag spread counts only the tags it shows, so a file whose tags are all hidden counts as having none, and `POST /api/autotag/scan` matches only the tags it shows.
 
-#### Direct item play
+#### Playback sessions
 
-- `POST /api/play/{itemId}` requests playback by persisted library **`id`** (the path segment is **not** `fullPath`).
-- The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
-- It takes no body and records no play: a play counts once its media starts, when the WebUI posts `POST /api/record-playback`, so a file that fails to load counts none.
-- Success returns `PlaybackItemResponse`, the item a random pick's `item` carries (`id` is the full path, `itemId` the catalog item id, `fileName` the file's name, `title` the item's title, present only once set, which the WebUI shows in place of the file's name, and `integratedLoudness` and `peakDb` the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads, and `rating` the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows, also from a history step's answer).
-- Blacklist does **not** block this endpoint.
+- `POST /api/playback/sessions` starts a playback session for `{ itemId, hints, playbackFailed?, clientId?, sessionId? }` and answers `PlaybackStartResponse`: `session`, the session as `PlaybackSessionResponse` (`playbackSessionId`, `itemId`, `mode`, `delivery`, `reason`, `streamUrl`, and `encodesVideo`), and `item`, the item it plays.
+  - `itemId` is the persisted library **`id`**, never `fullPath`. The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
+  - A session records no play and publishes no event: a play counts once its media starts, when the WebUI posts `POST /api/record-playback`, so a file that fails to load counts none.
+  - Blacklist does **not** block it.
+  - The WebUI starts a fresh session for every play: a random pick, a library tile, every step through its history, by Next, Previous, autoplay, or a skip, a recovery after a failure, and a reload's reopen. It never reuses one.
+- `item` is `PlaybackItemResponse`, the item a random pick's `item` carries: `id` is the full path, `itemId` the catalog item id, `fileName` the file's name, and `title` the item's title, present only once set, which the WebUI shows in place of the file's name.
+  - `integratedLoudness` and `peakDb` are the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads.
+  - `rating` is the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows.
+- `hints` says what the browser plays, as three lists of fixed keys: `containers` it plays as one file (`mp4` for MP4 and M4V, `mov`, `webm`, `matroska` for MKV, `avi`, `asf` for WMV, and `mpeg` for MPEG program and transport streams, told apart by the file's extension where ffprobe names two alike), and the `videoCodecs` (`h264`, `hevc`, `vp8`, `vp9`, `av1`, each 4:2:0, and `h264-10bit`, `hevc-10bit`, `vp9-10bit`, `av1-10bit`) and `audioCodecs` (`aac`, `mp3`, `opus`, `vorbis`, `flac`, `ac3`, `eac3`) it decodes in MP4.
+  - The WebUI reads them once a page, from the browser's `canPlayType`.
+- `clientId` and `sessionId` name the client's installation and its page, the WebUI's per browser and per tab, as the event stream's do. A page plays one video at a time, so a session from a page ends the remux and transcode sessions from that page's starts that arrived before it, stopping their conversions, and leaves its direct ones. A start that arrived before one of the page's live sessions, as a slow start that finishes after a newer one does, ends its own session at once, so its stream answers **404**. A session without a `sessionId` ends none.
+- `mode` is `direct`, `remux`, or `transcode`, `delivery` is `progressive` for a direct session and `hls-fmp4` otherwise, and `reason` says why, for troubleshooting, by the rules in the playback README, `src/core/ReelRoulette.Core/Playback/README.md`.
+  - `playbackFailed: true` says the browser failed to play the item's last session, so this one transcodes it. Nothing remembers it: the next session for the item decides again.
+  - A video without a probe result, or whose file's size or write time changed since its result was read, is probed first, and its result and duration are kept.
+  - `streamUrl` is the item's media URL, `/api/media/{playbackSessionId}`, which `GET /api/media/{token}` streams, for a direct session, and the session's HLS playlist, `/api/media/{playbackSessionId}/index.m3u8`, for a remux or transcode session.
+  - `encodesVideo` says whether the session's stream encodes the video: false for a direct session, a remux, and a transcode of only the audio. The WebUI limits how long a stream that doesn't encode the video may take to start, since nothing should keep its first segment waiting.
+  - Each decision is a `last.log` entry (`playback.decision`, `Decide`) with the item id, the decision, and the format and codec names, never a file name or path.
 - Errors use `ErrorResponse` with optional machine-readable `code` (for example `play_item_not_found`, `play_media_missing`, `play_source_disabled`, `play_unsupported_media`, `play_item_id_invalid`, `play_media_unreadable`) and HTTP statuses:
+  - **`400`** (no item id).
   - **`404`** (unknown id or missing file).
   - **`409`** (disabled source).
   - **`415`** (extension not in the server's supported list, `SupportedMediaExtensions`).
   - **`503`** (the file is there but can't be read, with `play_media_unreadable`, or the server has no library).
-- WebUI library tile activation and every step through the WebUI's history, by Next, Previous, autoplay, or a skip, use this endpoint.
-
-#### Playback sessions
-
-- `POST /api/playback/sessions` starts a playback session for `{ itemId, hints, directPlaybackFailed? }` and answers `PlaybackSessionResponse`: `playbackSessionId`, `itemId`, `mode`, `delivery`, `reason`, and `streamUrl`.
-  - `hints` says what the browser plays, as three lists of fixed keys: `containers` it plays as one file (`mp4` for MP4 and M4V, `mov`, `webm`, `matroska` for MKV, `avi`, `asf` for WMV, and `mpeg` for MPEG program and transport streams, told apart by the file's extension where ffprobe names two alike), and the `videoCodecs` (`h264`, `hevc`, `vp8`, `vp9`, `av1`, each 4:2:0, and `h264-10bit`, `hevc-10bit`, `vp9-10bit`, `av1-10bit`) and `audioCodecs` (`aac`, `mp3`, `opus`, `vorbis`, `flac`, `ac3`, `eac3`) it decodes in MP4.
-  - `mode` is `direct`, `remux`, or `transcode`, `delivery` is `progressive` for a direct session and `hls-fmp4` otherwise, and `reason` says why, for troubleshooting, by the rules in the playback README, `src/core/ReelRoulette.Core/Playback/README.md`.
-  - `directPlaybackFailed: true` says the browser failed to play the item directly, so the session transcodes it. Nothing remembers it: the next session for the item tries direct playback again.
-  - A video without a probe result, or whose file's size or write time changed since its result was read, is probed first, and its result and duration are kept.
-  - `streamUrl` is the item's media URL, `/api/media/{playbackSessionId}`, which `GET /api/media/{token}` streams, for a direct session, and the session's HLS playlist, `/api/media/{playbackSessionId}/index.m3u8`, for a remux or transcode session.
-  - The item is refused as `POST /api/play/{itemId}` refuses it, with the same statuses and codes.
-  - A session records no play and publishes no event. Each decision is a `last.log` entry (`playback.decision`, `Decide`) with the item id, the decision, and the format and codec names, never a file name or path.
 - `GET /api/playback/sessions/{playbackSessionId}` answers the session as it started, which counts as a use of it, or **404** with `playback_session_not_found`.
-  - A session's id is its media token, so it lasts as its token does, by the rules of `GET /api/media/{token}`: one unused for an hour, dropped when the server reached its cap of tokens, or given before the server last started, is no longer known.
+  - A session's id is its media token, so it lasts as its token does, by the rules of `GET /api/media/{token}`: one unused for an hour, dropped when the server reached its cap of tokens, or given before the server last started, is no longer known, and neither is a remux or transcode session whose page has started another session.
 
 #### Show in File Manager
 
@@ -627,12 +627,12 @@ Reconnect/resync behavior:
   - The resume settings judge it: a place in the video's start window, or of a video shorter than the minimum length, changes nothing, keeping any place already saved; one in its end window counts the video as finished and clears its place; any other replaces the video's place.
   - While resume is off, a save changes nothing, and so does one for a photo or an id no item has.
   - `settles` says the place settles, as when the video is paused or left or the page goes. A settling save that saved a place publishes `resumePositionChanged` with it, and any save that cleared one publishes it with none, while the throttled saves as a video plays publish nothing.
-  - No route reads a place: the Library's items carry it, and a play's answer carries it.
+  - No route reads a place: the Library's items carry it, and a playback session start's answer carries it.
 - `POST /api/resume/clear` (`{ itemIds }`), Clear resume points…, clears the named videos' places, apart from their playback stats, whatever the resume settings, and answers `{ count }`, how many of the named items are in the library, whether or not they had a place.
   - An id no item has is skipped, and no item ids is **400**.
   - It publishes `resumePositionsCleared` for the items whose place it cleared, when there are any, or `resyncRequired` in its place for more than 1,000.
   - `POST /api/playback/clear-stats` leaves places alone.
-- `POST /api/play/{itemId}` answers with `resumePosition`, where the video was left, or null for a photo or a video without a saved place, and a random pick's item always has null, since it starts from the beginning.
+- A session's `item` carries `resumePosition`, where the video was left, or null for a photo or a video without a saved place, and a random pick's item always has null, since it starts from the beginning.
 - A place saved longer ago than the retention isn't read, and each save that writes removes it; removing an item or its source removes its place.
 
 ### Resume settings
@@ -644,6 +644,15 @@ Reconnect/resync behavior:
   - Settings persist in `core-settings.json`, and a change applies to the next save and read.
   - A change publishes nothing, so another device's Library tiles follow it on their next load.
   - While off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
+
+### Playback settings
+
+- `GET /api/playback/settings`
+- `POST /api/playback/settings`
+- The playback snapshot's one field is `maxConcurrentVideoEncodes`, how many streams the server encodes the video of at once (default 2, clamped to 1–16).
+  - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
+  - Settings persist in `core-settings.json`, and a new limit applies at once: a raised one starts streams waiting for a slot, and a lowered one stops none, so those past it go on until they end.
+  - A change publishes nothing.
 
 ### Web runtime settings
 
@@ -801,19 +810,23 @@ Reconnect/resync behavior:
 
 ### Media, thumbnail, events, client logs
 
-- `GET /api/media/{token}` — streams the file a media token names, with range requests, from the `mediaUrl` of `POST /api/random` or `POST /api/play/{itemId}`, or a direct playback session's `streamUrl`. A catalog item id or a full path is not a token and returns **404**. A missing file returns **404**, and one that is there but can't be read **503**.
+- `GET /api/media/{token}` — streams the file a media token names, with range requests, from a direct playback session's `streamUrl`. A catalog item id or a full path is not a token and returns **404**. A missing file returns **404**, and one that is there but can't be read **503**.
   - A token lasts while a response on it is open and for an hour after its last use: a request on it, a response on it ending, or a read of its session. An expired token returns **404**, as an unknown one does.
   - The server keeps at most 1,000 tokens, only in its memory, so none outlasts a restart. Past that, issuing one drops the token unused the longest that has no response open.
 - `GET /api/media/{token}/index.m3u8`, `GET /api/media/{token}/init.mp4`, and `GET /api/media/{token}/{index}.m4s` — a remux or transcode playback session's HLS stream, by its id: its playlist, its init segment, and its segments, counted from 0. `GET /api/media/{token}` streams nothing for such a session.
   - The playlist (`application/vnd.apple.mpegurl`) is an HLS VOD playlist that lists every segment up front with its length, and names the init segment and segments relative to itself.
   - The init segment (`video/mp4`) and each segment (`video/iso.segment`) are fragmented MP4, answered once all of it is written, with range requests.
   - The init segment starts making the stream, from its start, when nothing has yet, and is answered as soon as any run has written it, never starting a run in place of another.
-  - A stream that encodes the video starts making it at the first segment asked for, and again at one before where it started or more than 3 segments past what it has written, but never for a request older than the one its run was started for. Such an older request waits on the run when its segment is within reach and otherwise returns **404**.
-  - A stream that copies the video makes it once, from the start, so a segment ahead of it waits until it's written.
+  - A stream starts making it at the first segment asked for, and again at one before where it started or more than 3 segments past the one it's writing, but never for a request older than the one its run was started for. Such an older request waits on the run when its segment is within reach and otherwise returns **404**.
+  - A segment that would start the stream again elsewhere waits 100 ms first, and the segments asked for meanwhile that would too start it once between them, at the lowest of them that reaches the newest one's.
+  - A stream that copies the video starts from the start until it has written the video's first keyframe, which its segments' listed starts count from, and a segment more than 3 past the start asked for before then waits for it before the stream starts making it there. The segments that waited start it once, at the lowest of them that reaches the newest one's.
+  - A segment answered stays readable after a later request starts the stream again elsewhere.
   - A segment name that isn't a whole number returns **400**.
   - Each request counts as a use of the session's token and holds it while its response is open, as `GET /api/media/{token}` does, and a response still being sent when the server starts stopping is cut off.
+  - Each request is one `last.log` entry (`playback.stream`, `Request`) once its response ends, with the item id, the part and its `Range` header, the outcome, the bytes sent, whether the response went out whole, and how long the answer and the request took, never a file name or path. A request the player gives up on before its answer gets an empty response.
   - An unknown or expired token, a direct session's, or a segment the playlist doesn't list returns **404** `{ "error": "Media not found" }`.
-  - A stream the server can't make, such as with an ffmpeg without libx264, or a segment not written within a minute, returns **503** with code `playback_stream_failed` and an `error` that says why.
+  - A stream the server can't make, such as with an ffmpeg without libx264, or a request that waits more than a minute for an encode slot or its segment, returns **503** with code `playback_stream_failed` and an `error` that says why.
+  - After a request waits more than a minute, the playlist returns its **503** too, until a later request on the stream is answered, so a player that gives up on the segment learns why.
 - `GET /api/thumbnail/{itemId}` — the item's thumbnail JPEG, or **404**. Every 200 and 304 response has an ETag and `Last-Modified`, and a matching `If-None-Match` or `If-Modified-Since` returns **304**. With `v` equal to the item's current `thumbnailVersion`, the response is `Cache-Control: private, max-age=31536000, immutable`. Without `v`, or with an older one, it is `no-cache`.
 - `GET /api/poster/{itemId}` — a movie's TMDB poster JPEG, or **404** when the item has none, cached as a thumbnail is, by its `posterVersion` as `v`.
 - `GET /api/events`
@@ -893,6 +906,11 @@ Reconnect/resync behavior:
 
 - `GET /control/status` — `ControlStatusResponse`. `libraryState` is `ready`, `newer`, `damaged`, `missing`, or `unreadable`, with the same meanings as the `library_*` error codes, and `libraryMessage` says why there is no library and what to do, or is null when the state is `ready`. The WebUI's admin section names the state on its Library line, with that message as its tooltip. `isHealthy` does not change with the library state.
   - `startedUtc` is when the server process started, which the admin section shows as Running for; a restart, including one that applies an update, starts a new process.
+- `GET /control/playback/diagnostics` answers `PlaybackDiagnosticsResponse`: the encode limit, `maxConcurrentVideoEncodes`, how many streams encoding the video run now, `videoEncodesRunning`, and how many requests wait for a slot, `videoEncodesWaiting`, with `sessions`, the live sessions, the most recently used first.
+  - Each session has `itemId`, `fileName` and `title`, the item's as the session started, `mode`, `reason`, `clientId`, `sessionId`, `lastUsedUtc`, `conversion`, and `encodesVideo`, whether its runs take an encode slot. It leaves out the session's id, its media token.
+  - `conversion` is `none` for a direct session or a stream not yet asked for, `waiting` while a request waits for an encode slot, `running` while ffmpeg writes segments, `paused` while a run copying the video has stopped far enough ahead of the player, until the player asks past what it wrote, `finished` once it wrote to the video's end, and `failed` for a stream that can't be served or whose ffmpeg ended with an error.
+  - Reading it is no use of any session, so it keeps none alive.
+  - It reads no library, so it answers without one.
 - `GET /control/settings`
 - `POST /control/settings`
 - `GET /control/startup`

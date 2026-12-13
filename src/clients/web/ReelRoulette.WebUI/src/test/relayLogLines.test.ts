@@ -4,7 +4,7 @@ import { failureLine, playbackTraceLine, screenErrorLine, statusLogLine } from "
 
 const itemPath = "/mnt/nas/multimedia/TV/Show/102 Reef Blower.avi";
 const mediaUrl = "/api/media/tok-3f9a2c71";
-const current = { id: itemPath, fileName: "102 Reef Blower.avi", mediaUrl };
+const current = { id: itemPath, fileName: "102 Reef Blower.avi", stream: { streamUrl: mediaUrl, delivery: "progressive", encodesVideo: false } };
 
 function expectNoItemDetails(line: string): void {
   expect(line).not.toContain("/mnt");
@@ -53,8 +53,8 @@ describe("relayLogLines", () => {
     const line = playbackTraceLine("media-probe", current, 5, { mediaType: "photo", statusCode: 404, failure: "missing", mediaUrl });
     expectNoItemDetails(line);
     expect(line).toBe("playback=media-probe attempt=5 hasCurrent=true mediaType=photo statusCode=404 failure=missing");
-    expect(playbackTraceLine("step-play-failed", current, 6, { error: "ServerUnreachableError" })).toBe(
-      "playback=step-play-failed attempt=6 hasCurrent=true error=ServerUnreachableError"
+    expect(playbackTraceLine("session-start-failed", current, 6, { error: "ServerUnreachableError" })).toBe(
+      "playback=session-start-failed attempt=6 hasCurrent=true error=ServerUnreachableError"
     );
   });
 

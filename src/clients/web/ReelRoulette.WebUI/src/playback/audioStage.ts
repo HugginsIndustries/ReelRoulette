@@ -231,6 +231,12 @@ export interface AudioStage {
   pausing(): boolean;
   /** Drops a pause that is fading out, for a video that stops at once, as a new item does. */
   cancelPause(): void;
+  /**
+   * Silences the video while `on`, whatever the volume and Mute, as while a resume plays from the video's start before
+   * it moves to its place: the element is muted, or the gain stage's gain held at 0. Off, the sound comes back at the
+   * volume and Mute, gliding in through the gain stage.
+   */
+  setSilenced(on: boolean): void;
 }
 
 /** A media element's volume can't be set from script, as on iOS, where it always reads 1. */
@@ -294,12 +300,14 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
   /** The gain stage couldn't start; it isn't tried again until Enhanced audio is turned off and on. */
   let failed = false;
   let fadeOut: ReturnType<typeof setTimeout> | null = null;
+  /** The player silenced the video, apart from the volume and Mute. */
+  let silenced = false;
   /** The volume from before the slider's or a two-finger drag's change under way. */
   let volumeBeforeChange: number | null = null;
   let indicatorFade: ReturnType<typeof setTimeout> | null = null;
 
   function level(): number {
-    return muted.peek() ? 0 : volume.peek() / 100;
+    return muted.peek() || silenced ? 0 : volume.peek() / 100;
   }
 
   function glide(target: number): void {
@@ -351,7 +359,7 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
   function applyToElement(): void {
     if (!video) return;
     const throughStage = video === routed;
-    video.muted = throughStage ? false : muted.peek();
+    video.muted = throughStage ? false : muted.peek() || silenced;
     if (!volumeReadOnly) {
       video.volume = throughStage ? 1 : volume.peek() / 100;
     }
@@ -658,6 +666,12 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
     },
 
     pausing: () => fadeOut !== null,
-    cancelPause: clearFadeOut
+    cancelPause: clearFadeOut,
+
+    setSilenced(on) {
+      if (silenced === on) return;
+      silenced = on;
+      follow();
+    }
   };
 }

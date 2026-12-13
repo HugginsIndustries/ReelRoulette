@@ -74,7 +74,7 @@ internal static class OpenApiSpec
     }
 
     /// <summary>
-    /// Returns the lines of one operation under <c>paths:</c>, such as <c>POST /api/play/{itemId}</c>, from its method
+    /// Returns the lines of one operation under <c>paths:</c>, such as <c>POST /api/playback/sessions</c>, from its method
     /// line to the next method or path. Empty when the spec has no such operation.
     /// </summary>
     public static string ReadOperationText(string operation)

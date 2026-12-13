@@ -18,9 +18,11 @@ import { App } from "../../ui/App";
 import { createFakePresets, type FakePreset, type FakePresets } from "../fakePresetServer";
 import { enterProfile, MAIN_PROFILE, profileList, profileState } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
+import { sessionAnswer } from "../sessionAnswer";
 import { VERSION_ANSWER } from "../versionAnswer";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
 export { randomAnswer } from "../randomAnswer";
+export { sessionAnswer } from "../sessionAnswer";
 export { VERSION_ANSWER } from "../versionAnswer";
 
 /**
@@ -183,12 +185,18 @@ function profileStateReply(call: FetchCall): Response | null {
   return action === "state" ? json(answeredState(state)) : status(200);
 }
 
-/** Answers the page's requests by method and path. Unknown routes answer 404. */
+/**
+ * Answers the page's requests by method and path. Unknown routes answer 404. `POST /api/playback/sessions` answers by
+ * its item: with what `onSession` says for it, or with a direct session for an item a random pick answered with or
+ * `startsSessionsFor` names, and 404 for any other.
+ */
 export class FakeServer {
   readonly calls: FetchCall[] = [];
   private readonly routes = new Map<string, Reply>();
   private readonly fallbacks: Array<(call: FetchCall) => Response | null> = [];
   private readonly held = new Map<string, Promise<void>>();
+  private readonly sessionItems = new Map<string, { itemId: string }>();
+  private readonly sessionReplies = new Map<string, Reply>();
 
   constructor() {
     this.on("GET", "/api/version", () => json(VERSION_ANSWER));
@@ -200,6 +208,15 @@ export class FakeServer {
     this.on("GET", "/api/library/stats", () => json(LIBRARY_STATS));
     this.on("POST", "/api/random/cycle", () => json(EMPTY_CYCLE));
     this.on("POST", "/api/random/reset", () => status(204));
+    this.on("POST", "/api/playback/sessions", (call) => {
+      const itemId = String(call.body?.itemId ?? "");
+      const reply = this.sessionReplies.get(itemId);
+      if (reply) {
+        return reply(call);
+      }
+      const item = this.sessionItems.get(itemId);
+      return item ? sessionAnswer(item) : json({ error: "Item not found", code: "play_item_not_found" }, 404);
+    });
   }
 
   on(method: string, path: string, reply: Reply): this {
@@ -250,7 +267,11 @@ export class FakeServer {
     }
     const reply = this.routes.get(route);
     if (reply) {
-      return reply(call);
+      const answer = await reply(call);
+      if (route === "POST /api/random") {
+        await this.startsSessionsForPick(answer);
+      }
+      return answer;
     }
     const state = profileStateReply(call);
     if (state) {
@@ -265,19 +286,38 @@ export class FakeServer {
     return status(404);
   };
 
-  /**
-   * Answers `POST /api/play/{itemId}` for these items with the item itself, as the server answers a history step with
-   * the entry it plays.
-   */
-  playsItems(...items: unknown[]): this {
-    return this.fallback((call) => {
-      if (call.method !== "POST" || !call.path.startsWith("/api/play/")) {
-        return null;
+  /** Starts a direct session for each of these items, answering it with the item, as for a history step or a tile. */
+  startsSessionsFor(...items: Array<{ itemId: string }>): this {
+    for (const item of items) {
+      this.sessionItems.set(item.itemId, item);
+    }
+    return this;
+  }
+
+  /** Answers a session's start for the item `itemId` with `reply`, in place of the direct session it gets otherwise. */
+  onSession(itemId: string, reply: Reply): this {
+    this.sessionReplies.set(itemId, reply);
+    return this;
+  }
+
+  /** The session starts sent for the item `itemId`. */
+  sessionStarts(itemId: string): FetchCall[] {
+    return this.requests("POST", "/api/playback/sessions").filter((call) => call.body?.itemId === itemId);
+  }
+
+  /** An item a random pick answered with is one the server can start a session for. */
+  private async startsSessionsForPick(answer: Response): Promise<void> {
+    if (!answer.ok) {
+      return;
+    }
+    try {
+      const { item } = (await answer.clone().json()) as { item?: { itemId?: unknown } | null };
+      if (item && typeof item.itemId === "string") {
+        this.sessionItems.set(item.itemId, item as { itemId: string });
       }
-      const itemId = decodeURIComponent(call.path.slice("/api/play/".length));
-      const item = items.find((candidate) => (candidate as { itemId?: unknown } | null)?.itemId === itemId);
-      return item ? json(item) : null;
-    });
+    } catch {
+      // A pick answered with something other than JSON plays nothing.
+    }
   }
 
   requests(method: string, path: string): FetchCall[] {

@@ -146,14 +146,14 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
     [Theory]
     [InlineData("Holiday.mp4", false)]
     [InlineData("Holiday.mkv", true)]
-    public async Task Decide_AVideoPlayedDirectlyOrEncoded_ReadsNoKeyframeIndex(string name, bool directPlaybackFailed)
+    public async Task Decide_AVideoPlayedDirectlyOrEncoded_ReadsNoKeyframeIndex(string name, bool playbackFailed)
     {
         var path = WriteVideo(name, 3);
         var probe = MatroskaH264Aac(5) with { Format = name.EndsWith(".mp4", StringComparison.Ordinal) ? "mov,mp4,m4a,3gp,3g2,mj2" : "matroska,webm" };
         CatalogSeed.Write(_dir.Path, items: [Probed(new SeedItem("video", path), probe)]);
         var (service, session) = CreateService();
 
-        var decided = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, directPlaybackFailed, CancellationToken.None);
+        var decided = await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, playbackFailed, CancellationToken.None);
 
         Assert.False(decided.Decision.CopiesVideo);
         Assert.Empty(_indexedPaths);
@@ -178,8 +178,8 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         Assert.Equal("video", (string?)entry.Data!["itemId"]);
         Assert.Equal("transcode", (string?)entry.Data["mode"]);
         Assert.Equal("hls-fmp4", (string?)entry.Data["delivery"]);
-        Assert.Equal("directPlaybackFailed", (string?)entry.Data["reason"]);
-        Assert.True((bool?)entry.Data["directPlaybackFailed"]);
+        Assert.Equal("playbackFailed", (string?)entry.Data["reason"]);
+        Assert.True((bool?)entry.Data["playbackFailed"]);
         Assert.True((bool?)entry.Data["probed"]);
         Assert.Equal("matroska,webm", (string?)entry.Data["format"]);
         Assert.Equal("h264", (string?)entry.Data["videoCodec"]);
@@ -229,7 +229,7 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         Streams =
         [
             new VideoProbeStream { Kind = VideoProbeStreamKind.Video, Codec = "h264", PixelFormat = "yuv420p" },
-            new VideoProbeStream { Kind = VideoProbeStreamKind.Audio, Codec = "aac" }
+            new VideoProbeStream { Kind = VideoProbeStreamKind.Audio, Codec = "aac", Channels = 2 }
         ]
     };
 }

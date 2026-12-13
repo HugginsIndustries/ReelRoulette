@@ -23,7 +23,7 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     [Fact]
-    public void RandomAndPlayResponses_CarryTheItemIdBesideThePath()
+    public void RandomResponse_CarriesTheItemIdBesideThePath()
     {
         var mediaPath = Path.Combine(_tempDir, "clip.mp4");
         File.WriteAllBytes(mediaPath, [0x01]);
@@ -38,17 +38,14 @@ public sealed class ItemIdContractTests : IDisposable
             out var random,
             out _,
             out _));
-        Assert.True(playback.TryPlayItem("item-1", out var played, out _, out _, out _));
 
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(random), "RandomPickResponse");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(random!.Cycle), "RandomPickCycleResponse");
-        foreach (var response in new[] { random.Item!, played! })
-        {
-            Assert.Equal("item-1", response.ItemId);
-            Assert.Equal(mediaPath, response.Id);
-            Assert.Equal(("clip.mp4", "Clip title"), (response.FileName, response.Title));
-            OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "PlaybackItemResponse");
-        }
+        var response = random.Item!;
+        Assert.Equal("item-1", response.ItemId);
+        Assert.Equal(mediaPath, response.Id);
+        Assert.Equal(("clip.mp4", "Clip title"), (response.FileName, response.Title));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "PlaybackItemResponse");
     }
 
     // An empty pick still names its item, as null, and its cycle; the cycle route answers the cycle alone.
@@ -314,7 +311,7 @@ public sealed class ItemIdContractTests : IDisposable
     }
 
     [Fact]
-    public void FavoriteBlacklistRecordPlaybackAndPlay_RefuseAnItemNotInTheLibrary()
+    public void FavoriteBlacklistRecordPlaybackAndPlaybackStart_RefuseAnItemNotInTheLibrary()
     {
         CatalogSeed.Write(_tempDir, items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4"))]);
         var host = CatalogOpen.Host(_tempDir);
@@ -325,12 +322,13 @@ public sealed class ItemIdContractTests : IDisposable
         {
             ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = "missing", IsFavorite = true }, state, operations),
             ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "missing", IsBlacklisted = true }, state, operations),
-            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations),
-            ServerHostComposition.PlayItem("missing", CreatePlayback(host), ResumeTestSupport.Service(host, _tempDir))
+            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations)
         };
 
         Assert.All(results, result => Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode));
-        Assert.All(results[..3], result => Assert.Equal("The file is no longer in the library.", OpenApiSpec.ErrorReason(result)));
+        Assert.All(results, result => Assert.Equal("The file is no longer in the library.", OpenApiSpec.ErrorReason(result)));
+        Assert.False(CreatePlayback(host).TryReadPlayableItem("missing", out _, out var playStatus, out _, out _));
+        Assert.Equal(StatusCodes.Status404NotFound, playStatus);
         Assert.Empty(state.GetReplayAfter(0).Events);
     }
 
@@ -796,6 +794,6 @@ public sealed class ItemIdContractTests : IDisposable
 
     private static LibraryPlaybackService CreatePlayback(LibraryCatalogHost host)
     {
-        return new LibraryPlaybackService(new ServerMediaTokenStore(), NullLogger<LibraryPlaybackService>.Instance, host);
+        return new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host);
     }
 }

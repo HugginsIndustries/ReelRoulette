@@ -43,6 +43,11 @@ internal sealed class TestClock(DateTimeOffset now, TimeZoneInfo? zone = null) :
 
     public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
 
+    /// <summary>Timestamps follow the clock, in ticks, so a wait <see cref="TimeProvider.GetElapsedTime(long)"/> measures lasts as long as a test moves it.</summary>
+    public override long GetTimestamp() => Now.UtcTicks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
     public override TimeZoneInfo LocalTimeZone => zone ?? TimeZoneInfo.Utc;
 
     /// <summary>A timer due at once fires on the next <see cref="Advance"/>, even one of zero, never as it is set.</summary>

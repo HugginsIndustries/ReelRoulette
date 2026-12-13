@@ -6,130 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose direct, remux, or transcode playback per session, and keep stream health with it.
 
-### M15e1 - WebUI Playback Cutover and Format Resilience
-
-- **Status**: ⏳ Planned
-- **Goal**: WebUI playback starts through playback sessions and handles files the browser cannot play, including ones it claims to support.
-
-#### Open questions
-
-- How the WebUI plays the HLS fMP4 stream in a browser without native HLS, such as Firefox: through an MSE library such as hls.js, which is a new dependency, or its own MSE code.
-
-#### Scope
-
-- WebUI playback start goes through the playback-session API.
-- The WebUI's request log names a playback session's id as `{playbackSessionId}`, as `requestRoute` in `src/api/serverRequest.ts` hides a media token, since a session's id is its media token.
-- Direct playback is preferred when supported, with a fallback to the HLS fMP4 stream when needed.
-- When direct playback fails on a file the server can read, the player retries it once from where it failed, through a new session whose request says direct playback failed.
-- The retry takes the place of today's format failure: it follows the range-request probe's `200` or `206`, so a video that had played still gets its fresh media URL first.
-- Fixes "A video that fails at the same point mid-file may recover without end": a video that fails again at the place it recovered from goes to the probe, and so to the retry.
-- A retry that fails too shows today's format notice, or skips the file during autoplay, Next, Previous, and random picks.
-- The developer's YouTube downloads need no re-encoding: this retry is what makes the VP9 MP4 files the iPad rejects play there.
-- The WebUI's seamless loop stays on both progressive and HLS playback.
-- Decides whether failure recovery moves out of `src/playback/player.ts` into a module of its own, since this milestone changes how plays start and retries some failures.
-- Checks long-form buffering, seek, reconnect, and format edge cases.
-
-#### Traps
-
-- A playback session (`PlaybackSessionResponse`) carries its decision and stream only, not the item's details, which the play route's `PlaybackItemResponse` gives.
-- The media route serves an `.mkv` untyped, as `application/octet-stream`, since .NET's `FileExtensionContentTypeProvider` has no `.mkv` (measured 2026-12-09, .NET 10.0.14), and MKV plays today through the browsers' sniffing, so the `matroska` hint can't be built from `canPlayType('video/x-matroska')` without checking what a direct MKV play actually sends.
-- Safari on the iPad rejected 7 of 15 YouTube VP9 MP4 downloads in one session, each 0.15–0.7 s after its play started, before any `playing` event (measured 2026-10-22).
-- A file it rejects plays in Chrome on Android and Firefox on Linux (measured 2026-10-22).
-- `videoFailed` in `src/playback/player.ts` doesn't read `video.error`, and `probeMedia` in `src/playback/mediaFailure.ts` reads any `200` or `206` as a format the browser can't play, so a decode failure and a source the browser refused look the same.
-- `recover` in `src/playback/player.ts` sets `recovered`, and every `playing` clears it, so a video that fails at the same point mid-file gets fresh media URLs without end and never reaches the probe, as `ISSUES.md`'s "A video that fails at the same point mid-file may recover without end" describes (inferred).
-- Failure recovery in `src/playback/player.ts` is about 225 lines, or 299 with the play request code it shares (`PlayAnswer`, `requestPlay`, and `playRequestFailed`), of the file's 1,926, tangled into the player's timer and loop state (measured 2026-12-09).
-- Play, history steps, and the video's own events also use failure recovery's state.
-- A reload's reopen and Stop (`reopen` and `stop` in `src/playback/player.ts`) also use the play request, `resumeAt`, and the attempt state.
-- The WebUI has no HLS player: `package.json`'s only dependencies are `preact` and `@preact/signals`, Firefox plays HLS only through MSE, and the video's `loop` over MSE needs its own check (inferred).
-
-#### Acceptance
-
-- WebUI playback starts from server-issued playback sessions, in WebUI tests of session start.
-- Formats the browser cannot play are handled by the server pipeline, in WebUI tests of fallback.
-- A file whose direct playback fails while the server can read it plays on through a transcode session from where it failed, in WebUI tests of the retry before and after the video has played.
-- A video that fails again at the place it recovered from goes to the probe and the retry, in WebUI tests of the retry.
-- A retry that fails too shows the format notice, or skips the file during autoplay, in WebUI tests of the retry.
-- A session start and the retry after direct playback fails record no play, in WebUI tests of play recording.
-- Looping behaves the same on progressive and HLS playback, in WebUI tests.
-- `npm run verify` passes.
-
-#### Release checks
-
-- Manual: A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
-- Manual: On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
-
-### M15e2 - Playback Concurrency, Diagnostics, and Hardening
-
-- **Status**: ⏳ Planned
-- **Goal**: Keep the playback pipeline stable with several clients and make failures diagnosable from the admin section.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Server | ⏳ Planned | A limit on concurrent transcodes, with a queue, as a server setting, and the end of a device's abandoned runs. |
-| Contract | ⏳ Planned | The transcode limit setting's route pair and a diagnostics route for active sessions and the transcode queue. |
-| WebUI | ⏳ Planned | Admin diagnostics for active sessions and the transcode queue, and the limit's control. |
-
-#### Server slice
-
-**Scope**
-
-- A limit on concurrent transcodes, with a queueing policy, as a server setting in `core-settings.json` with a safe default.
-- A device's abandoned remux and transcode runs end, such as those of the videos it skipped past, rather than running on until their sessions expire.
-- `docs/architecture.md` and `CONTEXT.md` describe the limit and when an abandoned run ends.
-
-**Traps**
-
-- Server settings live in `core-settings.json` (`CoreSettingsService.cs`), each group with its own GET and POST route pair (`ServerHostComposition.cs`).
-- A run keeps going to the end of its video until its session expires, an hour after its last use (`PlaybackStreamService.cs`), so skipping through random picks on the iPad leaves a full remux or transcode running for each video skipped, once the WebUI plays through sessions.
-
-**Acceptance**
-
-- Playback from several clients stays stable when transcode capacity is limited, in concurrency-limit and queueing tests.
-- A device's run ends once it moves on to another video, in stream tests.
-- A queued transcode that's cancelled leaves no worker or file, in queueing tests.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Contract slice
-
-**Scope**
-
-- The transcode limit gets a route pair, as the other settings groups do.
-- OpenAPI defines a diagnostics route for active sessions and the transcode queue.
-- The WebUI types are regenerated, and `docs/api.md` describes the routes.
-
-**Traps**
-
-- `Spec_ListsEveryMappedApiAndControlRoute` fails for a route in `openapi.yaml` that isn't served, so each route enters OpenAPI with its handler.
-
-**Acceptance**
-
-- The limit's routes and the diagnostics route answer as OpenAPI describes, in route tests with `AssertMatchesSchema`.
-- Generated WebUI types match OpenAPI, and `npm run verify:contracts` passes.
-
-#### WebUI slice
-
-**Scope**
-
-- Admin section diagnostics for active sessions and the transcode queue, beside the Log Viewer's decision entries.
-- The admin section sets the transcode limit.
-- `CONTEXT.md` and `docs/domain-inventory.md` describe the diagnostics.
-
-**Traps**
-
-- Admin's Activity tab already has the Log Viewer, filterable by Component, beside Connected clients and API events, and `PlaybackDecisionService` logs each playback decision there.
-
-**Acceptance**
-
-- The diagnostics show the server's active sessions and transcode queue, in admin screen tests.
-- The limit's control stores it, in admin screen tests.
-- `npm run verify` passes.
-
-#### Release checks
-
-- Manual: With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
-
 ### M15f - Enhanced Audio for Surround Sound
 
 - **Status**: ⏳ Planned
@@ -251,7 +127,7 @@ Move every server and WebUI log to the structured API.
 
 - The WebUI logs mainly by relaying each status-line message as free text.
 - WebUI Notifications keeps that relay for its popups, lasting states, and notices.
-- `videoFailed` in `src/playback/player.ts` relays `playback=video-onerror` with no error code or status, so a missing file, a format the browser can't play, and a server that can't read the file log the same line.
+- `videoFailed` in `src/playback/player.ts` relays `playback=video-onerror` with the media element's error code and message as free text, and no status, so a missing file and a server that can't read the file log the same line.
 
 #### Acceptance
 
@@ -964,8 +840,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Per-source, per-user access in the admin section's Manage Sources.
 - Grants are stored in the account store against account ids and catalog source ids.
 - A grant for a source id that is not in the catalog (for example after a catalog import) is ignored and shown as stale in the admin section.
-- Denied sources are enforced through the source access policy on every path it covers, including `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, and `POST /api/play/{itemId}`.
-- The check extends to playback sessions, so a session for an item from a denied source is refused.
+- Denied sources are enforced through the source access policy on every path it covers, including `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, and `POST /api/playback/sessions`, which refuses a session for an item from a denied source.
 - WebUI Notifications' kept-source notice leaves out sources the session's source list doesn't include.
 - Admins and localhost connections see every source.
 - A profile's sources are cut to the sources its account may see: a source the account loses stays in the profile's chosen list, and the policy hides it.
@@ -1701,7 +1576,7 @@ Count a play only once enough of it has been watched, and record playback histor
 **Traps**
 
 - A new tab joins the end of the right side in each device's saved layout (`readLayout` in `src/panel/panelLayout.ts`).
-- The WebUI has no chart dependency: `package.json`'s only dependencies are `preact` and `@preact/signals`.
+- The WebUI has no chart dependency.
 
 **Acceptance**
 

@@ -1,20 +1,4 @@
 import { browserStorage } from "../state/deviceStore";
-import type { AppApi } from "../state/appApi";
-import type { RouteResponse } from "./routes";
-import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout, type TimedOutcome } from "./serverRequest";
-
-export type PlayItemSuccess = {
-  ok: true;
-  response: RouteResponse<"/api/play/{itemId}", "post">;
-};
-
-/** A play the server refused, with its status and, when it gave them, its reason and code. */
-export type PlayItemFailure = {
-  ok: false;
-  refusal: HttpStatusError;
-};
-
-export type PlayItemResult = PlayItemSuccess | PlayItemFailure;
 
 const CLIENT_ID_KEY = "rr_clientId";
 const SESSION_ID_KEY = "rr_sessionId";
@@ -72,24 +56,4 @@ export function getDeviceName(): string {
   const ua = navigator.userAgent || "";
   const prefix = getClientType() === "mobile-web" ? "Mobile Browser" : "Web Browser";
   return `${prefix} (${platform}${ua ? `; ${ua.slice(0, 40)}` : ""})`;
-}
-
-/**
- * Plays an item through `POST /api/play/{itemId}`, waiting at most `PLAYBACK_REQUEST_TIMEOUT_MS`, as `withTimeout`
- * waits. It records no play: the player records one once the item's media starts. A refusal answers a
- * `PlayItemFailure`, read as `refusalError` reads it. A request that couldn't reach the server fails with a
- * `ServerUnreachableError`, a 401 with the `UnauthorizedError` of `api.postJson`, and a success whose body isn't JSON
- * with an `UnexpectedResponseError`.
- */
-export function requestPlayItem(api: Pick<AppApi, "postJson">, itemId: string): Promise<TimedOutcome<PlayItemResult>> {
-  return withTimeout(async (signal): Promise<PlayItemResult> => {
-    try {
-      return { ok: true, response: await api.postJson("/api/play/{itemId}", undefined, { params: { itemId }, signal }) };
-    } catch (error) {
-      if (error instanceof HttpStatusError && !(error instanceof UnauthorizedError)) {
-        return { ok: false, refusal: error };
-      }
-      throw error;
-    }
-  }, PLAYBACK_REQUEST_TIMEOUT_MS);
 }

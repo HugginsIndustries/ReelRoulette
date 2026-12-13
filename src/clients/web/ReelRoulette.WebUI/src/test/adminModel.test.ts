@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   clientRows,
-  clientsText,
   controlTokenProblem,
+  CONVERSION_TEXT,
   eventLine,
   hostnameProblem,
   libraryLine,
+  MODE_TEXT,
+  NO_CLIENT_TEXT,
   osFromUserAgent,
+  playbackCounts,
+  playbackSessionRows,
   portProblem,
+  REASON_TEXT,
   refreshLine,
   removeItemsMessage,
   removeSourceMessage,
+  rowsText,
   runningForText,
   sharedTokenProblem,
   sourceNameProblem,
@@ -110,7 +116,48 @@ describe("admin connected clients and API events", () => {
       { key: "c2", name: "c2 · OS not reported", detail: "mobile-web · 192.168.1.31 · connected 11-27 22:41" }
     ]);
     expect(JSON.stringify(rows)).not.toContain("secret-session");
-    expect(clientsText(rows)).toBe("web-3f9c2e81 · Windows — web · 192.168.1.20 · connected 09:05\nc2 · OS not reported — mobile-web · 192.168.1.31 · connected 11-27 22:41");
+    expect(rowsText(rows)).toBe("web-3f9c2e81 · Windows — web · 192.168.1.20 · connected 09:05\nc2 · OS not reported — mobile-web · 192.168.1.31 · connected 11-27 22:41");
+  });
+
+  it("names each playback session's item as the Library does, with its mode and why, its conversion, its device, and its last use, and no session id", () => {
+    const now = new Date(2026, 11, 11, 15, 0).getTime();
+    const used = new Date(2026, 11, 11, 14, 58, 9).toISOString();
+    const session = { itemId: "i", fileName: "Holiday.mp4", title: null, clientId: "web-a71d09c4", sessionId: "secret-page", lastUsedUtc: used, encodesVideo: true };
+    const clients = [
+      { connectionId: "c1", clientId: "web-a71d09c4", sessionId: "secret-page", clientType: "mobile-web", userAgent: "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X)", connectedUtc: used }
+    ] as never;
+    const sessions = [
+      { ...session, title: "Holiday at the Lake", mode: "transcode", reason: "videoCodecNotPlayable", conversion: "running" },
+      { ...session, sessionId: "secret-other-page", mode: "remux", reason: "containerNotPlayable", conversion: "waiting" },
+      { ...session, clientId: null, sessionId: null, mode: "transcode", reason: "playbackFailed", conversion: "none" },
+      { ...session, mode: "transcode", reason: "noProbeResult", conversion: "finished" },
+      { ...session, mode: "transcode", reason: "audioCodecNotPlayable", conversion: "failed" },
+      { ...session, mode: "direct", reason: "directPlayable", conversion: "none", encodesVideo: false },
+      { ...session, fileName: "Beach.jpg", mode: "direct", reason: "photo", conversion: "none", encodesVideo: false }
+    ] as never;
+    const page = "web-a71d09c4 · iPadOS";
+    const usedAt = "used 14:58:09";
+
+    const rows = playbackSessionRows(sessions, clients, now, true);
+
+    expect(rows.map((row) => [row.name, row.detail])).toEqual([
+      ["Holiday at the Lake", `${MODE_TEXT.transcode} (${REASON_TEXT.videoCodecNotPlayable}) · ${CONVERSION_TEXT.running} · ${page} · ${usedAt}`],
+      ["Holiday", `${MODE_TEXT.remux} (${REASON_TEXT.containerNotPlayable}) · ${CONVERSION_TEXT.waiting} · web-a71d09c4 · ${usedAt}`],
+      ["Holiday", `${MODE_TEXT.transcode} (${REASON_TEXT.playbackFailed}) · ${CONVERSION_TEXT.none} · ${NO_CLIENT_TEXT} · ${usedAt}`],
+      ["Holiday", `${MODE_TEXT.transcode} (${REASON_TEXT.noProbeResult}) · ${CONVERSION_TEXT.finished} · ${page} · ${usedAt}`],
+      ["Holiday", `${MODE_TEXT.transcode} (${REASON_TEXT.audioCodecNotPlayable}) · ${CONVERSION_TEXT.failed} · ${page} · ${usedAt}`],
+      ["Holiday", `${MODE_TEXT.direct} · ${page} · ${usedAt}`],
+      ["Beach", `${MODE_TEXT.direct} (${REASON_TEXT.photo}) · ${page} · ${usedAt}`]
+    ]);
+    expect(REASON_TEXT.directPlayable).toBeNull();
+    expect(playbackSessionRows(sessions, clients, now, false)[0]!.detail).toMatch(/ · used 14:58$/);
+    expect(JSON.stringify(rows)).not.toContain("secret");
+  });
+
+  it("counts the encodes running of the limit, those waiting, and the sessions, each 0 before the first read", () => {
+    const diagnostics = { maxConcurrentVideoEncodes: 2, videoEncodesRunning: 2, videoEncodesWaiting: 1, sessions: [{}, {}, {}] } as never;
+    expect(playbackCounts(diagnostics).map(([, count]) => count)).toEqual(["2 of 2", "1", "3"]);
+    expect(playbackCounts(null).map(([, count]) => count)).toEqual(["0", "0", "0"]);
   });
 
   it("words an API event with its time, then its stream event, or its method, path, and response status", () => {

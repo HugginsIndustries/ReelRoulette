@@ -83,7 +83,7 @@ export async function sendRandomPick(
 async function request(send: RandomPickSend, body: unknown, signal: AbortSignal): Promise<RandomPickOutcome> {
   try {
     const { item, cycle } = await send(body, signal);
-    if (!item?.mediaUrl) {
+    if (!item) {
       return { kind: "none", cycle };
     }
     return { kind: "picked", item, cycle };

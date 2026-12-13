@@ -8,12 +8,14 @@ namespace ReelRoulette.Core.Playback;
 public enum VideoProbeStreamKind
 {
     Video,
-    Audio
+    Audio,
+    Subtitle,
+    Data
 }
 
 /// <summary>
-/// One video or audio stream of a probed video: the fields a playback decision reads, and no stream's tags, which can
-/// hold file names, such as an attached picture's.
+/// One stream of a probed video: the fields a playback decision reads, and no stream's tags, which can hold file names,
+/// such as an attached picture's. A subtitle or data stream has only its kind, codec, and tag.
 /// </summary>
 public sealed record VideoProbeStream
 {
@@ -43,9 +45,11 @@ public sealed record VideoProbeStream
 
 /// <summary>
 /// The fields of a video's ffprobe output a playback decision needs, as the catalog keeps them, as compact JSON, with
-/// each item: the container's format, its bit rate and duration, and each video and audio stream in the file's order.
-/// ffprobe's whole output averaged about 7 KB a video, and these fields a median of 386 bytes and at most 586, over 62
-/// videos of a 20,319-video library (measured 2026-12-09, ffprobe n9.1 on a Ryzen 9 7950X running CachyOS).
+/// each item: the container's format, its bit rate and duration, and each video, audio, subtitle, and data stream in the
+/// file's order. ffprobe's whole output averaged about 7 KB a video, and these fields a median of 386 bytes and at most
+/// 586, over 62 videos of a 20,319-video library (measured 2026-12-09, ffprobe n9.1 on a Ryzen 9 7950X running CachyOS).
+/// Subtitle and data streams added nothing to 25 other videos, and to 25 films a median of 37 bytes and at most 703
+/// (measured 2026-12-11, the same way).
 /// </summary>
 public sealed record VideoProbe
 {
@@ -147,18 +151,28 @@ public sealed record VideoProbe
         }
     }
 
-    /// <summary>A video or audio stream, or null for any other stream, and for a video stream that is an attached picture.</summary>
+    /// <summary>
+    /// A video, audio, subtitle, or data stream ffprobe names a codec for, or null for any other stream, such as a font
+    /// attached to an MKV, and for a video stream that is an attached picture.
+    /// </summary>
     private static VideoProbeStream? ReadStream(JsonElement element)
     {
         var kind = ReadString(element, "codec_type") switch
         {
             "video" => VideoProbeStreamKind.Video,
             "audio" => VideoProbeStreamKind.Audio,
+            "subtitle" => VideoProbeStreamKind.Subtitle,
+            "data" => VideoProbeStreamKind.Data,
             _ => (VideoProbeStreamKind?)null
         };
         if (kind is null || ReadString(element, "codec_name") is not { } codec || IsAttachedPicture(element))
         {
             return null;
+        }
+
+        if (kind is VideoProbeStreamKind.Subtitle or VideoProbeStreamKind.Data)
+        {
+            return new VideoProbeStream { Kind = kind.Value, Codec = codec, Tag = ReadTag(element) };
         }
 
         var video = kind == VideoProbeStreamKind.Video;

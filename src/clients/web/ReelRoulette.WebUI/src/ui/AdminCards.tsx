@@ -2,15 +2,19 @@ import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SourcePathCheck } from "../admin/admin";
 import {
+  CLIENT_LIST_COPY,
   clientRows,
-  clientsText,
   controlTokenProblem,
   eventLine,
   hostnameProblem,
   libraryLine,
   MOVE_WHILE_REFRESHING_REASON,
+  PLAYBACK_SESSION_LIST_COPY,
+  playbackCounts,
+  playbackSessionRows,
   portProblem,
   refreshStartReason,
+  rowsText,
   runningForText,
   sharedTokenProblem,
   SOURCE_CONTENTS,
@@ -23,7 +27,8 @@ import {
   TMDB_SAVED_TOKEN_PLACEHOLDER,
   TMDB_TYPE_TOKEN_REASON,
   tmdbTokenLine,
-  updateView
+  updateView,
+  type ListRow
 } from "../admin/adminModel";
 import { sourceName } from "../filter/filterDialogModel";
 import { noLibraryText } from "../state/lastingStates";
@@ -696,31 +701,38 @@ export function TmdbCard({ cardRef }: { cardRef: CardRef }) {
   );
 }
 
-export function ClientsCard() {
-  const { admin, settings, copyText } = useApp();
-  const connected = admin.data.value.status?.connectedClients ?? null;
-  const rows = connected ? clientRows(connected.activeSseClients ?? [], Date.now(), settings.showSeconds.value) : [];
+/**
+ * An Activity list card: its counts as chips, its rows, each a name over its detail, and Copy, which copies the rows as
+ * text, popping up `copyTexts`' sentence for how it went.
+ */
+function ActivityListCard(props: {
+  id: string;
+  icon: string;
+  title: string;
+  counts: ReadonlyArray<readonly [string, string | number]>;
+  countsId: string;
+  rows: readonly ListRow[];
+  listId: string;
+  copyId: string;
+  copyTexts: { copied: string; failed: string };
+}) {
+  const { copyText } = useApp();
   const copy = useRef<HTMLButtonElement>(null);
-  const counts: Array<[string, number]> = [
-    ["API sessions", connected?.apiPairedSessions ?? 0],
-    ["Control sessions", connected?.controlPairedSessions ?? 0],
-    ["Event streams", connected?.sseSubscribers ?? 0]
-  ];
   return (
-    <section class="card is-sized" id="admin-card-clients">
+    <section class="card is-sized" id={props.id}>
       <h3>
-        <Icon name="group" />
-        Connected clients
+        <Icon name={props.icon} />
+        {props.title}
       </h3>
-      <div class="chips" id="admin-client-counts">
-        {counts.map(([label, count]) => (
+      <div class="chips" id={props.countsId}>
+        {props.counts.map(([label, count]) => (
           <span key={label} class="chip">
             {label}: {count}
           </span>
         ))}
       </div>
-      <div class="list mono card-fill themed-scrollbar" id="admin-client-list">
-        {rows.map((row) => (
+      <div class="list mono card-fill themed-scrollbar" id={props.listId}>
+        {props.rows.map((row) => (
           <div key={row.key} class="list-row">
             <div class="list-row-main">
               <div class="list-row-name">{row.name}</div>
@@ -730,18 +742,54 @@ export function ClientsCard() {
         ))}
       </div>
       <div class="card-row">
-        <button
-          id="admin-clients-copy"
-          ref={copy}
-          type="button"
-          class="btn"
-          onClick={() => void copyText(clientsText(rows), { copied: "Client list copied.", failed: "Copying the client list failed.", key: "admin-copy" }, copy.current!)}
-        >
+        <button id={props.copyId} ref={copy} type="button" class="btn" onClick={() => void copyText(rowsText(props.rows), { ...props.copyTexts, key: "admin-copy" }, copy.current!)}>
           <Icon name="content_copy" />
           Copy
         </button>
       </div>
     </section>
+  );
+}
+
+export function ClientsCard() {
+  const { admin, settings } = useApp();
+  const connected = admin.data.value.status?.connectedClients ?? null;
+  return (
+    <ActivityListCard
+      id="admin-card-clients"
+      icon="group"
+      title="Connected clients"
+      counts={[
+        ["API sessions", connected?.apiPairedSessions ?? 0],
+        ["Control sessions", connected?.controlPairedSessions ?? 0],
+        ["Event streams", connected?.sseSubscribers ?? 0]
+      ]}
+      countsId="admin-client-counts"
+      rows={connected ? clientRows(connected.activeSseClients ?? [], Date.now(), settings.showSeconds.value) : []}
+      listId="admin-client-list"
+      copyId="admin-clients-copy"
+      copyTexts={CLIENT_LIST_COPY}
+    />
+  );
+}
+
+/** The live playback sessions, the most recently used first, with the encode slots' counts. */
+export function PlaybackSessionsCard() {
+  const { admin, settings } = useApp();
+  const { playbackDiagnostics: diagnostics, status } = admin.data.value;
+  const clients = status?.connectedClients.activeSseClients ?? [];
+  return (
+    <ActivityListCard
+      id="admin-card-playback-sessions"
+      icon="smart_display"
+      title="Playback sessions"
+      counts={playbackCounts(diagnostics)}
+      countsId="admin-playback-counts"
+      rows={diagnostics ? playbackSessionRows(diagnostics.sessions, clients, Date.now(), settings.showSeconds.value) : []}
+      listId="admin-playback-list"
+      copyId="admin-playback-copy"
+      copyTexts={PLAYBACK_SESSION_LIST_COPY}
+    />
   );
 }
 

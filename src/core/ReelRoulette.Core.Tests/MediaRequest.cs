@@ -25,13 +25,20 @@ internal static class MediaRequest
     public static Task<Served> ServeOpenAsync(ServerMediaTokenStore tokens, string token, string? range = null) =>
         ServeOpenAsync(context => Task.FromResult(ServerHostComposition.ServeMedia(context, token, tokens, CancellationToken.None)), range);
 
-    /// <summary><paramref name="route"/>'s answer, with its response still open.</summary>
-    public static async Task<Served> ServeOpenAsync(Func<HttpContext, Task<IResult>> route, string? range = null)
+    /// <summary>
+    /// <paramref name="route"/>'s answer, with its response still open, for a request that <paramref name="aborted"/>
+    /// cancels as a player going away does.
+    /// </summary>
+    public static async Task<Served> ServeOpenAsync(
+        Func<HttpContext, Task<IResult>> route,
+        string? range = null,
+        CancellationToken aborted = default)
     {
         var response = new EndingResponse();
         var context = new DefaultHttpContext
         {
-            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider()
+            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+            RequestAborted = aborted
         };
         context.Features.Set<IHttpResponseFeature>(response);
         context.Request.Method = HttpMethods.Get;

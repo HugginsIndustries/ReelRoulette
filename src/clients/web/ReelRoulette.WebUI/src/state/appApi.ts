@@ -63,7 +63,7 @@ export interface AppApi {
 export interface AppApiOptions {
   /**
    * Called when the server answers 401, so the page can ask for pairing and send its `last.log` line, with the
-   * request's route without ids, such as "POST /api/play/{itemId}".
+   * request's route without ids, such as "POST /api/show-in-file-manager/{itemId}".
    */
   onUnauthorized: (route: string) => void;
   /** Defaults to the global `fetch`, looked up on each request. */
