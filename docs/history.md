@@ -2,6 +2,12 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-13
+
+### Test: Read ffprobe's output as JSON in the Core tests, so the Dolby audio remux test passes on CI's ffmpeg
+
+- After WebUI Playback Cutover and Format Resilience landed, CI failed on Linux and Windows in the AC-3 and E-AC-3 remux test: ffprobe 8.0's and 9.0's CSV writer leaves a trailing comma where a stream or packet has side data, which the desktop's 9.1 doesn't, so every ffprobe read in the tests now reads JSON, as the server's probe already did.
+
 ## 2026-12-12
 
 ### M15e1 - WebUI Playback Cutover and Format Resilience

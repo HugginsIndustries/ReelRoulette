@@ -190,8 +190,7 @@ public sealed class KeyframeIndexTests(KeyframeClipsFixture clips) : IClassFixtu
     /// <summary>The first video stream's time base, one tick of its track's time scale, in seconds.</summary>
     private static double VideoTimeUnitSeconds(string path)
     {
-        var timeBase = MediaRun.Ffprobe("-select_streams", "V:0", "-show_entries", "stream=time_base", "-of", "csv=p=0", path)
-            .Trim().Split('/');
+        var timeBase = MediaRun.StreamFields(path, "V:0").Single()["time_base"].Split('/');
         return double.Parse(timeBase[0], CultureInfo.InvariantCulture) / double.Parse(timeBase[1], CultureInfo.InvariantCulture);
     }
 

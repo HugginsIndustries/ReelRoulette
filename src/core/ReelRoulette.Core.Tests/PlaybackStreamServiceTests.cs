@@ -1136,8 +1136,8 @@ public sealed class PlaybackStreamServiceTests
 
         // ffmpeg's MP4 muxer writes AC-3's and E-AC-3's setup box from their first packets.
         Assert.Contains(setupBox, Encoding.Latin1.GetString(await File.ReadAllBytesAsync(init)));
-        var codecs = MediaRun.Ffprobe("-show_entries", "stream=codec_name", "-of", "csv=p=0", Joined(init, segment));
-        Assert.Equal(new[] { "h264", codec }, codecs.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var streams = MediaRun.StreamFields(Joined(init, segment));
+        Assert.Equal(new[] { "h264", codec }, streams.Select(stream => stream["codec_name"]));
     }
 
     [Theory]
@@ -1210,8 +1210,8 @@ public sealed class PlaybackStreamServiceTests
         using var segment = await _streams.OpenSegmentAsync(sessionId, 0, CancellationToken.None);
         var init = Saved(await _streams.OpenInitAsync(sessionId, CancellationToken.None));
 
-        var tag = MediaRun.Ffprobe("-select_streams", "V:0", "-show_entries", "stream=codec_tag_string", "-of", "csv=p=0", Joined(init, Saved(segment)));
-        Assert.Equal("hvc1", tag.Trim());
+        var video = MediaRun.StreamFields(Joined(init, Saved(segment)), "V:0").Single();
+        Assert.Equal("hvc1", video["codec_tag_string"]);
     }
 
     [Fact]
@@ -1436,12 +1436,10 @@ public sealed class PlaybackStreamServiceTests
 
     /// <summary>The flags of each of the file's video packets, in the file's order, such as K for a keyframe.</summary>
     private static List<string> VideoPacketFlags(string path) =>
-        [.. MediaRun.Ffprobe("-select_streams", "V:0", "-show_entries", "packet=flags", "-of", "csv=p=0", path)
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        [.. MediaRun.PacketFields(path, "V:0", ["flags"]).Select(packet => packet["flags"])];
 
     private static List<string> VideoPacketSizes(string path) =>
-        [.. MediaRun.Ffprobe("-select_streams", "V:0", "-show_entries", "packet=size", "-of", "csv=p=0", path)
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        [.. MediaRun.PacketFields(path, "V:0", ["size"]).Select(packet => packet["size"])];
 
     private string StartTranscode(string? path = null, double durationSeconds = TranscodeClipsFixture.ClipSeconds)
     {
