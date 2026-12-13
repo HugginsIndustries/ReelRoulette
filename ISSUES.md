@@ -87,15 +87,15 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 
 ### Surround sound is choppy in Firefox with Enhanced audio on
 
-- **What goes wrong**: In Firefox, with Enhanced audio on, a video whose sound is 7.1 AAC or 5.1 Opus plays with very choppy sound, while its picture plays fine (measured, in Firefox 162 on Linux, with two MKV films played directly).
-- **How to make it happen**: In Firefox on Linux, with Enhanced audio on, play a video whose first sound track is 7.1 AAC or 5.1 Opus.
-- **How much it matters**: Moderate for the films it hits: about 11 in the library by their file names' tags, 4 tagged 7.1 and 7 with surround Opus (measured, on a copy of the catalog). The workaround is to turn Enhanced audio off, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile.
+- **What goes wrong**: In Firefox, with Enhanced audio on, a video whose sound is 7.1 AAC, 5.1 HE-AAC, or 5.1 Opus plays with very choppy sound, while its picture plays fine (measured, in Firefox 162 on Linux, with three MKV films played directly).
+- **How to make it happen**: In Firefox on Linux, with Enhanced audio on, play a video whose first sound track is 7.1 AAC, 5.1 HE-AAC, or 5.1 Opus.
+- **How much it matters**: Moderate for the films it hits: about 11 in the library by their file names' tags, 4 tagged 7.1 and 7 with surround Opus (measured, on a copy of the catalog). Films with 5.1 HE-AAC sound aren't in that count, since their tags say only AAC 5.1, so more are hit (inferred). The workaround is to turn Enhanced audio off, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile.
 - **Since**: v0.15.0, whose WebUI added Enhanced audio (inferred: the gain stage hasn't changed since).
 - **Where**:
   - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` routes the video's sound through Web Audio with `createMediaElementSource`, into gains, a compressor, a limiter, and more gains, each at its default channel settings.
   - The chain only mixes, which can't create gaps (inferred), so the cause may be in how Firefox decodes multichannel sound and hands it to Web Audio (inferred).
   - One path in the chain could chop: Firefox's compressor rebuilds itself, resetting its look-ahead, whenever its input's channel count changes ([DynamicsCompressorNode.cpp](https://searchfox.org/firefox-main/source/dom/media/webaudio/DynamicsCompressorNode.cpp)), though nothing was found that changes it for these videos.
-  - Short plays of five videos with 5.1 AAC sound in the same session brought no complaint (measured, a few seconds each), so 5.1 AAC may be unaffected.
+  - Short plays of five videos with 5.1 AAC sound, one of them HE-AAC, brought no complaint (measured, a few seconds each), but a longer play of a film with 5.1 HE-AAC sound was choppy (measured), so those plays were too short to tell whether 5.1 AAC is affected.
   - No public Mozilla bug matches.
 - **Intended fix**: Enhanced Audio for Surround Sound finds the cause with a headless Firefox test, then fixes it where the test places it.
 

@@ -2,6 +2,12 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-12
+
+### Docs: Add 5.1 HE-AAC to the choppy surround sound issue
+
+- The final test of WebUI Playback Cutover and Format Resilience found The Hobbit: The Desolation of Smaug's 5.1 HE-AAC sound choppy in Firefox with Enhanced audio on, played directly, so the known issue and Enhanced Audio for Surround Sound's test now cover 5.1 HE-AAC, cut from that film since ffmpeg here can't encode HE-AAC.
+
 ## 2026-12-11
 
 ### Docs: Plan surround sound fixes for Enhanced audio

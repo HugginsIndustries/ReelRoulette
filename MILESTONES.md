@@ -139,7 +139,7 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 
 - Fixes the known issues "Surround sound is choppy in Firefox with Enhanced audio on" and "7.1 sound loses its dialogue with Enhanced audio on".
 - A headless Firefox test finds where the choppiness comes from, before any fix for it is built:
-  - Short clips made with ffmpeg in the scratch folder, each channel carrying a continuous tone of its own: AAC 2.0, 5.1, and 7.1, with the 7.1 layout given by a program config element as the reported film's is, and Opus 2.0 and 5.1.
+  - Short clips made with ffmpeg in the scratch folder, each channel carrying a continuous tone of its own: AAC 2.0, 5.1, and 7.1, with the 7.1 layout given by a program config element as the reported film's is, HE-AAC 5.1, and Opus 2.0 and 5.1.
   - A test page plays each clip through the gain stage's chain and through a bare source, records the output at zero gain, and counts dropouts.
   - The browser run needs the developer's approval when this milestone starts, with a fresh profile in the scratch folder and networking cut off at the system level.
 - The choppiness is fixed where the test places it. A fix outside the WebUI's chain, such as the server sending stereo sound while Enhanced audio is on, which is a contract change, goes to the developer as options first.
@@ -152,15 +152,16 @@ Let the server choose direct, remux, or transcode playback per session, and keep
 - One video element plays mono, stereo, 5.1, and 7.1 videos in turn, so the fold follows each block's channel count. A `ChannelSplitterNode` can't stand in, since it would put a mono video on the left only.
 - `audioWorklet.addModule` is asynchronous, while the stage starts within a tap's or key's user activation (`start` in `audioStage.ts`).
 - Turning Enhanced audio off closes the stage and renders a new video element at the same position, by design, so `last.log` shows a new load each time.
-- Firefox played both reported films directly, so streams aren't involved (measured, in the server's playback decisions).
-- The report's notes and the server's log are in the main checkout's `artifacts/scratch/playback-cutover/ipad-blade-runner/`.
+- This machine's ffmpeg has only its own AAC encoder, which can't make HE-AAC (measured), so the HE-AAC clip is a short stretch of The Hobbit: The Desolation of Smaug cut with `-c copy`, judged against its play through a bare source rather than by its tones.
+- Firefox played all three reported films directly, so streams aren't involved (measured, in the server's playback decisions).
+- The first report's notes and the server's log are in the main checkout's `artifacts/scratch/playback-cutover/ipad-blade-runner/`, and the HE-AAC report's log in `artifacts/scratch/playback-cutover/final-test/`.
 
 #### Acceptance
 
 - 7.1 folds into stereo with its center and surrounds, and mono, stereo, and 5.1 pass through unchanged, in the fold's unit tests on sample arrays.
 - The stage puts the fold at the head of its chain, in `audioStage` tests with the fake context.
 - Every clip plays through the gain stage without dropouts in headless Firefox, in the choppiness test run again after the fix.
-- Spot check: in Firefox on the desktop, with Enhanced audio on, a film with 7.1 sound and one with 5.1 Opus play smoothly, with their dialogue.
+- Spot check: in Firefox on the desktop, with Enhanced audio on, a film with 7.1 sound, one with 5.1 HE-AAC, and one with 5.1 Opus play smoothly, with their dialogue.
 - `npm run verify` passes.
 
 #### Release checks
