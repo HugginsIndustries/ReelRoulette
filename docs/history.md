@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-13
 
+### Docs: Pull play recording and history into v0.17.0
+
+- The developer's own script, outside the repo, brings Plex ratings and plays over through the API, and is ready to send each Plex play with the date it was played; the catalog kept only a play count and last played per item, with no per-play history.
+- Play Recording by Share Watched and the history half of Playback History and Analytics move from v0.26.0 into v0.17.0, now Playback Sessions and History, as M15g and M15h (the developer's: "it'd probably be good to do it now so i can start getting accurate play counting and history now that i'll likely be doing all my watching within ReelRoulette").
+- `POST /api/record-playback` gains an optional `playedAtUtc` in M15h: one more play at that time, with last played moving only forward and a plain-worded 400 for a value with no offset, one that doesn't parse, or one more than 5 minutes ahead.
+- The charts, summaries, and export stay in v0.26.0, now Playback Analytics; every play is kept, with no retention setting, and clearing playback stats clears the items' history too, so the movies can be cleared before the Plex import.
+
 ### M15f - Enhanced Audio for Surround Sound
 
 - The choppy sound wasn't surround sound. Sound captured while the developer watched The Hobbit in Firefox with Enhanced audio on reached the audio server as one burst every third of a second, 89% silent, with no underruns (measured 2026-12-13).
