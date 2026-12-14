@@ -63,6 +63,14 @@ public sealed record VideoProbe
 
     public IReadOnlyList<VideoProbeStream> Streams { get; init; } = [];
 
+    /// <summary>
+    /// Whether the first audio stream's frames are laced, several to a block, as mkvmerge writes audio by default, which
+    /// ffprobe doesn't report, so it's read from the file itself (<see cref="MatroskaReader"/>). Only a Matroska or WebM
+    /// file's sound is laced, and the result keeps it only when true.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FirstAudioLaced { get; init; }
+
     private static readonly JsonSerializerOptions StoredJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -77,6 +85,14 @@ public sealed record VideoProbe
     /// <summary>The first audio stream, the one a browser plays, or null for a file with none.</summary>
     [JsonIgnore]
     public VideoProbeStream? FirstAudio => Streams.FirstOrDefault(stream => stream.Kind == VideoProbeStreamKind.Audio);
+
+    /// <summary>Whether ffprobe names the container Matroska or WebM, which it names alike.</summary>
+    [JsonIgnore]
+    public bool IsMatroska => FormatNames.Contains("matroska") || FormatNames.Contains("webm");
+
+    /// <summary>ffprobe's format name split into the names it gives the container, such as <c>mov</c> and <c>mp4</c>.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> FormatNames => Format.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>The video's length as ticks, as the catalog keeps an item's duration.</summary>
     [JsonIgnore]

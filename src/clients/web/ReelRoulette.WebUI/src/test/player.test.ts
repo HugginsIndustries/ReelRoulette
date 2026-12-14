@@ -45,6 +45,10 @@ const COPIED: PlayingItem = { ...VIDEO, stream: { streamUrl: "/api/media/item-vi
 
 /** A browser that plays HLS itself, as Safari does, so a stream's playlist is the element's own source. */
 const playsHls: CanPlayType = (type) => (type === "application/vnd.apple.mpegurl" ? "maybe" : "");
+// User agents as Chrome on Android and Firefox on Linux send them.
+const CHROME_USER_AGENT =
+  "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+const FIREFOX_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0";
 
 const PHOTO: PlayingItem = {
   ...VIDEO,
@@ -243,6 +247,7 @@ function setup(
     profileLoader?: Pick<ProfileLoader, "ensureLoaded">;
     /** What the browser says it plays, nothing unless a test says otherwise. */
     canPlayType?: CanPlayType;
+    userAgent?: string;
     /** Loads the stand-in for hls.js that a test gives. */
     loadHls?: () => Promise<HlsStarter>;
   } = {}
@@ -360,6 +365,7 @@ function setup(
     playingDetails,
     frames,
     canPlayType: options.canPlayType ?? (() => ""),
+    userAgent: options.userAgent ?? CHROME_USER_AGENT,
     loadHls: options.loadHls
   });
   const elements = {
@@ -3397,7 +3403,7 @@ describe("playback sessions", () => {
   /** A browser that plays MP4 with H.264 and AAC, and nothing else it's asked about. */
   const MP4_BROWSER: CanPlayType = (type) =>
     ({ "video/mp4": "maybe", 'video/mp4; codecs="avc1.640028"': "probably", 'audio/mp4; codecs="mp4a.40.2"': "probably" })[type] ?? "";
-  const MP4_HINTS = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"] };
+  const MP4_HINTS = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"], playsLacedAudio: true };
 
   it("starts a fresh session with the browser's hints from its client and page for every play, a pick and a step alike, and relays the hints once", async () => {
     const page = setup({}, undefined, { canPlayType: MP4_BROWSER });
@@ -3420,7 +3426,21 @@ describe("playback sessions", () => {
       { itemId: "item-other", hints: MP4_HINTS, ...fromPage }
     ]);
     expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
-      "playback=playback-hints attempt=1 hasCurrent=true containers=mp4 videoCodecs=h264 audioCodecs=aac"
+      "playback=playback-hints attempt=1 hasCurrent=true containers=mp4 videoCodecs=h264 audioCodecs=aac playsLacedAudio=true"
+    ]);
+  });
+
+  it("says in Firefox that the browser doesn't play laced sound whole, so the server streams such a file", async () => {
+    const page = setup({}, undefined, { canPlayType: MP4_BROWSER, userAgent: FIREFOX_USER_AGENT });
+    page.answerRandom(VIDEO);
+    await page.player.pickRandom();
+    await untilLoaded(page, 1);
+
+    expect(page.requests("/api/playback/sessions").map((request) => request.body)).toEqual([
+      { itemId: "item-video", hints: { ...MP4_HINTS, playsLacedAudio: false }, clientId: "client-1", sessionId: "session-1" }
+    ]);
+    expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
+      "playback=playback-hints attempt=1 hasCurrent=true containers=mp4 videoCodecs=h264 audioCodecs=aac playsLacedAudio=false"
     ]);
   });
 
@@ -3431,7 +3451,7 @@ describe("playback sessions", () => {
     await untilLoaded(page, 1);
 
     expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
-      "playback=playback-hints attempt=1 hasCurrent=true containers=none videoCodecs=none audioCodecs=none"
+      "playback=playback-hints attempt=1 hasCurrent=true containers=none videoCodecs=none audioCodecs=none playsLacedAudio=true"
     ]);
   });
 
@@ -4495,7 +4515,7 @@ describe("retrying a video the browser can't play", () => {
 
       await vi.waitFor(() => expect(page.elements.video.src).toBe(`http://server${RETRY_URL}`));
       expect(retryBodies(page)).toEqual([
-        { itemId: "item-video", hints: { containers: [], videoCodecs: [], audioCodecs: [] }, playbackFailed: true, clientId: "client-1", sessionId: "session-1" }
+        { itemId: "item-video", hints: { containers: [], videoCodecs: [], audioCodecs: [], playsLacedAudio: true }, playbackFailed: true, clientId: "client-1", sessionId: "session-1" }
       ]);
       expect(page.relayed).toContain("playback=retry attempt=1 hasCurrent=true");
       page.elements.video.duration = 3600;

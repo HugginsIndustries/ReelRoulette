@@ -57,7 +57,7 @@ public static class ApiContractMapper
     public static PlaybackClientHints MapPlaybackHints(PlaybackHints hints)
     {
         static HashSet<string> Keys(List<string> keys) => new(keys, StringComparer.Ordinal);
-        return new PlaybackClientHints(Keys(hints.Containers), Keys(hints.VideoCodecs), Keys(hints.AudioCodecs));
+        return new PlaybackClientHints(Keys(hints.Containers), Keys(hints.VideoCodecs), Keys(hints.AudioCodecs), hints.PlaysLacedAudio);
     }
 
     public static PlaybackSessionResponse MapPlaybackSession(PlaybackSession session)

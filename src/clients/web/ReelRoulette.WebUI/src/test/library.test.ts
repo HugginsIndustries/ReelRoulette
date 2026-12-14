@@ -831,7 +831,7 @@ describe("search and sort", () => {
 });
 
 /** What the library tests' browser says it plays. */
-const HINTS: PlaybackHints = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"] };
+const HINTS: PlaybackHints = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"], playsLacedAudio: true };
 
 /** A click on a tile away from its check icon, with no keys held, which plays it outside selection. */
 const PLAIN = { onCheck: false, shiftKey: false, ctrlKey: false, metaKey: false };

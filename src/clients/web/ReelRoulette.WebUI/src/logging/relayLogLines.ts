@@ -19,7 +19,7 @@ export interface RelayLogCurrentItem {
 /**
  * Playback context keys whose values hold no item details. Any other key is left out of the line. `failure` is why a
  * file's media failed (`format`, `missing`, or `unreadable`), `error` an error's type, never its message,
- * `containers`, `videoCodecs`, and `audioCodecs` the browser's playback hints, as the contract's keys, and
+ * `containers`, `videoCodecs`, `audioCodecs`, and `playsLacedAudio` the browser's playback hints, as the contract has them, and
  * `mediaErrorCode` and `mediaErrorMessage` the video element's `MediaError`, the browser's own words on why it couldn't
  * play the source, whose URL names a session, never a file, and `position`, `readyState`, `buffered`, and `dropped` a
  * video loading event's place in seconds, the element's ready state, the buffered ranges around the place, and how many
@@ -37,6 +37,7 @@ const SAFE_TRACE_CONTEXT_KEYS = new Set([
   "containers",
   "videoCodecs",
   "audioCodecs",
+  "playsLacedAudio",
   "mediaErrorCode",
   "mediaErrorMessage",
   "position",

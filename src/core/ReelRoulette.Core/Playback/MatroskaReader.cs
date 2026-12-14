@@ -3,12 +3,11 @@ using System.Numerics;
 namespace ReelRoulette.Core.Playback;
 
 /// <summary>
-/// Reads an MKV or WebM file's cued video keyframe times from its Cues element, found through the Segment's SeekHead,
-/// without reading any Cluster. EBML is RFC 8794 (https://www.rfc-editor.org/rfc/rfc8794) and Matroska RFC 9559
-/// (https://www.rfc-editor.org/rfc/rfc9559). Cues may index every keyframe or "be indexed selectively"
-/// (https://www.rfc-editor.org/rfc/rfc9559#section-4.5), so the times are the cued keyframes, which may be fewer than all.
+/// Reads an MKV or WebM file's facts that ffprobe doesn't give, with a few small reads and seeks from its start: its cued
+/// video keyframe times, and whether its first audio track's frames are laced. EBML is RFC 8794
+/// (https://www.rfc-editor.org/rfc/rfc8794) and Matroska RFC 9559 (https://www.rfc-editor.org/rfc/rfc9559).
 /// </summary>
-internal static class MatroskaCues
+public static class MatroskaReader
 {
     // https://www.rfc-editor.org/rfc/rfc8794#section-8.1
     private const uint EbmlHeaderId = 0x1A45DFA3;
@@ -38,6 +37,7 @@ internal static class MatroskaCues
     private const uint TrackNumberId = 0xD7;
     private const uint TrackTypeId = 0x83;
     private const ulong VideoTrackType = 1;
+    private const ulong AudioTrackType = 2;
 
     // https://www.rfc-editor.org/rfc/rfc9559#section-5.1.5.
     private const uint CuesId = 0x1C53BB6B;
@@ -46,7 +46,21 @@ internal static class MatroskaCues
     private const uint CueTrackPositionsId = 0xB7;
     private const uint CueTrackId = 0xF7;
 
+    // https://www.rfc-editor.org/rfc/rfc9559#section-5.1.3, #section-5.1.3.4, #section-5.1.3.5, and #section-5.1.3.5.1.
     private const uint ClusterId = 0x1F43B675;
+    private const uint SimpleBlockId = 0xA3;
+    private const uint BlockGroupId = 0xA0;
+    private const uint BlockId = 0xA1;
+
+    // A block's flags byte follows its track number and its 16-bit timestamp, and holds its lacing in bits 5 and 6,
+    // counting from the most significant bit, which are 0 when its data is one frame
+    // (https://www.rfc-editor.org/rfc/rfc9559#section-10.1 and #section-10.3).
+    private const int BlockTimestampWidth = 2;
+    private const byte LacingBits = 0x06;
+
+    // How far past the first Cluster the lacing read looks for the audio track's first block, far past where it started in
+    // every laced MKV measured (the Playback README's Audio lacing section).
+    private const long LacingReadLimit = 16L * 1024 * 1024;
 
     // An element ID takes at most 4 bytes, and a data size at most 8.
     private const int MaxIdWidth = 4;
@@ -57,11 +71,93 @@ internal static class MatroskaCues
 
     private const ulong NanosecondsPerTick = 100;
 
-    public static bool StartsWithEbmlHeader(ReadOnlySpan<byte> head) =>
+    internal static bool StartsWithEbmlHeader(ReadOnlySpan<byte> head) =>
         head.Length >= 4 && (uint)(head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3]) == EbmlHeaderId;
 
-    /// <summary>The cued video keyframe times as ticks, in the file's order, or null when the file has no index this reads.</summary>
-    public static async Task<IReadOnlyList<long>?> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    /// <summary>
+    /// The cued video keyframe times as ticks, in the file's order, or null when the file has no index this reads. They're
+    /// read from the Cues element, found through the Segment's SeekHead, without reading any Cluster. Cues may index every
+    /// keyframe or "be indexed selectively" (https://www.rfc-editor.org/rfc/rfc9559#section-4.5), so the times are the cued
+    /// keyframes, which may be fewer than all.
+    /// </summary>
+    internal static async Task<IReadOnlyList<long>?> ReadCuedKeyframesAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        if (await ReadLayoutAsync(stream, cancellationToken) is not { } layout ||
+            !layout.Positions.TryGetValue(TracksId, out var tracksPosition) ||
+            !layout.Positions.TryGetValue(CuesId, out var cuesPosition) ||
+            await ReadElementAsync(stream, tracksPosition, TracksId, cancellationToken) is not { } tracks ||
+            ReadTrackNumber(tracks, VideoTrackType) is not { } videoTrack)
+        {
+            return null;
+        }
+
+        var timestampScale = DefaultTimestampScale;
+        if (layout.Positions.TryGetValue(InfoId, out var infoPosition))
+        {
+            if (await ReadElementAsync(stream, infoPosition, InfoId, cancellationToken) is not { } info)
+            {
+                return null;
+            }
+
+            timestampScale = ReadTimestampScale(info);
+        }
+
+        return await ReadElementAsync(stream, cuesPosition, CuesId, cancellationToken) is { } cues
+            ? ReadCueTicks(cues, videoTrack, timestampScale)
+            : null;
+    }
+
+    /// <summary>
+    /// Whether the first audio track's first block holds several frames, laced, as mkvmerge writes audio by default; or null
+    /// when the file isn't Matroska, or has no audio track, or none of its blocks within <see cref="LacingReadLimit"/> past
+    /// the first Cluster. It reads each block's track number and steps over other tracks' blocks by their sizes.
+    /// <paramref name="stream"/> must be seekable. <see cref="IOException"/> and cancellation propagate.
+    /// </summary>
+    public static async Task<bool?> ReadFirstAudioLacedAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        if (await ReadLayoutAsync(stream, cancellationToken) is not { FirstCluster: { } firstCluster } layout ||
+            !layout.Positions.TryGetValue(TracksId, out var tracksPosition) ||
+            await ReadElementAsync(stream, tracksPosition, TracksId, cancellationToken) is not { } tracks ||
+            ReadTrackNumber(tracks, AudioTrackType) is not { } audioTrack)
+        {
+            return null;
+        }
+
+        // Clusters and BlockGroups are entered, since their children follow their headers, and every other element is
+        // stepped over by its size, so the walk passes from one Cluster into the next, whether its size is known or not.
+        var position = firstCluster;
+        var limit = Math.Min(layout.SegmentEnd, firstCluster + LacingReadLimit);
+        while (position < limit && await ReadHeaderAsync(stream, position, cancellationToken) is { } header)
+        {
+            if (header.Id is ClusterId or BlockGroupId)
+            {
+                position = header.DataStart;
+                continue;
+            }
+
+            if (header.Size is not { } size)
+            {
+                return null;
+            }
+
+            if (header.Id is SimpleBlockId or BlockId &&
+                await ReadBlockHeaderAsync(stream, header.DataStart, size, cancellationToken) is { } block &&
+                block.Track == audioTrack)
+            {
+                return (block.Flags & LacingBits) != 0;
+            }
+
+            position = header.DataStart + size;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Where the Segment's data starts and ends, and where its top-level elements are: those before the first Cluster,
+    /// and those its SeekHead points to; or null for a file that isn't EBML with a Segment.
+    /// </summary>
+    private static async Task<SegmentLayout?> ReadLayoutAsync(Stream stream, CancellationToken cancellationToken)
     {
         if (await ReadHeaderAsync(stream, 0, cancellationToken) is not { Id: EbmlHeaderId, Size: { } ebmlSize } ebml)
         {
@@ -84,9 +180,16 @@ internal static class MatroskaCues
 
         // The top-level elements before the first Cluster: the SeekHead, and Info, Tracks, and Cues when they come first.
         var positions = new Dictionary<uint, long>();
+        long? firstCluster = null;
         var position = segmentStart;
-        while (position < segmentEnd && await ReadHeaderAsync(stream, position, cancellationToken) is { } header && header.Id != ClusterId)
+        while (position < segmentEnd && await ReadHeaderAsync(stream, position, cancellationToken) is { } header)
         {
+            if (header.Id == ClusterId)
+            {
+                firstCluster = position;
+                break;
+            }
+
             positions.TryAdd(header.Id, position);
             if (header.Size is not { } size)
             {
@@ -129,27 +232,22 @@ internal static class MatroskaCues
             }
         }
 
-        if (!positions.TryGetValue(TracksId, out var tracksPosition) || !positions.TryGetValue(CuesId, out var cuesPosition) ||
-            await ReadElementAsync(stream, tracksPosition, TracksId, cancellationToken) is not { } tracks ||
-            ReadVideoTrackNumber(tracks) is not { } videoTrack)
+        return new SegmentLayout(segmentEnd, positions, firstCluster);
+    }
+
+    /// <summary>The track number and flags of the block whose data starts at <paramref name="position"/>, or null when it's cut short.</summary>
+    private static async Task<(ulong Track, byte Flags)?> ReadBlockHeaderAsync(
+        Stream stream, long position, long size, CancellationToken cancellationToken)
+    {
+        var bytes = await SeekableReads.ReadUpToAsync(stream, position, (int)Math.Min(size, MaxSizeWidth + BlockTimestampWidth + 1), cancellationToken);
+        var offset = 0;
+        if (!TryReadVint(bytes, ref offset, MaxSizeWidth, keepMarker: false, out var track, out _) ||
+            offset + BlockTimestampWidth >= bytes.Length)
         {
             return null;
         }
 
-        var timestampScale = DefaultTimestampScale;
-        if (positions.TryGetValue(InfoId, out var infoPosition))
-        {
-            if (await ReadElementAsync(stream, infoPosition, InfoId, cancellationToken) is not { } info)
-            {
-                return null;
-            }
-
-            timestampScale = ReadTimestampScale(info);
-        }
-
-        return await ReadElementAsync(stream, cuesPosition, CuesId, cancellationToken) is { } cues
-            ? ReadCueTicks(cues, videoTrack, timestampScale)
-            : null;
+        return (track, bytes[offset + BlockTimestampWidth]);
     }
 
     private static IEnumerable<(uint Id, ulong Position)> ReadSeeks(byte[] seekHead)
@@ -171,7 +269,8 @@ internal static class MatroskaCues
         }
     }
 
-    private static ulong? ReadVideoTrackNumber(byte[] tracks)
+    /// <summary>The number of the first track of <paramref name="trackType"/>, or null for a file without one.</summary>
+    private static ulong? ReadTrackNumber(byte[] tracks, ulong trackType)
     {
         foreach (var entry in Children(tracks, 0, tracks.Length) ?? [])
         {
@@ -182,7 +281,7 @@ internal static class MatroskaCues
 
             var type = fields.FirstOrDefault(field => field.Id == TrackTypeId);
             var number = fields.FirstOrDefault(field => field.Id == TrackNumberId);
-            if (type.Id == TrackTypeId && ReadUnsigned(tracks, type) == VideoTrackType && number.Id == TrackNumberId)
+            if (type.Id == TrackTypeId && ReadUnsigned(tracks, type) == trackType && number.Id == TrackNumberId)
             {
                 return ReadUnsigned(tracks, number);
             }
@@ -230,6 +329,8 @@ internal static class MatroskaCues
     }
 
     private readonly record struct ElementHeader(uint Id, long DataStart, long? Size);
+
+    private sealed record SegmentLayout(long SegmentEnd, Dictionary<uint, long> Positions, long? FirstCluster);
 
     private readonly record struct Element(uint Id, int Start, int Length);
 

@@ -404,6 +404,8 @@ export interface PlayerOptions {
    * video element's `canPlayType`.
    */
   canPlayType?: CanPlayType;
+  /** The browser's user agent, which the playback hints read; by default, `navigator.userAgent`. */
+  userAgent?: string;
   /** Loads hls.js, for a playlist the browser doesn't play itself. Defaults to its own chunk, loaded on demand. */
   loadHls?: () => Promise<HlsStarter>;
 }
@@ -1420,11 +1422,12 @@ export function createPlayer(options: PlayerOptions): Player {
   /** The hints each session's start sends, read the first time one asks, and written to `last.log` then. */
   function playbackHints(): PlaybackHints {
     if (!hints) {
-      hints = readPlaybackHints(canPlayType);
+      hints = readPlaybackHints(canPlayType, options.userAgent ?? navigator.userAgent);
       trace("info", "playback-hints", {
         containers: hints.containers.join(",") || "none",
         videoCodecs: hints.videoCodecs.join(",") || "none",
-        audioCodecs: hints.audioCodecs.join(",") || "none"
+        audioCodecs: hints.audioCodecs.join(",") || "none",
+        playsLacedAudio: hints.playsLacedAudio
       });
     }
     return hints;

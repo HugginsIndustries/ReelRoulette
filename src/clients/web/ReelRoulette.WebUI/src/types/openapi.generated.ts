@@ -2942,6 +2942,8 @@ export interface components {
             videoCodecs: components["schemas"]["PlaybackVideoCodecKey"][];
             /** @description The audio codecs the browser decodes in MP4. */
             audioCodecs: components["schemas"]["PlaybackAudioCodecKey"][];
+            /** @description Whether the browser plays an MKV's or WebM's sound whole when its frames are laced, several to a block, as mkvmerge writes audio. Firefox plays only each block's first frame when the sound goes through Web Audio, as Enhanced audio's does, so the WebUI sends false there, whether Enhanced audio is on or not, and the server plays such a file as a stream. */
+            playsLacedAudio: boolean;
         };
         /**
          * @description A container, by the file's extension where ffprobe names two alike: `mp4` for MP4 and M4V; `mov` for MOV; `webm` for WebM; `matroska` for MKV, which the media route serves untyped, as `application/octet-stream`; `asf` for WMV; and `mpeg` for MPEG program and transport streams, such as MPG and TS. An MP4 or MOV whose HEVC is tagged `hev1` has no key, so it remuxes.
@@ -2986,10 +2988,10 @@ export interface components {
          */
         PlaybackDelivery: "progressive" | "hls-fmp4";
         /**
-         * @description Why the session plays as it does, for troubleshooting: a photo; the browser failed to play the item's last session; the video couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but doesn't play their container; it plays the container and decodes the codecs, but the file has a VobSub subtitle track, which a browser can hang on; it decodes the codecs, but the video plays as a stream, for its container or a subtitle track, which copies its video but encodes its audio, since a stream can't copy that audio as it is (`audioNotCopyable`); or it plays the container and decodes the codecs.
+         * @description Why the session plays as it does, for troubleshooting: a photo; the browser failed to play the item's last session; the video couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but doesn't play their container; it plays the container and decodes the codecs, but the file has a VobSub subtitle track, which a browser can hang on; it plays the container and decodes the codecs, but the file's sound is laced and the browser doesn't play laced sound whole (`lacedAudioNotPlayable`); it decodes the codecs, but the video plays as a stream, for its container, a subtitle track, or laced sound, which copies its video but encodes its audio, since a stream can't copy that audio as it is (`audioNotCopyable`); or it plays the container and decodes the codecs.
          * @enum {string}
          */
-        PlaybackDecisionReason: "photo" | "playbackFailed" | "noProbeResult" | "videoCodecNotPlayable" | "audioCodecNotPlayable" | "containerNotPlayable" | "subtitleTrackNotPlayable" | "audioNotCopyable" | "directPlayable";
+        PlaybackDecisionReason: "photo" | "playbackFailed" | "noProbeResult" | "videoCodecNotPlayable" | "audioCodecNotPlayable" | "containerNotPlayable" | "subtitleTrackNotPlayable" | "lacedAudioNotPlayable" | "audioNotCopyable" | "directPlayable";
         FavoriteRequest: {
             /** @description Catalog item id. */
             itemId: string;

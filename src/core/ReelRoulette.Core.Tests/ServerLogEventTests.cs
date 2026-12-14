@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
@@ -86,7 +87,7 @@ public sealed class ServerLogEventTests : IDisposable
         var presets = new LibraryPresetService(state, host, log);
         var profiles = new LibraryProfileService(host, state, log);
         var refresh = new RefreshPipelineService(
-            state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, log, TmdbTestSupport.Service(host, settings, state, log), new VideoProbeService(), _directory);
+            state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, log, TmdbTestSupport.Service(host, settings, state, log), new VideoProbeService(NullLogger<VideoProbeService>.Instance), _directory);
         var transfer = new LibraryCatalogTransferService(
             host, new LibraryCatalogGate(), refresh, state, presets, profiles, settings, log, TimeProvider.System, TestLog.Logger<LibraryCatalogTransferService>(_directory));
 

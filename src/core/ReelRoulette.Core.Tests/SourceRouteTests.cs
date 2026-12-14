@@ -935,7 +935,7 @@ public sealed class SourceRouteTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, settings, _state, log),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dataDir);
         // The refresh skips the work that needs ffmpeg and ffprobe, whatever the machine has.
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);

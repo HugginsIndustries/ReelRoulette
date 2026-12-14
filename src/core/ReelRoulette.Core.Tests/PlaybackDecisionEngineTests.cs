@@ -128,7 +128,8 @@ public sealed class PlaybackDecisionEngineTests
     private static PlaybackClientHints ReadHints(JsonElement element) => new(
         Keys(element, "containers"),
         Keys(element, "videoCodecs"),
-        Keys(element, "audioCodecs"));
+        Keys(element, "audioCodecs"),
+        element.GetProperty("playsLacedAudio").GetBoolean());
 
     private static HashSet<string> Keys(JsonElement element, string name) =>
         element.GetProperty(name).EnumerateArray().Select(key => key.GetString()!).ToHashSet(StringComparer.Ordinal);

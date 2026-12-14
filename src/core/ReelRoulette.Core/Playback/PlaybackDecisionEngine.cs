@@ -52,8 +52,14 @@ public enum PlaybackDecisionReason
     SubtitleTrackNotPlayable,
 
     /// <summary>
-    /// The browser decodes the codecs, but the video plays as a stream, for its container or a subtitle track, and the
-    /// stream copies its video but can't copy its audio as it is, so it encodes the audio.
+    /// The browser plays the container and decodes the codecs, but the file's sound is laced, and the browser doesn't play
+    /// laced sound whole.
+    /// </summary>
+    LacedAudioNotPlayable,
+
+    /// <summary>
+    /// The browser decodes the codecs, but the video plays as a stream, for its container, a subtitle track, or laced
+    /// sound, and the stream copies its video but can't copy its audio as it is, so it encodes the audio.
     /// </summary>
     AudioNotCopyable,
 
@@ -78,12 +84,14 @@ public sealed record PlaybackDecision(
 
 /// <summary>
 /// What the browser says it plays, as keys from <see cref="PlaybackMediaKeys"/>: the containers it plays as one file, and
-/// the video and audio codecs it decodes in MP4, which is what a remux or transcode delivers.
+/// the video and audio codecs it decodes in MP4, which is what a remux or transcode delivers; and whether it plays an MKV's
+/// or WebM's laced sound whole (<see cref="VideoProbe.FirstAudioLaced"/>).
 /// </summary>
 public sealed record PlaybackClientHints(
     IReadOnlySet<string> Containers,
     IReadOnlySet<string> VideoCodecs,
-    IReadOnlySet<string> AudioCodecs);
+    IReadOnlySet<string> AudioCodecs,
+    bool PlaysLacedAudio);
 
 /// <summary>
 /// Chooses how a play reaches the browser, from the item's probe result, its file's extension, the browser's hints, and
@@ -150,6 +158,13 @@ public static class PlaybackDecisionEngine
             return Converted(PlaybackDecisionReason.SubtitleTrackNotPlayable);
         }
 
+        // Firefox gives every frame of a laced block the block's time, and the path its sound takes into Web Audio, as
+        // Enhanced audio's does, keeps only the first, so a stream, whose fragmented MP4 times each frame, plays it whole.
+        if (probe.FirstAudioLaced && !hints.PlaysLacedAudio)
+        {
+            return Converted(PlaybackDecisionReason.LacedAudioNotPlayable);
+        }
+
         return Direct(PlaybackDecisionReason.DirectPlayable);
 
         // A stream copies both when it can, since a remux costs far less than encoding. When only the audio keeps it from
@@ -201,6 +216,7 @@ public static class PlaybackDecisionNames
         PlaybackDecisionReason.AudioCodecNotPlayable => "audioCodecNotPlayable",
         PlaybackDecisionReason.ContainerNotPlayable => "containerNotPlayable",
         PlaybackDecisionReason.SubtitleTrackNotPlayable => "subtitleTrackNotPlayable",
+        PlaybackDecisionReason.LacedAudioNotPlayable => "lacedAudioNotPlayable",
         PlaybackDecisionReason.AudioNotCopyable => "audioNotCopyable",
         PlaybackDecisionReason.DirectPlayable => "directPlayable",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null)

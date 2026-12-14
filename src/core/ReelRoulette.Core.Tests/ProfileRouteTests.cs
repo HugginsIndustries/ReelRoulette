@@ -52,7 +52,7 @@ public sealed class ProfileRouteTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, settings, refreshState, log),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dataDir);
     }
 

@@ -5346,6 +5346,7 @@ components:
         - containers
         - videoCodecs
         - audioCodecs
+        - playsLacedAudio
       properties:
         containers:
           type: array
@@ -5362,6 +5363,13 @@ components:
           description: The audio codecs the browser decodes in MP4.
           items:
             $ref: "#/components/schemas/PlaybackAudioCodecKey"
+        playsLacedAudio:
+          type: boolean
+          description: >
+            Whether the browser plays an MKV's or WebM's sound whole when its frames are laced, several to a block, as
+            mkvmerge writes audio. Firefox plays only each block's first frame when the sound goes through Web Audio, as
+            Enhanced audio's does, so the WebUI sends false there, whether Enhanced audio is on or not, and the server
+            plays such a file as a stream.
 
     PlaybackContainerKey:
       type: string
@@ -5471,9 +5479,10 @@ components:
         Why the session plays as it does, for troubleshooting: a photo; the browser failed to play the item's last
         session; the video couldn't be probed; the browser doesn't decode its video or audio codec; it decodes them but
         doesn't play their container; it plays the container and decodes the codecs, but the file has a VobSub subtitle
-        track, which a browser can hang on; it decodes the codecs, but the video plays as a stream, for its container or a
-        subtitle track, which copies its video but encodes its audio, since a stream can't copy that audio as it is
-        (`audioNotCopyable`); or it plays the container and decodes the codecs.
+        track, which a browser can hang on; it plays the container and decodes the codecs, but the file's sound is laced and
+        the browser doesn't play laced sound whole (`lacedAudioNotPlayable`); it decodes the codecs, but the video plays as a
+        stream, for its container, a subtitle track, or laced sound, which copies its video but encodes its audio, since a
+        stream can't copy that audio as it is (`audioNotCopyable`); or it plays the container and decodes the codecs.
       enum:
         - photo
         - playbackFailed
@@ -5482,6 +5491,7 @@ components:
         - audioCodecNotPlayable
         - containerNotPlayable
         - subtitleTrackNotPlayable
+        - lacedAudioNotPlayable
         - audioNotCopyable
         - directPlayable
 

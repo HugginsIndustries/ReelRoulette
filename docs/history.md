@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-13
 
+### M15f - Enhanced Audio for Surround Sound
+
+- The choppy sound wasn't surround sound. Sound captured while the developer watched The Hobbit in Firefox with Enhanced audio on reached the audio server as one burst every third of a second, 89% silent, with no underruns (measured 2026-12-13).
+- Firefox's source showed why. Its WebM demuxer gives every frame of a laced Matroska block the block's time, and the path a captured element's sound takes into Web Audio keeps only the first, so one frame in eight played, while normal playback plays them all.
+- mkvmerge laces by default, ffmpeg and HandBrake don't: 472 of the library's 540 MKVs were laced, and 287 of those played directly in Firefox, so they chopped with Enhanced audio on (scanned 2026-12-13 from a catalog copy).
+- The server fix joined this milestone, rather than the recommended landing of the fold alone with a report on the fix to follow (the developer's: "most of the reason for this milestone was to fix the audio, so it should happen in the current milestone").
+- The WebUI's hints say Firefox doesn't play laced sound whole, by its user agent, and the server streams a laced MKV there, whether Enhanced audio is on or not, since a stream's fragmented MP4 times each frame; the probe reads the lacing from the file's first audio block, since ffprobe doesn't report it.
+- In headless Firefox, 7.1 test clips folded into stereo with the center and both surround pairs at −3 dB on their sides, and five laced clips played through a stream with no silences in any of 15 plays (measured 2026-12-13).
+- The fold runs only in a secure context. In Firefox, none of the library's four 7.1 films reaches it now, since each streams and ffmpeg's stereo downmix keeps the dialogue, so the fold serves 7.1 files that play directly.
+- The developer's test in Firefox passed, with The Nun II's dialogue and The Hobbit, Blade Runner, and a TV episode smooth through a seek: "ok everything plays fine now. and everything still loads/seeks almost immediately". Of the library's 145 movies, 63 still play directly in Firefox.
+
 ### Docs: Plan a Subtitles release before Accounts
 
 - The developer asked how hard subtitles for movies would be, downloading missing ones from a service such as OpenSubtitles or Wyzie Subs, since "many of my movies already have .srt files beside them, but not all."

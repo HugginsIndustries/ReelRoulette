@@ -1335,7 +1335,7 @@ public sealed class LibraryListQueryTests
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             appData);
     }
 

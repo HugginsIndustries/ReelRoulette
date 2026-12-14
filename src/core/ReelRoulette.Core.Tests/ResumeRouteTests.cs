@@ -116,7 +116,7 @@ public sealed class ResumeRouteTests : IDisposable
             _host,
             log,
             TmdbTestSupport.Service(_host, _settings, _state, log),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dir.Path);
 
         var result = ServerHostComposition.QueryLibrary(

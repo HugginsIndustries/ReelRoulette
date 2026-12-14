@@ -23,9 +23,10 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Playback/PlaybackDecisionEngine.cs` and `PlaybackMediaKeys.cs`
   - how an item plays in a browser, direct, remux, or transcode, with its delivery, its reason, and the streams it copies, from its probe result, the browser's hints, whether the browser failed to play the item's last session, and whether its keyframe index can be read, and the fixed keys the hints name containers and codecs by, locked to `src/core/ReelRoulette.Core.Tests/Fixtures/playback-decisions.json`.
 - `src/core/ReelRoulette.Core/Playback/VideoProbe.cs`
-  - the fields of a video's ffprobe output a decision needs, read from that output and kept as compact JSON.
-- `src/core/ReelRoulette.Core/Playback/KeyframeIndex.cs`, `MatroskaCues.cs`, `Mp4SampleTable.cs`, `Mp4Boxes.cs`, and `SeekableReads.cs`
+  - the fields of a video's ffprobe output a decision needs, read from that output and kept as compact JSON, and whether its first audio stream is laced, which ffprobe doesn't report.
+- `src/core/ReelRoulette.Core/Playback/KeyframeIndex.cs`, `MatroskaReader.cs`, `Mp4SampleTable.cs`, `Mp4Boxes.cs`, and `SeekableReads.cs`
   - a video's keyframe times from its container's own index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, for a stream that copies the video, reading MP4 boxes, and the readers' reads of a span of bytes at a position.
+  - whether an MKV's or WebM's first audio track is laced, from that track's first block.
 - `src/core/ReelRoulette.Core/Playback/FragmentedMp4.cs`
   - the init segment and whole fragments of a fragmented MP4 an ffmpeg run is still writing, each with when its first video sample shows.
 - `src/core/ReelRoulette.Core/Library/FileStamp.cs`
@@ -127,7 +128,7 @@ Core/server domain services own business rules and persisted state semantics.
   - media tokens, one per playback session, its id, with their lifetime and cap, the file a direct session's streams through `GET /api/media/{token}`, a session's held while its stream is read, a `last.log` entry each time the cap drops some, by count alone, the ids of the sessions each removal ends, and the live sessions listed for the diagnostics without counting as a use.
   - the tickets that order a page's session starts: a new session's `replaces`, which ends its page's sessions from earlier tickets that it names, with a `playback.tokens` `Replace` entry, and a start overtaken by a newer one from its page, whose session isn't kept, with an `Overtaken` entry.
 - `src/core/ReelRoulette.Server/Services/VideoProbeService.cs` and `MediaTools.cs`
-  - ffprobe runs for a video's probe result: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
+  - ffprobe runs for a video's probe result, with an MKV's or WebM's audio lacing read after it, and a failed probe's `last.log` warning: a refresh's a few at a time through its gate, and a play's at once; and finding ffmpeg and ffprobe, bundled or on the PATH, and stopping a run of either.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogHost.cs`
   - the open catalog, or why there is none, the library state the control status reports, and reopening the catalog after an import or a restore.
 - `src/core/ReelRoulette.Server/Services/LibraryCatalogBackup.cs`
@@ -882,7 +883,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackSessions.ts`
   - a playback session's start, `POST /api/playback/sessions`, 20 s at most, which counts no play, its refusal, and the stream and item a started session gives a history entry.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackHints.ts`
-  - the browser's playback hints: the contract's container, video codec, and audio codec keys whose media type `canPlayType` doesn't answer with "".
+  - the browser's playback hints: the contract's container, video codec, and audio codec keys whose media type `canPlayType` doesn't answer with "", and whether it plays laced Matroska sound whole, which Firefox, known by its user agent, doesn't through Web Audio.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/videoSource.ts`
   - a stream in the `<video>` element: a progressive file, or an HLS playlist where the browser plays HLS itself, as its source, and a playlist anywhere else through hls.js, loaded on demand once a page and stopped when the element plays another stream or is let go of.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/hlsStream.ts`
@@ -925,7 +926,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - silencing the video whatever the volume and Mute (`setSilenced`), as while a resume jump plays it from its start out of sight, through the element's mute or the gain stage, its sound gliding back after.
     - the muted-volume rules, with the volume the slider shows, 0 while muted, which the volume indicator shows as Muted: raising it while muted unmutes from 0, lowering it while muted changes nothing, and lowering it to 0 mutes, unmuting then restoring the volume from before the change, which a slider drag or a two-finger drag holds from its start to its end and each step or key step makes on its own.
     - a step of the wheel, a two-finger drag, or the [ and ] keys, and M, showing the volume indicator until 800 ms after the last, which the Mute button doesn't, and hiding it at once when the rating's popover opens.
-    - the Web Audio gain stage it starts on the page's first `pointerup` or `keydown`, routing the video through:
+    - the Web Audio gain stage it starts on the page's first `pointerup` or `keydown`, loading the fold's worklet module while the context resumes and joining the video to the chain once both are done, routing it through:
+      - the fold's `AudioWorkletNode`, from `surroundFold.ts`, left out where the page has no worklets, as over plain HTTP, or its module fails to load.
       - loudness normalization's `GainNode`, set at each play while the video starts silent and gliding to each new value.
       - compression's compressor and the `GainNode` after it, always in the chain, the compressor at the chosen strength's values and the gain taking back Web Audio's makeup and applying the strength's own while compression is on, and at a ratio of 1 with no knee and a 0 dB threshold and 0 dB, no compression, while it is off, set as the stage starts and gliding with a 0.15 s time constant as compression turns on or off or its values change.
       - the limiter (`DynamicsCompressorNode` at a −1 dB threshold, a ratio of 20, no knee, and an attack of 0), always in the chain.
@@ -935,7 +937,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the volume slider showing unless Enhanced audio is off where a media element's volume is read-only, found by a probe element.
     - the notice, once, when the stage can't start, whose action turns Enhanced audio off.
     - once it is off, closing the stage and asking for a new video element, since one that played through it never leaves it.
-  - It relays the stage's start and failure to `last.log`.
+  - It relays the stage's start and failure, and a stage started without the fold, to `last.log`.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/surroundFold.ts`
+  - the gain stage's fold of 7.1 sound into stereo, block by block: the center and both surround pairs at −3 dB into their sides and the LFE dropped, and any other channel count passed on unchanged for Web Audio's own fold.
+  - the name its processor registers under.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/surroundFoldProcessor.ts`
+  - the fold's `AudioWorklet` module, which Vite bundles as an asset of its own through `?worker&url`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/loudnessNormalization.ts`
   - loudness normalization:
     - the gain rule, from a video's integrated loudness and true peak, the target, the boost limit, and Allow limiting, with its ceiling of −1 dBTP and limiter allowance of 6 dB, locked to `src/test/fixtures/loudness-gain-rule.json`.

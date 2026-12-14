@@ -93,7 +93,8 @@ public sealed class VideoProbeTests
         var hints = new PlaybackClientHints(
             new HashSet<string> { PlaybackMediaKeys.Mp4 },
             new HashSet<string> { "h264" },
-            new HashSet<string> { "aac" });
+            new HashSet<string> { "aac" },
+            PlaysLacedAudio: true);
 
         var decision = PlaybackDecisionEngine.Decide(MediaTypeValue.Video, probe, ".mp4", hints, playbackFailed: false);
 
@@ -136,6 +137,18 @@ public sealed class VideoProbeTests
 
         Assert.Equal(stored, VideoProbe.FromStoredJson(stored)!.ToStoredJson());
         Assert.Null(VideoProbe.FromStoredJson(null));
+    }
+
+    [Fact]
+    public void StoredJson_KeepsLacedSound_AndLeavesItOutWhenUnlaced()
+    {
+        var probe = Parse("hevc-hev1-main10-hdr-aac.mp4");
+
+        var laced = (probe with { FirstAudioLaced = true }).ToStoredJson();
+
+        Assert.True(VideoProbe.FromStoredJson(laced)!.FirstAudioLaced);
+        Assert.DoesNotContain("firstAudioLaced", probe.ToStoredJson(), StringComparison.Ordinal);
+        Assert.False(VideoProbe.FromStoredJson(probe.ToStoredJson())!.FirstAudioLaced);
     }
 
     private static VideoProbe Parse(string clip)

@@ -214,6 +214,7 @@ reel.example.com {
 - **Enhanced audio**, on at first, processes the sound in ReelRoulette:
   - **Loudness normalization**, on at first, evens out loudness between videos.
   - **Compression**, off at first, evens it out within a video.
+  - Surround sound plays folded into stereo, dialogue included. For 7.1 sound, browsers allow this only over HTTPS, as [Installing ReelRoulette as an app](#installing-reelroulette-as-an-app) sets up, or when opened at localhost on the server computer; elsewhere 7.1 sound plays only its front left and right.
 - **Auto-Pause** in Settings pauses playback while a panel is open, and plays on when it closes:
   - **Responsive**, at first, pauses only while the panel or the admin section covers the player, not while panels sit beside it.
   - **Always** pauses while any panel is open.

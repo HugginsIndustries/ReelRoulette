@@ -22,9 +22,9 @@ public static class KeyframeIndex
     {
         var head = await SeekableReads.ReadUpToAsync(stream, 0, 8, cancellationToken);
         IReadOnlyList<long>? ticks = null;
-        if (head.Length >= 4 && MatroskaCues.StartsWithEbmlHeader(head))
+        if (head.Length >= 4 && MatroskaReader.StartsWithEbmlHeader(head))
         {
-            ticks = await MatroskaCues.ReadAsync(stream, cancellationToken);
+            ticks = await MatroskaReader.ReadCuedKeyframesAsync(stream, cancellationToken);
         }
         else if (head.Length == 8 && Mp4FirstBoxTypes.Contains(Encoding.Latin1.GetString(head, 4, 4)))
         {

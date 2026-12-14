@@ -5,6 +5,8 @@ import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "../state/profileValues";
 import { compressionGainDb, COMPRESSOR_OFF, type CompressorSetting } from "./compression";
 import { dbToGain } from "./loudnessNormalization";
+import { SURROUND_FOLD_PROCESSOR } from "./surroundFold";
+import surroundFoldModuleUrl from "./surroundFoldProcessor.ts?worker&url";
 
 /** The per-device store's keys for the volume and whether sound is muted. */
 export const VOLUME_KEY = "player.volume";
@@ -76,9 +78,13 @@ export interface GainParam {
   setTargetAtTime(target: number, startTime: number, timeConstant: number): unknown;
 }
 
-export interface GainStageNode {
-  readonly gain: GainParam;
+/** A node of the gain stage's chain, which connects onward; the fold's does only that. */
+export interface ConnectableNode {
   connect(destination: unknown): unknown;
+}
+
+export interface GainStageNode extends ConnectableNode {
+  readonly gain: GainParam;
 }
 
 export interface CompressorParam {
@@ -87,20 +93,21 @@ export interface CompressorParam {
 }
 
 /** A `DynamicsCompressorNode`, the limiter's and compression's. */
-export interface CompressorNode {
+export interface CompressorNode extends ConnectableNode {
   readonly threshold: CompressorParam;
   readonly knee: CompressorParam;
   readonly ratio: CompressorParam;
   readonly attack: CompressorParam;
   readonly release: CompressorParam;
-  connect(destination: unknown): unknown;
 }
 
 export interface GainStageContext {
   readonly state: string;
   readonly currentTime: number;
   readonly destination: unknown;
-  createMediaElementSource(element: AudioVideoElement): { connect(destination: unknown): unknown };
+  /** Loads the fold's module. Web Audio has it only in a secure context, so a page over plain HTTP has none. */
+  readonly audioWorklet?: { addModule(moduleUrl: string): Promise<void> };
+  createMediaElementSource(element: AudioVideoElement): ConnectableNode;
   createGain(): GainStageNode;
   createDynamicsCompressor(): CompressorNode;
   resume(): Promise<void>;
@@ -132,6 +139,8 @@ export interface AudioStageOptions {
   volumeReadOnly?: boolean;
   /** Builds the gain stage's audio context, or throws where there is none. Defaults to the browser's `AudioContext`. */
   createContext?: () => GainStageContext;
+  /** Builds the fold's node, once its module has loaded into `context`. Defaults to the browser's `AudioWorkletNode`. */
+  createFold?: (context: GainStageContext) => ConnectableNode;
   /** Defaults to the page's document. */
   activation?: ActivationTarget;
 }
@@ -143,12 +152,14 @@ export interface AudioStageOptions {
  * stage starts on the first tap or key, as Web Audio needs one. Off, or until the stage runs, the sound plays directly
  * at the element's own volume and mute.
  *
- * The stage's chain runs from the video through loudness normalization's gain, then compression's compressor and the
- * gain after it, which takes back Web Audio's makeup gain and applies compression's own, then the limiter, which holds
- * the peaks a boost or compression's makeup gain pushes past the ceiling, and the gain that takes back the limiter's
- * makeup, to the volume's gain. Compression and the limiter stay in the chain: off, the compressor applies no
- * compression and the gain after it none, and with normalization off the limiter touches only peaks above its
- * threshold, while changing the chain's connections as it plays could click.
+ * The stage's chain runs from the video through the fold, which folds 7.1 sound into stereo and passes anything else
+ * on for Web Audio's own fold, then loudness normalization's gain, then compression's compressor and the gain after
+ * it, which takes back Web Audio's makeup gain and applies compression's own, then the limiter, which holds the peaks a
+ * boost or compression's makeup gain pushes past the ceiling, and the gain that takes back the limiter's makeup, to the
+ * volume's gain. A page with no worklets, over plain HTTP, runs the chain without the fold. Compression and the
+ * limiter stay in the chain: off, the compressor applies no compression and the gain after it none, and with
+ * normalization off the limiter touches only peaks above its threshold, while changing the chain's connections as it
+ * plays could click.
  *
  * The gain never jumps, since a jump in level is a click: each change of the volume or of normalization's gain glides to
  * its level, play fades in from silence, and pause fades out and pauses the video once it is silent. A video starts at
@@ -260,6 +271,14 @@ function browserAudioContext(): GainStageContext {
   return new Context() as unknown as GainStageContext;
 }
 
+/**
+ * The fold's node: one input and one output, with no output channel count given, so the output takes each block's
+ * input channel count, and the input's default "max" mode, which takes every channel the video has.
+ */
+function browserSurroundFold(context: GainStageContext): ConnectableNode {
+  return new AudioWorkletNode(context as unknown as BaseAudioContext, SURROUND_FOLD_PROCESSOR, { numberOfInputs: 1, numberOfOutputs: 1 });
+}
+
 function isVolume(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100;
 }
@@ -271,6 +290,7 @@ function isVolumeStep(value: unknown): value is VolumeStep {
 export function createAudioStage(options: AudioStageOptions): AudioStage {
   const { device, values, dialogs, relay, renewVideo, normalizationGainDb, compressor } = options;
   const createContext = options.createContext ?? browserAudioContext;
+  const createFold = options.createFold ?? browserSurroundFold;
   const volumeReadOnly = options.volumeReadOnly ?? elementVolumeReadOnly();
 
   const { value: enhanced, set: holdEnhanced, save: saveEnhanced } = values.setting(ENHANCED_AUDIO_KEY, readBoolean(true));
@@ -455,7 +475,10 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
 
   /**
    * Starts the gain stage on a tap or key, which Web Audio needs, or resumes one the browser suspended. It starts
-   * silent, and the sound fades in once the stage runs.
+   * silent, and the sound fades in once the stage runs. The fold's module loads while the context resumes, since
+   * `resume` needs the tap's activation and loading a module can't finish within it, and the video's sound joins the
+   * chain through the fold once both are done. Where the module can't load, or the page has no worklets, as over plain
+   * HTTP, the sound joins the chain without the fold, keeping loudness normalization and the in-app volume.
    */
   function start(): void {
     if (!enhanced.peek() || failed || !video) return;
@@ -466,12 +489,16 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
       return;
     }
     let created: GainStageContext;
+    let source: ConnectableNode;
+    /** Normalization's gain, which the video's sound joins, through the fold, once the stage is ready. */
+    let chainHead: GainStageNode;
     try {
       created = createContext();
       context = created;
-      const source = created.createMediaElementSource(video);
+      source = created.createMediaElementSource(video);
       routed = video;
-      normalization = created.createGain();
+      chainHead = created.createGain();
+      normalization = chainHead;
       normalization.gain.setValueAtTime(normalizationLevel(), created.currentTime);
       compression = created.createDynamicsCompressor();
       const settings = compressionSettings();
@@ -491,7 +518,6 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
       makeup.gain.setValueAtTime(dbToGain(-LIMITER_MAKEUP_DB), created.currentTime);
       gain = created.createGain();
       gain.gain.setValueAtTime(0, created.currentTime);
-      source.connect(normalization);
       normalization.connect(compression);
       compression.connect(compressionGain);
       compressionGain.connect(limiter);
@@ -503,11 +529,31 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
       return;
     }
     applyToElement();
-    created.resume().then(
-      () => {
+    const worklet = created.audioWorklet;
+    const foldLoaded = worklet
+      ? worklet.addModule(surroundFoldModuleUrl).then(
+          () => true,
+          () => false
+        )
+      : Promise.resolve(false);
+    Promise.all([created.resume(), foldLoaded]).then(
+      ([, folds]) => {
         if (context !== created) return;
         if (created.state !== "running") {
           gainStageFailed(new Error(`Audio context is ${created.state}`));
+          return;
+        }
+        try {
+          if (folds) {
+            const fold = createFold(created);
+            source.connect(fold);
+            fold.connect(chainHead);
+          } else {
+            source.connect(chainHead);
+            relay("info", "audio=surround-fold-unavailable");
+          }
+        } catch (error) {
+          gainStageFailed(error);
           return;
         }
         running.value = true;

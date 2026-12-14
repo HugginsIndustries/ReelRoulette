@@ -9,7 +9,7 @@ function apiWith(fetchMock: typeof fetch, onUnauthorized: (route: string) => voi
   return createAppApi("http://localhost:51301", { onUnauthorized, fetch: fetchMock });
 }
 
-const HINTS: PlaybackHints = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"] };
+const HINTS: PlaybackHints = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"], playsLacedAudio: true };
 
 /** A session start for `itemId` from one page. */
 function request(itemId: string) {

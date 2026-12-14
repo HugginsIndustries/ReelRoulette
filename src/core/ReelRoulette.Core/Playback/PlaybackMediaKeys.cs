@@ -72,11 +72,8 @@ public static class PlaybackMediaKeys
     /// Whether the probed video's container keeps a keyframe index the server reads: an MP4 or MOV's sample table, or a
     /// Matroska or WebM file's Cues, read by <see cref="KeyframeIndex"/>.
     /// </summary>
-    public static bool KeepsKeyframeIndex(VideoProbe probe)
-    {
-        var names = probe.Format.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        return names.Contains("mp4") || names.Contains("mov") || names.Contains("matroska") || names.Contains("webm");
-    }
+    public static bool KeepsKeyframeIndex(VideoProbe probe) =>
+        probe.FormatNames.Contains("mp4") || probe.FormatNames.Contains("mov") || probe.IsMatroska;
 
     /// <summary>
     /// The probed video's container key, from ffprobe's format and the file's extension, such as <c>.mov</c>, or null for
@@ -86,14 +83,14 @@ public static class PlaybackMediaKeys
     /// </summary>
     public static string? Container(VideoProbe probe, string? fileExtension)
     {
-        var names = probe.Format.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var names = probe.FormatNames;
         var extension = fileExtension?.TrimStart('.').ToLowerInvariant();
         if (names.Contains("mp4") || names.Contains("mov"))
         {
             return HasHevcParameterSetsInItsSamples(probe) ? null : extension == "mov" ? Mov : Mp4;
         }
 
-        if (names.Contains("matroska") || names.Contains("webm"))
+        if (probe.IsMatroska)
         {
             return extension == "webm" ? Webm : Matroska;
         }

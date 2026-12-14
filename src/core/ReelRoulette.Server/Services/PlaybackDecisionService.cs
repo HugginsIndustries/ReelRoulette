@@ -167,6 +167,8 @@ public sealed class PlaybackDecisionService(
             data["videoCodec"] = probe.FirstVideo?.Codec;
             data["pixelFormat"] = probe.FirstVideo?.PixelFormat;
             data["audioCodec"] = probe.FirstAudio?.Codec;
+            // Laced sound converts in a browser that doesn't play it whole, under audioNotCopyable when the sound is encoded.
+            data["firstAudioLaced"] = probe.FirstAudioLaced;
         }
 
         using var scope = logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, LogOperation, data));

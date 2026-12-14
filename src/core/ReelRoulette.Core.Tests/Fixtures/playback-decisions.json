@@ -1,10 +1,12 @@
 {
   "hints": {
-    "basic": {"containers": ["mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"]},
-    "webm": {"containers": ["mp4", "webm"], "videoCodecs": ["h264", "vp8", "vp9", "av1"], "audioCodecs": ["aac", "mp3", "opus", "vorbis"]},
-    "wide": {"containers": ["mp4", "webm", "matroska"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"]},
-    "mp4AndMov": {"containers": ["mp4", "mov"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"]},
-    "ipadSafari": {"containers": ["mp4", "mov", "webm", "avi", "mpeg"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "opus", "vorbis", "flac", "ac3", "eac3"]}
+    "basic": {"containers": ["mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"], "playsLacedAudio": true},
+    "webm": {"containers": ["mp4", "webm"], "videoCodecs": ["h264", "vp8", "vp9", "av1"], "audioCodecs": ["aac", "mp3", "opus", "vorbis"], "playsLacedAudio": true},
+    "wide": {"containers": ["mp4", "webm", "matroska"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"], "playsLacedAudio": true},
+    "mp4AndMov": {"containers": ["mp4", "mov"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"], "playsLacedAudio": true},
+    "firefox": {"containers": ["mp4", "webm", "matroska"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "mp3", "opus", "vorbis", "flac", "ac3", "eac3"], "playsLacedAudio": false},
+    "mp4WithoutLacedAudio": {"containers": ["mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac", "mp3"], "playsLacedAudio": false},
+    "ipadSafari": {"containers": ["mp4", "mov", "webm", "avi", "mpeg"], "videoCodecs": ["h264", "h264-10bit", "hevc", "hevc-10bit", "vp8", "vp9", "vp9-10bit", "av1", "av1-10bit"], "audioCodecs": ["aac", "opus", "vorbis", "flac", "ac3", "eac3"], "playsLacedAudio": true}
   },
   "probes": {
     "mp4H264Aac": {
@@ -179,6 +181,10 @@
         {"kind": "audio", "codec": "opus", "channels": 6, "sampleRate": 48000}
       ]
     },
+    "matroskaH264AacVobSubLaced": {"format": "matroska,webm", "durationSeconds": 1, "streams": [{"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240}, {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 1, "sampleRate": 44100}, {"kind": "subtitle", "codec": "dvd_subtitle"}], "firstAudioLaced": true},
+    "matroskaH264AacLaced": {"format": "matroska,webm", "durationSeconds": 1, "streams": [{"kind": "video", "codec": "h264", "profile": "High", "level": 13, "pixelFormat": "yuv420p", "width": 320, "height": 240}, {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 1, "sampleRate": 44100}], "firstAudioLaced": true},
+    "matroskaHevcMain10Aac71Laced": {"format": "matroska,webm", "durationSeconds": 1, "streams": [{"kind": "video", "codec": "hevc", "profile": "Main 10", "level": 150, "pixelFormat": "yuv420p10le", "width": 3840, "height": 1600}, {"kind": "audio", "codec": "aac", "profile": "LC", "channels": 8, "sampleRate": 48000}], "firstAudioLaced": true},
+    "matroskaVp9OpusLaced": {"format": "matroska,webm", "durationSeconds": 1, "streams": [{"kind": "video", "codec": "vp9", "profile": "Profile 0", "pixelFormat": "yuv420p", "width": 320, "height": 240}, {"kind": "audio", "codec": "opus", "channels": 1, "sampleRate": 48000}], "firstAudioLaced": true},
     "matroskaH264Aac51": {
       "format": "matroska,webm", "durationSeconds": 1,
       "streams": [
@@ -235,6 +241,14 @@
     {"name": "7.1 AAC is encoded for Safari's stream, which copies AAC only up to 5.1, and the video is still copied", "mediaType": "video", "probe": "matroskaHevcMain10Aac71", "extension": ".mkv", "hints": "ipadSafari", "playbackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioNotCopyable", "copies": ["video"]},
     {"name": "Opus is encoded for Safari's stream, though Safari decodes it in a file, and the video is still copied", "mediaType": "video", "probe": "matroskaAv1Main10Opus51", "extension": ".mkv", "hints": "ipadSafari", "playbackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioNotCopyable", "copies": ["video"]},
     {"name": "5.1 AAC is copied into Safari's stream", "mediaType": "video", "probe": "matroskaH264Aac51", "extension": ".mkv", "hints": "ipadSafari", "playbackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable", "copies": ["video", "audio"]},
-    {"name": "a playable MP4 plays directly whatever its keyframe index", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mp4", "hints": "basic", "playbackFailed": false, "keyframeIndexUnreadable": true, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"}
+    {"name": "a playable MP4 plays directly whatever its keyframe index", "mediaType": "video", "probe": "mp4H264Aac", "extension": ".mp4", "hints": "basic", "playbackFailed": false, "keyframeIndexUnreadable": true, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "laced sound in an MKV streams for a browser that doesn't play it whole, copying both", "mediaType": "video", "probe": "matroskaH264AacLaced", "extension": ".mkv", "hints": "firefox", "playbackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "lacedAudioNotPlayable", "copies": ["video", "audio"]},
+    {"name": "laced sound in an MKV plays directly for a browser that plays it whole", "mediaType": "video", "probe": "matroskaH264AacLaced", "extension": ".mkv", "hints": "wide", "playbackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "unlaced sound in an MKV plays directly for a browser that doesn't play laced sound whole", "mediaType": "video", "probe": "matroskaH264Aac", "extension": ".mkv", "hints": "firefox", "playbackFailed": false, "mode": "direct", "delivery": "progressive", "reason": "directPlayable"},
+    {"name": "laced 7.1 AAC streams as stereo for a browser that doesn't play it whole, and the video is still copied", "mediaType": "video", "probe": "matroskaHevcMain10Aac71Laced", "extension": ".mkv", "hints": "firefox", "playbackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioNotCopyable", "copies": ["video"]},
+    {"name": "laced Opus in a .webm file streams too, encoding the Opus", "mediaType": "video", "probe": "matroskaVp9OpusLaced", "extension": ".webm", "hints": "firefox", "playbackFailed": false, "mode": "transcode", "delivery": "hls-fmp4", "reason": "audioNotCopyable", "copies": ["video"]},
+    {"name": "laced sound in an MKV remuxes as its container does for a browser without Matroska", "mediaType": "video", "probe": "matroskaH264AacLaced", "extension": ".mkv", "hints": "mp4WithoutLacedAudio", "playbackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "containerNotPlayable", "copies": ["video", "audio"]},
+    {"name": "laced sound in an MKV with a VobSub subtitle track remuxes for its subtitles first", "mediaType": "video", "probe": "matroskaH264AacVobSubLaced", "extension": ".mkv", "hints": "firefox", "playbackFailed": false, "mode": "remux", "delivery": "hls-fmp4", "reason": "subtitleTrackNotPlayable", "copies": ["video", "audio"]},
+    {"name": "laced sound in an MKV without a readable keyframe index transcodes the video too, since sound that plays beats saving an encode", "mediaType": "video", "probe": "matroskaH264AacLaced", "extension": ".mkv", "hints": "firefox", "playbackFailed": false, "keyframeIndexUnreadable": true, "mode": "transcode", "delivery": "hls-fmp4", "reason": "lacedAudioNotPlayable", "copies": ["audio"]}
   ]
 }

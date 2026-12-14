@@ -55,7 +55,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             catalog,
             log,
             TmdbTestSupport.Service(catalog, settings, state, log),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             dataDirectory);
         var nextAutoRun = typeof(RefreshPipelineService).GetField("_nextAutoRunUtc", BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(nextAutoRun);

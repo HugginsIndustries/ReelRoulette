@@ -58,6 +58,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
 - [ ] In the Windows VM, skipping back and forth between two converted videos plays each.
 - [ ] With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
+- [ ] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
 
 ## Release Flow
 

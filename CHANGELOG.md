@@ -34,6 +34,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Replaced videos:** a video replaced by another file of the same name now gets the new file's length on the next library refresh, rather than keeping the old file's, and its new thumbnail's frame is picked from across that length.
 - **Videos that keep failing at one place:** a video that fails again at the same place after reconnecting now plays on once through the server's conversion, and stops on its message, or is skipped, only if that fails too, rather than reconnecting over and over.
 - **Dropped connections:** a device whose connection drops while ReelRoulette stays open on it now notices within a minute and catches up on changes made elsewhere, rather than only once you switch away and back. After a while, admin's Connected clients also stops listing a device that went away without disconnecting.
+- **Choppy sound in Firefox:** with Enhanced audio on, MKVs whose sound is stored several frames together, as most MKVs made with MKVToolNix are, now play smoothly in Firefox, rather than in short bursts with silence between them. Firefox now plays these MKVs through the server's conversion, whether Enhanced audio is on or off.
+- **Dialogue in 7.1 sound:** with Enhanced audio on, a video with 7.1 sound now plays its center channel, which carries the dialogue, and its surround channels, folded into stereo, rather than only its front left and right. Browsers allow this only where ReelRoulette is opened over HTTPS or at localhost on the server computer, so elsewhere 7.1 sound still plays only its front left and right with Enhanced audio on.
 
 ### Security
 

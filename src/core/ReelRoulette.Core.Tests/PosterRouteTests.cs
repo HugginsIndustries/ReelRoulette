@@ -49,7 +49,7 @@ public sealed class PosterRouteTests : IDisposable
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log, posters: _posters),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _appData);
     }
 

@@ -23,12 +23,14 @@ public sealed class PlaybackSessionRouteTests : IDisposable
     {
         Containers = [PlaybackMediaKeys.Mp4],
         VideoCodecs = ["h264"],
-        AudioCodecs = ["aac"]
+        AudioCodecs = ["aac"],
+        PlaysLacedAudio = true
     };
 
     private readonly TempDirectory _dir = new();
     private readonly TestClock _clock = new(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
     private readonly string _videoPath;
+    private readonly string _lacedPath;
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerMediaTokenStore _tokens;
     private readonly LibraryPlaybackService _playback;
@@ -43,6 +45,9 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         _videoPath = Path.Combine(_dir.Path, "Holiday.mp4");
         File.WriteAllBytes(_videoPath, [1, 2, 3]);
         var file = new FileInfo(_videoPath);
+        _lacedPath = Path.Combine(_dir.Path, "Episode.mkv");
+        File.WriteAllBytes(_lacedPath, [1, 2, 3]);
+        var lacedFile = new FileInfo(_lacedPath);
         var probe = new VideoProbe
         {
             Format = "mov,mp4,m4a,3gp,3g2,mj2",
@@ -70,12 +75,21 @@ public sealed class PlaybackSessionRouteTests : IDisposable
                     Probe = probe,
                     ProbeStamp = new FileStamp(file.Length, file.LastWriteTimeUtc)
                 },
+                // Its sound is laced, as mkvmerge writes it.
+                new SeedItem("laced", _lacedPath)
+                {
+                    SourceId = "s1",
+                    FileName = "Episode.mkv",
+                    Duration = TimeSpan.FromSeconds(3),
+                    Probe = probe with { Format = "matroska,webm", FirstAudioLaced = true },
+                    ProbeStamp = new FileStamp(lacedFile.Length, lacedFile.LastWriteTimeUtc)
+                },
                 new SeedItem("gone", Path.Combine(_dir.Path, "Gone.mp4"))
             ]);
         _catalog = CatalogOpen.Host(_dir.Path);
         _tokens = new ServerMediaTokenStore(_clock, TestLog.Logger<ServerMediaTokenStore>(_dir.Path));
         _playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, _catalog);
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         probes.SetProbe((_, _) => throw new InvalidOperationException("A video with a current probe result isn't probed."));
         _decisions = new PlaybackDecisionService(_catalog, probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path));
         _settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path);
@@ -122,6 +136,22 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         var readJson = OpenApiSpec.SerializeAsServer(Value(read));
         OpenApiSpec.AssertMatchesSchema(readJson, "PlaybackSessionResponse");
         Assert.Equal(json.GetRawText(), readJson.GetRawText());
+    }
+
+    [Fact]
+    public async Task Start_OfLacedSound_RemuxesForABrowserThatDoesntPlayItWhole_AndPlaysDirectlyForOneThatDoes()
+    {
+        _decisions.SetKeyframeIndexReader((_, _) => Task.FromResult<IReadOnlyList<TimeSpan>?>([TimeSpan.Zero, TimeSpan.FromSeconds(2)]));
+        var matroska = new PlaybackHints { Containers = [PlaybackMediaKeys.Matroska], VideoCodecs = ["h264"], AudioCodecs = ["aac"] };
+
+        var streamed = Session(await Start(new PlaybackSessionCreateRequest { ItemId = "laced", Hints = matroska }));
+        matroska.PlaysLacedAudio = true;
+        var direct = Session(await Start(new PlaybackSessionCreateRequest { ItemId = "laced", Hints = matroska }));
+
+        Assert.Equal("remux", streamed.GetProperty("mode").GetString());
+        Assert.Equal("lacedAudioNotPlayable", streamed.GetProperty("reason").GetString());
+        Assert.Equal("direct", direct.GetProperty("mode").GetString());
+        Assert.Equal("directPlayable", direct.GetProperty("reason").GetString());
     }
 
     [Fact]

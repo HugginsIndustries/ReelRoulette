@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Core.Playback;
 using ReelRoulette.Server.Services;
@@ -10,10 +11,11 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
     private static readonly PlaybackClientHints Mp4H264Aac = new(
         new HashSet<string> { PlaybackMediaKeys.Mp4 },
         new HashSet<string> { "h264" },
-        new HashSet<string> { "aac" });
+        new HashSet<string> { "aac" },
+        PlaysLacedAudio: true);
 
     private readonly TempDirectory _dir = new();
-    private readonly VideoProbeService _probes = new();
+    private readonly VideoProbeService _probes = new(NullLogger<VideoProbeService>.Instance);
     private readonly List<string> _probedPaths = [];
     private readonly List<string> _indexedPaths = [];
     private VideoProbe? _probeAnswer = MatroskaH264Aac(5);
@@ -167,6 +169,7 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
     {
         var path = WriteVideo("Secret Holiday.mkv", 3);
         CatalogSeed.Write(_dir.Path, items: [new SeedItem("video", path)]);
+        _probeAnswer = MatroskaH264Aac(3) with { FirstAudioLaced = true };
         var (service, session) = CreateService();
 
         await service.DecideAsync(session.ReadPlaybackItem("video")!, Mp4H264Aac, true, CancellationToken.None);
@@ -184,6 +187,7 @@ public sealed class PlaybackDecisionServiceTests : IDisposable
         Assert.Equal("matroska,webm", (string?)entry.Data["format"]);
         Assert.Equal("h264", (string?)entry.Data["videoCodec"]);
         Assert.Equal("aac", (string?)entry.Data["audioCodec"]);
+        Assert.True((bool?)entry.Data["firstAudioLaced"]);
         Assert.False((bool?)entry.Data["copiesVideo"]);
         Assert.False((bool?)entry.Data["copiesAudio"]);
         var log = File.ReadAllText(Path.Combine(_dir.Path, "last.log"));

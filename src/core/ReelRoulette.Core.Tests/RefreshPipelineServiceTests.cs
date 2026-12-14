@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -287,7 +288,7 @@ public sealed partial class RefreshPipelineServiceTests
         await File.WriteAllBytesAsync(videoPath, [1, 2, 3]);
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("clip", videoPath)]);
         var state = new ServerStateService();
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(state, scope.RootPath, probes: probes);
         service.SetMediaToolsAvailable();
         probes.SetProbe((_, _) => throw new IOException("Cannot read /media/private/clip.mp4"));
@@ -1202,7 +1203,7 @@ public sealed partial class RefreshPipelineServiceTests
                 ExistingVideo(scope, "unprobed") with { Duration = TimeSpan.FromSeconds(3) },
                 changed with { FileSizeBytes = replaced.Length, LastWriteTimeUtc = replaced.LastWriteTimeUtc }
             ]);
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         service.SetMediaToolsAvailable();
         var probed = new List<string>();
@@ -1248,7 +1249,7 @@ public sealed partial class RefreshPipelineServiceTests
                 WithCurrentProbe(ExistingVideo(scope, "reencoded"), 3),
                 ExistingVideo(scope, "first") with { Duration = TimeSpan.FromSeconds(3) }
             ]);
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         service.SetMediaToolsAvailable();
         probes.SetProbe((path, _) => Task.FromResult<VideoProbe?>(Path.GetFileNameWithoutExtension(path) switch
@@ -1279,7 +1280,7 @@ public sealed partial class RefreshPipelineServiceTests
         };
         CatalogSeed.Write(scope.RootPath, items: [video]);
         File.WriteAllBytes(video.FullPath, [1, 2, 3, 4, 5]);
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         service.SetMediaToolsAvailable(ffmpeg: false);
         probes.SetProbe((_, _) => Task.FromResult<VideoProbe?>(ProbeOf(7)));
@@ -1310,7 +1311,7 @@ public sealed partial class RefreshPipelineServiceTests
                 new SeedItem("photo", Path.Combine(scope.RootPath, "photo.png")) { MediaType = 1 }
             ]);
         var state = new ServerStateService();
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(state, scope.RootPath, probes: probes);
         // Each probe moves the clock on a second, so each video's progress is published.
         var now = DateTimeOffset.UtcNow;
@@ -1416,7 +1417,7 @@ public sealed partial class RefreshPipelineServiceTests
         CatalogSeed.Write(
             scope.RootPath,
             items: [ExistingVideo(scope, "clip") with { Duration = TimeSpan.FromSeconds(1) }, ExistingVideo(scope, "other")]);
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         service.UpdateSettings(new RefreshSettingsUpdateRequest
         {
@@ -2072,7 +2073,7 @@ public sealed partial class RefreshPipelineServiceTests
             scope.RootPath,
             items: [new SeedItem("stored-duration", mediaPath) { Duration = TimeSpan.FromSeconds(1) }]);
 
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         var probeCount = 0;
         probes.SetProbe((_, _) =>
@@ -2095,7 +2096,7 @@ public sealed partial class RefreshPipelineServiceTests
         GenerateTinyVideo(mediaPath);
         CatalogSeed.Write(scope.RootPath, items: [new SeedItem("no-duration", mediaPath)]);
 
-        var probes = new VideoProbeService();
+        var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         var service = CreateService(new ServerStateService(), scope.RootPath, probes: probes);
         var probedPaths = new List<string>();
         probes.SetProbe((path, _) =>
@@ -2414,7 +2415,7 @@ public sealed partial class RefreshPipelineServiceTests
         var host = catalog ?? CatalogOpen.Host(directory);
         var log = new ServerLogService(directory);
         return new RefreshPipelineService(
-            state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), probes ?? new VideoProbeService(), directory);
+            state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), probes ?? new VideoProbeService(NullLogger<VideoProbeService>.Instance), directory);
     }
 
     /// <summary>

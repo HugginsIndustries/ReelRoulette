@@ -60,6 +60,15 @@ const AUDIO_CODEC_TYPES: Record<AudioCodecKey, string> = {
   eac3: 'audio/mp4; codecs="ec-3"'
 };
 
+/**
+ * Firefox gives every frame of a laced Matroska block the block's time, and the path its sound takes into Web Audio, as
+ * Enhanced audio's does, keeps only each block's first frame (`WebMDemuxer.cpp` and `DecodedStream.cpp` in
+ * https://searchfox.org/firefox-main/source/dom/media). No `canPlayType` answer shows it, so the user agent's `Firefox/`
+ * token does; Chrome's says only "like Gecko". Once Firefox plays laced sound whole through Web Audio, the hints claim it
+ * there too, as `TODO.md` says.
+ */
+const LACED_AUDIO_CHOPPED = /\bFirefox\//;
+
 /** The keys whose media type the browser says it plays, "maybe" or "probably", in the order the table lists them. */
 function playable<K extends string>(types: Record<K, string>, canPlayType: CanPlayType): K[] {
   return (Object.keys(types) as K[]).filter((key) => canPlayType(types[key]) !== "");
@@ -67,13 +76,16 @@ function playable<K extends string>(types: Record<K, string>, canPlayType: CanPl
 
 /**
  * What the browser says it plays, as the playback session route takes it: each container, video codec, and audio codec
- * whose media type `canPlayType` doesn't answer with "". A browser that claims too much fails to play a file the server
- * sends it as it is, and one that claims too little has the server remux or transcode a file it could have played.
+ * whose media type `canPlayType` doesn't answer with "", and whether it plays an MKV's laced sound whole, which Firefox
+ * doesn't through Web Audio, so the server streams such a file there whether Enhanced audio is on or not, and turning it
+ * on or off mid-play changes nothing. A browser that claims too much fails to play a file the server sends it as it is,
+ * and one that claims too little has the server remux or transcode a file it could have played.
  */
-export function readPlaybackHints(canPlayType: CanPlayType): PlaybackHints {
+export function readPlaybackHints(canPlayType: CanPlayType, userAgent: string): PlaybackHints {
   return {
     containers: playable(CONTAINER_TYPES, canPlayType),
     videoCodecs: playable(VIDEO_CODEC_TYPES, canPlayType),
-    audioCodecs: playable(AUDIO_CODEC_TYPES, canPlayType)
+    audioCodecs: playable(AUDIO_CODEC_TYPES, canPlayType),
+    playsLacedAudio: !LACED_AUDIO_CHOPPED.test(userAgent)
   };
 }

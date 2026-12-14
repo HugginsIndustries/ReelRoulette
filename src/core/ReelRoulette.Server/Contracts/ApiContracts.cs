@@ -397,6 +397,9 @@ public sealed class PlaybackHints
     public List<string> Containers { get; set; } = [];
     public List<string> VideoCodecs { get; set; } = [];
     public List<string> AudioCodecs { get; set; } = [];
+
+    /// <summary>Whether the browser plays an MKV's or WebM's laced sound whole, which Firefox doesn't through Web Audio.</summary>
+    public bool PlaysLacedAudio { get; set; }
 }
 
 /// <summary>A playback session: how its item plays, and why, and its stream.</summary>

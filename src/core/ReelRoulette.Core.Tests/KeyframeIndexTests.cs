@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using ReelRoulette.Core.Playback;
 using Xunit;
+using static ReelRoulette.Core.Tests.MatroskaBytes;
 
 namespace ReelRoulette.Core.Tests;
 
@@ -211,63 +212,6 @@ public sealed class KeyframeIndexTests(KeyframeClipsFixture clips) : IClassFixtu
 
         return boxes;
     }
-
-    // The EBML and Matroska element IDs the synthetic file uses (RFC 8794 and RFC 9559).
-    private static class Ebml
-    {
-        public const uint Header = 0x1A45DFA3;
-        public const uint DocType = 0x4282;
-        public const uint Crc32 = 0xBF;
-        public const uint Void = 0xEC;
-        public const uint Segment = 0x18538067;
-        public const uint SeekHead = 0x114D9B74;
-        public const uint Seek = 0x4DBB;
-        public const uint SeekId = 0x53AB;
-        public const uint SeekPosition = 0x53AC;
-        public const uint Info = 0x1549A966;
-        public const uint TimestampScale = 0x2AD7B1;
-        public const uint Tracks = 0x1654AE6B;
-        public const uint TrackEntry = 0xAE;
-        public const uint TrackNumber = 0xD7;
-        public const uint TrackType = 0x83;
-        public const uint Cluster = 0x1F43B675;
-        public const uint Cues = 0x1C53BB6B;
-        public const uint CuePoint = 0xBB;
-        public const uint CueTime = 0xB3;
-        public const uint CueTrackPositions = 0xB7;
-        public const uint CueTrack = 0xF7;
-    }
-
-    /// <summary>An element's ID bytes, which keep its marker bit, so its width is its value's.</summary>
-    private static byte[] Id(uint id)
-    {
-        var bytes = new byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, id);
-        return bytes.SkipWhile(octet => octet == 0).ToArray();
-    }
-
-    /// <summary>An element with its data size as an 8-byte variable-size integer.</summary>
-    private static byte[] Element(uint id, params byte[][] children)
-    {
-        var data = children.SelectMany(child => child).ToArray();
-        var size = new byte[8];
-        BinaryPrimitives.WriteUInt64BigEndian(size, (ulong)data.Length);
-        size[0] = 0x01;
-        return [.. Id(id), .. size, .. data];
-    }
-
-    private static byte[] Unsigned(uint id, ulong value)
-    {
-        var data = new byte[8];
-        BinaryPrimitives.WriteUInt64BigEndian(data, value);
-        return Element(id, data);
-    }
-
-    private static byte[] SeekHead(params (uint Id, long Position)[] seeks) =>
-        Element(
-            Ebml.SeekHead,
-            seeks.Select(seek => Element(Ebml.Seek, Element(Ebml.SeekId, Id(seek.Id)), Unsigned(Ebml.SeekPosition, (ulong)seek.Position)))
-                .ToArray());
 
     private static byte[] CuePoint(ulong time, params ulong[] tracks) =>
         Element(

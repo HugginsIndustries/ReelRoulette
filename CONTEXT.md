@@ -333,7 +333,7 @@ ReelRoulette is a thin-client, API-first system:
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
   - They also carry the item's `rating`, in stars from 0.5 to 5 in half-star steps, or null for none.
 - Unified refresh pipeline: stage/status projection, a name sort key stage that fills missing keys and recomputes every key after a key version change, thumbnail generation, a **probe** stage and a **loudness** scan via **ffprobe**/**ffmpeg**, and server-scheduled **auto-refresh**.
-  - The probe stage reads each video's formats and duration with one ffprobe call, and the catalog keeps the fields a playback decision needs with the duration: the container's format, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, transfer, channels, and sample rate, and each subtitle and data stream's codec and tag, without cover art or any stream's tags.
+  - The probe stage reads each video's formats and duration with one ffprobe call, and the catalog keeps the fields a playback decision needs with the duration: the container's format, bit rate, and duration, and each video and audio stream's codec, tag, profile, level, pixel format, size, transfer, channels, and sample rate, and each subtitle and data stream's codec and tag, without cover art or any stream's tags, and whether an MKV's or WebM's first audio track is laced, read from the file itself.
   - It probes each video without a probe result, or whose file's size or write time changed since its result was read, so a video replaced at the same path gets its new duration, and its new thumbnail's frames from it, and the first refresh after the upgrade that added probe results probes every video once.
   - The loudness scan measures integrated loudness and true peak with `ebur128`, one video at a time, stores no value where it measured none, counts a track it measures as digital silence, at the -70 LUFS floor with no peak, as no audio, the same as a file without an audio track, and records the loudness analysis version, so a video with audio scanned under an older version is scanned again.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.
@@ -353,6 +353,7 @@ ReelRoulette is a thin-client, API-first system:
     - A stream copies audio only when it's AAC of at most 5.1, AC-3, E-AC-3, or FLAC, the audio Apple lists for HLS, in every browser. Other audio, such as Opus, MP3, Vorbis, and 7.1 AAC, is encoded as stereo AAC, so a file that would remux transcodes only its audio, with the reason `audioNotCopyable`.
     - Copying the video needs the file's keyframe index, an MKV's or WebM's Cues or an MP4's or MOV's sample table, which the server reads itself, so a file without one, such as an MKV without Cues, transcodes instead.
   - A file with a VobSub subtitle track plays as a remux, or a transcode when a stream can't be copied, even where the browser plays its container and codecs, since Safari hung on MP4s with one; a stream leaves subtitles out.
+  - In Firefox, an MKV or WebM whose first sound track is laced, several frames to a block, as mkvmerge writes it, plays as a stream too, whether Enhanced audio is on or not, since Firefox plays only each block's first frame through Web Audio. The probe reads the lacing from the file's first audio block, since ffprobe doesn't report it.
   - Its rules and the hints' keys are in the playback README, `src/core/ReelRoulette.Core/Playback/README.md`.
   - `POST /api/playback/sessions` starts a playback session with the decision for an item and the browser's hints, and `GET /api/playback/sessions/{playbackSessionId}` reads it again. A direct session's stream is the item's media URL, named by the session's id, and a remux or transcode session's is an HLS playlist beneath it. A session records no play, and it lasts as its media token does.
   - A session names its client's page, the WebUI's tab, and ends the remux and transcode sessions from that page's starts that arrived before it, stopping their conversions, so a device skipping through videos keeps one conversion going, not one for each video. It leaves the page's direct sessions.
@@ -563,7 +564,7 @@ ReelRoulette is a thin-client, API-first system:
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
 - A random pick starts its session once it joins the history, as the last item unloads, and every step through the history, by Next, Previous, autoplay, or a skip, starts a fresh one, each counting its play once its media starts, except while the server runs without a library, when the step plays the entry's kept stream and counts nothing.
 - A session's start waits 20 s at most, longer than the other playback requests' 10 s, since the server may probe the video and read its keyframe index first.
-- The first session start of a page sends the browser's hints, read from `canPlayType`, and relays them once in a `playback=playback-hints` line, as the contract's keys, or `none`.
+- The first session start of a page sends the browser's hints, its container and codec keys read from `canPlayType` and its `playsLacedAudio` flag, false in Firefox, by its user agent, and relays them once in a `playback=playback-hints` line, as the contract's keys, or `none`, and the flag.
 - Each session start names the browser's client id and the tab's session id, as the event stream does.
 - A remux or transcode session's HLS playlist plays as the video's source where `canPlayType("application/vnd.apple.mpegurl")` says the browser plays HLS, as Safari does, and through hls.js's light build elsewhere, such as Firefox (`src/playback/videoSource.ts`, `src/playback/hlsStream.ts`).
   - hls.js is a chunk of its own, loaded the first time a page's session start answers a stream that needs it, before that stream plays. A chunk that doesn't load fails the start, as one the server doesn't answer does, with a `playback=hls-load-failed` line.
@@ -869,12 +870,18 @@ ReelRoulette is a thin-client, API-first system:
 #### Enhanced audio
 
 - Enhanced audio, on by default, plays the player's sound through a Web Audio gain stage on every device: from `createMediaElementSource` through:
+  - The fold, an `AudioWorkletNode` that folds 7.1 sound into stereo, as described below.
   - Loudness normalization's `GainNode`.
   - Compression's compressor (`DynamicsCompressorNode`) and a `GainNode` after it that takes back Web Audio's makeup gain and applies compression's own.
   - A limiter (`DynamicsCompressorNode` at a −1 dB threshold, a ratio of 20, no knee, and its fastest attack).
   - A `GainNode` that takes back the limiter's makeup gain, 0.57 dB by Web Audio's formula, so sound under the threshold passes as it is.
   - The volume's `GainNode`.
 - Compression and the limiter stay in the chain whenever the stage runs, compression and normalization off included.
+- The fold folds 7.1 sound into stereo, and passes sound with fewer channels on to Web Audio's own fold, which folds up to 5.1:
+  - Its output takes each block's channel count from its input, so one element plays mono, stereo, 5.1, and 7.1 videos in turn.
+  - 7.1 folds into channels 0 and 1, with the center into both sides and each surround pair into its sides, all at −3 dB (0.7071, the gain Web Audio's 5.1 fold gives the center and surrounds), and the LFE dropped, as Web Audio's 5.1 fold drops it. The other six channels are silent, so the compressor's discrete fold of 8 channels, which keeps the first two, keeps the fold.
+  - Its module loads while the context resumes, and the video joins the chain through it once both are done. A module that fails to load leaves the stage running without the fold, as over plain HTTP, relaying `audio=surround-fold-unavailable`.
+  - Web Audio offers worklets only in a secure context, HTTPS or localhost, so over plain HTTP the stage runs without the fold, relaying `audio=surround-fold-unavailable`, and 7.1 sound keeps only its front pair there.
 - The volume's gain sets the volume and Mute relative to the system volume, so iPhone and iPad, where Apple documents a media element's volume as read-only, get an in-app volume too.
 - The stage starts on the first tap's `pointerup` or the first key, since a touch's `pointerdown` carries no user activation, and relays `audio=gain-stage-started` to `last.log`.
   - Until then, and with Enhanced audio off, the sound plays directly at the element's own volume and mute.

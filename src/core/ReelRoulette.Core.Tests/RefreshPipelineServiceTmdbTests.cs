@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using System.Text.Json.Nodes;
 using ReelRoulette.Core.Library;
@@ -230,7 +231,7 @@ public sealed partial class RefreshPipelineServiceTests
             host,
             log,
             TmdbTestSupport.Service(host, settings, state, log, tmdb, new TestClock(TmdbNow)),
-            new VideoProbeService(),
+            new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             scope.RootPath);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
         return refresh;

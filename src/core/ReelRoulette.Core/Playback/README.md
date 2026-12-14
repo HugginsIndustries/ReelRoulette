@@ -11,24 +11,31 @@ How the server decides the way each item plays in a browser, how it writes and s
   - a first video or audio stream whose codec isn't among the hints transcodes;
   - a container that isn't among them remuxes;
   - a file with a VobSub subtitle track (ffprobe's `dvd_subtitle`) remuxes, since Safari hung on MP4s with one, loading nothing and reporting no error, and a stream leaves subtitles out;
+  - a file whose first audio track is laced (`VideoProbe.FirstAudioLaced`) remuxes for a browser whose hints don't claim `PlaysLacedAudio`, as Firefox's don't, since Firefox gives every frame of a laced block the block's time and its path into Web Audio keeps only the first, while a stream's fragmented MP4 times each frame;
   - anything else plays directly.
 - Direct playback is progressive, and a remux or transcode is HLS with fMP4 segments.
-- A remux copies both streams, and a transcode copies the one the browser decodes when a stream copies it (`PlaybackMediaKeys.CopiesIntoHls`), so a container the browser doesn't play, or a VobSub track, transcodes when either stream can't be copied.
+- A remux copies both streams, and a transcode copies the one the browser decodes when a stream copies it (`PlaybackMediaKeys.CopiesIntoHls`), so a container the browser doesn't play, a VobSub track, or laced sound transcodes when either stream can't be copied.
   - A stream copies video whose codec fMP4 holds, and only the audio `docs/design.md`'s A stream copies only audio every browser plays says, the same for every browser.
   - When only the audio keeps such a file from a remux, the decision's reason is `audioNotCopyable`, not the container's or the track's, since that's why it transcodes.
 - The probe keeps every video, audio, subtitle, and data stream ffprobe names a codec for, with only its kind, codec, and tag for a subtitle or data stream, and no stream's tags or titles.
   - Copying the video also needs a keyframe index the server reads, since a stream copy can cut only at keyframes: an MKV's or WebM's Cues, or an MP4's or MOV's sample table (`PlaybackMediaKeys.KeepsKeyframeIndex`).
   - `PlaybackDecisionService` reads it (`KeyframeIndex`) when a decision copies the video, within 10 s, with a few small reads, even over a network share, and decides again without copying the video when it can't, such as for an MKV without Cues.
-- The hints are three sets of fixed keys (`PlaybackMediaKeys`, whose comments say how a probe is keyed): containers played as one file, and video and audio codecs decoded in MP4.
+- The hints are three sets of fixed keys (`PlaybackMediaKeys`, whose comments say how a probe is keyed), containers played as one file, and video and audio codecs decoded in MP4, and the `PlaysLacedAudio` flag, whether the browser plays laced Matroska sound whole.
   - A codec or container without a key transcodes or remuxes.
   - An MP4 whose HEVC is tagged `hev1` has no container key, so it remuxes, which tags it `hvc1`.
   - The decision takes the file's extension too, never its path, since ffprobe names MP4 and MOV alike, and MKV and WebM alike.
 
 ## Keyframe index
 
-- `KeyframeIndex` reads the first video track's keyframe times from the container's own index, never the media data: `MatroskaCues` follows the SeekHead to the Cues, and `Mp4SampleTable` reads the `moov`'s sample table through `Mp4Boxes`.
+- `KeyframeIndex` reads the first video track's keyframe times from the container's own index, never the media data: `MatroskaReader` follows the SeekHead to the Cues, and `Mp4SampleTable` reads the `moov`'s sample table through `Mp4Boxes`.
 - Times are presentation times relative to the first keyframe, composition offsets included, so an open GOP's keyframes show where ffmpeg's do.
 - A file without an index it reads gives none, rather than an empty list, so it transcodes.
+
+## Audio lacing
+
+- `MatroskaReader` also reads whether an MKV's or WebM's first audio track is laced, several frames to a block, as mkvmerge writes audio by default, since ffprobe doesn't say. `VideoProbeService` reads it after ffprobe, and the probe keeps it as `FirstAudioLaced`.
+- It reads only that track's first block's flags: from the first Cluster, it enters Clusters and BlockGroups and steps over everything else by its size, reads each block's track number and steps over other tracks' blocks by their sizes, and gives up 16 MB past the first Cluster.
+- In every laced MKV of a 540-MKV library, the first audio block was laced and started within 717 KB of the file's start (measured 2026-12-13 on the developer's desktop, reading each file's start from a network share), so one block answers for the file.
 
 ## Streams
 
@@ -84,7 +91,7 @@ How the server decides the way each item plays in a browser, how it writes and s
   - A raised limit gives waiting requests their slots at once, and a lowered one stops no run but gives no slot out until fewer are taken.
   - Each wait is a `last.log` entry (`playback.stream`, `Queue`), with the slots taken and the limit, and a run that waited gives how long in its `Start` entry.
 - `last.log` also records, without a file name or path:
-  - each request on a stream, once its response ends (`Request`): the part asked for, `playlist`, `init`, or `segment` with its index, the request's `Range` header, if any, the outcome (`ready`, `notFound`, `failed`, or `cancelled` for one the player gave up on before its answer), how long the answer took, the bytes sent, whether the response went out whole, how long the request took in all, and where the session's run started. The routes log it through `PlaybackStreamService.StartRequest`, so the bytes are what the response really sent.
+  - each request on a stream, once its response ends (`Request`): the part asked for, `playlist`, `init`, or `segment` with its index, the request's `Range` header, if any, the outcome (`ready`, `notFound`, `failed`, or `cancelled` for one the player gave up on before its answer), how long the answer took, the bytes sent, whether the response went out whole, how long the request took in all, and where the session's run started. The routes log it through `PlaybackStreamService.StartRequest` once the response ends, aborted included, with the bytes `FileRangeStream` read for it, so the bytes are what the response really sent.
   - each run whose ffmpeg ends on its own (`End`), with its exit code and the last segment it wrote any of, but not one the server stopped, as one replaced or ended with its session.
   - each run that copies the video and stops far enough ahead (`Pause`), with where it started, the last segment it wrote whole, and the newest segment asked of it.
 - A page plays one video at a time, so a session from a page, the client's `sessionId`, ends that page's earlier remux and transcode sessions as it starts (`PlaybackSessionService`), and stops their runs, whatever its own mode.

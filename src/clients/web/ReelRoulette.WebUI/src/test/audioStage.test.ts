@@ -61,6 +61,14 @@ interface FakeParam {
   calls: GainCall[];
 }
 
+/** The fold the fake context built, which only connects onward. */
+interface FakeFold {
+  kind: "fold";
+  next: unknown;
+}
+
+type FakeNode = FakeGain | FakeCompressor | FakeFold;
+
 /** A compressor the fake context built, the limiter or compression's, with its settings. */
 interface FakeCompressor {
   kind: "compressor";
@@ -92,30 +100,57 @@ function fakeParam(initial: number): FakeParam & { setTargetAtTime(value: number
 }
 
 /**
- * A stand-in for Web Audio's context: it records the elements it routes, the nodes it builds and how they connect, and
- * each change to a gain. `calls` and `level` are the volume's gain's, the last before the speakers.
+ * How the fold's module loads: at once, by failing, only once the test lets it (`loadModule`), or not at all, as a page
+ * over plain HTTP has no worklets.
  */
-function fakeContext(options: { refuse?: boolean } = {}) {
+type ModuleLoad = "loads" | "fails" | "waits" | "none";
+
+/**
+ * A stand-in for Web Audio's context: it records the elements it routes, the nodes it builds and how they connect, the
+ * modules it loads, and each change to a gain. `calls` and `level` are the volume's gain's, the last before the
+ * speakers.
+ */
+function fakeContext(options: { refuse?: boolean; module?: ModuleLoad } = {}) {
   const destination = { kind: "destination" };
-  const nodes: Array<FakeGain | FakeCompressor> = [];
+  const nodes: FakeNode[] = [];
   const source = { next: null as unknown };
+  const moduleLoad = options.module ?? "loads";
+  let loadModule = () => {};
+  const audioWorklet = {
+    modules: [] as string[],
+    addModule(moduleUrl: string) {
+      audioWorklet.modules.push(moduleUrl);
+      if (moduleLoad === "fails") return Promise.reject(new DOMException("Module failed", "AbortError"));
+      if (moduleLoad === "waits") return new Promise<void>((resolve) => (loadModule = resolve));
+      return Promise.resolve();
+    }
+  };
   const context = {
     state: "suspended",
     currentTime: 0,
     destination,
     routed: [] as unknown[],
     resumes: 0,
+    audioWorklet: moduleLoad === "none" ? undefined : audioWorklet,
+    /** The modules the stage loaded. */
+    modules: audioWorklet.modules,
+    /** Lets a module that waits finish loading. */
+    loadModule: () => loadModule(),
     /** The nodes from the routed video to the speakers, in order. */
-    chain(): Array<FakeGain | FakeCompressor> {
-      const chain: Array<FakeGain | FakeCompressor> = [];
-      for (let node = source.next as FakeGain | FakeCompressor | null; node && node !== (destination as unknown); node = node.next as FakeGain | FakeCompressor | null) {
+    chain(): FakeNode[] {
+      const chain: FakeNode[] = [];
+      for (let node = source.next as FakeNode | null; node && node !== (destination as unknown); node = node.next as FakeNode | null) {
         chain.push(node);
       }
       return chain;
     },
-    /** Loudness normalization's gain, the first after the video. */
+    /** The folds the stage built. */
+    get folds(): FakeFold[] {
+      return nodes.filter((node): node is FakeFold => node.kind === "fold");
+    },
+    /** Loudness normalization's gain, the chain's first gain. */
     get normalization(): FakeGain {
-      return source.next as FakeGain;
+      return nodes.find((node): node is FakeGain => node.kind === "gain")!;
     },
     get volume(): FakeGain {
       return nodes.find((node): node is FakeGain => node.kind === "gain" && node.next === destination)!;
@@ -161,6 +196,15 @@ function fakeContext(options: { refuse?: boolean } = {}) {
       nodes.push(node);
       return node;
     },
+    createFold() {
+      const node: FakeFold & { connect(next: unknown): unknown } = {
+        kind: "fold",
+        next: null,
+        connect: (next: unknown) => (node.next = next)
+      };
+      nodes.push(node);
+      return node;
+    },
     createDynamicsCompressor() {
       // Web Audio's defaults, which the limiter and compression's compressor must not keep.
       const node: FakeCompressor & { connect(next: unknown): unknown } = {
@@ -194,6 +238,7 @@ function setup(
     turnOff?: boolean;
     normalizationGainDb?: number;
     compressor?: CompressorSetting;
+    module?: ModuleLoad;
   } = {}
 ) {
   const kept = new Map(Object.entries(options.saved ?? {}));
@@ -222,10 +267,11 @@ function setup(
     volumeReadOnly: options.volumeReadOnly ?? false,
     createContext() {
       if (options.unavailable) throw new Error("Web Audio is unavailable");
-      const context = fakeContext({ refuse: options.refuse });
+      const context = fakeContext({ refuse: options.refuse, module: options.module });
       contexts.push(context);
       return context as unknown as GainStageContext;
     },
+    createFold: (context) => (context as unknown as ReturnType<typeof fakeContext>).createFold(),
     activation
   });
   profile.take();
@@ -244,10 +290,14 @@ function setup(
     renewals: () => renewals,
     async tap(type: "pointerdown" | "pointerup" | "keydown" = "pointerup") {
       activation.dispatchEvent(new Event(type));
-      await Promise.resolve();
-      await Promise.resolve();
+      await settle();
     }
   };
+}
+
+/** Lets the promises a start waits on, the context's resume and the fold's module, settle. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
 afterEach(() => {
@@ -470,31 +520,84 @@ describe("createAudioStage", () => {
 });
 
 /**
- * The gain stage's chain: normalization's gain, compression's compressor and the gain after it, the limiter, the gain
- * taking back its makeup, and the volume's gain.
+ * The gain stage's chain: the fold, normalization's gain, compression's compressor and the gain after it, the limiter,
+ * the gain taking back its makeup, and the volume's gain.
  */
-const CHAIN = ["gain", "compressor", "gain", "compressor", "gain", "gain"];
+const CHAIN = ["fold", "gain", "compressor", "gain", "compressor", "gain", "gain"];
+/** The chain without the fold, as a page with no worklets runs it. */
+const CHAIN_WITHOUT_FOLD = CHAIN.slice(1);
 
 describe("loudness normalization's chain", () => {
   const glide = (level: number): GainCall => ["glide", level, GAIN_GLIDE_SECONDS];
   const gain = (db: number) => Math.pow(10, db / 20);
 
-  it("runs from the video through normalization's gain, compression, the limiter at the ceiling, and the gain that takes back its makeup, to the volume's gain", async () => {
+  it("runs from the video through the fold, normalization's gain, compression, the limiter at the ceiling, and the gain that takes back its makeup, to the volume's gain", async () => {
     const page = setup({ normalizationGainDb: -6 });
     await page.tap();
     const context = page.contexts[0]!;
     const chain = context.chain();
     expect(chain.map((node) => node.kind)).toEqual(CHAIN);
-    expect(chain[0]).toBe(context.normalization);
-    expect(chain[5]).toBe(context.volume);
+    expect(context.modules).toHaveLength(1);
+    expect(chain[1]).toBe(context.normalization);
+    expect(chain[6]).toBe(context.volume);
     expect(context.volume.next).toBe(context.destination);
 
-    const limiter = chain[3] as FakeCompressor;
+    const limiter = chain[4] as FakeCompressor;
     expect([limiter.threshold.value, limiter.knee.value, limiter.ratio.value, limiter.attack.value]).toEqual([-1, 0, 20, 0]);
     // Web Audio's makeup gain for that curve: the inverse of its gain at full scale, -0.95 dB, to the power 0.6.
     expect(LIMITER_MAKEUP_DB).toBeCloseTo(0.57, 9);
-    expect((chain[4] as FakeGain).calls).toEqual([["set", gain(-LIMITER_MAKEUP_DB)]]);
+    expect((chain[5] as FakeGain).calls).toEqual([["set", gain(-LIMITER_MAKEUP_DB)]]);
     expect(context.normalization.calls).toEqual([["set", gain(-6)]]);
+  });
+
+  it("joins the video to the chain through the fold only once both the context and the fold's module are ready, silent until then", async () => {
+    const page = setup({ module: "waits" });
+    await page.tap();
+    const context = page.contexts[0]!;
+    // The tap started the context, and the module is loading: the video is routed, but reaches nothing yet.
+    expect(context.routed).toEqual([page.video]);
+    expect([context.resumes, context.modules.length]).toEqual([1, 1]);
+    expect(context.chain()).toEqual([]);
+    expect(page.audio.running.value).toBe(false);
+    expect(page.relayed).toEqual([]);
+
+    context.loadModule();
+    await settle();
+    expect(context.chain().map((node) => node.kind)).toEqual(CHAIN);
+    expect(page.audio.running.value).toBe(true);
+    expect(page.relayed).toEqual(["audio=gain-stage-started"]);
+  });
+
+  it("builds nothing more for a gain stage closed while its fold's module loads", async () => {
+    const page = setup({ module: "waits" });
+    await page.tap();
+    page.audio.setEnhanced(false);
+    const context = page.contexts[0]!;
+    context.loadModule();
+    await settle();
+    expect([context.state, context.folds.length, context.chain().length]).toEqual(["closed", 0, 0]);
+    expect(page.audio.running.value).toBe(false);
+    expect(page.relayed).toEqual([]);
+  });
+
+  it("runs without the fold when the fold's module can't load, as where there are no worklets, keeping the rest", async () => {
+    const page = setup({ module: "fails" });
+    await page.tap();
+    const context = page.contexts[0]!;
+    expect(context.chain().map((node) => node.kind)).toEqual(CHAIN_WITHOUT_FOLD);
+    expect([context.state, page.audio.running.value]).toEqual(["running", true]);
+    expect(page.relayed).toEqual(["audio=surround-fold-unavailable", "audio=gain-stage-started"]);
+    expect(page.notices).toEqual([]);
+  });
+
+  it("runs without the fold where there are no worklets, as over plain HTTP, and says so in last.log", async () => {
+    const page = setup({ module: "none" });
+    await page.tap();
+    const context = page.contexts[0]!;
+    expect(context.chain().map((node) => node.kind)).toEqual(CHAIN_WITHOUT_FOLD);
+    expect(page.audio.running.value).toBe(true);
+    expect(page.relayed).toEqual(["audio=surround-fold-unavailable", "audio=gain-stage-started"]);
+    expect(page.notices).toEqual([]);
   });
 
   it("keeps the limiter in the chain with normalization off, at no gain", async () => {
@@ -553,7 +656,7 @@ describe("Compression", () => {
   /** Compression's compressor and the gain after it, in the newest gain stage. */
   function compression(page: ReturnType<typeof setup>): { compressor: FakeCompressor; gain: FakeGain } {
     const chain = page.contexts.at(-1)!.chain();
-    return { compressor: chain[1] as FakeCompressor, gain: chain[2] as FakeGain };
+    return { compressor: chain[2] as FakeCompressor, gain: chain[3] as FakeGain };
   }
 
   function params(compressor: FakeCompressor): FakeParam[] {
@@ -577,7 +680,7 @@ describe("Compression", () => {
         expect(setOnce(compressor), label).toBe(true);
         // On, the gain takes back Web Audio's makeup and applies the strength's own; off, it applies none.
         expect(gain.calls, label).toEqual([["set", on ? level(compressionGainDb(MEDIUM)) : 1]]);
-        const limiter = chain[3] as FakeCompressor;
+        const limiter = chain[4] as FakeCompressor;
         expect([limiter.threshold.value, limiter.knee.value, limiter.ratio.value, limiter.attack.value], label).toEqual([-1, 0, 20, 0]);
       }
     }

@@ -484,6 +484,7 @@ export const REASON_TEXT: Readonly<Record<PlaybackDecisionReason, string | null>
   audioCodecNotPlayable: "audio codec not playable",
   containerNotPlayable: "container not playable",
   subtitleTrackNotPlayable: "subtitle track not playable",
+  lacedAudioNotPlayable: "laced audio not playable",
   audioNotCopyable: "audio not copyable"
 };
 

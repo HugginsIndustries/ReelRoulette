@@ -74,31 +74,15 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
   - WebKit has open bugs on it: [221334](https://bugs.webkit.org/show_bug.cgi?id=221334), where sound through Web Audio is delayed and out of sync with the video, and [301824](https://bugs.webkit.org/show_bug.cgi?id=301824), where media through Web Audio isn't kept in sync.
   - Ruled out: the server sends the original file and answers range requests correctly, and a loop fetches nothing new (measured). Nothing in the WebUI seeks, pauses, or changes the gain when the browser's own loop wraps.
 
-### Surround sound is choppy in Firefox with Enhanced audio on
+### 7.1 sound loses its dialogue with Enhanced audio on over plain HTTP
 
-- **What goes wrong**: In Firefox, with Enhanced audio on, a video whose sound is 7.1 AAC, 5.1 HE-AAC, or 5.1 Opus plays with very choppy sound, while its picture plays fine (measured, in Firefox 162 on Linux, with three MKV films played directly).
-- **How to make it happen**: In Firefox on Linux, with Enhanced audio on, play a video whose first sound track is 7.1 AAC, 5.1 HE-AAC, or 5.1 Opus.
-- **How much it matters**: Moderate for the films it hits: about 11 in the library by their file names' tags, 4 tagged 7.1 and 7 with surround Opus (measured, on a copy of the catalog). Films with 5.1 HE-AAC sound aren't in that count, since their tags say only AAC 5.1, so more are hit (inferred). The workaround is to turn Enhanced audio off, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile.
-- **Since**: v0.15.0, whose WebUI added Enhanced audio (inferred: the gain stage hasn't changed since).
-- **Where**:
-  - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` routes the video's sound through Web Audio with `createMediaElementSource`, into gains, a compressor, a limiter, and more gains, each at its default channel settings.
-  - The chain only mixes, which can't create gaps (inferred), so the cause may be in how Firefox decodes multichannel sound and hands it to Web Audio (inferred).
-  - One path in the chain could chop: Firefox's compressor rebuilds itself, resetting its look-ahead, whenever its input's channel count changes ([DynamicsCompressorNode.cpp](https://searchfox.org/firefox-main/source/dom/media/webaudio/DynamicsCompressorNode.cpp)), though nothing was found that changes it for these videos.
-  - Short plays of five videos with 5.1 AAC sound, one of them HE-AAC, brought no complaint (measured, a few seconds each), but a longer play of a film with 5.1 HE-AAC sound was choppy (measured), so those plays were too short to tell whether 5.1 AAC is affected.
-  - No public Mozilla bug matches.
-- **Intended fix**: Enhanced Audio for Surround Sound finds the cause with a headless Firefox test, then fixes it where the test places it.
-
-### 7.1 sound loses its dialogue with Enhanced audio on
-
-- **What goes wrong**: With Enhanced audio on, a video with 7.1 sound plays only its front left and right channels, dropping its center, which carries the dialogue, its surrounds, and its LFE (inferred, from the Web Audio spec and Firefox's source).
-- **How to make it happen**: With Enhanced audio on, play a video with 7.1 sound that the browser plays directly, as Firefox plays an MKV with 7.1 AAC. 5.1 sound folds into stereo properly, its center included.
-- **How much it matters**: Moderate for those films, whose dialogue goes missing or faint: about 4 in the library are tagged 7.1 by their file names (measured, on a copy of the catalog). The workaround is to turn Enhanced audio off.
+- **What goes wrong**: Over plain HTTP, with Enhanced audio on, a video with 7.1 sound plays only its front left and right channels, dropping its center, which carries the dialogue, its surrounds, and its LFE (inferred, from the Web Audio spec and Firefox's source).
+- **How to make it happen**: Open ReelRoulette from another device over plain HTTP, such as `http://<server>:45123`, and with Enhanced audio on, play a video with 7.1 sound that the browser plays directly, as Chrome on Android plays an MKV with 7.1 AAC (inferred).
+- **How much it matters**: Moderate for those films, whose dialogue goes missing or faint: about 4 in the library are tagged 7.1 by their file names (measured, on a copy of the catalog). The phone and the iPad reach the server over plain HTTP (measured, in the server's log), though Safari plays MKVs through streams, which carry 7.1 as stereo. The workaround is to open ReelRoulette over HTTPS, as the README's Tailscale Serve setup does, or to turn Enhanced audio off.
 - **Since**: v0.15.0, whose WebUI added Enhanced audio.
 - **Where**:
-  - The chain's first `DynamicsCompressorNode` folds its input into stereo, since Web Audio fixes its channel count at 2, clamped-max, with the speakers interpretation ([Web Audio spec](https://www.w3.org/TR/webaudio/#DynamicsCompressorNode)).
-  - The speakers interpretation defines folds only for 1, 2, 4, and 6 channels, and falls back to discrete for any other count, which keeps the first two channels and drops the rest ([Web Audio spec](https://www.w3.org/TR/webaudio/#enumdef-channelinterpretation)).
-  - Firefox's `AudioChannelsDownMix` keeps only the first two channels of more than six (inferred, from a summary of [AudioChannelFormat.h](https://searchfox.org/firefox-main/source/dom/media/AudioChannelFormat.h)).
-- **Intended fix**: Enhanced Audio for Surround Sound folds 7.1 into stereo at the head of the chain.
+  - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` runs the gain stage without the fold where the context has no `audioWorklet`, which is `[SecureContext]` in the [Web Audio spec](https://webaudio.github.io/web-audio-api/), [Gecko](https://searchfox.org/mozilla-central/source/dom/webidl/BaseAudioContext.webidl), and [WebKit](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/Modules/webaudio/BaseAudioContext.idl).
+  - Without the fold, the chain's first `DynamicsCompressorNode` folds its input into stereo with the speakers interpretation, which defines folds only for 1, 2, 4, and 6 channels and falls back to discrete for 8, keeping the first two ([Web Audio spec](https://www.w3.org/TR/webaudio/#enumdef-channelinterpretation)).
 
 ## Server
 
