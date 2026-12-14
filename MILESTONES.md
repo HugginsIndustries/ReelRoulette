@@ -10,29 +10,37 @@ Let the server choose how each video plays per session, count a play once enough
 
 - **Status**: ⏳ Planned
 - **Goal**: A play counts only once enough of it has been watched, so skipping through random picks records no play for each skipped file.
+- **Design**: `docs/design.md`'s A play counts once it's watched to its end window.
 
-#### Open questions
+#### Decisions
 
-- When a skipped play counts, as `docs/design.md`'s open question of that name says: the share watched that counts, and how it applies to photos and short clips.
+- A video counts once it reaches its end window, the resume settings' `endWindowPercent`, the same point where its saved place clears, so one setting decides both.
+- The end window applies to every video, a video shorter than the resume settings' minimum length included, and while resuming is off.
+- A photo counts once it has shown for the profile's Advance after time, whether autoplay is on or not.
+- A play still counts at most once, so a loop, a recovery, a retry, or a reload's reopen continues the same play.
+- Advance after, in the Settings tab's Playback section, and End window, in the admin section's Resume settings, each get a hint saying they decide when a play counts, in the hint style their sections already use.
 
 #### Scope
 
-- The WebUI records a play through `POST /api/record-playback` once the share this milestone settles has played, rather than once its media starts, and a file skipped before then records none.
-- `docs/design.md`'s "A play counts once its media starts" becomes the settled rule, and `CONTEXT.md` and `README.md` describe it.
+- The WebUI records a play through `POST /api/record-playback` once the video reaches its end window or the photo has shown for its Advance after time, rather than once its media starts, and a file skipped before then records none.
+- The two settings' hints.
+- `CONTEXT.md` and `README.md` describe when a play counts, replacing "A play counts once its media starts" (`CONTEXT.md`'s Playback), and the comment in `PlaybackSessionRouteTests.cs` that cites the old rule follows.
 
 #### Traps
 
 - The WebUI records each attempt's one play once its media starts, through `mediaStarted` and `uncountedPlay` in `src/clients/web/ReelRoulette.WebUI/src/playback/player.ts`, and a reload's reopen records none.
 - Shuffle's Remember plays for keeps a profile's recent picks as each pick is made, apart from recorded plays, while Favor less played weighs files by their play counts (`CONTEXT.md`'s Randomization).
-- The resume windows are server settings in `core-settings.json`'s `resume` group, by share of a video and with a minimum length, which a share-based rule could follow.
-- A photo has no share played: it shows for the photo timer's length, or until it's skipped.
+- The resume settings are server settings in `core-settings.json`'s `resume` group, read through `GET /api/resume/settings`, and the server applies the end window to a resume save (`CONTEXT.md`'s resume bullets), so where the WebUI learns the end window, and how a changed setting reaches an open page, is for the plan to settle.
+- With autoplay off a photo stays until it's left, so it needs its own count of the Advance after time.
+- A seek into the end window reaches it as playing into it does, as a resume save there counts the video finished.
 
 #### Acceptance
 
-- A video skipped before the settled share records no play, and one watched past it records one, in WebUI player tests.
-- Photos and short clips follow the settled rule, in WebUI player tests.
+- A video left before its end window records no play, and one that reaches it records one, a video shorter than the minimum length and one played while resuming is off included, in WebUI player tests.
+- A photo left before its Advance after time records no play, and one shown that long records one, with autoplay on and off, in WebUI player tests.
+- A loop, a recovery, and a reload's reopen record no second play, in WebUI player tests.
 - `npm run verify` passes.
-- Spot check: skip through a few random picks, then watch one past the settled share, and check their plays in the Info tab.
+- Spot check: skip through a few random picks, then watch one to its end, and check their plays in the Info tab.
 
 ### M15h - Playback History
 

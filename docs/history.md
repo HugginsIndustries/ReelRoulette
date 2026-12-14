@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-13
 
+### Docs: Settle when a play counts
+
+- Play Recording by Share Watched's open question is settled: a video counts once it reaches its end window, where resuming already counts it finished, so one setting decides both ("option 1 i think makes sense, then it's consistent").
+- The developer extended it to short videos, which keep no place ("ignoring the minimum duration for storing progress"), and to photos with autoplay off, which count once shown for the Advance after time.
+- Advance after gets a hint that it decides when a photo counts (the developer's: "maybe that should be noted next to the setting"), and End window, in the admin section's Resume settings, one that it decides when a video counts.
+
 ### Docs: Pull play recording and history into v0.17.0
 
 - The developer's own script, outside the repo, brings Plex ratings and plays over through the API, and is ready to send each Plex play with the date it was played; the catalog kept only a play count and last played per item, with no per-play history.
