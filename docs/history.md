@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-13
 
+### Chore: Clear the WebUI's npm audit findings in its dev tools
+
+- `ws`, which happy-dom brings in for the tests, moved from 8.22.0 to 8.23.2, past GHSA-37g9-w4hg-h9qr; only the lock file changed.
+- The `minimatch` override moved from `^10.2.5` to `^11.0.8` (11.0.13 installed), since no fixed 10.x exists for GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4; the `brace-expansion` override went, since minimatch 11 requires the same version, and the `js-yaml` override stays, since without it openapi-core's pinned js-yaml 4.2.0 returns with three high-severity advisories.
+- @redocly/openapi-core 1.x calls `minimatch` only when it fetches a spec from a URL, which the contract generator never does, so the generated types are unchanged; `npm audit` reports 0, and the built WebUI is the same.
+
 ### Test: Read ffprobe's output as JSON in the Core tests, so the Dolby audio remux test passes on CI's ffmpeg
 
 - After WebUI Playback Cutover and Format Resilience landed, CI failed on Linux and Windows in the AC-3 and E-AC-3 remux test: ffprobe 8.0's and 9.0's CSV writer leaves a trailing comma where a stream or packet has side data, which the desktop's 9.1 doesn't, so every ffprobe read in the tests now reads JSON, as the server's probe already did.
