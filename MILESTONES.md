@@ -4,7 +4,379 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.17.0 — Playback Sessions and History
 
-Let the server choose how each video plays per session, count a play once enough is watched, and keep every play with its date.
+Let the server choose how each video plays per session, count a play once enough is watched, keep every play, and queue and save playlists.
+
+### M15i - Queue
+
+- **Status**: ⏳ Planned
+- **Goal**: The Next and Previous history becomes a queue that the Queue tab shows and edits, that the Library adds to without playing, and that Stop and reloads keep.
+- **Design**: The queue is the Next and Previous history, Items join the queue from the Library, The queue lasts its tab, Stop ends playback, A reload picks up where the page was, A video played again resumes where it was left, and Each device keeps its own layout.
+
+#### Decisions
+
+- The store's history becomes the queue: a list of entries, each with a key unique within the page, since an item can be queued twice, and an index, the playing entry's, or with nothing playing, the entry last played.
+- `history`, `historyIndex`, `appendHistory`, `insertHistory`, `stepHistory`, and `clearHistory` are renamed to queue terms through their callers and tests, since their meaning changes.
+- An entry holds what its row shows: the item id, file name, title, media type, duration, and thumbnail version when known. A play takes its item from its session's answer as the playing item and refreshes its entry from it, so a queued entry needs nothing more to play, and entries no longer share objects with the playing item.
+- Every queued entry plays as a step through Next does: a fresh session that resumes a video where it was left.
+- Play behavior keeps its meaning, by position: Insert plays the item right after the playing entry, ahead of what's queued, and Jump plays it at the end, after everything queued, which it then passes.
+- `POST /api/library/items` reads the details of named items, in the Library's sort or in the order named. It serves a selection's Play next and Add to queue, the queue's restore after a reload, and Playlists' loads.
+- The queue is kept through a reload as its item ids, with the playing entry's index, in a sessionStorage entry of its own beside `rr_reload`, so a queue too big to store never costs the reload its playing place.
+- The Queue tab sets no unsaved-changes dot and holds no reload, since its edits apply at once and survive both a reload and a profile switch.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | `POST /api/library/items`, the generated WebUI types, and `docs/api.md`. |
+| Server | ⏳ Planned | The items read, in the Library's sort or the order named. |
+| Queue model | ⏳ Planned | The store's queue and its edits, the player's callers, Stop keeping the queue, and the reload keeping it. |
+| Library menus | ⏳ Planned | Play next and Add to queue for a tile and for a selection. |
+| Queue tab | ⏳ Planned | The Queue tab and its list: thumbnails, a tap to play, drag, remove, and Clear. |
+
+#### Contract slice
+
+**Scope**
+
+- `POST /api/library/items` (`{ itemIds, sortMode?, sortDescending? }`) answers `{ items }`, each a `LibraryProjectionItem` with the list query's thumbnail fields, once per item.
+  - With `sortMode`, they come in that sort and `sortDescending`, with the list query's ties; without it, in the order each was first named.
+  - Ids the library doesn't have, and items in disabled sources, are left out, as the list query leaves them out.
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the route.
+
+**Traps**
+
+- `POST /api/library/item` reads one item, without the thumbnail fields or a resume position, and `POST /api/library/query-ids` answers ids in no order (`shared/api/openapi.yaml`).
+- `OpenApiRouteContractTests` fails on any mapped route missing from the spec.
+- A whole-library selection of the developer's ~49k items would answer about 30 MB of JSON, at the ~600 characters a playing item measured as JSON (inferred).
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the route, in `OpenApiRouteContractTests` and the WebUI's contract checks.
+- `docs/api.md` documents it, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Server slice
+
+**Scope**
+
+- The route reads the named items with their thumbnail fields, as the list query enriches its items (`enrichItems` in `LibraryOperationsService.cs`), and sorts them with the list query's sort and ties when asked.
+- Each request writes one `Library items` line to `last.log` with how many ids it named, how many it found, and its elapsed time.
+
+**Traps**
+
+- The list query's sort and ties live in Core's list query (`LibraryCatalogListQuery.cs`), so reuse them rather than sorting a second way (inferred).
+- Name sort is accent-sensitive and ignores case, and ties break by the name, then the item id (`docs/api.md`).
+- Reads by id go in chunks of 500 through `ForEachIdChunk` (`LibraryCatalogSession.cs`).
+- The enabled-source join is in the list query (`LibraryCatalogListQuery.cs`).
+
+**Acceptance**
+
+- Named items come back with their thumbnail fields, in the sort asked for or in the order first named, once each, with unknown ids and items in disabled sources left out, in route tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Queue model slice
+
+**Scope**
+
+- `state/appStore.ts` holds the queue as Decisions describes, with edits that play nothing, each by entry key:
+  - Play next puts entries right after the playing entry, or with nothing playing, right after the entry last played.
+  - Add to queue puts entries at the end.
+  - Remove takes out any entry but the playing one, and move puts an entry at another place.
+  - Clear leaves only the playing entry, or none with nothing playing.
+  - Playing an entry plays it as a step does, and counts as the user's play, as a press of Next does.
+- The list and the index change together, in one `batch`.
+- The player's callers keep their meaning:
+  - Next, autoplay, and a skip step forward, and pick at random at the end, each pick joining the end.
+  - Previous steps back.
+  - Random, R, and a library tile follow Play behavior, as Decisions says.
+  - A reopen plays the kept playing entry in its place rather than appending it.
+- Stop ends playback and keeps the queue and its index, and so does a failed reopen.
+  - With nothing playing, Play, a tap on Tap to play…, and Next play the entry after the one last played, or pick at random at the queue's end, and Previous plays the entry last played.
+- Every entry follows title and path changes (`playback/playingDetails.ts`) with a signal the queue's rows hear, not only the playing item's.
+- The queue is kept through a reload as Decisions describes:
+  - It's written as `rr_reload` is, on `pagehide` and as the tab hides, and read once and dropped as the page starts.
+  - It's restored once the server is ready, through `POST /api/library/items`, which leaves out entries whose items left the library or whose source is off, before the reopen plays its entry.
+  - A reload while stopped restores the queue with nothing playing.
+- `CONTEXT.md` and `docs/architecture.md` describe the queue in place of the history.
+
+**Traps**
+
+- Every history change today plays its item: `appendHistory` and `insertHistory` set the playing item, and neither is batched (`state/appStore.ts`).
+- `stepHistory` refuses while the index is below 0, and Stop and a failed reopen empty the history through `empty()` (`playback/player.ts`).
+- Play with nothing playing picks at the end (`playOrPause` in `player.ts`), while a tap on Tap to play… picks by Play behavior (`onAreaClick` in `ui/Player.tsx`). They agree today only because Stop empties the history.
+- A reopen needs nothing playing and appends its item (`reopen` in `player.ts`).
+- A skip stops at the oldest entry by reading the index, and an inserted pick that fails picks again with Insert (`failed` in `player.ts`).
+- In no-library mode, a step plays the entry's own stream (`stepHistory` in `player.ts`), which a queued or restored entry doesn't have.
+- Entries share objects with the playing item, and `loadMedia` and `playFreshStream` change `item.stream` in place (`player.ts`).
+- A session's answer refreshes only favorite, blacklist, rating, title, and path today (`takeItemRead` in `player.ts`), not duration, loudness, or media type, which `loadMedia` reads from the entry.
+- `playingDetails` changes entries in place and signals only the playing item's change (`playback/playingDetails.ts`).
+- Delete files… moves on with `player.next()` when the playing item was deleted, and leaves its other entries (`library/bulkActions.ts`).
+- `rr_reload`'s write swallows a quota error (`state/storedJson.ts`), and sessionStorage holds 5 MiB per origin, throwing `QuotaExceededError` past it ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)).
+- An item id is 39 characters as JSON, so the developer's ~49k items fit in 1.9 MB, while a whole playing item is about 606 characters, 5.9 MB for 10,000 (measured 2026-12-14 with node).
+- The history's tests are in `test/appStore.test.ts`, `test/player.test.ts`, `test/screens/player.test.ts`, `test/library.test.ts`, `test/screens/header.test.ts`, `test/screens/info.test.ts`, and `test/screens/serverBuild.test.ts`, and no unit test covers `state/reloadPlace.ts`.
+
+**Acceptance**
+
+- Play next, Add to queue, remove, move, and Clear change the queue without changing what plays, and keep the playing entry's place, in store tests.
+- Next, autoplay, and a skip play the next entry and pick at random at the end, Previous steps back, and a played entry resumes, in player tests.
+- Stop and a failed reopen keep the queue, and then Play, a tap, and Next play the entry after the one last played, and Previous that entry, in player tests and player screen tests.
+- A reload restores the queue in order, reopening the playing entry in its place and leaving out entries whose items left the library, and a reload while stopped restores it with nothing playing, in reload place tests and player screen tests of the reload.
+- A queue too big for sessionStorage still leaves the reload its playing place, in reload place tests.
+- `npm run verify` passes.
+
+#### Library menus slice
+
+**Scope**
+
+- The Library's tile menu and selection menu offer Play next and Add to queue, as Items join the queue from the Library says.
+  - One tile's entry comes from its loaded details.
+  - A selection's entries come from `POST /api/library/items` with the Library's sort.
+- A read that fails says "Adding to the queue failed:" with the server's reason, worded with `requestFailure`.
+- `CONTEXT.md` describes the two items.
+
+**Traps**
+
+- Both menus list `bulk.menuGroups` (`library/bulkActions.ts`) after `readMenuFacts`, and a tile's menu targets the whole selection when its tile is selected (`openTileMenu` in `library/library.ts`).
+- A selection is a `Set` of ids in the order they were picked, and Select all adds `query-ids`' ids, which come in no order (`selection/selection.ts`, `library/library.ts`).
+- The loaded window covers only what has been scrolled into view, so a selection's details come from the server, and the Library's sort is in its query session (`library/libraryQuerySession.ts`).
+
+**Acceptance**
+
+- Play next and Add to queue put a tile's item, or a selection in the Library's order, right after the playing entry or at the end, without changing what plays, in library tests and Library screen tests.
+- A failed read shows its failure in plain words, in Library screen tests.
+- `npm run verify` passes.
+
+#### Queue tab slice
+
+**Scope**
+
+- A Queue tab joins the side panels' tabs (`panel/panelLayout.ts`, `ui/Panel.tsx`, `state/appServices.ts`), after Library in a new device's order.
+  - `readLayout` puts any tab a kept layout doesn't list at the end of the side holding the Library tab, as Each device keeps its own layout says, so the Queue tab never opens a panel and button of its own.
+- Its list shows each entry's thumbnail and its title, or else its file name, as The queue is the Next and Previous history says.
+  - A tap on a row plays it, its drag handle moves it, and its X removes it. The playing row's X is disabled, with a tooltip saying the playing item can't be removed.
+  - The tab opens scrolled to the playing entry.
+- Rows have a fixed height, and the list renders only the rows near its viewport, as the Library grid does.
+  - A drag places rows by their index rather than measuring each rendered row, a mode `useReorder` gains, keeping its auto-scroll.
+- Clear is an icon button with a tooltip in the tab's bottom bar. It asks first when it would throw away entries that haven't played, and is disabled with a tooltip while there's nothing to clear.
+- Rows load their thumbnail with its version when the entry has one (`buildThumbnailUrl` in `library/libraryGridTile.ts`), and show the frame thumbnail, never a poster.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the Queue tab, and `CHANGELOG.md`'s `[Unreleased]` has a line for the queue.
+
+**Traps**
+
+- A kept layout that doesn't list a tab puts it at the end of the right side (`readLayout` in `panel/panelLayout.ts`, tested in `panelLayout.test.ts` and `panelHost.test.ts`), and every side with tabs gets a panel button (`buttonSides` in `panelLayout.ts`).
+- `TABS` and `connectTabs` are typed by `PanelTab`, so the compiler asks for the new tab's entries, and the tab dot's record needs an explicit null for Queue (`ui/Panel.tsx`).
+- About 20 tests hard-code the six-tab list, in `panelLayout.test.ts`, `panelHost.test.ts`, and `screens/panel.test.ts`.
+- `useReorder` measures every row as a drag starts and gives up when one isn't rendered, and writes a transform on every row each move (`ui/Reorder.tsx`).
+- Autoplay's Advance after is 10 s by default (`state/appStore.ts`), so a slideshow adds 360 entries an hour, and a day's run thousands (inferred).
+- Only the Library grid is virtualized, placing its rows from their index (`library/libraryGridVirtualizer.ts`), and every panel list renders every row (measured by grep).
+- A thumbnail asked for without its current `v` is fetched `no-cache` and revalidated (`docs/api.md`), and a random pick's or a session's item carries no thumbnail version (`PlaybackItemResponse`).
+- Posters show only on Library tiles, as `docs/design.md`'s Movie tiles show posters says.
+- happy-dom does no layout, so the list's rendering near the viewport is tested with set sizes (inferred).
+
+**Acceptance**
+
+- The tab lists the queue with played entries dimmed and the playing one marked, and opens on the playing entry, in Queue tab screen tests.
+- A tap plays a row, a drag moves it, X removes it while the playing row's X is disabled, and Clear leaves only the playing entry, asking first when unplayed entries would go, in Queue tab screen tests.
+- A long queue renders only the rows near its viewport, and a drag past rows that weren't rendered drops in place, in queue list and reorder tests.
+- A kept layout without the tab gets it at the end of the Library tab's side, on either side, in panel layout tests and panel host tests.
+- `npm run verify` passes, and a spot check on the desktop, the phone, and the iPad: queue a few items from the Library, play through them, drag one, and reload.
+
+#### Not included
+
+- Saved playlists, which is Playlists.
+- Dropping the entries of items that leave the library while the page is open: they're skipped when they play, as the history's are.
+
+### M15j - Playlists
+
+- **Status**: ⏳ Planned
+- **Goal**: Saved playlists, kept in the catalog for every device, are played, loaded, and saved from the Queue tab's Playlists subtab, each with its own filter preset and Show in.
+- **Depends on**: Queue, whose queue, tab, and items read this milestone builds on.
+- **Design**: A playlist is a saved queue, The Queue tab holds the queue and the playlists, The Queue tab names its playlist, A playlist is edited through the queue, Playing a playlist replaces the queue, A playlist keeps a filter preset, A playlist leaves out what the profile hides, Something new shows in every profile, and Playlists have their own page in the profile dialog.
+
+#### Decisions
+
+- Playlists are kept in three catalog tables, added by v0.17.0's 14 to 15 upgrade step, which this milestone extends in place: `playlists` (position, id, name, folded name, filter preset id, and whether new profiles show it), `playlist_items` (playlist id, position, and item id, indexed by item id), and `playlist_differing_profiles`, as presets keep theirs.
+- The routes and the event copy the presets': `GET /api/playlists`, its add, update, rename, reorder, and delete, and `playlistCatalogChanged` with the playlist's id, or none for a reorder, and the request's `clientId`.
+- A playlist keeps its filter preset's id, or none for Default, and the WebUI resolves it each time the playlist plays or loads: the preset, when the active profile shows it, or else the profile's default filter. So a preset's delete changes no playlist, and the playlist follows the preset's later edits.
+- Every playlist route takes the active profile and answers each playlist as that profile shows it: the entries in sources it shows that are turned on, and a count of the rest, worked out on the server from each item's source.
+  - The WebUI loads a playlist's items from those entries through `POST /api/library/items`, and the heading's star compares the queue with them.
+  - While a playlist's count isn't zero, saving the queue over it asks first, naming the count, and the save drops those entries, since the queue never held them, as A playlist leaves out what the profile hides says.
+  - The WebUI reads the list again when the active profile changes, on `profilesChanged`, and on the source events (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`), which can change what a profile shows.
+- The loaded playlist is kept through a reload as its id, beside the queue, and found again in the playlist list, so its name and star are as the server has them, and one deleted meanwhile leaves the heading on Unsaved.
+- Code names keep saved playlists apart from the HLS playlist the server already names (`PlaybackStreamService.cs`, `getMediaStreamPlaylist`).
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | The playlist routes with each profile's view, `playlistCatalogChanged`, profiles' hidden playlists, the playlist visibility kind, the generated WebUI types, and `docs/api.md`. |
+| Server | ⏳ Planned | The tables in the 14 to 15 step, and the playlists' store, service, routes, event, visibility, and item removal. |
+| Playlists subtab | ⏳ Planned | The Queue tab's subtabs and heading, and the Playlists subtab with its rows, menus, Edit Playlist, and popups. |
+| Save and discard | ⏳ Planned | The bottom bar's Discard changes and Save playlist, with its dialog. |
+| Profile dialog | ⏳ Planned | The profile dialog's Playlists page. |
+
+#### Contract slice
+
+**Scope**
+
+- `GET /api/playlists` answers every playlist in order, each a `PlaylistResponse`: `id`, `name`, `filterPresetId`, null for Default, `itemIds`, the entries the profile shows, in order, an item as often as the playlist holds it, and `hiddenItemCount`, the entries it doesn't show.
+  - Every playlist route takes the profile, as a `profileId` query parameter on the list and in the body of each write, and answers playlists as it shows them, as Decisions describes. No `profileId`, or one the library doesn't have, is the default profile, as the library query takes it.
+- `POST /api/playlists/add` (`{ name, itemIds, filterPresetId?, profileId?, clientId? }`) adds a playlist after every other one, with a new id, shown in every profile, and answers with it.
+- `POST /api/playlists/{playlistId}/update` (`{ itemIds?, filterPreset?, profileId?, clientId? }`) replaces what it names and answers with the playlist, where `filterPreset` is `{ presetId }`, null for Default.
+- `POST /api/playlists/{playlistId}/rename` (`{ name, clientId? }`), `POST /api/playlists/reorder` (`{ playlistIds, clientId? }`), and `POST /api/playlists/{playlistId}/delete` (an optional `{ clientId? }`), as presets' are.
+- Refusals are as presets': a trimmed name another playlist has, ignoring case, is **409**, an empty name **400**, an id no playlist has **404**, a reorder that doesn't name each playlist once **409**, and a write the catalog doesn't take **500**.
+- Item ids the library doesn't have are left out as a playlist is stored.
+- `playlistCatalogChanged` (`{ playlistId, clientId }`) joins the event envelope.
+- Profiles' `ProfileResponse`, `NewProfilesResponse`, and add and update requests gain `hiddenPlaylistIds`, and `VisibilityChange.kind` gains `playlist`.
+- The generated WebUI types, and `docs/api.md`'s Playlists section, with Profiles and Visibility naming playlists.
+
+**Traps**
+
+- Request fields read a missing value and null alike: "each field left out or null keeps the profile's own" (`UpdateProfileRequest` in `ApiContracts.cs`). So Default needs the `filterPreset` wrapper to tell it from no change.
+- The preset routes and schemas are the model (`/api/presets/*` and `PresetResponse` in `shared/api/openapi.yaml`).
+- A new event needs a payload schema and a `oneOf` entry in `ServerEventEnvelope`, a C# payload, and a `SERVER_EVENT_SCHEMAS` entry (`types/serverContracts.ts`).
+- `OpenApiRouteContractTests` fails on any mapped route missing from the spec.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the routes, the event, and the profile fields, in `OpenApiRouteContractTests` and the WebUI's contract checks.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Server slice
+
+**Scope**
+
+- v0.17.0's 14 to 15 step gains the three tables as Decisions describes: SQL constants appended to `Schema15Tables`, run in `UpgradeSchema14To15` and `WriteEmptyDatabase`, and copied into `CatalogSeed`'s `Schema15`.
+- A playlists service, modeled on `LibraryPresetService`, writes through to the catalog and publishes `playlistCatalogChanged`.
+  - Its refusals are sentences written for users, as presets' are, such as "Another playlist is named "{name}"."
+  - If it caches, it reloads after an import or a restore swaps the catalog, as `_presets.Reload()` does.
+- A playlist read for a profile keeps to the entries whose items are in its sources and turned on, as the library query keeps to them (`AppendProfileSources` in `LibraryCatalogListQuery.cs`), and counts the rest, in one query over `playlist_items` for the whole list.
+- The visibility code takes playlists as a kind of its own, with no default arm that would send a new kind to presets. Profiles' create and update take `hiddenPlaylistIds`, and the default profile's refusal names playlists.
+- `DeleteItemRows` removes the items' playlist entries in the same write.
+- Writes the catalog doesn't take leave a `last.log` warning, as presets' do.
+- `docs/architecture.md` and `docs/domain-inventory.md` describe the tables and the service.
+
+**Traps**
+
+- Playback History's diff (457ccb0c) is the pattern for extending the step: a SQL constant, `Schema15Tables`, both runs, and the seed's `Schema15`.
+- `CatalogSeedTests.Write_CreatesTheSameSchemaAsTheCatalogStore` compares the seed's schema with a new catalog's. `LibraryCatalogMigrationTests`' theories upgrade every version from 2 to 14 and compare the result with a new catalog, and `Open_NewCatalog_HasAnEmptyPlaybackHistory` is the template for starting empty.
+- v0.17.0 dev builds already write schema 15. A file without the new tables fails `HasRequiredCatalogSchema` (`LibraryCatalogStore.cs`), but only the developer's copies ever ran them, so nothing handles it.
+- `presets.position` is the key across every kind, so a reorder moves rows to negative positions first (`ReorderPresets` in `LibraryCatalogSession.cs`).
+- Nothing in the catalog keeps preset names unique: the service does, and its `Reload` drops duplicates (`LibraryPresetService.cs`).
+- The visibility code reads `id`, `position`, and `shows_in_new_profiles` from each kind's table (`ReadHidden` and `VisibilityTable` in `LibraryCatalogSession.cs`).
+- Two `_ =>` arms send any other kind to presets without an error (`VisibilityTable.Of` in `LibraryCatalogSession.cs`, `VisibilityTargetMissing` in `LibraryProfileService.cs`).
+- `DeleteItemRows` is the only `DELETE FROM items` (measured by grep), so refresh removal, Delete files…, duplicate apply, and source removal all go through it.
+- A refresh removal publishes only refresh status (`RefreshPipelineService.cs`), so a page's copy of a playlist lists a removed item until it reads the list again (inferred harmless: the item is skipped when it plays).
+- Profiles hide items only by source: a hidden tag leaves a filter's conditions out and never hides an item (`LibraryProfileView.cs`), while a disabled source hides its items in every profile (`LibraryCatalogListQuery.cs`).
+- Export, backups, import, and restore copy the whole catalog file (`WriteCheckpoint`, `PrepareIncomingFromFile`, `LibraryCatalogTransferService.TrySwap`), so playlists travel with them.
+- The preset feature measures about 1,100 server lines and 1,400 test lines (measured with `wc -l`), a guide to this slice's size.
+
+**Acceptance**
+
+- A new catalog, and one upgraded from each earlier version, have the playlist tables, empty and as the seed has them, in `CatalogSeedTests` and `LibraryCatalogMigrationTests`.
+- Add, update, rename, reorder, and delete write playlists, refuse what Contract lists, and publish `playlistCatalogChanged`, in playlist catalog and route tests.
+- An item's removal takes it out of every playlist, in catalog tests of refresh removal, Delete files…, and source removal.
+- Show in hides a playlist in chosen profiles and in profiles added later, and a profile's create and update take `hiddenPlaylistIds`, in visibility route tests and profile visibility tests.
+- The list read for a profile answers the entries it shows and counts the ones it hides, by the profile's sources and by turned-off sources, in route tests.
+- An import and a restore bring the incoming library's playlists, in catalog transfer tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Playlists subtab slice
+
+**Scope**
+
+- The Queue tab gets the Queue and Playlists subtabs (`ui/TextTabs.tsx`) under its heading, as The Queue tab names its playlist says, with `presets/presetHeading.ts`'s prefix and fallback made parameters.
+- The Playlists subtab is laid out as The Queue tab holds the queue and the playlists says, from the preset tabs' parts made general: `PresetTab`, `PresetsSection`, `PresetListRow`, `EditPresetDialog`, `presetMenus.ts`, and `presetNames.ts`, with their words as parameters, no Default among the playlists, and a slot for a row's buttons.
+  - Update beside Choose Playlist saves the queue over the playlist chosen, as the preset tabs' Update saves over the preset chosen.
+  - Create New Playlist From Current Queue is disabled while the queue is empty, and takes the filter preset the Library's dropdown shows.
+  - Dragging rows saves the order at once, with `moveInFullOrder` keeping the playlists the profile hides in place.
+  - Update and Update from queue ask first while the playlist's `hiddenItemCount` isn't zero, in an in-app confirmation with Save and Cancel, worded as the app's other confirmations are, such as `Saving over "{name}" drops {n} of its files that this profile doesn't show.`
+- Edit Playlist holds the name, the filter preset, Default or one of the filter presets the profile shows, and Show in, saved at once. It sends the filter preset only when it changed, so a profile that hides the playlist's preset, where it shows Default, doesn't overwrite it.
+- Play, Load Playlist, and Add to queue act as Playing a playlist replaces the queue says, and Play and Load apply the playlist's filter preset as Decisions resolves it, as `store.pickHeaderPreset` does.
+  - They ask first only when they'd throw away entries after the playing one while the queue isn't its loaded playlist unchanged.
+- Another device's changes show as popups, as presets' do (`filter/presetEvents.ts`, made general).
+  - A change to the loaded playlist leaves the queue as it is, starred, as The Queue tab names its playlist says, and its delete leaves the queue too, the heading going to Unsaved.
+- The playlist list is read again as Decisions says.
+- The loaded playlist is kept through a reload, as Decisions says.
+- A failed write is worded with `requestFailure`.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe playlists, and `CHANGELOG.md`'s `[Unreleased]` has a line for them.
+
+**Traps**
+
+- The preset tabs' parts hard-code preset words and the preset draft types, and a test asserts a preset row's only button is its handle (`ui/PresetTab.tsx`, `screens/filter.test.ts`).
+- `presets/presetDrafts.ts` and `presets/valuesTab.ts` hold changes until Apply, with planned writes, merged reloads, temporary ids, and held Show in, so playlists, which save at once, use none of it.
+- `anchorOn` is the star's rule, and `Preset: ` and Default are hard-coded (`presets/presetHeading.ts`).
+- `presetNames.ts` reserves the name Default and says "preset" in its messages.
+- A filter preset the profile doesn't show, or one deleted, isn't found by `pickHeaderPreset`, which then keeps the current filter (`headerPresetListAfterPick` in `filter/filterStateModel.ts`), so the fallback picks Default itself.
+- Today a deleted or hidden filter preset leaves its filter applied, shown as Default* (`activePresetId` in `state/appStore.ts`), a rule the Library keeps.
+- Presets' popups compare the reloaded list with each preset as the page held it when its event came, told apart by `clientId` (`state/serverConnection.ts`, `filter/presetEvents.ts`).
+- The preset tabs' screen tests guard their look while their parts become general: `screens/filter.test.ts`, `screens/valuesTabs.test.ts`, and `valuesTab.test.ts`.
+- The app's confirmations are in-app dialogs through `dialogs.confirm`, with a confirming label and a red button for an action that drops something (`dialogs/dialogs.ts`).
+
+**Acceptance**
+
+- The heading names the loaded playlist, or Unsaved, and stars a changed queue, in Queue tab screen tests.
+- Create New Playlist From Current Queue, Load Playlist, Update, Play, Add to queue, Update from queue, Edit Playlist, Copy name, Delete…, and dragging rows act and save at once, in Playlists screen tests.
+- Playing a playlist applies its filter preset, or the profile's default filter when the profile hides the preset or it's gone, in store tests.
+- Playing or loading asks first only when unplayed, unsaved entries would go, in Playlists screen tests.
+- Update and Update from queue ask first, naming how many entries the save drops, only while the profile doesn't show some of the playlist's entries, and Cancel saves nothing, in Playlists screen tests.
+- The list is read again when the profile changes, on `profilesChanged`, and on the source events, in playlist store tests.
+- Another device's changes show as popups, and a change to the loaded playlist leaves the queue as it is, starred, in playlist event tests and Queue tab screen tests.
+- The loaded playlist and its star come back after a reload, in screen tests of the reload.
+- The preset tabs work as before, in their existing tests.
+- `npm run verify` passes.
+
+#### Save and discard slice
+
+**Scope**
+
+- The Queue tab's bottom bar holds Clear, then Discard changes and Save playlist where the preset tabs hold Discard changes and Apply, as A playlist is edited through the queue says, with `PresetTab`'s Apply made a prop for its label, icon, and enabling.
+- Discard changes is disabled, with a tooltip, while no playlist is loaded or nothing changed, and keeps the filter as it is.
+- Save playlist's dialog takes a new name or another playlist to save over, and a filter preset, and the saved playlist becomes the loaded one.
+  - Saving over a playlist whose `hiddenItemCount` isn't zero asks first, with the confirmation Update asks, and saving as a new playlist asks nothing.
+- Clear asks first only when it would throw away entries that haven't played and aren't the loaded playlist unchanged, as Play and Load ask.
+- `CONTEXT.md` describes the bottom bar.
+
+**Traps**
+
+- `PresetTab`'s Apply is a `HeldButton` disabled while nothing is unsaved (`ui/PresetTab.tsx`).
+- The tabs' unsaved changes feed the tab and panel dots, the profile switch's Discard changes? question, and the server-build reload's hold (`state/appServices.ts`), which the queue stays out of, as Queue's Decisions says.
+- An open dialog already holds the server-build reload (`overlayOpen` in `state/appServices.ts`).
+- `NameDialog` and `EditDialog` are in `ui/Dialog.tsx`.
+
+**Acceptance**
+
+- Discard changes is disabled without a loaded playlist or changes, puts the playlist back, and keeps what's playing when the playlist holds it, in Queue tab screen tests.
+- Save playlist saves the queue as a new playlist or over another one, with its filter preset, and the heading names it afterwards, in Queue tab screen tests.
+- Saving over a playlist the profile doesn't fully show asks first, naming how many entries it drops, while saving as a new playlist asks nothing, in Queue tab screen tests.
+- Clear asks first only when it would throw away unplayed entries that aren't the loaded playlist unchanged, in Queue tab screen tests.
+- `npm run verify` passes, and a spot check on the desktop, the phone, and the iPad: save the queue as a playlist, change the queue, discard the change, and play the playlist from another device.
+
+#### Profile dialog slice
+
+**Scope**
+
+- Add Profile and Edit Profile get a Playlists page beside Presets (`ui/ProfileDialog.tsx`), as Playlists have their own page in the profile dialog says, laid out as the Presets page is: a checkbox for each playlist, Select all and Select none, and No playlists.
+  - It starts from the profile's hidden playlists, or for Add Profile from what new profiles hide, and Save sends `hiddenPlaylistIds` only once the playlists have loaded.
+- The default profile's dialog says it always shows every source, tag, preset, and playlist.
+- `ShowIn` takes the playlist kind (`ui/ShowIn.tsx`, `profiles/profileVisibility.ts`).
+- `CONTEXT.md` describes the page.
+
+**Traps**
+
+- The dialog's pages are `ProfileTab` (`ui/ProfileDialog.tsx`), and Save sends `hiddenPresetIds` only while `store.presetsListed`, so a list that hasn't loaded hides nothing.
+- `ProfileHidden` and `hiddenList` hold what a profile hides by kind (`profiles/profileVisibility.ts`).
+
+**Acceptance**
+
+- The Playlists page shows and hides each playlist in the profile and saves it, Add Profile starts from what new profiles hide, and a list that hasn't loaded is left out of Save, in profile screen tests.
+- `npm run verify` passes, and a spot check on the desktop: hide a playlist in a profile, and see it leave that profile's Playlists subtab.
+
+#### Not included
+
+- Adding to a playlist from the Library, since a playlist is edited through the queue.
+- Each account's own playlists, which is Per-Account Library Data.
 
 ## v0.18.0 — Structured Log Migration
 
@@ -1064,22 +1436,22 @@ Require an account PIN from other devices, with per-user source access and each 
 ### M19e1 - Per-Account Library Data
 
 - **Status**: ⏳ Planned
-- **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
+- **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, playlists, and profiles, and the library's data from before accounts belongs to the first account.
 - **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, and Admin First-Run Setup, whose first admin account takes the existing data.
 
 #### Scope
 
-- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, playback history, item tags, tags, categories, presets, and profiles, with their sources and visibility, to the first account.
+- A catalog schema step moves the library's existing favorites, blacklist, ratings, play counts and last played, playback history, item tags, tags, categories, presets, playlists with their items, and profiles, with their sources and visibility, to the first account.
 - Favorites, the blacklist, ratings, play counts, and last played move out of `items` into rows per account and item.
 - Each playback history row names its account, so each account keeps its own plays, as it keeps its own play counts.
-- No global tags or presets remain: each account has its own.
+- No global tags, presets, or playlists remain: each account has its own.
 - Settings and randomization presets become each account's own, as filter presets do, and each profile keeps its settings, randomization options, current filter, and shuffle cycle as it moves to its account.
 - The catalog refers to accounts by id, and account records and PIN hashes stay in the account store, as Account Store keeps them.
 - The step gives the existing data a reserved first-account id, since a catalog upgrades when the server starts, before setup has created any account, and the first admin account that setup creates takes that id.
 - The first account is always an admin, and a direct localhost connection, which PIN Login API and Sessions trusts as admin, uses it.
 - The first account takes the default profile's name and color, and from then on each account's default profile has the account's name and color.
-- A new account starts with no favorites, ratings, history, tags, categories, or presets, and with one default profile.
-- Item-state, rating, playback, tag, preset, and profile events, and Other devices popups, go only to the same account's devices.
+- A new account starts with no favorites, ratings, history, tags, categories, presets, or playlists, and with one default profile.
+- Item-state, rating, playback, tag, preset, playlist, and profile events, and Other devices popups, go only to the same account's devices.
 - Random picks, with every option, library stats, and Auto Tag use the account's own data.
 - A profile's sources come from those its account may see.
 - Decides what a catalog import or a backup restore does with data for account ids the account store doesn't have.
@@ -1094,11 +1466,13 @@ Require an account PIN from other devices, with per-user source access and each 
 - Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
 - Each profile's shuffle cycle is in the catalog, keyed by its profile's id (`profile_picks` and `profile_recent_picks`), so it moves to an account with its profile.
 - Account Store keeps accounts out of `library.db`, so catalog export carries no PIN hashes and import doesn't replace accounts.
+- `playlist_items` holds item ids, which stay the whole server's as `items` does, while a playlist's filter preset must be one of its own account's presets (inferred).
+- A playlist's visibility, in `playlist_differing_profiles`, is keyed by its profiles' ids, so it moves to an account with its profiles (inferred).
 
 #### Acceptance
 
 - A catalog from before accounts opens upgraded with all its data under the reserved first-account id, and the first admin account setup creates owns it, in catalog upgrade tests and server tests of setup.
-- Two accounts' favorites, blacklist, ratings, history, tags, categories, presets, and profiles stay apart, in server tests for each kind of data.
+- Two accounts' favorites, blacklist, ratings, history, tags, categories, presets, playlists, and profiles stay apart, in server tests for each kind of data.
 - A new account starts with only a default profile, in server tests of account creation.
 - A direct localhost connection uses the first account, in server tests of localhost requests.
 - Events and Other devices popups reach only the same account's devices, in server tests of the event stream and WebUI tests of the popups.

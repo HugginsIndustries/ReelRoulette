@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-14
 
+### Docs: Plan the queue and playlists
+
+- v0.17.0 gains M15i - Queue and M15j - Playlists, the developer's addition to the release, so a queue built by playing files and stepping back can be seen and edited, and saved.
+- The queue is the Next and Previous history itself, shown and edited in a new Queue tab, added to from the Library's menus with Play next and Add to queue, and kept through reloads and Stop, with only Clear emptying it.
+- Play behavior's Insert and Jump stay, since they match Play next and Add to queue ("the difference is whether they play immediately or not basically").
+- The Queue tab is the developer's design: Queue and Playlists subtabs, with Playlists laid out as the preset tabs' Presets ("just using the word "Playlist" in place of "Preset""), a "Playlist: {name}" heading, or Unsaved, and Play and Add to queue on each playlist's row; a device whose kept layout predates the tab gets it on the side holding the Library tab, so it never opens a panel of its own.
+- A playlist is edited as a preset is ("you load the playlist then make changes and resave it"), so the Library has no Add to playlist…; Discard changes and Save playlist sit in the tab's bottom bar, and Save playlist opens a dialog to name a new playlist or pick one to save over, "then you wouldn't have to switch to the playlists subtab to save a playlist".
+- Playlists are kept in the catalog, extending v0.17.0's catalog upgrade, with Show in as presets have it ("i wouldn't want my movies playlists in my other profiles") on a profile dialog page of their own (the developer's).
+- Each playlist keeps a filter preset, which playing it applies, so autoplay's random picks after its end follow it ("so it continues with related items"), falling back to the profile's default filter where the profile doesn't show that preset (the developer's).
+- Saving over a playlist that holds files the profile doesn't show drops them, after a confirmation naming how many, the developer's choice over a disabled save, since playlists will "most likely be profile specific most of the time".
+
 ### M15g - Play Recording by Share Watched
 
 - A video's play counts once it reaches its end window, the resume setting where its saved place clears, by playing, a seek, or Loop repeating it, so skipping through random picks records nothing; short videos and plays with resuming off count by the same window.
