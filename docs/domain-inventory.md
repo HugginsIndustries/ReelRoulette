@@ -65,6 +65,7 @@ Core/server domain services own business rules and persisted state semantics.
     - Version 14 last brings `contents` on `sources`, `any` for every one, and each item's last TMDB fetch, `tmdb_id`, `tmdb_edition`, `tmdb_fetched_utc`, and `tmdb_poster_path`, none for every item.
     - Version 15 brings each video's probe result, `probe`, with the stamp of the file it was read from, `probe_file_size_bytes` and `probe_last_write_time_utc`, none for every item.
     - Version 15 also brings `resume_positions`, where each video was left, keyed by `item_id`, with `position_ticks`, `duration_ticks`, and `saved_utc`, none for every video.
+    - Version 15 also brings `playback_history`, one row per recorded play, `item_id` and `played_utc` in ticks, indexed by `item_id`, empty, since plays counted before it have no time kept.
   - Open runs the caller's backup before it upgrades a catalog, and one that throws leaves the catalog unchanged and reports it unreadable; the server passes its safety backup, and an imported or restored file, upgraded as it comes in, takes none, since it's a copy, not the live library.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - `LibraryCatalogNameSortKey` computes the key, of the item's title or else its file's name, which orders like OrdinalIgnoreCase but takes its casing from .NET's built-in Unicode table rather than the system's ICU, so the key is the same on every system; insert, rename, and a title write write it with the row, and a rename keeps a titled item's key.
@@ -93,6 +94,8 @@ Core/server domain services own business rules and persisted state semantics.
   - A tag's name is unique within its category, by `TagNameFold` (`ReelRoulette.Core/Tags`), which `name_fold` holds and the WebUI's `tagNameFold` matches, both locked to `shared/fixtures/tag-name-fold.json`: a create of a name its category has is refused, and a rename, a move, or a category's delete that leaves a tag on a name its category has merges it into that tag.
   - A tag's rename or move changes only its row; its delete or merge changes its items, visibility, and every stored filter in the same transaction (`LibraryCatalogStoredValues`, whose `ReplacingTag` and `RemovingTag` are locked with the WebUI's `mergeTagId` and `removeTagId` to `shared/fixtures/filter-tag-merge-delete.json`), and a category's delete removes its id from stored filters and randomization settings.
   - Favorite, blacklist, rating, metadata, record-playback, and clear-stats update those rows.
+  - `RecordPlayback` takes the play's UTC time, which the route gives, and in one write adds one to the play count, inserts the play's `playback_history` row, and moves last played only to a later time.
+  - `ClearPlaybackStats` and `ClearAllPlaybackStats` delete the items' history rows in the same write as their counts.
   - `SummarizeItems` counts how many of the named items are in the library, and how many of them are favorites, are blacklisted, have playback stats to clear, by clear-stats' own rule, and are in enabled sources of movies, in chunks of ids.
   - `ReadTmdbItems` reads each video of an enabled source of movies with its full path and its TMDB columns, every one or the named ones, for TMDB's fetch.
   - `WriteTmdbMovie` writes a fetched movie in one transaction: its title, release date, title fold, and name sort key through the row writer `SetItemsMetadata` shares; its tags in Genre, Director, Collection, and Edition, each category found by its name's fold or added after the others, and each tag found by its fold within its category or added there, with ids the caller makes, replacing the movie's tags in those categories; and its TMDB columns.
@@ -101,7 +104,8 @@ Core/server domain services own business rules and persisted state semantics.
   - A single-item read returns one row by its catalog id.
   - Auto-tag scan and duplicate scan read catalog rows.
   - Duplicate apply deletes the non-kept rows.
-  - Adding a source inserts only its row; removing one deletes its row, its items with their tags and resume positions, and its place in profiles' chosen sources in one write.
+  - Adding a source inserts only its row; removing one deletes its row, its items through `DeleteItemRows`, and its place in profiles' chosen sources in one write.
+  - Every removal of items, a source's, Delete file…'s, duplicate apply's, and a refresh's, goes through `DeleteItemRows`, which deletes their tags, picks, resume positions, and playback history with them.
   - Refresh writes the columns each stage owns.
   - `GET /api/library/catalog-checkpoint`, an admin action, and server catalog backups write a standalone SQLite copy of `library.db`; the export's copy waits beside the catalog while it downloads.
 - `src/core/ReelRoulette.Server/Services/LibraryOperationsService.cs`
@@ -225,7 +229,7 @@ Boundary:
 `ReelRoulette.Server` remains a thin transport/composition layer.
 
 - `src/core/ReelRoulette.Server/Hosting/ServerHostComposition.cs`
-  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/playback/sessions`, which records no play, and `POST /api/record-playback`, the one route that does).
+  - endpoint wiring for API/SSE/media/control/log surfaces (including `POST /api/playback/sessions`, which records no play, and `POST /api/record-playback`, the one route that does, reading its optional `playedAtUtc` in the forms `docs/api.md` gives, with an offset, no more than 5 minutes ahead of the server's clock, in `ReadPlayedAt`, and giving an undated play the server's `TimeProvider` time).
   - `POST /api/rating`, which reads the rating in stars as half stars through Core's `ItemRating` and publishes `itemRatingChanged` only when the rating changed.
   - `POST /api/bulk/item-state` and `POST /api/bulk/rating`, which set one flag or rating on many items and publish one `bulkItemStateChanged` or `bulkItemRatingChanged` for the request.
   - `POST /api/metadata` and `POST /api/bulk/metadata`, which read the fields `metadata` names through `ItemMetadataEdit` (`ReelRoulette.Server/Services`) and publish one `itemMetadataChanged` for the items a write changed.

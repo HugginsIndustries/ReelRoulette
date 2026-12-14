@@ -135,7 +135,7 @@ Reconnect/resync behavior:
 - WebUI Info tab and loudness baseline: `sourceStateChanged` loads the Info tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
 - `playbackRecorded` always includes `itemId`, `clientId`, `sessionId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`, with `clientId` and `sessionId` null when the play's request named none.
-  - `playCount` and `lastPlayedUtc` are the play count and last-played time after this play.
+  - `playCount` and `lastPlayedUtc` are the play count and last-played time after this play, so a dated play older than the last played kept carries that one unchanged.
   - `previousLastPlayedUtc` is the last-played time from before this play, and is null when the file had never been played.
   - Clients copy `playCount` and `lastPlayedUtc` onto a loaded tile.
   - The WebUI's Info tab shows `previousLastPlayedUtc` on the current file from an event for the playing item; an event for another item changes nothing.
@@ -594,7 +594,10 @@ Reconnect/resync behavior:
   - A favorite clears blacklist, and a blacklist clears favorite.
   - `itemStateChanged` and `playbackRecorded` stay the same events.
   - `POST /api/record-playback` returns `accepted`, `itemId`, `revision`, `playCount`, and `lastPlayedUtc`.
-  - Clear-stats with `allItems: true` clears every row that has a play count or a last-played time, and an `itemIds` list clears only those items.
+  - Record-playback records one play: one more to the play count, saturating at the largest 32-bit integer, and the play's row in the playback history, and it moves last played to the play's time only when that's later than the one kept, so `lastPlayedUtc` is the item's last played after the call.
+  - Record-playback takes an optional `playedAtUtc`, when the play was, for bringing another server's watch history over: a date and time such as `2024-05-02T21:00:00Z`, to the minute, the second, or up to seven fraction digits, then `Z` or an offset such as `+02:00`, which the server converts to UTC. Without it, the play is now.
+  - A `playedAtUtc` that has no offset, isn't a time in one of those forms, or is more than 5 minutes ahead of the server's clock is refused with **400**, recording nothing, its `error` a sentence naming the field. Other ISO 8601 forms, such as more fraction digits, an offset of hours alone, or the basic format, are refused too.
+  - Clear-stats with `allItems: true` clears every row that has a play count or a last-played time, and an `itemIds` list clears only those items, each deleting the items' plays from the playback history in the same write.
   - A request with neither, or with both, is refused with **400** and clears nothing.
   - It answers `{ count }`, how many of the named items are in the library whether or not they had stats to clear, or every item with `allItems`, as the bulk routes count them.
   - `resyncRequired` with reason `playbackStatsCleared` is published only when at least one row was cleared.

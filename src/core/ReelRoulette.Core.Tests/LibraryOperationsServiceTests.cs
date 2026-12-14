@@ -44,7 +44,7 @@ public sealed class LibraryOperationsServiceTests
             CatalogSeed.Write(appDataRoot, items: [new SeedItem("item-1", @"C:\media\movie.mp4")]);
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
-            Assert.True(service.RecordPlayback("item-1").Found);
+            Assert.True(service.RecordPlayback("item-1", DateTime.UtcNow).Found);
 
             Assert.False(Directory.Exists(Path.Combine(appDataRoot, "backups")));
         }
@@ -81,7 +81,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(leftover, DateTime.UtcNow.AddHours(-12));
 
             var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
-            Assert.True(service.RecordPlayback("item-1").Found);
+            Assert.True(service.RecordPlayback("item-1", DateTime.UtcNow).Found);
 
             var backupFiles = Directory.GetFiles(backupDir, "other.backup.*");
             Assert.Equal(leftover, Assert.Single(backupFiles));
@@ -115,7 +115,7 @@ public sealed class LibraryOperationsServiceTests
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
             var before = DateTime.UtcNow;
-            var result = service.RecordPlayback("item-1");
+            var result = service.RecordPlayback("item-1", DateTime.UtcNow);
             var after = DateTime.UtcNow;
 
             Assert.True(result.Found);
@@ -145,7 +145,7 @@ public sealed class LibraryOperationsServiceTests
             CatalogSeed.Write(appDataRoot);
 
             var service = new LibraryOperationsService(CatalogOpen.Host(appDataRoot), new ServerLogService(appDataRoot));
-            var result = service.RecordPlayback("missing");
+            var result = service.RecordPlayback("missing", DateTime.UtcNow);
 
             Assert.False(result.Found);
             Assert.Equal(0, result.PlayCount);
@@ -280,12 +280,12 @@ public sealed class LibraryOperationsServiceTests
             Assert.False(blacklisted.IsFavorite);
 
             var before = DateTime.UtcNow;
-            var recorded = service.RecordPlayback("item-1");
+            var recorded = service.RecordPlayback("item-1", DateTime.UtcNow);
             var after = DateTime.UtcNow;
             Assert.True(recorded.Found);
             Assert.Equal(3, recorded.PlayCount);
             Assert.InRange(recorded.LastPlayedUtc, before.AddSeconds(-1), after.AddSeconds(1));
-            Assert.False(service.RecordPlayback("missing").Found);
+            Assert.False(service.RecordPlayback("missing", DateTime.UtcNow).Found);
 
             var selected = service.ClearPlaybackStats(new ClearPlaybackStatsRequest
             {
@@ -810,7 +810,7 @@ public sealed class LibraryOperationsServiceTests
 
             var service = new LibraryOperationsService(CatalogOpen.ServerHost(appDataRoot, settings), new ServerLogService(appDataRoot));
             var before = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             var after = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
 
             Assert.Equal(before, after);
@@ -846,7 +846,7 @@ public sealed class LibraryOperationsServiceTests
             var backupDir = Path.Combine(appDataRoot, "backups");
             var before = Assert.Single(Directory.GetFiles(backupDir, "library.db.backup.*"));
             var bytes = File.ReadAllBytes(before);
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             LibraryCatalogBackup.WaitForPending();
             var after = Assert.Single(Directory.GetFiles(backupDir, "library.db.backup.*"));
             Assert.Equal(before, after);
@@ -897,7 +897,7 @@ public sealed class LibraryOperationsServiceTests
                 SetBackupTimestampUtc(existing, DateTime.UtcNow.AddHours(-3));
             }
 
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             LibraryCatalogBackup.WaitForPending();
             var after = Directory.GetFiles(backupDir, "other.backup.*").OrderBy(path => path).ToArray();
 
@@ -943,12 +943,12 @@ public sealed class LibraryOperationsServiceTests
                 SetBackupTimestampUtc(existing, DateTime.UtcNow.AddMinutes(-90));
             }
 
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             LibraryCatalogBackup.WaitForPending();
             Assert.Single(ListCatalogBackupFiles(backupDir));
 
             settings.UpdateBackupSettings(new BackupSettingsUpdateRequest { MinimumBackupGapMinutes = 60 });
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             LibraryCatalogBackup.WaitForPending();
             var checkpoint = ListCatalogBackupFiles(backupDir)
                 .OrderBy(File.GetLastWriteTimeUtc)
@@ -993,9 +993,9 @@ public sealed class LibraryOperationsServiceTests
             var databasePath = Path.Combine(appDataRoot, "library.db");
             using (LibraryCatalogBackup.Defer(databasePath))
             {
-                _ = service.RecordPlayback("item-1");
+                _ = service.RecordPlayback("item-1", DateTime.UtcNow);
                 LibraryCatalogBackup.WaitForPending();
-                _ = service.RecordPlayback("item-1");
+                _ = service.RecordPlayback("item-1", DateTime.UtcNow);
                 LibraryCatalogBackup.WaitForPending();
                 var during = ListCatalogBackupFiles(backupDir)
                     .OrderBy(File.GetLastWriteTimeUtc)
@@ -1056,7 +1056,7 @@ public sealed class LibraryOperationsServiceTests
             SetBackupTimestampUtc(blocked, DateTime.UtcNow);
             File.SetUnixFileMode(blocked, UnixFileMode.None);
 
-            _ = service.RecordPlayback("item-1");
+            _ = service.RecordPlayback("item-1", DateTime.UtcNow);
             LibraryCatalogBackup.WaitForPending();
             Assert.True(File.Exists(blocked));
             var checkpoint = ListCatalogBackupFiles(backupDir)

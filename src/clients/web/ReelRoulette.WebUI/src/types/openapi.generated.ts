@@ -1492,7 +1492,7 @@ export interface paths {
         /**
          * Clear playback stats
          * @description Clears the play count and last-played time of the items in `itemIds`, or of every item with
-         *     `allItems: true`. A request with neither, or with both, is refused and clears nothing, so a request
+         *     `allItems: true`, and their plays in the playback history. A request with neither, or with both, is refused and clears nothing, so a request
          *     that names no items never clears the whole library. An id no item has is skipped. When it cleared the stats of
          *     any item, it publishes `resyncRequired` with the reason `playbackStatsCleared`. It writes one `last.log` line
          *     with its counts and elapsed time.
@@ -3022,6 +3022,13 @@ export interface components {
             sessionId?: string | null;
             /** @description Catalog item id. */
             itemId: string;
+            /**
+             * @description When the play was, for bringing another server's watch history over: a date and time such as
+             *     `2024-05-02T21:00:00Z`, to the minute, the second, or up to seven fraction digits, then `Z` or an offset such
+             *     as `+02:00`, which the server converts to UTC. Without it the play is now. It counts as one more play at that time, adds its row to the playback history, and moves
+             *     the item's last played only when it's later than the one kept.
+             */
+            playedAtUtc?: string | null;
         };
         RecordPlaybackResponse: {
             accepted: boolean;
@@ -3280,7 +3287,7 @@ export interface components {
             playCount: number;
             /**
              * Format: date-time
-             * @description Last-played time after this play, which is when it was recorded.
+             * @description Last-played time after this play, which a dated play older than the one kept leaves as it was.
              */
             lastPlayedUtc: string;
             /**
@@ -7547,7 +7554,10 @@ export interface operations {
                     "application/json": components["schemas"]["RecordPlaybackResponse"];
                 };
             };
-            /** @description Missing item id */
+            /**
+             * @description Missing item id, or a `playedAtUtc` that has no offset, isn't a time such as `2024-05-02T21:00:00Z`, or is
+             *     more than 5 minutes ahead of the server's clock, recording nothing
+             */
             400: {
                 headers: {
                     [name: string]: unknown;

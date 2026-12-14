@@ -569,6 +569,32 @@ internal static class CatalogSeed
     }
 
     /// <summary>
+    /// The playback history's rows, as "item id at played time" in the round-trip format, sorted, read with SQL, since no
+    /// route reads the history.
+    /// </summary>
+    public static List<string> ReadPlaybackHistory(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT item_id, played_utc FROM playback_history;";
+        using var reader = command.ExecuteReader();
+        var rows = new List<string>();
+        while (reader.Read())
+        {
+            rows.Add($"{reader.GetString(0)} at {new DateTime(reader.GetInt64(1), DateTimeKind.Utc):O}");
+        }
+
+        rows.Sort(StringComparer.Ordinal);
+        return rows;
+    }
+
+    /// <summary>
     /// Each tag, category, and preset by name with whether new profiles show it, as "table name=1" in order, and how
     /// many rows the visibility tables hold, read with SQL.
     /// </summary>
@@ -856,7 +882,8 @@ internal static class CatalogSeed
         """;
 
     /// <summary>
-    /// Schema version 15 added each video's probe result, as the last columns of its row, and where each video was left.
+    /// Schema version 15 added each video's probe result, as the last columns of its row, where each video was left, and
+    /// the playback history.
     /// </summary>
     private const string Schema15 = Schema14 + "\n" +
         """
@@ -869,6 +896,11 @@ internal static class CatalogSeed
             duration_ticks INTEGER NOT NULL,
             saved_utc INTEGER NOT NULL
         ) WITHOUT ROWID;
+        CREATE TABLE playback_history (
+            item_id TEXT NOT NULL,
+            played_utc INTEGER NOT NULL
+        );
+        CREATE INDEX idx_playback_history_item_id ON playback_history(item_id);
         """;
 
     private const string ProfileStateSchema =

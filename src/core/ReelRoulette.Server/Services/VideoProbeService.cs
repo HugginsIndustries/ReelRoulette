@@ -29,6 +29,7 @@ public sealed class VideoProbeService
     private readonly ILogger<VideoProbeService> _logger;
     private Func<string, CancellationToken, Task<VideoProbe?>> _probe;
     private TimeSpan _lacingReadTimeLimit = LacingReadTimeLimit;
+    private Func<string, Stream> _openForLacingRead = OpenForLacingRead;
 
     public VideoProbeService(ILogger<VideoProbeService> logger)
     {
@@ -62,6 +63,10 @@ public sealed class VideoProbeService
 
     /// <summary>Gives the lacing read <paramref name="limit"/> in place of <see cref="LacingReadTimeLimit"/>.</summary>
     internal void SetLacingReadTimeLimit(TimeSpan limit) => _lacingReadTimeLimit = limit;
+
+    /// <summary>Opens the file for the lacing read with <paramref name="open"/>, given its path, in place of a file stream.</summary>
+    internal void SetLacingReadOpen(Func<string, Stream> open) =>
+        _openForLacingRead = open ?? throw new ArgumentNullException(nameof(open));
 
     /// <summary>
     /// Runs ffprobe for the file's format and streams, then reads whether a Matroska or WebM file's sound is laced, which
@@ -123,8 +128,7 @@ public sealed class VideoProbeService
         timeLimit.CancelAfter(_lacingReadTimeLimit);
         try
         {
-            await using var stream = new FileStream(
-                filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
+            await using var stream = _openForLacingRead(filePath);
             return probe with { FirstAudioLaced = await MatroskaReader.ReadFirstAudioLacedAsync(stream, timeLimit.Token) == true };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -138,6 +142,9 @@ public sealed class VideoProbeService
             return null;
         }
     }
+
+    private static Stream OpenForLacingRead(string filePath) =>
+        new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
 
     /// <summary>
     /// Logs a failed probe to <c>last.log</c>: which step failed, how, and an exception's type, never its message or the

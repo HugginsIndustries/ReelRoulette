@@ -88,14 +88,14 @@ public sealed class VideoProbeServiceTests
     public async Task WithAudioLacing_ThatRunsOutOfTime_FailsTheProbe_WhileACanceledOneThrows()
     {
         using var dir = new TempDirectory();
-        var path = Path.Combine(dir.Path, "laced.mkv");
-        await File.WriteAllBytesAsync(path, LacedPcmMatroska());
         var service = new VideoProbeService(TestLog.Logger<VideoProbeService>(dir.Path));
-        service.SetLacingReadTimeLimit(TimeSpan.Zero);
+        // Every read waits until its token is canceled, so only the time limit or the caller's cancel can end it.
+        service.SetLacingReadOpen(_ => new StalledStream(LacedPcmMatroska()));
+        service.SetLacingReadTimeLimit(TimeSpan.FromMilliseconds(50));
 
-        Assert.Null(await service.WithAudioLacingAsync(Matroska, path, CancellationToken.None));
+        Assert.Null(await service.WithAudioLacingAsync(Matroska, "laced.mkv", CancellationToken.None).WaitAsync(TestWait.Limit));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => service.WithAudioLacingAsync(Matroska, path, new CancellationToken(canceled: true)));
+            () => service.WithAudioLacingAsync(Matroska, "laced.mkv", new CancellationToken(canceled: true)).WaitAsync(TestWait.Limit));
 
         Assert.Equal([("lacing", "timedOut", null)], Failures(dir.Path));
     }
@@ -181,5 +181,51 @@ public sealed class VideoProbeServiceTests
                         Element(Ebml.Audio, Float(Ebml.SamplingFrequency, 48_000), Unsigned(Ebml.Channels, 1), Unsigned(Ebml.BitDepth, 16)))),
                 Element(Ebml.Cluster, [Unsigned(Ebml.Timestamp, 0), .. blocks]))
         ];
+    }
+
+    /// <summary>
+    /// A seekable stream over <paramref name="bytes"/> whose reads wait until their token is canceled, as one from a drive
+    /// that stopped answering does.
+    /// </summary>
+    private sealed class StalledStream(byte[] bytes) : Stream
+    {
+        private readonly MemoryStream _bytes = new(bytes);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => _bytes.Length;
+
+        public override long Position
+        {
+            get => _bytes.Position;
+            set => _bytes.Position = value;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => _bytes.Seek(offset, origin);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _bytes.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }

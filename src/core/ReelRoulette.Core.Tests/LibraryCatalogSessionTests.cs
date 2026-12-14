@@ -516,12 +516,12 @@ public sealed class LibraryCatalogSessionTests
         Assert.False(Assert.Single(session.SetItemsFlag(["item-a"], CatalogItemFlag.Blacklist, false)).Changed);
         Assert.True(session.ReadItemState("item-a")!.IsFavorite);
 
-        var neverPlayed = session.RecordPlayback("item-a");
+        var neverPlayed = session.RecordPlayback("item-a", DateTime.UtcNow);
         Assert.NotNull(neverPlayed);
         Assert.Null(neverPlayed!.PreviousLastPlayedUtc);
         Assert.Equal(1, neverPlayed.PlayCount);
         var beforePlay = DateTime.UtcNow;
-        var firstPlay = session.RecordPlayback("item-b");
+        var firstPlay = session.RecordPlayback("item-b", DateTime.UtcNow);
         var afterPlay = DateTime.UtcNow;
         Assert.NotNull(firstPlay);
         Assert.Equal("item-b", firstPlay!.Id);
@@ -530,15 +530,15 @@ public sealed class LibraryCatalogSessionTests
         Assert.Equal(playedAt, firstPlay.PreviousLastPlayedUtc);
         Assert.NotNull(firstPlay.LastPlayedUtc);
         Assert.InRange(firstPlay.LastPlayedUtc!.Value, beforePlay.AddSeconds(-1), afterPlay.AddSeconds(1));
-        var secondPlay = session.RecordPlayback("item-b");
+        var secondPlay = session.RecordPlayback("item-b", DateTime.UtcNow);
         Assert.Equal(6, secondPlay!.PlayCount);
         Assert.Equal(firstPlay.LastPlayedUtc, secondPlay.PreviousLastPlayedUtc);
-        Assert.Null(session.RecordPlayback("ITEM-MAX"));
-        var saturated = session.RecordPlayback("item-max");
+        Assert.Null(session.RecordPlayback("ITEM-MAX", DateTime.UtcNow));
+        var saturated = session.RecordPlayback("item-max", DateTime.UtcNow);
         Assert.NotNull(saturated);
         Assert.Equal(int.MaxValue, saturated!.PlayCount);
         Assert.NotNull(saturated.LastPlayedUtc);
-        Assert.Null(session.RecordPlayback("missing"));
+        Assert.Null(session.RecordPlayback("missing", DateTime.UtcNow));
 
         var revisionBeforeClear = session.Revision;
         Assert.Equal(new CatalogPlaybackStatsClear(0, 0), session.ClearPlaybackStats(["missing"]));
@@ -588,6 +588,125 @@ public sealed class LibraryCatalogSessionTests
 
         Assert.Equal(new CatalogPlaybackStatsClear(501, 500), session.ClearPlaybackStats(ids));
         Assert.All(ids, id => Assert.Equal(0, session.ReadItemState(id)!.PlayCount));
+    }
+
+    [Fact]
+    public void RecordPlayback_AddsOneHistoryRowPerPlay_AtItsTime()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.Write(dir.Path, items: [new SeedItem("a", "/media/a.mp4"), new SeedItem("b", "/media/b.mp4")]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var firstUtc = new DateTime(2026, 12, 13, 20, 0, 0, DateTimeKind.Utc);
+        var secondUtc = firstUtc.AddHours(1);
+
+        var first = session.RecordPlayback("a", firstUtc)!;
+        var second = session.RecordPlayback("a", secondUtc)!;
+        session.RecordPlayback("b", secondUtc);
+
+        Assert.Equal(2, second.PlayCount);
+        Assert.Equal(firstUtc, first.LastPlayedUtc);
+        Assert.Equal(firstUtc, second.PreviousLastPlayedUtc);
+        Assert.Equal(secondUtc, second.LastPlayedUtc);
+        Assert.Equal(
+            ["a at 2026-12-13T20:00:00.0000000Z", "a at 2026-12-13T21:00:00.0000000Z", "b at 2026-12-13T21:00:00.0000000Z"],
+            CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
+    }
+
+    [Fact]
+    public void RecordPlayback_WithAPastTime_CountsOnePlay_AndWritesItsRowAtThatTime()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.Write(dir.Path, items: [new SeedItem("a", "/media/a.mp4")]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var playedUtc = new DateTime(2024, 5, 2, 21, 0, 0, DateTimeKind.Utc);
+        var revision = session.Revision;
+
+        var played = session.RecordPlayback("a", playedUtc)!;
+
+        Assert.Equal(1, played.PlayCount);
+        Assert.Equal(playedUtc, played.LastPlayedUtc);
+        Assert.Null(played.PreviousLastPlayedUtc);
+        Assert.Equal(revision + 1, session.Revision);
+        Assert.Equal(playedUtc, session.ReadItemState("a")!.LastPlayedUtc);
+        Assert.Equal(["a at 2024-05-02T21:00:00.0000000Z"], CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
+    }
+
+    [Fact]
+    public void RecordPlayback_WithATimeOlderThanLastPlayed_KeepsLastPlayed_AndALaterOneMovesIt()
+    {
+        using var dir = new TempDirectory();
+        var kept = new DateTime(2025, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        CatalogSeed.Write(dir.Path, items: [new SeedItem("a", "/media/a.mp4") { PlayCount = 3, LastPlayedUtc = kept }]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var older = new DateTime(2024, 5, 2, 21, 0, 0, DateTimeKind.Utc);
+        var later = new DateTime(2025, 6, 1, 8, 30, 0, DateTimeKind.Utc);
+
+        var olderPlay = session.RecordPlayback("a", older)!;
+
+        Assert.Equal(4, olderPlay.PlayCount);
+        Assert.Equal(kept, olderPlay.LastPlayedUtc);
+        Assert.Equal(kept, olderPlay.PreviousLastPlayedUtc);
+        Assert.Equal(kept, session.ReadItemState("a")!.LastPlayedUtc);
+
+        var laterPlay = session.RecordPlayback("a", later)!;
+
+        Assert.Equal(5, laterPlay.PlayCount);
+        Assert.Equal(later, laterPlay.LastPlayedUtc);
+        Assert.Equal(kept, laterPlay.PreviousLastPlayedUtc);
+        Assert.Equal(later, session.ReadItemState("a")!.LastPlayedUtc);
+        // The plays counted before the history was kept have no rows.
+        Assert.Equal(
+            ["a at 2024-05-02T21:00:00.0000000Z", "a at 2025-06-01T08:30:00.0000000Z"],
+            CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
+    }
+
+    [Fact]
+    public void ClearPlaybackStats_DeletesTheNamedItemsHistory_AndClearingEveryItemsDeletesEveryRow()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.Write(dir.Path, items: [new SeedItem("a", "/media/a.mp4"), new SeedItem("b", "/media/b.mp4"), new SeedItem("c", "/media/c.mp4")]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var playedUtc = new DateTime(2024, 5, 2, 21, 0, 0, DateTimeKind.Utc);
+        foreach (var id in new[] { "a", "a", "b", "c" })
+        {
+            session.RecordPlayback(id, playedUtc);
+        }
+
+        Assert.Equal(new CatalogPlaybackStatsClear(1, 1), session.ClearPlaybackStats(["a"]));
+
+        Assert.Equal(
+            ["b at 2024-05-02T21:00:00.0000000Z", "c at 2024-05-02T21:00:00.0000000Z"],
+            CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
+
+        Assert.Equal(new CatalogPlaybackStatsClear(3, 2), session.ClearAllPlaybackStats());
+
+        Assert.Empty(CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
+    }
+
+    [Fact]
+    public void DeleteItemsAndRemoveSource_DeleteTheItemsHistory_AndKeepTheRest()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.Write(
+            dir.Path,
+            sources: [new SeedSource("gone", "/gone"), new SeedSource("kept", "/kept")],
+            items:
+            [
+                new SeedItem("deleted", "/kept/deleted.mp4") { SourceId = "kept" },
+                new SeedItem("kept-1", "/kept/kept.mp4") { SourceId = "kept" },
+                new SeedItem("gone-1", "/gone/gone.mp4") { SourceId = "gone" }
+            ]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        var playedUtc = new DateTime(2024, 5, 2, 21, 0, 0, DateTimeKind.Utc);
+        foreach (var id in new[] { "deleted", "kept-1", "gone-1" })
+        {
+            session.RecordPlayback(id, playedUtc);
+        }
+
+        Assert.Equal(["deleted"], session.DeleteItems(["deleted"]));
+        Assert.NotNull(session.RemoveSource("gone"));
+
+        Assert.Equal(["kept-1 at 2024-05-02T21:00:00.0000000Z"], CatalogSeed.ReadPlaybackHistory(session.DatabasePath));
     }
 
     [Fact]
@@ -801,7 +920,7 @@ public sealed class LibraryCatalogSessionTests
         Assert.Empty(tagRead.TagCounts);
         Assert.Empty(session.SetItemsFlag([path], CatalogItemFlag.Favorite, true));
         Assert.Empty(session.SetItemsFlag([path], CatalogItemFlag.Blacklist, true));
-        Assert.Null(session.RecordPlayback(path));
+        Assert.Null(session.RecordPlayback(path, DateTime.UtcNow));
         Assert.Equal(new CatalogPlaybackStatsClear(0, 0), session.ClearPlaybackStats([path]));
         Assert.False(session.ApplyItemTagEdits([path], [], night, out var resolved, out _));
         Assert.Empty(resolved);

@@ -647,7 +647,11 @@ public sealed class LibraryOperationsService
         return cleared;
     }
 
-    public RecordPlaybackResult RecordPlayback(string itemId)
+    /// <summary>
+    /// Records one play of the item at <paramref name="playedUtc"/>, a UTC time, as the catalog's
+    /// <see cref="LibraryCatalogSession.RecordPlayback"/> describes.
+    /// </summary>
+    public RecordPlaybackResult RecordPlayback(string itemId, DateTime playedUtc)
     {
         if (string.IsNullOrWhiteSpace(itemId))
         {
@@ -656,7 +660,7 @@ public sealed class LibraryOperationsService
 
         lock (_lock)
         {
-            var recorded = _catalog.Session.RecordPlayback(itemId);
+            var recorded = _catalog.Session.RecordPlayback(itemId, playedUtc);
             if (recorded == null)
             {
                 return new RecordPlaybackResult { Found = false };
@@ -667,7 +671,7 @@ public sealed class LibraryOperationsService
                 Found = true,
                 ItemId = recorded.Id,
                 PlayCount = recorded.PlayCount,
-                // The catalog always records a play's time with it.
+                // A recorded play always leaves the item with a last played.
                 LastPlayedUtc = recorded.LastPlayedUtc!.Value,
                 PreviousLastPlayedUtc = recorded.PreviousLastPlayedUtc
             };

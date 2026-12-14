@@ -113,7 +113,7 @@ public sealed class ItemIdContractTests : IDisposable
         var host = CatalogOpen.Host(_tempDir);
         var state = new ServerStateService();
 
-        var result = ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "id-lower" }, state, CreateOperations(host));
+        var result = ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "id-lower" }, state, CreateOperations(host), TimeProvider.System);
 
         var response = Assert.IsType<RecordPlaybackResponse>(Value(result));
         Assert.Equal("id-lower", response.ItemId);
@@ -322,7 +322,7 @@ public sealed class ItemIdContractTests : IDisposable
         {
             ServerHostComposition.SetFavorite(new FavoriteRequest { ItemId = "missing", IsFavorite = true }, state, operations),
             ServerHostComposition.SetBlacklist(new BlacklistRequest { ItemId = "missing", IsBlacklisted = true }, state, operations),
-            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations)
+            ServerHostComposition.RecordPlayback(new RecordPlaybackRequest { ItemId = "missing" }, state, operations, TimeProvider.System)
         };
 
         Assert.All(results, result => Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode));
@@ -373,7 +373,7 @@ public sealed class ItemIdContractTests : IDisposable
             OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(Assert.IsType<LibraryStateResponse>(Value(answer))), "LibraryStateResponse");
         }
 
-        Assert.IsType<RecordPlaybackResponse>(Value(ServerHostComposition.RecordPlayback(record, state, operations)));
+        Assert.IsType<RecordPlaybackResponse>(Value(ServerHostComposition.RecordPlayback(record, state, operations, TimeProvider.System)));
         Assert.Equal(new CatalogPlaybackStatsClear(1, 1), operations.ClearPlaybackStats(clear));
         Assert.IsType<ItemRatingResponse>(Value(ServerHostComposition.SetRating(rating, state, operations)));
         Assert.IsType<ItemRatingResponse>(Value(ServerHostComposition.SetRating(cleared, state, operations)));

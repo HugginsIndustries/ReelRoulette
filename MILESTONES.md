@@ -42,89 +42,6 @@ Let the server choose how each video plays per session, count a play once enough
 - `npm run verify` passes.
 - Spot check: skip through a few random picks, then watch one to its end, and check their plays in the Info tab.
 
-### M15h - Playback History
-
-- **Status**: ⏳ Planned
-- **Goal**: The server keeps every recorded play with its time, and takes a play with the date it was played, so another server's watch history can be brought over.
-- **Design**: `docs/design.md`'s Every play is kept, A play can carry the date it was played, and Clear playback stats clears history too.
-
-#### Decisions
-
-- A play sent without a time is at the server's current time, so the WebUI, which sends none, and its tests are unaffected.
-- `lastPlayedUtc`, in the record-playback response and the `playbackRecorded` event, stays the item's last played after the call, so a dated play older than the stored last played answers with it unchanged.
-- `previousLastPlayedUtc`, in the `playbackRecorded` event, stays the item's last played before the call.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Server | ⏳ Planned | The playback history table, a row for each recorded play, dated plays in the catalog, and clearing rows with stats and with removal. |
-| Contract | ⏳ Planned | `POST /api/record-playback`'s optional `playedAtUtc`, its refusals, and the regenerated WebUI types. |
-
-#### Server slice
-
-**Scope**
-
-- A playback history table in the catalog holds one row per recorded play: the item's catalog id and the play's UTC time, in ticks as the catalog's other times are, indexed by item.
-- The table extends v0.17.0's catalog upgrade step, from schema version 14 to 15 (`UpgradeSchema14To15` in `LibraryCatalogStore.cs`), in place, and a new catalog gets it too.
-- The upgrade adds no rows for plays counted before it, so an item's play count can be higher than its number of history rows.
-- `LibraryCatalogSession.RecordPlayback` writes the play's row in the same write as its count and last played.
-- `LibraryCatalogSession.RecordPlayback` and `LibraryOperationsService.RecordPlayback` take an optional time, recorded as `docs/design.md`'s A play can carry the date it was played says.
-- `ClearPlaybackStats` and `ClearAllPlaybackStats` delete the items' history rows in the same write as their counts and last played.
-- `DeleteItemRows` deletes an item's history rows with its other rows, so every removal takes its plays with it.
-- `CONTEXT.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the history.
-
-**Traps**
-
-- Each item keeps only its play count and last played, columns of `items` that `RecordPlayback` in `LibraryCatalogSession.cs` sets, so no history exists before this milestone.
-- A catalog at version 15 is checked for its tables (`Schema15Tables`, through `RequirementsBySchemaVersion`), so the new table joins that list.
-- A new catalog builds its tables apart from the upgrade steps, running `ResumePositionsSql` as the 14 to 15 step does, so the new table's SQL runs in both places.
-- Removing items (`DeleteItems`) and removing a source both go through `DeleteItemRows`.
-- A refresh that matches a moved file points the existing item at it (`MoveItems`), keeping its id, so its history rows stay with it.
-- Export Library is a copy of the whole catalog, so history goes with it, and Import Library… upgrades an older catalog through the same step.
-- `RecordPlaybackResult.LastPlayedUtc`'s comment says it's when the play was recorded, which a dated older play makes untrue.
-
-**Acceptance**
-
-- Each recorded play adds one history row at its time, in catalog session tests (`LibraryCatalogSessionTests.cs`).
-- A dated play in the past raises the count by one and writes its row at that time, in catalog session tests.
-- A dated play older than the stored last played leaves last played as it was, and a later one moves it, in catalog session tests.
-- A play without a time is at the current time, as before, in catalog session tests.
-- Clearing named items' stats deletes their history rows and leaves other items' rows, and clearing every item's deletes every row, in catalog session tests.
-- Removing an item, and removing its source, deletes its history rows, in catalog session tests.
-- An upgraded catalog has the empty playback history table, and a new catalog has it too, in the catalog upgrade tests (`LibraryCatalogMigrationTests.cs`).
-- `dotnet test ReelRoulette.sln` and SystemChecks pass.
-
-#### Contract slice
-
-**Scope**
-
-- `RecordPlaybackRequest` (`ApiContracts.cs`) and `shared/api/openapi.yaml` take an optional `playedAtUtc`: an ISO 8601 time with `Z` or an explicit offset such as `+02:00`, which the server converts to UTC.
-- `POST /api/record-playback` (`RecordPlayback` in `ServerHostComposition.cs`) refuses a `playedAtUtc` with no offset, one that doesn't parse, and one more than 5 minutes ahead of the server's clock, with a 400 that records nothing.
-- Each refusal's `error` is a full sentence naming the field, as `CLAUDE.md`'s Failures rule says.
-- The WebUI's types are regenerated, and the WebUI sends no `playedAtUtc` and needs no other change.
-- `docs/api.md` describes the field, its refusals, and what a dated play does to the count, the history, and last played.
-
-**Traps**
-
-- A `playedAtUtc` bound as a `DateTime` or `DateTimeOffset` would take a value with no offset as local or unspecified time, and would fail a value that doesn't parse with ASP.NET's generic 400 before the handler runs, so it's a string the handler parses (inferred).
-- The WebUI reads `lastPlayedUtc` as the item's last played (`src/library/libraryProjectionSync.ts`), and `previousLastPlayedUtc` as the playing item's last played before this play (`src/info/lastPlayed.ts`), which is why both keep their meanings.
-- Each recorded play publishes `playbackRecorded` to every open device, so a script sending many dated plays sends one event each, and a device that falls past the 512-event replay history (`ServerStateService.cs`) resyncs (inferred).
-
-**Acceptance**
-
-- A past `playedAtUtc`, given with `Z` and with an offset, records one play at that UTC time, in record-playback route tests.
-- A dated play older than the item's last played answers and publishes the unchanged last played, in record-playback route tests.
-- A request without `playedAtUtc` records the play at the current time, as before, in record-playback route tests.
-- A `playedAtUtc` with no offset, one that doesn't parse, and one more than 5 minutes ahead are each refused with 400 and record nothing, in record-playback route tests.
-- Generated WebUI types match OpenAPI, and `npm run verify` passes.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Not included
-
-- Charts, summaries, and export of the history, which is Playback Analytics.
-- A limit on how long history is kept, since `docs/design.md`'s Every play is kept keeps every play.
-
 ## v0.18.0 — Structured Log Migration
 
 Move every server and WebUI log to the structured API.
@@ -1184,7 +1101,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
-- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, and Admin First-Run Setup, whose first admin account takes the existing data, and Playback History, whose history rows move to that account.
+- **Depends on**: Account Store, Auth Cutover for API and Admin, so every request and event stream names its account, and Admin First-Run Setup, whose first admin account takes the existing data.
 
 #### Scope
 
@@ -1208,7 +1125,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Traps
 
 - Favorite, blacklist, play count, and last played are columns of `items`, and Item Ratings adds the rating there too.
-- Playback History keys each history row by its item alone, with no account.
+- The catalog's `playback_history` keys each row by its item alone, with no account (`LibraryCatalogStore.cs`).
 - `item_tags`, tag visibility, and stored filters are keyed by tag id, so each account's tags need no keys by folded name (inferred).
 - Every event goes to every subscriber through one shared history of 512 events (`ServerStateService.cs`), so sending events per account needs a filter per subscriber.
 - Each profile's shuffle cycle is in the catalog, keyed by its profile's id (`profile_picks` and `profile_recent_picks`), so it moves to an account with its profile.
@@ -2005,7 +1922,6 @@ Show charts and summaries of what's been played, from the server's playback hist
 
 - **Status**: ⏳ Planned
 - **Goal**: Show analytics from the server's playback history in the WebUI.
-- **Depends on**: Playback History, whose history table the analytics read.
 
 #### Decisions
 
@@ -2037,8 +1953,8 @@ Show charts and summaries of what's been played, from the server's playback hist
 
 **Traps**
 
-- Playback History keeps one row per play with its UTC time, for the plays recorded since it was built and those brought over with their dates, so an item's play count can be higher than its history rows.
-- Playback History indexes its rows by item only, so date-range queries over the whole history may need an index on the play time, which would extend its release's catalog upgrade step (inferred).
+- `playback_history` keeps one row per play with its UTC time, for the plays recorded since v0.17.0 and those brought over with their dates, so an item's play count can be higher than its history rows.
+- `playback_history` is indexed by item only, so date-range queries over the whole history may need an index on the play time, which would extend its release's catalog upgrade step (inferred).
 
 **Acceptance**
 

@@ -509,6 +509,12 @@ public sealed class RecordPlaybackRequest
     public string? ClientId { get; set; }
     public string? SessionId { get; set; }
     public string ItemId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// When the play was, as a time such as <c>2024-05-02T21:00:00Z</c>, with <c>Z</c> or an offset, or null for now.
+    /// It's text the route reads, so a time without an offset is refused rather than taken as the server's local time.
+    /// </summary>
+    public string? PlayedAtUtc { get; set; }
 }
 
 /// <summary>Names either every item, with <see cref="AllItems"/>, or the items in <see cref="ItemIds"/>, never both.</summary>
@@ -538,7 +544,7 @@ public sealed class RecordPlaybackResult
     public bool Found { get; set; }
     public string ItemId { get; set; } = string.Empty;
     public int PlayCount { get; set; }
-    /// <summary>When a found play was recorded.</summary>
+    /// <summary>The item's last played after a found play, which a dated play older than the one kept leaves as it was.</summary>
     public DateTime LastPlayedUtc { get; set; }
     public DateTime? PreviousLastPlayedUtc { get; set; }
 }

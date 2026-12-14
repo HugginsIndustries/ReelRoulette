@@ -197,12 +197,14 @@ Control-plane endpoints under `/control/*` provide:
 
 - Clients request random/playback targets through server-authoritative APIs.
 - Media fetch paths and missing-media error semantics are contract-defined.
-- The server keeps where each video was left in the catalog's `resume_positions` table, one row per video by item id, with the player's duration and when it was saved, so every device resumes from the same place until accounts exist (`ResumePositionService`).
-  - The WebUI throttles its saves, since it knows when a video plays, so each save is one catalog write: positions held in memory to write later wouldn't show in the Library's query.
-  - The resume settings judge each save before it reaches the catalog: a place in the start window or of a video shorter than the minimum length changes nothing, and one in the end window clears the place. They live in `core-settings.json`, as the other server settings groups do.
+- The server keeps where each video was left in the catalog's `resume_positions` table, one row per video by item id, so every device resumes from the same place (`ResumePositionService`).
+  - The WebUI throttles its saves, since it knows when a video plays, so each save is one catalog write: positions held in memory wouldn't show in the Library's query.
+  - The resume settings, in `core-settings.json` with the other server settings, judge each save before it reaches the catalog.
   - Retention needs no timer: reads skip a place saved longer ago than it, and each save that writes removes those in the same write.
-  - A save keeps the player's duration with the place, so the rules and a share of the video don't need the catalog's duration, which a video added since the last refresh doesn't have yet.
+  - A save keeps the player's duration with the place, so the resume settings' windows and minimum length, and a share of the video, don't need the catalog's duration, which a video added since the last refresh lacks.
   - An item's removal deletes its place in the same write, as it does its tags and picks (`DeleteItemRows`).
+- Each recorded play is also a `playback_history` row, by item id with its time, written with the item's count and last played, which the Library sorts and filters by.
+  - Clearing stats and `DeleteItemRows` delete its rows.
 - Playback decisions choose how an item plays in a browser: a mode (`direct`, `remux`, or `transcode`), a delivery (`progressive` or `hls-fmp4`), and a reason for troubleshooting. The [playback README](../src/core/ReelRoulette.Core/Playback/README.md) has the rules, the hints' keys, and how remux and transcode streams are written, served, and limited.
   - `PlaybackDecisionEngine` (Core's `Playback/`) decides from the item's media type, its probe result, the browser's hints, whether the browser failed to play the item's last session, and whether the file's keyframe index can be read, and nothing else, so the same inputs always decide the same.
   - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, reads the keyframe index when a decision copies the video, and logs each decision at Info in a `ServerLogFields` scope (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.

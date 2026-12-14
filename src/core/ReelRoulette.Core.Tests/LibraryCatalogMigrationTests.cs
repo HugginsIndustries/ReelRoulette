@@ -57,10 +57,13 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(version, opened.MigratedFromSchemaVersion);
         Assert.Equal(DescribeNewCatalog(), CatalogSeedTests.DescribeSchema(opened.Session!.DatabasePath));
         Assert.Equal(before, CatalogSeed.DescribeItems(opened.Session.DatabasePath));
-        // No video has a probe result until the first refresh after the upgrade probes it, and none has a place.
+        // No video has a probe result until the first refresh after the upgrade probes it, and none has a place. The
+        // history is empty, though "a" was played twice, since those plays' times weren't kept.
         Assert.Null(opened.Session.ReadVideoProbe("a"));
         Assert.All(opened.Session.ReadRefreshItems(), item => Assert.Null(item.ProbeStamp));
         Assert.Empty(opened.Session.ReadResumePositions(["a", "b"], DateTime.MinValue));
+        Assert.Empty(CatalogSeed.ReadPlaybackHistory(opened.Session.DatabasePath));
+        Assert.Equal(2, opened.Session.ReadItemState("a")!.PlayCount);
         Assert.Equal(
             new Dictionary<string, DateTime?> { ["a"] = Modified, ["b"] = null },
             CatalogSeed.ReadDatesAdded(opened.Session.DatabasePath));
@@ -70,6 +73,17 @@ public sealed class LibraryCatalogMigrationTests
         var visibility = CatalogSeed.ReadVisibility(opened.Session.DatabasePath);
         Assert.Equal(["categories Uncategorized=1", "presets Night=1", "tags Ann=1"], visibility.ShownInNewProfiles);
         Assert.Equal(0, visibility.DifferingRows);
+    }
+
+    [Fact]
+    public void Open_NewCatalog_HasAnEmptyPlaybackHistory()
+    {
+        using var dir = new TempDirectory();
+
+        var opened = CatalogOpen.Open(dir.Path);
+
+        Assert.Equal(LibraryCatalogOpenStatus.Opened, opened.Status);
+        Assert.Empty(CatalogSeed.ReadPlaybackHistory(opened.Session!.DatabasePath));
     }
 
     [Theory]

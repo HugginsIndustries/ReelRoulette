@@ -2093,8 +2093,8 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Removes the named items, with their tags, in one write, and returns the ids of the items it removed. An id no
-    /// item has is skipped.
+    /// Removes the named items, with what <see cref="DeleteItemRows"/> removes with them, in one write, and returns the ids
+    /// of the items it removed. An id no item has is skipped.
     /// </summary>
     public IReadOnlyList<string> DeleteItems(IReadOnlyList<string> ids)
     {
@@ -2122,8 +2122,8 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Removes the source with this id, its items with their tags, and its place in every profile's chosen sources, in
-    /// one write; the files stay on disk. Null when no source has the id.
+    /// Removes the source with this id, its items with what <see cref="DeleteItemRows"/> removes with them, and its place
+    /// in every profile's chosen sources, in one write; the files stay on disk. Null when no source has the id.
     /// </summary>
     public CatalogSourceRemoval? RemoveSource(string id)
     {
@@ -2173,13 +2173,14 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Deletes the items with these ids, which are distinct, with their tags, every profile's picks of them, and where each
-    /// was left.
+    /// Deletes the items with these ids, which are distinct, with their tags, every profile's picks of them, where each
+    /// was left, and their plays in the playback history.
     /// </summary>
     private static void DeleteItemRows(SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> ids)
     {
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM resume_positions WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
+        ForEachIdChunk(connection, transaction, ids, "DELETE FROM playback_history WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         // Naming the profiles too finds the picks by their key.
         ForEachIdChunk(
             connection,
@@ -2660,7 +2661,13 @@ public sealed class LibraryCatalogSession
         return tagIds;
     }
 
-    public CatalogItemState? RecordPlayback(string identifier)
+    /// <summary>
+    /// Records one play of the item with this id at <paramref name="playedUtc"/>, a UTC time, in one write: one more play,
+    /// saturating at <see cref="int.MaxValue"/>, and its row in the playback history. Last played moves to the play's time
+    /// only when that's later than the one kept, so plays brought over from another server can arrive in any order. Null
+    /// when no item has the id.
+    /// </summary>
+    public CatalogItemState? RecordPlayback(string identifier, DateTime playedUtc)
     {
         if (string.IsNullOrWhiteSpace(identifier))
         {
@@ -2684,19 +2691,25 @@ public sealed class LibraryCatalogSession
             }
 
             var previousLastPlayedUtc = current.LastPlayedUtc;
-            var nowUtc = DateTime.UtcNow;
+            var lastPlayedUtc = previousLastPlayedUtc is { } kept && kept > playedUtc ? kept : playedUtc;
             var updated = LibraryCatalogStore.Execute(
                 connection,
                 transaction,
                 "UPDATE items SET play_count = $plays, last_played_utc = $played WHERE id = $id;",
                 ("$id", id),
                 ("$plays", nextPlayCount),
-                ("$played", nowUtc.Ticks)) > 0;
+                ("$played", lastPlayedUtc.Ticks)) > 0;
             if (!updated)
             {
                 return false;
             }
 
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "INSERT INTO playback_history (item_id, played_utc) VALUES ($id, $played);",
+                ("$id", id),
+                ("$played", playedUtc.Ticks));
             recorded = new CatalogItemState
             {
                 Id = current.Id,
@@ -2704,7 +2717,7 @@ public sealed class LibraryCatalogSession
                 IsFavorite = current.IsFavorite,
                 IsBlacklisted = current.IsBlacklisted,
                 PlayCount = nextPlayCount,
-                LastPlayedUtc = nowUtc,
+                LastPlayedUtc = lastPlayedUtc,
                 PreviousLastPlayedUtc = previousLastPlayedUtc,
                 RatingHalfStars = current.RatingHalfStars
             };
@@ -2714,8 +2727,8 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Clears the playback stats of the named items only, and answers how many of them are in the library and how many
-    /// had stats to clear. No ids clears nothing.
+    /// Clears the playback stats of the named items only, their plays in the playback history with them, and answers how
+    /// many of them are in the library and how many had stats to clear. No ids clears nothing.
     /// </summary>
     public CatalogPlaybackStatsClear ClearPlaybackStats(IReadOnlyCollection<string> itemIds)
     {
@@ -2737,12 +2750,17 @@ public sealed class LibraryCatalogSession
                 requested,
                 $"UPDATE items SET play_count = 0, last_played_utc = NULL WHERE id IN ({{0}}) AND {HasPlaybackStatsSql};",
                 command => cleared += command.ExecuteNonQuery());
+            // Every recorded play raises its item's count, so an item with no stats to clear has no plays here either.
+            ForEachIdChunk(connection, transaction, requested, "DELETE FROM playback_history WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
             return cleared > 0;
         });
         return new CatalogPlaybackStatsClear(count, cleared);
     }
 
-    /// <summary>Clears every item's playback stats, and answers how many items there are and how many had stats to clear.</summary>
+    /// <summary>
+    /// Clears every item's playback stats and the whole playback history, and answers how many items there are and how
+    /// many had stats to clear.
+    /// </summary>
     public CatalogPlaybackStatsClear ClearAllPlaybackStats()
     {
         var count = 0;
@@ -2754,6 +2772,7 @@ public sealed class LibraryCatalogSession
                 connection,
                 transaction,
                 $"UPDATE items SET play_count = 0, last_played_utc = NULL WHERE {HasPlaybackStatsSql};");
+            LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM playback_history;");
             return cleared > 0;
         });
         return new CatalogPlaybackStatsClear(count, cleared);

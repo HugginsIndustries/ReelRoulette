@@ -2,6 +2,17 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-14
+
+### M15h - Playback History
+
+- The catalog keeps every recorded play with its time in `playback_history`, added empty by v0.17.0's 14 to 15 upgrade step, so plays counted before it have no rows and an item's play count can be higher than its history.
+- `POST /api/record-playback` takes an optional `playedAtUtc`, for the developer's script that brings their Plex watch history over: one more play at that time, with last played moving only forward, so plays can arrive in any order.
+- A time with no offset, one that doesn't read as a time, or one more than 5 minutes ahead of the server's clock is refused with a plain-worded 400 that records nothing, rather than taken as now; the route reads the field as text, so a time without an offset is never taken as the server's local time.
+- Clearing playback stats, named items' or every item's, and every item removal delete the items' rows in the same write, so the movies can be cleared before the import.
+- Reviews moved an undated play's time to the route's clock, which the future check uses too, and made the M15f lacing time-out test deterministic after it failed once under load, its zero limit's timer losing to a small file's read.
+- No developer test, since nothing changes in the app; it landed on its tests (1,678 C# and 3,752 WebUI) and the advisor's check.
+
 ## 2026-12-13
 
 ### Docs: Settle when a play counts

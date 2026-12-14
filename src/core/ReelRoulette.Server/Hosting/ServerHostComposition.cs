@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -41,6 +42,25 @@ public static class ServerHostComposition
 
     /// <summary>The reason for a 404 about an item id the catalog doesn't hold, as after a refresh removed its file.</summary>
     internal const string ItemNotInLibrary = "The file is no longer in the library.";
+
+    /// <summary>The record-playback refusals of a <c>playedAtUtc</c> (see <see cref="ReadPlayedAt"/>).</summary>
+    internal const string PlayedAtNeedsOffset = "The time in playedAtUtc needs Z or an offset, such as +02:00.";
+    internal const string PlayedAtNotATime = "The time in playedAtUtc isn't a time such as 2024-05-02T21:00:00Z.";
+    internal const string PlayedAtInTheFuture = "The time in playedAtUtc is later than the server's clock.";
+
+    /// <summary>How far ahead of the server's clock a play's time may be, for clocks a few minutes apart.</summary>
+    internal static readonly TimeSpan PlayedAtClockAllowance = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The ISO 8601 times <c>playedAtUtc</c> takes, without their offset: a date, then a time to the minute, to the second,
+    /// or to a fraction of one, up to seven digits, a tick.
+    /// </summary>
+    private static readonly string[] PlayedAtLocalFormats = ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"];
+
+    /// <summary>The same times with their offset: <c>Z</c>, which is UTC, or one such as <c>+02:00</c>.</summary>
+    private static readonly string[] PlayedAtFormats =
+        [.. PlayedAtLocalFormats.Select(format => format + "'Z'"), .. PlayedAtLocalFormats.Select(format => format + "zzz")];
+
     private static readonly FileExtensionContentTypeProvider ContentTypeProvider = new();
 
     public static void AddReelRouletteServer(this IServiceCollection services)
@@ -1818,16 +1838,33 @@ public static class ServerHostComposition
         return Results.Ok(new ClearPlaybackStatsResponse { Count = cleared.Count });
     }
 
-    internal static IResult RecordPlayback(RecordPlaybackRequest request, ServerStateService state, LibraryOperationsService operations)
+    /// <summary>
+    /// Records one play of the item, at <c>playedAtUtc</c> when the request gives one, for bringing another server's watch
+    /// history over, or else now by <paramref name="time"/>, the clock <see cref="ReadPlayedAt"/> checks against, and
+    /// publishes <c>playbackRecorded</c>. A <c>playedAtUtc</c> it refuses is answered 400, recording nothing.
+    /// </summary>
+    internal static IResult RecordPlayback(RecordPlaybackRequest request, ServerStateService state, LibraryOperationsService operations, TimeProvider time)
     {
         if (string.IsNullOrWhiteSpace(request.ItemId))
         {
             return Results.BadRequest(new { error = "itemId is required" });
         }
 
+        var playedUtc = time.GetUtcNow().UtcDateTime;
+        if (request.PlayedAtUtc != null)
+        {
+            var (played, refusal) = ReadPlayedAt(request.PlayedAtUtc, time);
+            if (refusal != null)
+            {
+                return Results.BadRequest(new { error = refusal });
+            }
+
+            playedUtc = played;
+        }
+
         request.ClientId = NormalizeOptionalIdentity(request.ClientId);
         request.SessionId = NormalizeOptionalIdentity(request.SessionId);
-        var recorded = operations.RecordPlayback(request.ItemId);
+        var recorded = operations.RecordPlayback(request.ItemId, playedUtc);
         if (!recorded.Found)
         {
             return Results.NotFound(new { error = ItemNotInLibrary });
@@ -1841,6 +1878,26 @@ public static class ServerHostComposition
             PlayCount = recorded.PlayCount,
             LastPlayedUtc = recorded.LastPlayedUtc
         });
+    }
+
+    /// <summary>
+    /// Reads a play's time as UTC: one of <see cref="PlayedAtFormats"/>, converted by its offset, no more than
+    /// <see cref="PlayedAtClockAllowance"/> ahead of the server's clock. Otherwise the refusal says whether it has no
+    /// offset, isn't one of those times, or is later. Other ISO 8601 forms, such as more fraction digits, an offset of
+    /// hours alone, or the basic format, aren't taken.
+    /// </summary>
+    private static (DateTime Utc, string? Refusal) ReadPlayedAt(string text, TimeProvider time)
+    {
+        if (!DateTimeOffset.TryParseExact(text, PlayedAtFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var played))
+        {
+            return (default, DateTime.TryParseExact(text, PlayedAtLocalFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? PlayedAtNeedsOffset
+                : PlayedAtNotATime);
+        }
+
+        return played > time.GetUtcNow() + PlayedAtClockAllowance
+            ? (default, PlayedAtInTheFuture)
+            : (played.UtcDateTime, null);
     }
 
     /// <summary>

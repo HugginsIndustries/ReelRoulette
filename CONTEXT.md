@@ -64,6 +64,14 @@ ReelRoulette is a thin-client, API-first system:
   - A settling save that saved a place, as when a video is paused or left, and any save that cleared one publish `resumePositionChanged`, so every device's Library tiles can follow, while the throttled saves as a video plays publish nothing.
   - The resume settings have their own route pair, `/api/resume/settings`, open without a library as the other settings' are, and a change publishes nothing.
   - `POST /api/resume/clear` clears the named videos' places, apart from their playback stats, which clear-stats clears without touching places, and publishes `resumePositionsCleared`, or `resyncRequired` past 1,000 items.
+- The server keeps every recorded play with its time, in the catalog's playback history, one row per play, for as long as the item is in the library, with no limit.
+  - `POST /api/record-playback` adds one to the item's play count and its play's row to the history, and moves last played to the play's time when that's later than the one kept.
+  - With `playedAtUtc`, a time such as `2024-05-02T21:00:00Z` with `Z` or an offset, the play is at that time, for bringing another server's watch history over; without it, the play is now.
+  - A `playedAtUtc` that has no offset, isn't a time in the forms `docs/api.md` gives, or is more than 5 minutes ahead of the server's clock is refused with 400, recording nothing.
+  - Clearing playback stats, the named items' or every item's, deletes their rows with their counts and last played.
+  - Removing an item, or its source, deletes its rows.
+  - Plays counted before the history was kept have no rows, so an item's play count can be higher than its rows.
+  - No route reads the history.
 - The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
   - A library play and a history step of a video start at the place their session start's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
   - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, with a `playback=resume-jump` line. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.

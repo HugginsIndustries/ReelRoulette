@@ -2217,7 +2217,7 @@ public sealed partial class RefreshPipelineServiceTests
         await service.ThumbnailWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-a"], CatalogItemFlag.Favorite, true)).Changed);
         Assert.True(host.Session.ApplyItemTagEdits(["hold-a"], host.Session.TagIds(["Night"]), []));
-        Assert.NotNull(host.Session.RecordPlayback("hold-a"));
+        Assert.NotNull(host.Session.RecordPlayback("hold-a", DateTime.UtcNow));
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-b"], CatalogItemFlag.Blacklist, true)).Changed);
         hold.TrySetResult();
         await run.WaitAsync(TestWait.Limit);
