@@ -51,7 +51,7 @@ flowchart LR
 `src/core/ReelRoulette.Server` is a thin composition boundary.
 
 - Handles endpoint routing, auth middleware wiring, SSE/media transport, and DTO shaping.
-- Exposes `POST /api/playback/sessions` for every play: it answers the session and the same item a random pick carries, and records no play, since `POST /api/record-playback`, which the WebUI posts once the media starts, is the one place a play counts.
+- Exposes `POST /api/playback/sessions` for every play: it answers the session and the same item a random pick carries, and records no play, since `POST /api/record-playback` is the one place a play counts.
 - Maps transport contracts to domain services.
 - Must not become the owner of business rules that belong in core services.
 
@@ -89,10 +89,10 @@ flowchart LR
   - The host shows a page before its tab's `enter` and hides it with its `leave`, so a tab measures itself shown, and two tabs run at once while two panels show; no tab can refuse to hide, so showing and closing are synchronous.
   - Dragging tab icons and panel grips (`src/ui/panelDrag.ts`) measures the rows once as a drag starts, slides icons by transforms, and changes the layout only on the drop, through the host.
 - WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, and the reordered rows. It starts a drag past 5 px, after a hold, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends. The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
-- WebUI reloads (`src/state/reloadPlace.ts`): the page keeps its place in one `sessionStorage` entry as it goes (`pagehide`) and as its tab hides, the playing item's id, its position, whether it played, and whether Auto-Pause held it, and the admin section's page, so a reload in the same tab picks it up while a new tab or a fresh start of the installed app doesn't.
+- WebUI reloads (`src/state/reloadPlace.ts`): the page keeps its place in one `sessionStorage` entry as it goes (`pagehide`) and as its tab hides, the playing item's id, its position, whether it played, Auto-Pause held it, and its play counted, and the admin section's page, so a reload in the same tab picks it up while a new tab or a fresh start of the installed app doesn't.
   - The page reads the entry once and drops it, so a tab the browser discards and restores without `pagehide` reopens the place it kept as it hid, never an older one.
   - The same moments settle the playing video's place on the server (`settlePlace`), sent with `keepalive`, so where a video was left survives the page going.
-  - Once the server is ready, the player reopens the item through a fresh playback session, counting no play, placed by the `resumeAt` the player's recovery uses, and held for Auto-Resume while Auto-Pause wants playback paused.
+  - Once the server is ready, the player reopens the item through a fresh playback session, going on with its play, placed by the `resumeAt` the player's recovery uses, and held for Auto-Resume while Auto-Pause wants playback paused.
   - Admin reopens from `App`'s mount, since `App` closes it as it unmounts.
   - The page reloads itself onto a new server build (`src/state/serverBuildReload.ts`), while `App` is mounted, once Reconnecting… doesn't show and a reload would lose nothing, sending its `last.log` line first, and both its reload and the update notice's keep the place before reloading.
   - What a reload would lose is one signal, `reloadLoses` in `src/state/appServices.ts`, which gathers the tabs' unsaved changes, each module's own `holdsReload` (the tag editor's, and the Filter, Settings, and Randomization tabs' through their preset drafts), the open dialogs and overlays, and the requests on their way.
@@ -107,7 +107,7 @@ flowchart LR
   - Tile JPEGs load from `GET /api/thumbnail/{itemId}` using that page's thumbnail fields, with the page's thumbnail version in the URL so the browser caches each JPEG until it is written again.
   - A movie's tile shows its poster from `GET /api/poster/{itemId}` instead, at the poster's shape, while Show movie posters is on and the item carries one: one rule (`shownPoster` in `libraryGridLayout.ts`) picks the shape the rows are laid out at and the image the tile shows, so they always agree. The setting lays the rows out again with no request, since the page already carries both pictures, keeping the first item in view at the top, as a zoom keeps the tile under the pointer, since tiles change shape.
   - A finished refresh run reloads the loaded window once. The first page loads after connect and stays loaded across hide and show. Header counts stay the current query totals after a change that finishes while the tab is hidden.
-  - Tile activation is server-authoritative: the player's `startChoice` starts the tile's session while the playing item goes on (the side panels close on success only as the full-screen overlay), and the play counts once its media starts, as every play does.
+  - Tile activation is server-authoritative: the player's `startChoice` starts the tile's session while the playing item goes on (the side panels close on success only as the full-screen overlay).
   - Favorite, blacklist, playback, tag, rating, and metadata events patch or reload the loaded window whether the tab is shown or hidden, and the WebUI matches them to tiles and the playing item by item id. `resyncRequired` reloads that window and does not fetch the full catalog.
   - The WebUI names an item by its title, or else its file name without the extension, wherever it names one, and keeps the whole file name for Copy name, the other file items, and messages about the file, while Copy title copies the name shown; the playing item's title comes with its session's start and `itemMetadataChanged`, kept in place as its favorite and rating are.
   - Selecting tiles is the WebUI's own state; Select all asks `POST /api/library/query-ids` for every id the window's search and filter match, so a selection reaches items no tile shows.
@@ -199,7 +199,7 @@ Control-plane endpoints under `/control/*` provide:
 - Media fetch paths and missing-media error semantics are contract-defined.
 - The server keeps where each video was left in the catalog's `resume_positions` table, one row per video by item id, so every device resumes from the same place (`ResumePositionService`).
   - The WebUI throttles its saves, since it knows when a video plays, so each save is one catalog write: positions held in memory wouldn't show in the Library's query.
-  - The resume settings, in `core-settings.json` with the other server settings, judge each save before it reaches the catalog.
+  - The resume settings, in `core-settings.json` with the other server settings, judge each save before it reaches the catalog, and one in the end window clears the place, where the WebUI counts a video's play.
   - Retention needs no timer: reads skip a place saved longer ago than it, and each save that writes removes those in the same write.
   - A save keeps the player's duration with the place, so the resume settings' windows and minimum length, and a share of the video, don't need the catalog's duration, which a video added since the last refresh lacks.
   - An item's removal deletes its place in the same write, as it does its tags and picks (`DeleteItemRows`).

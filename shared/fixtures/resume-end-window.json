@@ -1,0 +1,15 @@
+[
+  { "name": "the window's start is in it", "positionSeconds": 90, "durationSeconds": 100, "endWindowPercent": 10, "inEndWindow": true },
+  { "name": "just before the window isn't", "positionSeconds": 89.5, "durationSeconds": 100, "endWindowPercent": 10, "inEndWindow": false },
+  { "name": "the video's end is in it", "positionSeconds": 100, "durationSeconds": 100, "endWindowPercent": 10, "inEndWindow": true },
+  { "name": "the video's start isn't", "positionSeconds": 0, "durationSeconds": 100, "endWindowPercent": 10, "inEndWindow": false },
+  { "name": "a 0% window is the end alone", "positionSeconds": 99.5, "durationSeconds": 100, "endWindowPercent": 0, "inEndWindow": false },
+  { "name": "a 0% window holds the end", "positionSeconds": 100, "durationSeconds": 100, "endWindowPercent": 0, "inEndWindow": true },
+  { "name": "a 50% window starts halfway", "positionSeconds": 50, "durationSeconds": 100, "endWindowPercent": 50, "inEndWindow": true },
+  { "name": "a 50% window, just before halfway", "positionSeconds": 49.5, "durationSeconds": 100, "endWindowPercent": 50, "inEndWindow": false },
+  { "name": "a two-hour movie's last 12 minutes", "positionSeconds": 6480, "durationSeconds": 7200, "endWindowPercent": 10, "inEndWindow": true },
+  { "name": "a two-hour movie, 13 minutes from its end", "positionSeconds": 6420, "durationSeconds": 7200, "endWindowPercent": 10, "inEndWindow": false },
+  { "name": "a 3-second clip's last 0.3 seconds", "positionSeconds": 2.75, "durationSeconds": 3, "endWindowPercent": 10, "inEndWindow": true },
+  { "name": "a 3-second clip, half a second from its end", "positionSeconds": 2.5, "durationSeconds": 3, "endWindowPercent": 10, "inEndWindow": false },
+  { "name": "a video of no length has no window", "positionSeconds": 0, "durationSeconds": 0, "endWindowPercent": 10, "inEndWindow": false }
+]

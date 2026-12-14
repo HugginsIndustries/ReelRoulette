@@ -49,6 +49,7 @@ import {
   popupsShown,
   randomAnswer,
   resetPage,
+  RESUME_SETTINGS,
   rightClick,
   serveControlFromAnotherMachine,
   settle,
@@ -112,7 +113,6 @@ function controlStatus(overrides: Record<string, unknown> = {}) {
 const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
 const BACKUP_SETTINGS = { enabled: true, minimumBackupGapMinutes: 360, numberOfBackups: 8, dailyBackupDays: 0 };
-const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
 const PLAYBACK_SETTINGS = { maxConcurrentVideoEncodes: 2 };
 /** Two sessions, the newest from the connected Windows page, the other from a page no longer connected. */
 const PLAYBACK_DIAGNOSTICS = {

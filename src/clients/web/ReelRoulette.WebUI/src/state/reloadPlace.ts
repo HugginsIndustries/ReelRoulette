@@ -50,14 +50,15 @@ function readPlaying(value: unknown): PlayingPlace | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { itemId, position, playing, autoPaused } = value;
+  const { itemId, position, playing, autoPaused, counted } = value;
   return typeof itemId === "string" &&
     itemId &&
     typeof position === "number" &&
     position >= 0 &&
     typeof playing === "boolean" &&
-    typeof autoPaused === "boolean"
-    ? { itemId, position, playing, autoPaused }
+    typeof autoPaused === "boolean" &&
+    typeof counted === "boolean"
+    ? { itemId, position, playing, autoPaused, counted }
     : null;
 }
 

@@ -1009,7 +1009,7 @@ describe("Advance after", () => {
     expect(kept()).toBe(33);
   });
 
-  it("changes only the length of a photo showing beside the player, keeping the time it has shown", async () => {
+  it("changes only the length of a photo showing beside the player, and how long it shows before its play counts, keeping the time it has shown", async () => {
     fakeTimers();
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(PHOTO_ITEM));
@@ -1022,7 +1022,7 @@ describe("Advance after", () => {
     fireEvent.load(photo());
     await flush();
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
-    expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(0);
 
     fireEvent.click(tab("Settings"));
     await vi.advanceTimersByTimeAsync(8_000);
@@ -1032,9 +1032,10 @@ describe("Advance after", () => {
     expect(document.getElementById("time-display")!.textContent).toBe("0:08 / 0:12");
     await vi.advanceTimersByTimeAsync(3_999);
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
-    expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(server.requests("POST", "/api/random")).toHaveLength(2);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
 
     // A length shorter than the time already shown ends the photo at once.
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1044,7 +1045,7 @@ describe("Advance after", () => {
     expect(server.requests("POST", "/api/random")).toHaveLength(3);
   });
 
-  it("keeps a photo Auto-Pause holds on a phone held, with the time it has shown, when Advance after changes", async () => {
+  it("keeps a photo Auto-Pause holds on a phone held, with the time it has shown and its play uncounted, when Advance after changes", async () => {
     setViewport(PHONE_VIEWPORT);
     fakeTimers();
     const server = new FakeServer();
@@ -1069,17 +1070,19 @@ describe("Advance after", () => {
     await flush();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
-    expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(0);
     expect(document.getElementById("time-display")!.textContent).toBe("0:05 / 0:20");
     expect(playIcon()).toBe("play_arrow");
 
-    // Closing the panel resumes it with the 15 seconds it had left.
+    // Closing the panel resumes it with the 15 seconds it had left, when its play counts.
     closePanel();
     await flush();
     await vi.advanceTimersByTimeAsync(14_999);
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(server.requests("POST", "/api/random")).toHaveLength(2);
+    expect(server.requests("POST", "/api/record-playback")).toHaveLength(1);
   });
 });
 

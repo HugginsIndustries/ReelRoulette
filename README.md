@@ -199,6 +199,7 @@ reel.example.com {
   - A video you watch to its last part counts as finished and starts from the beginning next time. A place in a video's first part isn't kept, and short videos keep none. The admin section's **Resume** card sets these, or turns resuming off.
   - A Library tile shows how far into a video you got with a thin bar along its bottom, filled orange up to where you left it over a dark gray track, as the time bar is.
   - **Clear resume points…** in the Library's menus makes videos start from the beginning again.
+- **Plays:** a video counts as played once you watch it to its last part, the part where it counts as finished, so a video you skip records no play. A photo counts once its **Advance after** time has run, with autoplay on or off.
 - Reloading the page brings back what was playing, at the same place, and the admin section if it was open. The browser may hold a video paused until you tap it. A new tab, or starting the installed app afresh, opens with nothing playing.
 - Drag the **time bar** to move through a video. On a photo, it shows the photo's timer.
 - Double-tap the left or right half of the player to jump back or forward by the **Seek step**.
@@ -206,7 +207,7 @@ reel.example.com {
   - On an iPhone or iPad with **Enhanced audio** off, there's no volume slider: use the device's own volume buttons.
 - **Autoplay** moves on to the next item by itself.
   - **Autoplay mode** in Settings chooses between **Normal**, where photos advance after the timer and videos play to the end, and **Timer**, where every item advances after the timer.
-  - **Advance after** sets the timer, 10 seconds at first.
+  - **Advance after** sets the timer, 10 seconds at first, and how long a photo shows before it counts as played.
 - **Loop** repeats what's playing. With **Loop stops autoplay** on, as it is at first, a looping item never advances.
   - To repeat just part of a video, right-click or long-press the time bar and choose **Set loop start at** and **Set loop end at**, or press **I** and **O** while it plays. Drag a marker to move it, and choose **Clear loop markers**, or press **X**, to remove them.
 - **Fullscreen** fills the screen with the player.
@@ -405,7 +406,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
-- **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished and clears its place, the shortest video that keeps one, and how many days a place is kept.
+- **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished, clearing its place and counting its play, the shortest video that keeps one, and how many days a place is kept.
 - **Playback:** **Videos encoded at once**, how many videos ReelRoulette re-encodes at once for devices that can't play them as they are. Videos past it wait their turn to start. Lower it if playback stutters while several devices play.
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
 - **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, **Playback sessions**, what each device is playing and whether it's being converted or waiting its turn, and **API events**, the server's recent incoming and outgoing events.

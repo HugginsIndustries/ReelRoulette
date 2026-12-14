@@ -438,8 +438,8 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         Assert.Equal(1, tokens.Count);
     }
 
-    // A play counts once its media starts, which the WebUI records through record-playback, so a start, for a library
-    // play, a history step, or a reload's reopen alike, records nothing. The route has no event stream to publish to.
+    // A play counts once enough of it has been watched, which the WebUI records through record-playback, so a start, for a
+    // library play, a history step, or a reload's reopen alike, records nothing. The route has no event stream to publish to.
     [Fact]
     public async Task Start_AnswersTheItem_WithoutCountingAPlay()
     {

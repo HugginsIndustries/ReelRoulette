@@ -466,7 +466,7 @@ Reconnect/resync behavior:
 
 - `POST /api/playback/sessions` starts a playback session for `{ itemId, hints, playbackFailed?, clientId?, sessionId? }` and answers `PlaybackStartResponse`: `session`, the session as `PlaybackSessionResponse` (`playbackSessionId`, `itemId`, `mode`, `delivery`, `reason`, `streamUrl`, and `encodesVideo`), and `item`, the item it plays.
   - `itemId` is the persisted library **`id`**, never `fullPath`. The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
-  - A session records no play and publishes no event: a play counts once its media starts, when the WebUI posts `POST /api/record-playback`, so a file that fails to load counts none.
+  - A session records no play and publishes no event: a play counts once enough of it has been watched, when the WebUI posts `POST /api/record-playback`, so a skipped file, or one that fails to load, counts none.
   - Blacklist does **not** block it.
   - The WebUI starts a fresh session for every play: a random pick, a library tile, every step through its history, by Next, Previous, autoplay, or a skip, a recovery after a failure, and a reload's reopen. It never reuses one.
 - `item` is `PlaybackItemResponse`, the item a random pick's `item` carries: `id` is the full path, `itemId` the catalog item id, `fileName` the file's name, and `title` the item's title, present only once set, which the WebUI shows in place of the file's name.
@@ -647,6 +647,7 @@ Reconnect/resync behavior:
   - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
   - Settings persist in `core-settings.json`, and a change applies to the next save and read.
   - A change publishes nothing, so another device's Library tiles follow it on their next load.
+  - The WebUI reads `endWindowPercent` as each video with a play to count starts, and counts the play once the video reaches its end window, whether resuming is on or off and however long the video is.
   - While off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
 
 ### Playback settings

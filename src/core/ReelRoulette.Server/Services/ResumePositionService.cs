@@ -133,13 +133,21 @@ public sealed class ResumePositionService(
             return Judgement.Skip;
         }
 
-        if (position >= duration * (1 - settings.EndWindowPercent / 100.0))
+        if (InEndWindow(position, duration, settings.EndWindowPercent))
         {
             return Judgement.Finish;
         }
 
         return position < duration * (settings.StartWindowPercent / 100.0) ? Judgement.Skip : Judgement.Keep;
     }
+
+    /// <summary>
+    /// A place in the video's end window, its last <paramref name="endWindowPercent"/>, counts it as finished. The WebUI
+    /// counts a play once the video gets there by the same check, its <c>inEndWindow</c>, and both are locked to
+    /// <c>shared/fixtures/resume-end-window.json</c>. A video of no length has no end window.
+    /// </summary>
+    internal static bool InEndWindow(TimeSpan position, TimeSpan duration, int endWindowPercent) =>
+        duration > TimeSpan.Zero && position >= duration * (1 - endWindowPercent / 100.0);
 
     /// <summary>The oldest save time the retention keeps.</summary>
     private static DateTime SavedSince(ResumeSettingsSnapshot settings, DateTime nowUtc) => nowUtc.AddDays(-settings.RetentionDays);

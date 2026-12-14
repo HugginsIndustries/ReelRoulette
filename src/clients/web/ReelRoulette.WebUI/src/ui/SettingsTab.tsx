@@ -518,8 +518,9 @@ function LoudnessNormalization() {
 }
 
 /**
- * The timer both autoplay modes use, and how long a photo shows. A value that is not a whole number from 1 to 3600 is
- * flagged and not taken, and the one in use stays; a valid one is taken as a setting's field takes it.
+ * The timer both autoplay modes use, how long a photo shows, and how long a photo shows before its play counts. A value
+ * that is not a whole number from 1 to 3600 is flagged and not taken, and the one in use stays; a valid one is taken as a
+ * setting's field takes it.
  */
 function AdvanceAfter() {
   const { store } = useApp();
@@ -537,6 +538,7 @@ function AdvanceAfter() {
         />
         <span>seconds</span>
       </div>
+      <p class="setting-hint">A photo's play counts once it has shown this long, with autoplay on or off.</p>
     </div>
   );
 }

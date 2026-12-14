@@ -28,6 +28,7 @@ import {
   openNotices,
   pageReady,
   panelElement,
+  playIntoEndWindow,
   pointerDown,
   pointerMove,
   pointerUp,
@@ -526,10 +527,15 @@ describe("a changed setting", () => {
     await click(box(SETTINGS, "Don't record plays"));
     await click(screen.getByRole("button", { name: "Random" }));
     await settle();
+    await playIntoEndWindow();
     expect([server.requests("POST", "/api/random").length, counted()]).toEqual([1, 0]);
     await discard(SETTINGS);
     await click(screen.getByRole("button", { name: "Random" }));
-    await waitFor(() => expect(counted()).toBe(1));
+    await waitFor(() => expect(server.requests("POST", "/api/random")).toHaveLength(2));
+    await settle();
+    expect(counted()).toBe(0);
+    await playIntoEndWindow();
+    expect(counted()).toBe(1);
   });
 });
 

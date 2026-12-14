@@ -728,7 +728,8 @@ public static class ServerHostComposition
     /// Starts a playback session for an item that can play, with the server's decision for the browser's hints, ending
     /// the earlier remux and transcode sessions of the page the request names, and answers it with the item and where the
     /// video was left. An item that can't play is refused with its code. It records no play: the WebUI records one through
-    /// <c>POST /api/record-playback</c> once the item's media starts, so a file that fails to load counts none. It takes
+    /// <c>POST /api/record-playback</c> once enough of the item has been watched, so a skipped file, or one that fails to
+    /// load, counts none. It takes
     /// the start's ticket as the request arrives, before checking the item's file, which can be slow on a network share,
     /// so the page's starts keep the order they arrived in.
     /// </summary>

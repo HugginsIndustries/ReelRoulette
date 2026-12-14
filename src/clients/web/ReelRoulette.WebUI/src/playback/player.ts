@@ -12,7 +12,7 @@ import type { Dialogs } from "../dialogs/dialogs";
 import { readLibraryItem } from "../library/libraryItemRead";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { playRefusalFailure } from "../library/libraryPlayModel";
-import { errorType } from "../logging/relayLogLines";
+import { errorType, failureLine, playbackTraceLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import { createItemFlags } from "../rating/itemFlags";
 import type { ItemRatings } from "../rating/itemRatings";
@@ -34,6 +34,7 @@ import {
   type LoopMarks,
   type LoopStretch
 } from "./loopMarks";
+import { inEndWindow } from "./endWindow";
 import { mediaFailureMessage, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
 import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
@@ -171,6 +172,8 @@ export interface PlayingPlace {
   playing: boolean;
   /** Auto-Pause held it, so it plays once what covers the player goes. */
   autoPaused: boolean;
+  /** Its play has counted, so its reopen counts none, while one that hasn't counts once it gets as far as a play does. */
+  counted: boolean;
 }
 
 export interface PlayOptions {
@@ -299,7 +302,8 @@ export interface Player {
   settlePlace(): void;
   /**
    * A reload's reopen of `place`, with nothing playing: once the profile's values have loaded, starts a fresh session
-   * for the item, starts the history with it, and plays it from its position, or shows it paused there, counting no play.
+   * for the item, starts the history with it, and plays it from its position, or shows it paused there, going on with its
+   * play: one that had counted counts no other, and one that hadn't counts as any play does.
    * One Auto-Pause held loads held by Auto-Pause while `autoPauseWants` says it wants playback paused as the media loads,
    * for Auto-Resume to play once the cover goes. An item that can't be reopened, refused, unanswered, or failing before its
    * media plays, leaves the player empty, with a `last.log` line and no notice. A play the user starts first drops it.
@@ -456,6 +460,13 @@ const HAVE_CURRENT_DATA = 2;
 /** A video's `readyState` once it has the data to play on from its place. */
 const HAVE_FUTURE_DATA = 3;
 
+/**
+ * How near its end, in seconds, a video's last time update before the browser repeats it falls: far more than a video
+ * plays between time updates. A video the browser repeats seeks back to its start rather than ending, so it fires no
+ * `ended` (https://html.spec.whatwg.org/multipage/media.html#attr-media-loop).
+ */
+const LOOP_WRAP_SECONDS = 1;
+
 export function createPlayer(options: PlayerOptions): Player {
   const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails } = options;
   const trace = createPlaybackTrace(store, api);
@@ -500,6 +511,12 @@ export function createPlayer(options: PlayerOptions): Player {
   const loopMarkPlaces = signal<LoopMarks>(NO_LOOP_MARKS);
   const seekIndicator = createSeekIndicator();
   const photoTimer = createPhotoTimer({ onEnd: photoTimerEnded });
+  /**
+   * How long the photo has shown, for its play, which counts once its Advance after time has run, whether autoplay is on
+   * or not. It starts as the photo loads, and holds while Auto-Pause holds playback, as a video Auto-Pause paused doesn't
+   * play on to its end window, but not while the user holds the photo's timer, since the photo still shows.
+   */
+  const photoCount = createPhotoTimer({ onEnd: countPlay });
   const frameClock = createFrameClock();
   /**
    * A video's timer: set as each video starts, it runs while it advances the video and the video plays, from its first
@@ -571,6 +588,11 @@ export function createPlayer(options: PlayerOptions): Player {
    * so only playing up to the end marker reaches it, and a seek past it plays on to the video's end.
    */
   let checkedAt = 0;
+  /**
+   * Where the video was at its last time update, or where the player last moved it, so its position falling back from
+   * its end without a move of the player's is the browser repeating it, which fires no `ended`.
+   */
+  let playedTo = 0;
   /** The video's stream, which a new element takes over. */
   let videoStream: PlaybackStream | null = null;
   /**
@@ -590,19 +612,80 @@ export function createPlayer(options: PlayerOptions): Player {
   /** The attempt playing now is a reload's reopen whose media hasn't played yet, so a failure empties the player. */
   let reopening = false;
   /**
-   * The item whose play the attempt playing now counts once its media starts, or null once it has, or for a reload's
-   * reopen, which picks up a play that already counted.
+   * The item whose play the attempt playing now counts once enough of it has been watched, or null once it has, or for a
+   * reload's reopen of a play that had already counted.
    */
   let uncountedPlay: PlayingItem | null = null;
+  /**
+   * The share at a video's end, in percent, where its play counts, the resume settings' end window, as the server last
+   * gave it, or null until it has. It's read again as each video with a play to count starts, so a change reaches the
+   * page by its next video.
+   */
+  let endWindowPercent: number | null = null;
+  /** The end window's reads so far, so only the latest one's answer sets the share, not one a later video overtook. */
+  let endWindowReads = 0;
 
   /**
-   * Counts the attempt's play as its media starts, the video's first `playing` or the photo's load, once, so a file that
-   * fails to load counts none, and a loop, a repeat from the end, a recovery, or a recheck counts no second play.
+   * Counts the attempt's play, once: a video's once it reaches its end window, and a photo's once it has shown for
+   * Advance after. A file skipped before then, or that fails to load, counts none, and a loop, a repeat from the end, a
+   * recovery, or a recheck counts no second play.
    */
-  function mediaStarted(): void {
+  function countPlay(): void {
     const item = uncountedPlay;
     uncountedPlay = null;
-    if (item) notifyPlaybackStarted(item);
+    photoCount.clear();
+    if (item) recordPlay(item);
+  }
+
+  /**
+   * Counts the video's play at `position` once it has played into its end window, by the share the server last gave, or,
+   * until it has given one, only at its end, which every end window holds. The browser repeating the video itself, as
+   * Loop has it, reaches its end too, though it fires no `ended`.
+   */
+  function countVideoAt(position: number): void {
+    const wrapped = videoWrapped();
+    if (!uncountedPlay || !videoStarted || !elements) return;
+    if (wrapped || inEndWindow(position, elements.video.duration, endWindowPercent ?? 0)) countPlay();
+  }
+
+  /**
+   * The browser repeated the video itself since its last time update: it repeats it, and its position fell back from
+   * within {@link LOOP_WRAP_SECONDS} of its end without a move of the player's.
+   */
+  function videoWrapped(): boolean {
+    const { video } = elements!;
+    const from = playedTo;
+    playedTo = video.currentTime;
+    return video.loop && playedTo < from && from >= video.duration - LOOP_WRAP_SECONDS;
+  }
+
+  /** Reads the end window's share from the server's resume settings, for the video starting now. */
+  function readEndWindow(): void {
+    const read = ++endWindowReads;
+    void api
+      .getJson("/api/resume/settings")
+      .then((settings) => {
+        if (read === endWindowReads) endWindowPercent = settings.endWindowPercent;
+      })
+      .catch((error: unknown) => traceFailure("end-window-read-failed", error));
+  }
+
+  /**
+   * Relays a request of the player's that failed on its own, with no notice, as a playback step, with the failure's
+   * status or error type. A 401's pairing prompt says why.
+   */
+  function traceFailure(event: string, error: unknown): void {
+    if (error instanceof UnauthorizedError) return;
+    void api.relayLog("warn", failureLine(playbackTraceLine(event, store.current.peek(), store.playAttemptId.peek()), error));
+  }
+
+  /** The photo's count holds while Auto-Pause holds playback, and runs on once it doesn't. */
+  function followAutoPauseInCount(): void {
+    if (autoPauseHolds) {
+      photoCount.hold();
+    } else {
+      photoCount.resume();
+    }
   }
 
   /**
@@ -629,15 +712,17 @@ export function createPlayer(options: PlayerOptions): Player {
    * Records a play, so random picks and filters use fresh play counts. Nothing is recorded while the server runs without
    * a library, or while plays don't count.
    */
-  function notifyPlaybackStarted(item: PlayingItem): void {
+  function recordPlay(item: PlayingItem): void {
     if (!item?.itemId || store.noLibrary.peek() || !store.recordsPlays.peek()) return;
+    trace("info", "play-counted", { mediaType: item.mediaType });
     void api
-      .post("/api/record-playback", {
+      .postJson("/api/record-playback", {
         itemId: item.itemId,
         clientId: store.identity.clientId,
         sessionId: store.identity.sessionId
       })
-      .catch(() => {});
+      // The play has counted, so nothing sends it again.
+      .catch((error: unknown) => traceFailure("play-record-failed", error));
   }
 
   function videoShown(): boolean {
@@ -701,6 +786,7 @@ export function createPlayer(options: PlayerOptions): Player {
    * from. Before its jump, the video plays only to ready the stream, so a move moves where it jumps to.
    */
   function moveVideo(position: number): void {
+    playedTo = position;
     if (jump === "waiting") {
       resumeAt = position;
       return;
@@ -966,6 +1052,7 @@ export function createPlayer(options: PlayerOptions): Player {
   function handBackToUser(): void {
     autoPauseHolds = false;
     dropAutoPaused();
+    followAutoPauseInCount();
   }
 
   /** Shows Play/Pause and the scrub bar for what plays: a video, a photo, or nothing yet. */
@@ -1037,10 +1124,12 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * The photo advances while autoplay goes on. Otherwise it repeats: it stays on screen and only its timer starts over,
-   * so it neither loads again nor counts another play.
+   * The photo has shown for its timer, which counts its play, since the timer started as the photo began to load, a
+   * moment before its count. It advances while autoplay goes on. Otherwise it repeats: it stays on screen and only its
+   * timer starts over, so it neither loads again nor counts another play.
    */
   function photoTimerEnded(): void {
+    if (photoCount.active) countPlay();
     if (!autoplayGoesOn()) {
       photoTimer.start(advanceAfterMs());
       showPlayState();
@@ -1141,9 +1230,10 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Starts a play attempt for `item`: the last item stops at once, Loading… holds until the media plays, loads, or
-   * fails, and its play counts once its media starts, unless it's a reload's reopen. The media loads with `loadMedia`.
+   * fails, and its play counts once enough of it has been watched, unless it's a reload's reopen of a play that had
+   * `counted`. A video with a play to count reads the end window again. The media loads with `loadMedia`.
    */
-  function beginAttempt(item: PlayingItem, origin: AttemptOrigin): number {
+  function beginAttempt(item: PlayingItem, origin: AttemptOrigin, { counted = false }: { counted?: boolean } = {}): number {
     store.playAttemptId.value += 1;
     const attemptId = store.playAttemptId.peek();
     attemptOrigin = origin;
@@ -1151,7 +1241,8 @@ export function createPlayer(options: PlayerOptions): Player {
     store.loading.hold("media");
     trace("info", "start", { mediaType: item.mediaType });
     unload();
-    uncountedPlay = origin === "reopened" ? null : item;
+    uncountedPlay = counted ? null : item;
+    if (uncountedPlay && item.mediaType === "video") readEndWindow();
     elements!.emptyState.style.display = "none";
     showPlayState();
     return attemptId;
@@ -1166,6 +1257,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // The video being left settles where it is, Stop's included.
     savePlace(true);
     photoTimer.clear();
+    photoCount.clear();
     videoTimer.clear();
     videoStarted = false;
     videoTimerDone = false;
@@ -1186,6 +1278,7 @@ export function createPlayer(options: PlayerOptions): Player {
     marks = NO_LOOP_MARKS;
     marksBeforeDrag = null;
     checkedAt = 0;
+    playedTo = 0;
     armed = null;
     resumeAt = null;
     reopening = false;
@@ -1272,7 +1365,6 @@ export function createPlayer(options: PlayerOptions): Player {
     skips = 0;
     reopening = false;
     videoStarted = true;
-    mediaStarted();
     // Once it plays again after a recovery, a later failure, such as another server restart, recovers too.
     recovery.videoPlayed();
     syncVideo();
@@ -1403,8 +1495,9 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Steps through the history, forward or back, and plays the entry once a fresh session starts, counting its one play
-   * once its media starts, unless Don't record plays is on. Returns false at either end of the history. While the server
-   * runs without a library, it starts no session, so an entry plays with the stream it has, and nothing is recorded.
+   * once enough of it has been watched, unless Don't record plays is on. Returns false at either end of the history.
+   * While the server runs without a library, it starts no session, so an entry plays with the stream it has, and nothing
+   * is recorded.
    */
   function stepHistory(step: -1 | 1): boolean {
     if (!store.stepHistory(step)) return false;
@@ -1523,9 +1616,9 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Plays an attempt that has no stream yet, a random pick or a history step, once a fresh session starts. It waits for
-   * the profile's values, so its play counts as `recordsPlays` says once its media starts. The session's item becomes
-   * the entry's favorite, blacklist, and rating, so a change made while the entry wasn't playing shows, and with
-   * `resumes`, as for a history step, a video resumes where it was left, as a library play does.
+   * the profile's values, so its play counts as `recordsPlays` says once enough of it has been watched. The session's
+   * item becomes the entry's favorite, blacklist, and rating, so a change made while the entry wasn't playing shows, and
+   * with `resumes`, as for a history step, a video resumes where it was left, as a library play does.
    */
   function playWithSession(item: PlayingItem, attemptId: number, { resumes }: { resumes: boolean }): void {
     sessionWaiting = true;
@@ -1722,6 +1815,7 @@ export function createPlayer(options: PlayerOptions): Player {
   function userStarted(): void {
     skips = 0;
     autoPauseHolds = false;
+    followAutoPauseInCount();
   }
 
   /** A press that starts a play, counted as the user's from that moment, which then starts as `userStarted` says. */
@@ -1873,6 +1967,8 @@ export function createPlayer(options: PlayerOptions): Player {
       photoTimer.setLength(advanceAfterMs());
       showPhotoTime();
     }
+    // The photo's count takes it too, so it counts once it has shown for the new length.
+    photoCount.setLength(advanceAfterMs());
     if (videoTimer.active) {
       videoTimer.setLength(advanceAfterMs());
     }
@@ -2048,7 +2144,13 @@ export function createPlayer(options: PlayerOptions): Player {
         return null;
       }
       if (item.mediaType === "photo") {
-        return { itemId: item.itemId, position: 0, playing: !photoTimer.active || photoTimer.running || autoHeldPhoto, autoPaused: autoHeldPhoto };
+        return {
+          itemId: item.itemId,
+          position: 0,
+          playing: !photoTimer.active || photoTimer.running || autoHeldPhoto,
+          autoPaused: autoHeldPhoto,
+          counted: uncountedPlay === null
+        };
       }
       // A history step waiting for its media plays once it comes, and a reopen not yet at its place is still headed
       // there.
@@ -2056,7 +2158,8 @@ export function createPlayer(options: PlayerOptions): Player {
         itemId: item.itemId,
         position: videoPosition(),
         playing: sessionWaiting || !videoPaused() || autoPausedVideo,
-        autoPaused: autoPausedVideo
+        autoPaused: autoPausedVideo,
+        counted: uncountedPlay === null
       };
     },
 
@@ -2093,7 +2196,7 @@ export function createPlayer(options: PlayerOptions): Player {
       const item = startedItem(answer.start);
       trace("info", "reopen", { mediaType: item.mediaType });
       store.appendHistory(item);
-      const attemptId = beginAttempt(item, "reopened");
+      const attemptId = beginAttempt(item, "reopened", { counted: place.counted });
       reopening = true;
       if (item.mediaType === "video" && place.position > 0) {
         resumeAt = place.position;
@@ -2192,6 +2295,7 @@ export function createPlayer(options: PlayerOptions): Player {
 
     autoPause() {
       autoPauseHolds = true;
+      followAutoPauseInCount();
       // Nothing shows yet: the step's media loads paused once the server answers, and Loading… waits for that.
       if (sessionWaiting) return;
       mediaSettled();
@@ -2314,12 +2418,15 @@ export function createPlayer(options: PlayerOptions): Player {
       repeatMarkedStretch();
       showTime();
       savePlace(false);
+      countVideoAt(videoPosition());
     },
 
     videoEnded() {
       if (!armedFor("video") || !elements) return;
-      // The video's end settles at its end, which the server takes as a finish.
+      // The video's end settles at its end, which the server takes as a finish, and is in every end window, its length
+      // known or not.
       savePlace(true, { at: elements.video.duration });
+      if (videoStarted) countPlay();
       // A stretch that starts mid-video and reaches the video's end starts over from its start, without loading again;
       // the browser repeats one that is the whole video itself. While loop markers are set, the video's end, reached by
       // playing or after a seek past the end marker, goes back to the start marker while Loop repeats the stretch.
@@ -2344,7 +2451,10 @@ export function createPlayer(options: PlayerOptions): Player {
       store.relayStatus("Playing");
       skips = 0;
       reopening = false;
-      mediaStarted();
+      if (uncountedPlay) {
+        photoCount.start(advanceAfterMs());
+        followAutoPauseInCount();
+      }
     },
 
     photoFailed() {

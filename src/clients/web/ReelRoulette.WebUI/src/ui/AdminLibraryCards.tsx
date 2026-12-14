@@ -387,8 +387,8 @@ const NO_RESUME_VALUES: ResumeValues = { enabled: false, startWindow: "", endWin
 
 /**
  * Resume: whether the server keeps where each video was left, the start and end windows, in percent of the video, where
- * a place saves nothing or counts the video as finished, the length below which a video keeps no place, and how long a
- * place is kept.
+ * a place saves nothing or counts the video as finished, the end window also where a play counts, the length below which
+ * a video keeps no place, and how long a place is kept.
  */
 export function ResumeCard({ cardRef }: { cardRef: CardRef }) {
   const { admin } = useApp();
@@ -431,7 +431,7 @@ export function ResumeCard({ cardRef }: { cardRef: CardRef }) {
         id="admin-resume-end"
         label="End window"
         unit="%"
-        hint="A place in a video's last part counts it as finished."
+        hint="A place in a video's last part counts it as finished, and a play counts once the video reaches it."
         field="endWindow"
         reveal={reveal}
         value={values.endWindow}

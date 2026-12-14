@@ -34,9 +34,9 @@ export interface SessionStartRequest {
 
 /**
  * Starts a playback session through `POST /api/playback/sessions`, waiting at most `SESSION_START_TIMEOUT_MS`, as
- * `withTimeout` waits. It records no play: the player records one once the item's media starts. A refusal answers a
- * `SessionStartRefusal`. A request that couldn't reach the server fails with a `ServerUnreachableError`, a 401 with the
- * `UnauthorizedError` of `api.postJson`, and a success whose body isn't JSON with an `UnexpectedResponseError`.
+ * `withTimeout` waits. It records no play: the player records one once enough of the item has been watched. A refusal
+ * answers a `SessionStartRefusal`. A request that couldn't reach the server fails with a `ServerUnreachableError`, a 401
+ * with the `UnauthorizedError` of `api.postJson`, and a success whose body isn't JSON with an `UnexpectedResponseError`.
  */
 export function startPlaybackSession(
   api: Pick<AppApi, "postJson">,

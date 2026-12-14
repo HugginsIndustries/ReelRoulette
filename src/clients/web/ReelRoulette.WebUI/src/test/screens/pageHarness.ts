@@ -86,6 +86,12 @@ export const LIBRARY_STATS = {
 export const EMPTY_CYCLE = { picked: 0, eligible: 0, remaining: 0 };
 
 /**
+ * The resume settings the fake server answers with until a test sets its own: the server's defaults, whose end window,
+ * the last 10% of a video, is where a video's play counts.
+ */
+export const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
+
+/**
  * What each profile keeps, by its id. Every fake server in a test reads and writes it, as a page that loads again, or
  * another device's, finds what was saved. It starts over with each test.
  */
@@ -208,6 +214,7 @@ export class FakeServer {
     this.on("GET", "/api/library/stats", () => json(LIBRARY_STATS));
     this.on("POST", "/api/random/cycle", () => json(EMPTY_CYCLE));
     this.on("POST", "/api/random/reset", () => status(204));
+    this.on("GET", "/api/resume/settings", () => json(RESUME_SETTINGS));
     this.on("POST", "/api/playback/sessions", (call) => {
       const itemId = String(call.body?.itemId ?? "");
       const reply = this.sessionReplies.get(itemId);
@@ -683,6 +690,22 @@ export function stubTabHidden(hidden: boolean): (hidden: boolean) => void {
 /** Makes `element` report `value` for a property happy-dom doesn't set, such as a video's `readyState`. */
 export function stubElementProperty(element: Element, name: string, value: unknown): void {
   Object.defineProperty(element, name, { configurable: true, value });
+}
+
+/**
+ * Plays the video that has played into its end window, the last `RESUME_SETTINGS.endWindowPercent` of its length, where
+ * its play counts: it lets the read of the resume settings the video's start sent answer, and then fires a `timeupdate`
+ * at 95% of its length. A video whose length the browser doesn't know yet gets `seconds`.
+ */
+export async function playIntoEndWindow(seconds = 65): Promise<void> {
+  const video = document.getElementById("video") as HTMLVideoElement;
+  await flush();
+  if (!(Number.isFinite(video.duration) && video.duration > 0)) {
+    stubElementProperty(video, "duration", seconds);
+  }
+  video.currentTime = video.duration * 0.95;
+  fireEvent.timeUpdate(video);
+  await flush();
 }
 
 /** The page's file uploads, which go through `XMLHttpRequest` for their progress, as `stubUploads` answers them. */

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
@@ -164,6 +165,25 @@ public sealed class ResumePositionTests : IDisposable
         }
 
         Assert.Equal(["clip"], _resume.Read(["movie", "clip"]).Keys);
+    }
+
+    // The WebUI's inEndWindow reads the same fixture, so a play counts where a saved place counts the video as finished.
+    [Fact]
+    public void InEndWindow_AgreesWithEveryCaseOfTheSharedFixture()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(OpenApiSpec.RepoPath("shared", "fixtures", "resume-end-window.json")));
+        var cases = fixture.RootElement.EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var testCase in cases)
+        {
+            var name = testCase.GetProperty("name").GetString();
+            var inEndWindow = ResumePositionService.InEndWindow(
+                TimeSpan.FromSeconds(testCase.GetProperty("positionSeconds").GetDouble()),
+                TimeSpan.FromSeconds(testCase.GetProperty("durationSeconds").GetDouble()),
+                testCase.GetProperty("endWindowPercent").GetInt32());
+
+            Assert.True(inEndWindow == testCase.GetProperty("inEndWindow").GetBoolean(), $"{name}: in the end window is {inEndWindow}.");
+        }
     }
 
     private ResumePositionService Open() =>

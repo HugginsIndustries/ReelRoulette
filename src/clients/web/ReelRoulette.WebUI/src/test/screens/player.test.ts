@@ -41,6 +41,7 @@ import {
   pageReady,
   panelCloseButton,
   panelElement,
+  playIntoEndWindow,
   popupsShown,
   pressStars,
   randomAnswer,
@@ -266,7 +267,10 @@ function randomPicks(server: FakeServer): number {
   return server.requests("POST", "/api/random").length;
 }
 
-/** The plays the page recorded, each once its media started. A session's start counts none. */
+/**
+ * The plays the page recorded: a video's once it reaches its end window, and a photo's once it has shown for Advance
+ * after. A session's start counts none.
+ */
 function playRecords(server: FakeServer): number {
   return server.requests("POST", "/api/record-playback").length;
 }
@@ -405,6 +409,9 @@ describe("random pick", () => {
     expect(emptyState().style.display).toBe("none");
     expect(photo().style.display).toBe("none");
     expect(video().paused).toBe(false);
+    // Its play counts once it plays into its end window.
+    expect(playRecords(server)).toBe(0);
+    await playIntoEndWindow();
     expect(server.requests("POST", "/api/record-playback").map((call) => call.body)).toEqual([
       { itemId: "item-video", clientId: page.clientId(), sessionId: page.sessionId() }
     ]);
@@ -618,6 +625,7 @@ describe("transport", () => {
     expect(emptyState().style.display).not.toBe("none");
 
     await click(emptyState());
+    await playIntoEndWindow();
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(playRecords(server)).toBe(1);
@@ -625,18 +633,23 @@ describe("transport", () => {
     await click(button("Next"));
     expect(randomPicks(server)).toBe(2);
     expect(video().src).toBe(SECOND_VIDEO_URL);
+    await playIntoEndWindow(SECOND_VIDEO.durationSeconds);
 
-    // A history step starts a fresh session, after the pick's own, and its one play counts once its video plays.
+    // A history step starts a fresh session, after the pick's own, and its one play counts once its video plays into
+    // its end window.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(randomPicks(server)).toBe(2);
     expect(server.sessionStarts("item-video")).toHaveLength(2);
+    expect(playRecords(server)).toBe(2);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(3);
 
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
     expect(randomPicks(server)).toBe(2);
     expect(server.sessionStarts("item-video-2")).toHaveLength(2);
+    await playIntoEndWindow(SECOND_VIDEO.durationSeconds);
     expect(playRecords(server)).toBe(4);
 
     await click(button("Next"));
@@ -706,6 +719,9 @@ describe("a file that can't play", () => {
     await mountAndPlay(server);
     server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM, freshUrl));
     stubElementProperty(video(), "duration", 65);
+    // Its play counts once it plays into its end window, and the recovery counts none again.
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
     video().currentTime = 40;
 
     fireEvent.error(video());
@@ -719,6 +735,7 @@ describe("a file that can't play", () => {
     expect(video().paused).toBe(false);
     // The pick's session, and the one the recovery started.
     expect(server.sessionStarts("item-video")).toHaveLength(2);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
     expect(openNotices()).toEqual([]);
     expect(popups()).toEqual([]);
@@ -759,6 +776,9 @@ describe("a file that can't play", () => {
     await mountAndPlay(server);
     server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM, `/api/media/item-video?token=fresh${++fresh}`));
     stubElementProperty(video(), "duration", 65);
+    // Its play counts once it plays into its end window, and neither recovery counts it again.
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
 
     for (const [position, token] of [[20, "fresh1"], [50, "fresh2"]] as const) {
       video().currentTime = position;
@@ -774,6 +794,7 @@ describe("a file that can't play", () => {
 
     // The pick's session, and one for each recovery.
     expect(server.sessionStarts("item-video")).toHaveLength(3);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
     expect(openNotices()).toEqual([]);
     expect(popups()).toEqual([]);
@@ -1112,7 +1133,8 @@ describe("loop and autoplay", () => {
     await mountAndPlay(server);
     fireEvent.load(photo());
     await flush();
-    expect(playRecords(server)).toBe(1);
+    // Its play counts once it has shown for Advance after, as the first repeat starts, and no repeat counts another.
+    expect(playRecords(server)).toBe(0);
 
     // The image is never cleared or set again, so it doesn't flicker.
     const sources: string[] = [];
@@ -1204,7 +1226,8 @@ describe("loop and autoplay", () => {
     expect(video().currentTime).toBe(60);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(randomPicks(server)).toBe(1);
-    expect(playRecords(server)).toBe(1);
+    // A stretch that ends before the video's end window never plays into it, so its repeats count no play.
+    expect(playRecords(server)).toBe(0);
 
     await click(button("Loop"));
     expect(stretch.hidden).toBe(true);
@@ -1225,6 +1248,10 @@ describe("loop and autoplay", () => {
     fireEvent.input(seekSlider(), { target: { value: "115" } });
     await flush();
     expect(video().loop).toBe(false);
+    // The stretch is in the video's end window, so its play counts as it plays there, before the repeats.
+    fireEvent.timeUpdate(video());
+    await flush();
+    expect(playRecords(server)).toBe(1);
     const lines = server.logLines().length;
 
     // The video reaches its end: the browser pauses it and fires ended, and the stretch plays again, firing play and
@@ -2024,7 +2051,7 @@ describe("Auto-Pause", () => {
     expect(video().paused).toBe(true);
   });
 
-  it("holds a photo's timer as the overlay opens, and resumes it with the time it had left, without loading or recording it again", async () => {
+  it("holds a photo's timer and its play's count as the overlay opens, and resumes them with the time they had left, without loading it again", async () => {
     useFakeClock();
     setViewport(PHONE_VIEWPORT);
     const server = serverPicking(PHOTO_ITEM, VIDEO_ITEM);
@@ -2042,13 +2069,16 @@ describe("Auto-Pause", () => {
     await closePanel();
     expect(iconOf("Play/Pause")).toBe("pause");
     expect(photo().src).toBe(PHOTO_URL);
-    expect(playRecords(server)).toBe(1);
+    // It has shown for 6 of Advance after's 10 seconds, so its play hasn't counted yet.
+    expect(playRecords(server)).toBe(0);
     expect(server.logLines().filter((line) => line.startsWith("playback=start"))).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(3_999);
     expect(randomPicks(server)).toBe(1);
+    expect(playRecords(server)).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(randomPicks(server)).toBe(2);
     expect(video().src).toBe(VIDEO_URL);
+    expect(server.requests("POST", "/api/record-playback").map((call) => call.body.itemId)).toEqual([PHOTO_ITEM.itemId]);
   });
 });
 
@@ -2090,6 +2120,8 @@ describe("scrub bar on a photo", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(timeDisplay()).toBe("0:05 / 0:10");
     expect(randomPicks(server)).toBe(1);
+    // The photo still shows while its timer is held, so its play counts once it has shown for Advance after.
+    expect(playRecords(server)).toBe(1);
 
     fireEvent.input(photoTimerBar(), { target: { value: "7" } });
     await flush();
@@ -2100,6 +2132,8 @@ describe("scrub bar on a photo", () => {
     expect(randomPicks(server)).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(randomPicks(server)).toBe(2);
+    expect(playRecords(server)).toBe(1);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(2);
   });
 
@@ -3272,7 +3306,7 @@ describe("fullscreen", () => {
 });
 
 describe("other screens", () => {
-  it("a library tile plays, recording its one play once its video plays, closes the overlay, and joins history", async () => {
+  it("a library tile plays, recording its one play once its video reaches its end window, closes the overlay, and joins history", async () => {
     setViewport({ width: 600, height: 800 });
     stubLayoutSize();
     const server = serverPicking(SECOND_VIDEO);
@@ -3311,8 +3345,10 @@ describe("other screens", () => {
     expect(server.sessionStarts("item-video")).toHaveLength(1);
     expect(video().src).toBe(VIDEO_URL);
     expect(panel().hidden).toBe(true);
-    await waitFor(() => expect(playRecords(server)).toBe(1));
     await waitFor(() => expect(server.logLines()).toContain("playback=start attempt=1 hasCurrent=true mediaType=video"));
+    expect(playRecords(server)).toBe(0);
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
     const lines = server.logLines();
     expect(lines.indexOf("playback=library-play-success attempt=0 hasCurrent=true")).toBeGreaterThan(-1);
     expect(lines.indexOf("playback=library-play-success attempt=0 hasCurrent=true")).toBeLessThan(
@@ -3321,10 +3357,14 @@ describe("other screens", () => {
 
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
-    // Previous is a history step, whose play counts once its video plays, as the pick's did.
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(2);
+    // Previous is a history step, whose play counts once its video reaches its end window, as the pick's did.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(server.sessionStarts("item-video")).toHaveLength(2);
+    expect(playRecords(server)).toBe(2);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(3);
   });
 
@@ -3407,18 +3447,22 @@ describe("Don't record plays in this profile", () => {
       await mount(server);
 
       await click(emptyState());
+      await playIntoEndWindow();
       await click(button("Next"));
       expect(randomPicks(server)).toBe(2);
+      await playIntoEndWindow();
       expect(playRecords(server)).toBe(on ? 0 : 2);
 
-      // A history step starts a fresh session, after the pick's own, and its play counts as the setting says once its video plays.
+      // A history step starts a fresh session, after the pick's own, and its play counts as the setting says once its
+      // video reaches its end window.
       await click(button("Previous"));
       expect(video().src).toBe(VIDEO_URL);
       expect(server.sessionStarts("item-video")).toHaveLength(2);
+      await playIntoEndWindow();
       expect(playRecords(server)).toBe(on ? 0 : 3);
     });
 
-    it(`${on ? "records nothing for" : "records"} a library tile's play once its video plays while it is ${on ? "on" : "off"}`, async () => {
+    it(`${on ? "records nothing for" : "records"} a library tile's play once its video reaches its end window while it is ${on ? "on" : "off"}`, async () => {
       keepDontRecordPlays(on);
       setViewport({ width: 600, height: 800 });
       stubLayoutSize();
@@ -3459,27 +3503,33 @@ describe("Don't record plays in this profile", () => {
       expect(video().src).toBe(VIDEO_URL);
       fireEvent.playing(video());
       await flush();
+      expect(playRecords(server)).toBe(0);
+      await playIntoEndWindow();
       expect(playRecords(server)).toBe(on ? 0 : 1);
     });
   }
 
-  it("stops counting from the next play once it is turned on in the Settings tab while the page is open", async () => {
+  it("stops counting once it is turned on in the Settings tab while the page is open, from the play that hasn't counted yet", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     await mountAndPlay(server);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
+    await click(button("Next"));
+    expect(randomPicks(server)).toBe(2);
 
     await click(button("Open panel"));
     await click(within(panel().querySelector(".panel-tablist") as HTMLElement).getByRole("tab", { name: "Settings" }));
     await click(within(panel()).getByRole("checkbox", { name: "Don't record plays in this profile", hidden: true }));
     await closePanel();
 
-    // A random pick and a history step then record nothing, though their videos play.
-    await click(button("Next"));
-    expect(randomPicks(server)).toBe(2);
+    // The random pick that started before it was turned on, and a history step after, then record nothing, though
+    // their videos reach their end windows.
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(server.sessionStarts("item-video")).toHaveLength(2);
+    await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
   });
 
@@ -5027,14 +5077,15 @@ describe("a reload", () => {
     fireEvent.loadedMetadata(video());
   }
 
-  it("reopens a playing video at its place, playing, recording no play once it plays, and starts the history with it", async () => {
+  it("reopens a playing video whose play has counted at its place, playing, recording no play even in its end window, and starts the history with it", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     const page = await mountAndPlay(server);
     loadLength(125);
     fireEvent.playing(video());
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
     video().currentTime = 42;
     await flush();
-    expect(playRecords(server)).toBe(1);
 
     await reload(page, server);
     await waitFor(() => expect(video().src).toBe(VIDEO_URL));
@@ -5046,11 +5097,37 @@ describe("a reload", () => {
     expect([reopenRequests(server, VIDEO_ITEM.itemId), playRecords(server), randomPicks(server)]).toEqual([1, 1, 1]);
     expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
     expect(server.logLines()).toContain("playback=reopen attempt=0 hasCurrent=false mediaType=video");
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
     // The reopened video is where the history starts: Next picks, and Previous goes back to it.
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
+  });
+
+  it("reopens a playing video whose play hasn't counted, recording its one play once it reaches its end window", async () => {
+    const server = serverPicking(VIDEO_ITEM);
+    const page = await mountAndPlay(server);
+    loadLength(125);
+    fireEvent.playing(video());
+    video().currentTime = 42;
+    fireEvent.timeUpdate(video());
+    await flush();
+    expect(playRecords(server)).toBe(0);
+
+    await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    loadLength(125);
+    fireEvent.playing(video());
+    await flush();
+    expect([video().currentTime, reopenRequests(server, VIDEO_ITEM.itemId), playRecords(server)]).toEqual([42, 1, 0]);
+
+    await playIntoEndWindow();
+    expect(server.requests("POST", "/api/record-playback").map((call) => call.body.itemId)).toEqual([VIDEO_ITEM.itemId]);
+    // It counts once, however long it plays on in its end window.
+    await playIntoEndWindow();
+    expect(playRecords(server)).toBe(1);
   });
 
   it("settles the playing video's place on the server as the page goes and as its tab hides", async () => {
@@ -5100,19 +5177,22 @@ describe("a reload", () => {
     expect(video().paused).toBe(false);
   });
 
-  it("reopens a photo, recording no play once it loads", async () => {
+  it("reopens a photo whose play has counted, recording no play once it has shown for Advance after again", async () => {
+    useFakeClock();
     const server = serverPicking(PHOTO_ITEM);
     const page = await mountAndPlay(server);
     expect(photo().src).toBe(PHOTO_URL);
     fireEvent.load(photo());
     await flush();
+    expect(playRecords(server)).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(playRecords(server)).toBe(1);
 
     await reload(page, server);
 
     await waitFor(() => expect(photo().src).toBe(PHOTO_URL));
     fireEvent.load(photo());
-    await flush();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect([photo().style.display, reopenRequests(server, PHOTO_ITEM.itemId), playRecords(server)]).toEqual(["block", 1, 1]);
   });
 

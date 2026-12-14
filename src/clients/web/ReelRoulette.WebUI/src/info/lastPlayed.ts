@@ -2,9 +2,9 @@ import { parseUtcMs } from "../library/libraryProjectionModel";
 
 /**
  * When the playing item was last played before this play. Only a playback event carries it, so an event for the item
- * playing sets it. Every play's event comes once its media has started, after the item became the playing one, so an
- * event for another item is another device's play and changes nothing. Until an event says, the item's own last-played
- * time stands in.
+ * playing sets it. Every play's event comes once enough of it has been watched, after the item became the playing one,
+ * so an event for another item is another device's play and changes nothing. Until an event says, the item's own
+ * last-played time stands in.
  */
 export interface LastPlayedBeforePlay {
   /** The playing item changed, to `itemId` or to nothing. Playing the same item again keeps what an event said. */

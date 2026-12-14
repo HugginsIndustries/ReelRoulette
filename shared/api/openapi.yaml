@@ -2794,8 +2794,8 @@ paths:
         afresh. A session with a `sessionId` ends that page's earlier remux and transcode sessions, stopping their
         conversions, since a page plays one video at a time. It answers the item with the session, with where the video
         was left, and is the one way to get an item's stream. Blacklist state doesn't refuse the item. A session records no play and publishes no event: the
-        client records one through `POST /api/record-playback` once the item's media starts, so a file that fails to
-        load counts none. Each decision is a `last.log` entry, without file names or paths. A session's id is its media
+        client records one through `POST /api/record-playback` once enough of the item has been watched, so a skipped
+        file, or one that fails to load, counts none. Each decision is a `last.log` entry, without file names or paths. A session's id is its media
         token, so the session lasts as its token does, by the rules of `GET /api/media/{token}`, and a remux or
         transcode session's token streams its HLS playlist and segments.
       operationId: postPlaybackSession

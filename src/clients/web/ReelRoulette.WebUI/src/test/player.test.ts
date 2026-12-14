@@ -60,6 +60,9 @@ const PHOTO: PlayingItem = {
   stream: progressive("/api/media/item-photo?token=t")
 };
 
+/** The server's resume settings at their defaults: a video's play counts in its last 10%. */
+const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -282,6 +285,9 @@ function setup(
     if (path === "/api/favorite" || path === "/api/blacklist") {
       return flagAnswer(body);
     }
+    if (path === "/api/resume/settings") {
+      return json(RESUME_SETTINGS);
+    }
     return json({});
   }) as typeof fetch;
   const relayed: string[] = [];
@@ -443,7 +449,7 @@ function holdSession(page: ReturnType<typeof setup>, itemId: string): (response:
 }
 
 describe("createPlayer", () => {
-  it("sets a video's source and shows it, then plays it with the saved mute, and records the play once it plays", async () => {
+  it("sets a video's source and shows it, then plays it with the saved mute, and records the play once it reaches its end window", async () => {
     const page = setup();
     page.audio.toggleMute();
     page.play(VIDEO);
@@ -455,12 +461,16 @@ describe("createPlayer", () => {
     expect(page.player.playButton.value).toEqual({ disabled: false, showsPause: true });
     expect(page.player.seekBar.value).toEqual({ disabled: false, label: "Seek" });
     expect(page.audio.muted.value).toBe(true);
+    await answersArrive();
+    expect(page.requests("/api/record-playback")).toEqual([]);
+    await watchToEndWindow(page);
     await vi.waitFor(() =>
       expect(page.requests("/api/record-playback").map((request) => request.body)).toEqual([
         { itemId: "item-video", clientId: "client-1", sessionId: "session-1" }
       ])
     );
     expect(page.relayed).toContain("playback=start attempt=1 hasCurrent=true mediaType=video");
+    expect(page.relayed).toContain("playback=play-counted attempt=1 hasCurrent=true mediaType=video");
   });
 
   it("shows a photo, keeps Mute as it was, and ignores the video's events until a video plays again", async () => {
@@ -823,7 +833,8 @@ describe("createPlayer", () => {
     expect(page.store.playAttemptId.value).toBe(attempt);
     expect(page.elements.photo.sources).toEqual(sources);
     expect([page.elements.photo.src, page.elements.photo.style.display]).toEqual(["http://server/api/media/item-photo?token=t", "block"]);
-    expect(page.requests("/api/record-playback")).toHaveLength(records);
+    // Its play counted once it had shown for Advance after, and its repeats count no other.
+    expect(page.requests("/api/record-playback")).toHaveLength(records + 1);
     expect(page.store.loading.shown.value).toBe(false);
     expect(starts()).toBe(startsBefore);
 
@@ -842,15 +853,17 @@ describe("createPlayer", () => {
     const attempt = page.store.playAttemptId.value;
     await vi.advanceTimersByTimeAsync(10_000);
 
-    // The photo doesn't show again, so nothing loads or is recorded again.
+    // The photo doesn't show again, so nothing loads again, and its play counts once it has shown for the new length.
     page.store.setAdvanceAfter(12);
     expect(page.store.playAttemptId.value).toBe(attempt);
     expect(page.player.timeText.value).toBe("0:10 / 0:12");
-    expect(page.requests("/api/record-playback")).toHaveLength(1);
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1_999);
     expect(page.requests("/api/random")).toHaveLength(0);
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(page.requests("/api/random")).toHaveLength(1);
+    expect(page.requests("/api/record-playback")).toHaveLength(1);
 
     // Held, as Auto-Pause holds it, it stays held, and a length shorter than the time shown ends it once it resumes.
     page.play(PHOTO);
@@ -1061,6 +1074,7 @@ describe("createPlayer", () => {
     const page = setup();
     page.play(VIDEO);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     const { video } = page.elements;
     page.player.autoPause();
 
@@ -1073,7 +1087,7 @@ describe("createPlayer", () => {
     expect(video.paused).toBe(true);
     expect(video.plays).toHaveLength(2);
     expect(page.store.playAttemptId.value).toBe(2);
-    // The second item never played, so only the first counts.
+    // The second item never played, so only the first, watched to its end window, counts.
     expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video"]);
   });
 
@@ -1966,6 +1980,7 @@ describe("autoplay modes and Loop stops autoplay", () => {
     page.playVideo(VIDEO, 65);
     expect(page.elements.video.loop).toBe(true);
     expect(page.stretch().hidden).toBe(true);
+    await watchToEndWindow(page);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(page.requests("/api/random")).toHaveLength(0);
 
@@ -2217,7 +2232,8 @@ describe("autoplay modes and Loop stops autoplay", () => {
 
     expect(page.store.playAttemptId.value).toBe(1);
     expect(page.elements.photo.sources.filter(Boolean)).toHaveLength(1);
-    expect(page.requests("/api/record-playback")).toHaveLength(1);
+    // It has shown for 11 s of its 15, its count held while Auto-Pause held it, so its play hasn't counted yet.
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
   });
 
   it("starts a photo's ended timer over when Loop makes it repeat, but not while autoplay still goes on, and stops it with Autoplay and Loop off", async () => {
@@ -2284,7 +2300,8 @@ describe("loop markers", () => {
       page.frames.run();
       expect([mode, video.currentTime]).toEqual([mode, 20]);
       await vi.advanceTimersByTimeAsync(120_000);
-      expect([mode, page.requests("/api/random").length, page.store.playAttemptId.value, video.src, page.requests("/api/record-playback").length]).toEqual([mode, 0, 1, source, 1]);
+      // The stretch ends before the video's end window, so its play never counts.
+      expect([mode, page.requests("/api/random").length, page.store.playAttemptId.value, video.src, page.requests("/api/record-playback").length]).toEqual([mode, 0, 1, source, 0]);
     }
   });
 
@@ -2831,6 +2848,31 @@ function startMedia(page: ReturnType<typeof setup>): void {
   }
 }
 
+/** The requests sent so far have been answered, with fake timers or real ones. */
+async function answersArrive(): Promise<void> {
+  if (vi.isFakeTimers()) {
+    await vi.advanceTimersByTimeAsync(0);
+  } else {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/**
+ * The playing video, once it has played, plays on into its end window, the last 10% of its length by the server's
+ * resume settings, once the player has read them, where its time updates. A video whose metadata hasn't loaded loads it
+ * first, `seconds` long, as a browser's has by then.
+ */
+async function watchToEndWindow(page: ReturnType<typeof setup>, seconds = 100): Promise<void> {
+  await answersArrive();
+  const { video } = page.elements;
+  if (!Number.isFinite(video.duration)) {
+    video.duration = seconds;
+    page.player.videoMetadataLoaded();
+  }
+  video.currentTime = video.duration * (1 - RESUME_SETTINGS.endWindowPercent / 100);
+  page.player.videoTimeUpdated();
+}
+
 /** Makes `items` the history, each a copy, with the entry at `index` playing, without playing it. */
 function seedHistory(page: ReturnType<typeof setup>, items: PlayingItem[], index: number): void {
   const entries = items.map((item) => ({ ...item }));
@@ -2931,7 +2973,8 @@ describe("a file that fails to load", () => {
   it.each([
     ["a video", MKV],
     ["a photo", HEIC]
-  ])("plays %s on from a fresh session when its 404 was for a media token the server dropped, recording its one play once it starts", async (_kind, item) => {
+  ])("plays %s on from a fresh session when its 404 was for a media token the server dropped, recording its one play once enough of it has been watched", async (_kind, item) => {
+    vi.useFakeTimers();
     const page = setup();
     answerProbe(page, item, () => json({ error: "Media not found" }, 404));
     page.sessions.set(item.itemId, () => sessionAnswer(item, `${mediaPath(item)}?token=fresh`));
@@ -2947,6 +2990,11 @@ describe("a file that fails to load", () => {
     expect(page.player.mediaFailed.value).toBe(false);
     expect(page.requests("/api/record-playback")).toHaveLength(0);
     startMedia(page);
+    if (item.mediaType === "photo") {
+      await vi.advanceTimersByTimeAsync(15_000);
+    } else {
+      await watchToEndWindow(page);
+    }
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     expect(page.relayed).toContain("playback=media-recheck attempt=1 hasCurrent=true");
     expect(leakedLines(page)).toEqual([]);
@@ -3314,6 +3362,7 @@ describe("a play while the page doesn't hold the profile's values", () => {
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
     expect(page.requests("/api/random").map((request) => request.body.profileId)).toEqual([TRAVEL_PROFILE.id]);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     await page.settle();
     expect(page.requests("/api/record-playback")).toHaveLength(dontRecordPlays ? 0 : 1);
 
@@ -3325,6 +3374,7 @@ describe("a play while the page doesn't hold the profile's values", () => {
     await vi.waitFor(() => expect(step.elements.video.src).toContain("item-video"));
     expect(step.sessionStarts("item-video")).toHaveLength(1);
     step.player.videoPlaying();
+    await watchToEndWindow(step);
     await step.settle();
     expect(step.requests("/api/record-playback")).toHaveLength(dontRecordPlays ? 0 : 1);
   });
@@ -3496,7 +3546,7 @@ describe("playback sessions", () => {
 });
 
 describe("history steps", () => {
-  it("start a fresh session and play its stream, counting the step's one play once its video plays", async () => {
+  it("start a fresh session and play its stream, counting the step's one play once its video reaches its end window", async () => {
     const page = setup();
     seedHistory(page, [VIDEO, SECOND_VIDEO], 1);
     page.sessions.set("item-video", () => sessionAnswer(VIDEO, "/api/media/item-video?token=fresh"));
@@ -3510,12 +3560,14 @@ describe("history steps", () => {
     await Promise.resolve();
     expect(page.requests("/api/record-playback")).toHaveLength(0);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     await vi.waitFor(() => expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video"]));
 
     page.player.next();
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
     expect(page.sessionStarts("item-other")).toHaveLength(1);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     await vi.waitFor(() => expect(page.requests("/api/record-playback").map((request) => request.body.itemId)).toEqual(["item-video", "item-other"]));
   });
 
@@ -3720,21 +3772,286 @@ describe("counting a play", () => {
 
   /** The items `/api/record-playback` was asked to count, once the requests already sent have gone out. */
   async function recorded(page: ReturnType<typeof setup>): Promise<string[]> {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await answersArrive();
     return page.requests("/api/record-playback").map((request) => request.body.itemId);
   }
 
-  it.each(ORIGINS.flatMap((origin) => [[origin, "a video", VIDEO] as const, [origin, "a photo", PHOTO] as const]))(
-    "for %s, records nothing until the media starts, and then one play for %s",
-    async (origin, _kind, item) => {
-      const page = setup();
-      await playFrom(page, origin, item);
-      expect(await recorded(page)).toEqual([]);
+  /** The playing video, `seconds` long, has played, and plays on to `position`, where its time updates. */
+  function playTo(page: ReturnType<typeof setup>, position: number, seconds = 100): void {
+    const { video } = page.elements;
+    video.duration = seconds;
+    video.currentTime = position;
+    page.player.videoTimeUpdated();
+  }
 
-      startMedia(page);
-      expect(await recorded(page)).toEqual([item.itemId]);
-    }
-  );
+  /** The server's resume settings say a video's play counts in its last `endWindowPercent` %, with `changes`. */
+  function endWindowOf(page: ReturnType<typeof setup>, endWindowPercent: number, changes: Partial<typeof RESUME_SETTINGS> = {}): void {
+    page.replies.set("/api/resume/settings", () => json({ ...RESUME_SETTINGS, endWindowPercent, ...changes }));
+  }
+
+  it.each(ORIGINS)("for %s, records no play for a video left before its end window", async (origin) => {
+    const page = setup();
+    await playFrom(page, origin, VIDEO);
+    page.player.videoPlaying();
+    await answersArrive();
+    playTo(page, 89.9);
+    page.player.stop();
+
+    expect(await recorded(page)).toEqual([]);
+  });
+
+  it.each(ORIGINS)("for %s, records one play for a video once it reaches its end window, by the server's resume settings", async (origin) => {
+    const page = setup();
+    endWindowOf(page, 25);
+    await playFrom(page, origin, VIDEO);
+    page.player.videoPlaying();
+    await answersArrive();
+    playTo(page, 74.9);
+    expect(await recorded(page)).toEqual([]);
+
+    playTo(page, 75);
+    expect(await recorded(page)).toEqual(["item-video"]);
+    playTo(page, 99);
+    page.player.videoEnded();
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it.each([
+    ["a video shorter than the minimum length", {}, 3],
+    ["a video played while resuming is off", { enabled: false }, 600]
+  ] as const)("counts %s once it reaches its end window, as any video", async (_kind, changes, seconds) => {
+    const page = setup();
+    endWindowOf(page, 10, changes);
+    page.play(VIDEO);
+    page.player.videoPlaying();
+    await answersArrive();
+    playTo(page, seconds * 0.89, seconds);
+    expect(await recorded(page)).toEqual([]);
+
+    playTo(page, seconds * 0.95, seconds);
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts a video a seek takes into its end window, as playing into it does", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+
+    page.player.seek("95");
+    page.player.videoTimeUpdated();
+
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts nothing for a video before it plays, nor for the play from its start that readies its stream for a jump to its place in its end window", async () => {
+    const page = setup({}, undefined, { canPlayType: playsHls });
+    page.play({ ...COPIED, resumePosition: { positionSeconds: 3500, durationSeconds: 3600 } }, "library");
+    await answersArrive();
+    const { video } = page.elements;
+    video.duration = 3600;
+    page.player.videoMetadataLoaded();
+    page.player.videoTimeUpdated();
+    expect([video.currentTime, await recorded(page)]).toEqual([0, []]);
+
+    // The play from its start readies the stream, and its first `playing` jumps to its place.
+    video.currentTime = 1.5;
+    page.player.videoTimeUpdated();
+    expect(await recorded(page)).toEqual([]);
+    page.player.videoPlaying();
+    expect(video.currentTime).toBe(3500);
+    page.player.videoSeeked();
+    page.player.videoPlaying();
+    page.player.videoTimeUpdated();
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("until the server gives the end window, counts a video only at its end", async () => {
+    const page = setup();
+    holdReply(page, "/api/resume/settings");
+    page.playVideo(VIDEO, 100);
+    playTo(page, 99.9);
+    expect(await recorded(page)).toEqual([]);
+
+    playTo(page, 100);
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts a video whose length the browser can't know at its end", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, Number.POSITIVE_INFINITY);
+    await answersArrive();
+    page.elements.video.currentTime = 600;
+    page.player.videoTimeUpdated();
+    expect(await recorded(page)).toEqual([]);
+
+    page.player.videoEnded();
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("reads the end window again as each video starts, so a changed setting counts the next video by it", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    playTo(page, 80);
+    expect(await recorded(page)).toEqual([]);
+
+    endWindowOf(page, 30);
+    page.playVideo(SECOND_VIDEO, 100);
+    await answersArrive();
+    playTo(page, 80);
+
+    expect(await recorded(page)).toEqual(["item-other"]);
+    expect(page.requests("/api/resume/settings")).toHaveLength(2);
+  });
+
+  it("sets the end window by the latest read alone, not by an earlier video's answer that comes after it", async () => {
+    const page = setup();
+    const answerFirst = holdReply(page, "/api/resume/settings");
+    page.playVideo(VIDEO, 100);
+    endWindowOf(page, 30);
+    page.playVideo(SECOND_VIDEO, 100);
+    await answersArrive();
+    answerFirst(json({ ...RESUME_SETTINGS, endWindowPercent: 0 }));
+    await answersArrive();
+    playTo(page, 80);
+
+    expect(await recorded(page)).toEqual(["item-other"]);
+  });
+
+  it("relays a failed read of the end window, and a failed record of a play, which nothing sends again", async () => {
+    const page = setup();
+    page.replies.set("/api/resume/settings", () => json({ error: "The settings couldn't be read." }, 500));
+    page.replies.set("/api/record-playback", () => json({ error: "The play couldn't be recorded." }, 500));
+    page.playVideo(VIDEO, 100);
+    await vi.waitFor(() => expect(page.relayed).toContain("playback=end-window-read-failed attempt=1 hasCurrent=true status=500"));
+
+    // Without the end window, the video counts at its end.
+    playTo(page, 100);
+    await vi.waitFor(() => expect(page.relayed).toContain("playback=play-record-failed attempt=1 hasCurrent=true status=500"));
+    page.player.videoEnded();
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts no play when Don't record plays is turned on before the video reaches its end window", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    page.store.setDontRecordPlays(true);
+    playTo(page, 95);
+    page.store.setDontRecordPlays(false);
+    playTo(page, 96);
+
+    expect(await recorded(page)).toEqual([]);
+  });
+
+  it.each(ORIGINS)("for %s, records no play for a photo left before it has shown for Advance after, with autoplay off", async (origin) => {
+    vi.useFakeTimers();
+    const page = setup();
+    await playFrom(page, origin, PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(14_999);
+    page.player.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(await recorded(page)).toEqual([]);
+  });
+
+  it.each(ORIGINS)("for %s, records one play for a photo once it has shown for Advance after, with autoplay off", async (origin) => {
+    vi.useFakeTimers();
+    const page = setup();
+    await playFrom(page, origin, PHOTO);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Its time starts once it loads.
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(await recorded(page)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await recorded(page)).toEqual(["item-photo"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
+
+  it("with autoplay on, records no play for a photo left before Advance after, and one for a photo autoplay moves on from", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.player.toggleAutoplay();
+    page.answerRandom(SECOND_VIDEO, SECOND_VIDEO);
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(10_000);
+    page.player.next();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await recorded(page)).toEqual([]);
+
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(page.store.current.value?.itemId).toBe("item-other");
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
+
+  it("counts a photo the user holds the timer of once it has shown for Advance after, since it still shows", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.player.toggleAutoplay();
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(5_000);
+    page.player.playOrPause();
+    expect(page.player.playButton.value.showsPause).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
+
+  it("holds a photo's count while Auto-Pause holds playback, and counts it once it has shown for Advance after in all", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(10_000);
+    page.player.autoPause();
+    await vi.advanceTimersByTimeAsync(60_000);
+    page.player.autoResume();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(await recorded(page)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
+
+  it("starts a photo's count held when it loads while Auto-Pause holds playback, and runs it once Auto-Pause resumes", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.play(VIDEO);
+    const answer = holdReply(page, "/api/random");
+    page.player.next();
+    page.player.autoPause();
+    answer(randomAnswer({ ...PHOTO }));
+    await vi.advanceTimersByTimeAsync(0);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([page.store.current.value?.itemId, await recorded(page)]).toEqual(["item-photo", []]);
+
+    page.player.autoResume();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
+
+  it("counts a photo once it has shown for a new Advance after, with autoplay off", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(10_000);
+    page.store.setAdvanceAfter(12);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(await recorded(page)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await recorded(page)).toEqual(["item-photo"]);
+  });
 
   it.each(ORIGINS.flatMap((origin) => [[origin, "a video", MKV] as const, [origin, "a photo", HEIC] as const]))(
     "for %s, records no play for %s that fails before it starts",
@@ -3756,13 +4073,104 @@ describe("counting a play", () => {
     page.player.toggleLoop();
     await playFrom(page, origin, VIDEO);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     expect(await recorded(page)).toEqual(["item-video"]);
 
     // The browser repeats a looping video itself, which fires `playing` again as it starts over.
     page.elements.video.currentTime = 0;
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     expect(await recorded(page)).toEqual(["item-video"]);
     expect(page.store.playAttemptId.value).toBe(1);
+  });
+
+  it("counts a video the browser repeats itself once it goes back from its end, which fires no `ended`, by a 0% end window", async () => {
+    const page = setup();
+    endWindowOf(page, 0);
+    page.player.toggleLoop();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    expect(page.elements.video.loop).toBe(true);
+    playTo(page, 99.8);
+    expect(await recorded(page)).toEqual([]);
+
+    playTo(page, 0.1);
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts no play for a looping video the user seeks back from near its end", async () => {
+    const page = setup();
+    endWindowOf(page, 0);
+    page.player.toggleLoop();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    playTo(page, 99.8);
+    page.player.seek("10");
+    playTo(page, 10.2);
+
+    expect(await recorded(page)).toEqual([]);
+  });
+
+  it("counts one play for a stretch between loop markers in the video's end window, however often it repeats", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    const { video } = page.elements;
+    page.player.setLoopMark("start", 92);
+    page.player.setLoopMark("end", 98);
+    expect([page.store.loop.value, video.currentTime]).toEqual([true, 92]);
+    page.player.videoTimeUpdated();
+    expect(await recorded(page)).toEqual(["item-video"]);
+
+    for (let repeat = 0; repeat < 3; repeat++) {
+      video.currentTime = 98.1;
+      page.player.videoTimeUpdated();
+      expect(video.currentTime).toBe(92);
+      page.player.videoTimeUpdated();
+    }
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it.each([
+    ["a video", true, VIDEO],
+    ["a video", false, VIDEO],
+    ["a photo", true, PHOTO],
+    ["a photo", false, PHOTO]
+  ] as const)("goes on with the play of %s a reload reopens, which counts once unless it had counted, counted %s", async (_kind, counted, item) => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.sessions.set(item.itemId, () => sessionAnswer(item));
+    await page.player.reopen({ itemId: item.itemId, position: item === VIDEO ? 30 : 0, playing: true, autoPaused: false, counted }, () => false);
+    if (item === VIDEO) {
+      page.elements.video.duration = 100;
+      page.player.videoMetadataLoaded();
+      page.player.videoPlaying();
+      await watchToEndWindow(page);
+      page.player.videoEnded();
+    } else {
+      page.player.photoLoaded();
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+
+    expect(await recorded(page)).toEqual(counted ? [] : [item.itemId]);
+  });
+
+  it.each([
+    ["a video", VIDEO],
+    ["a photo", PHOTO]
+  ] as const)("keeps whether the play of %s has counted in its place, for a reload", async (_kind, item) => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.play(item);
+    startMedia(page);
+    expect(page.player.place()?.counted).toBe(false);
+
+    if (item === VIDEO) {
+      await watchToEndWindow(page);
+    } else {
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(page.player.place()?.counted).toBe(true);
   });
 });
 
@@ -3818,7 +4226,7 @@ describe("where a video was left", () => {
         page.play({ ...VIDEO, resumePosition: LEFT }, "library");
       } else {
         page.sessions.set("item-video", () => sessionAnswer(VIDEO));
-        await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false }, () => false);
+        await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false, counted: true }, () => false);
       }
       expect(page.elements.video.src).toContain("item-video");
       metadata(page, 3600);
@@ -3856,7 +4264,7 @@ describe("where a video was left", () => {
     const page = setup();
     page.sessions.set("item-video", () => sessionAnswer({ ...VIDEO, resumePosition: LEFT }));
 
-    await page.player.reopen({ itemId: "item-video", position: 300, playing: true, autoPaused: false }, () => false);
+    await page.player.reopen({ itemId: "item-video", position: 300, playing: true, autoPaused: false, counted: true }, () => false);
     metadata(page, 3600);
 
     expect(page.elements.video.currentTime).toBe(300);
@@ -4001,6 +4409,9 @@ describe("recovering a video that had played", () => {
 
   it("starts a fresh session and plays on from where it was, with no message, recording no second play", async () => {
     const page = playedTo(30);
+    // Its play counted as it reached its end window, and the user went back to 30 s.
+    await watchToEndWindow(page);
+    page.elements.video.currentTime = 30;
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     const plays = page.elements.video.plays.length;
     page.player.videoFailed();
@@ -4017,6 +4428,7 @@ describe("recovering a video that had played", () => {
     expect(page.notices).toEqual([]);
     expect(page.notified).toEqual([]);
     expect(probesOf(page, VIDEO)).toHaveLength(0);
+    await watchToEndWindow(page);
     expect(page.requests("/api/record-playback")).toHaveLength(1);
     expect(page.store.history.value[0]!.stream?.streamUrl).toBe("/api/media/item-video?token=fresh");
     expect(page.store.loading.shown.value).toBe(false);
@@ -4223,6 +4635,9 @@ describe("recovering a video that had played", () => {
     expect(freshSessions(page)).toHaveLength(2);
     expect(probesOf(page, VIDEO)).toHaveLength(0);
     expect(page.notices).toEqual([]);
+    // It goes on with the same play, which counts once it reaches its end window.
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
+    await watchToEndWindow(page);
     expect(page.requests("/api/record-playback")).toHaveLength(1);
   });
 
@@ -4288,12 +4703,13 @@ describe("without a library", () => {
     page.store.libraryState.value = "newer";
     page.play(VIDEO);
     page.player.videoPlaying();
-    await Promise.resolve();
+    await watchToEndWindow(page);
     expect(page.requests("/api/record-playback")).toHaveLength(0);
 
     page.store.libraryState.value = "ready";
     page.play(VIDEO);
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
   });
 });
@@ -4505,7 +4921,7 @@ describe("retrying a video the browser can't play", () => {
         page.sessions.set("item-video", () =>
           retryBodies(page).length > 0 ? sessionAnswer(VIDEO, RETRY_URL) : sessionAnswer(VIDEO)
         );
-        await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false }, () => false);
+        await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false, counted: true }, () => false);
       } else {
         page.sessions.set("item-video", () => sessionAnswer(VIDEO, RETRY_URL));
         page.play({ ...VIDEO, resumePosition: LEFT }, "library");
@@ -4653,7 +5069,7 @@ describe("retrying a video the browser can't play", () => {
     expect(page.elements.video.currentTime).toBe(31);
   });
 
-  it("records the one play of a video that fails before it starts once its retry plays, and none more for a retry after it had played", async () => {
+  it("records the one play of a video that fails before it starts once its retry reaches its end window, and none more for a retry after that", async () => {
     const page = setup();
     answerProbe(page, VIDEO, () => media(206));
     page.answerRandom(VIDEO);
@@ -4667,14 +5083,17 @@ describe("retrying a video the browser can't play", () => {
     page.elements.video.duration = 65;
     page.player.videoMetadataLoaded();
     page.player.videoPlaying();
+    expect(await recorded(page)).toEqual([]);
+    await watchToEndWindow(page);
     expect(await recorded(page)).toEqual(["item-video"]);
 
     // A server restart drops its transcode's session later on, and the fresh session that recovers it asks for one again.
-    page.elements.video.currentTime = 120;
+    page.elements.video.currentTime = 60;
     page.player.videoFailed();
     await vi.waitFor(() => expect(retryBodies(page)).toHaveLength(2));
     await vi.waitFor(() => expect(page.player.mediaFailed.value).toBe(false));
     page.player.videoPlaying();
+    await watchToEndWindow(page);
     expect(await recorded(page)).toEqual(["item-video"]);
   });
 
@@ -4682,7 +5101,7 @@ describe("retrying a video the browser can't play", () => {
     const page = setup();
     answerProbe(page, VIDEO, () => json({ error: "The server can't convert this video.", code: "playback_stream_failed" }, 503));
     page.sessions.set("item-video", () => sessionAnswer(VIDEO));
-    await page.player.reopen({ itemId: "item-video", position: 300, playing: true, autoPaused: false }, () => false);
+    await page.player.reopen({ itemId: "item-video", position: 300, playing: true, autoPaused: false, counted: true }, () => false);
 
     page.player.videoFailed();
 
@@ -4742,7 +5161,10 @@ describe("resuming a copied stream the browser plays itself", () => {
     expect([video.muted, video.style.visibility, page.store.loading.shown.value]).toEqual([false, "", true]);
     page.player.videoPlaying();
     expect([video.currentTime, page.store.loading.shown.value]).toEqual([2400, false]);
-    await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
+    await answersArrive();
+    expect(page.requests("/api/record-playback")).toHaveLength(0);
+    await watchToEndWindow(page);
+    expect(page.requests("/api/record-playback")).toHaveLength(1);
   });
 
   it("shows the place it jumps to on the time and the bar while it waits, which a skip moves on from, and loop markers follow", () => {
@@ -4806,7 +5228,7 @@ describe("resuming a copied stream the browser plays itself", () => {
         page.player.playOrPause();
       } else {
         page.sessions.set("item-video", () => remuxAnswer(VIDEO, COPIED.stream!.streamUrl));
-        await page.player.reopen({ itemId: "item-video", position: 1800, playing: false, autoPaused: false }, () => false);
+        await page.player.reopen({ itemId: "item-video", position: 1800, playing: false, autoPaused: false, counted: true }, () => false);
       }
       const { video } = page.elements;
       expect([video.src, video.paused]).toEqual([`http://server${COPIED.stream!.streamUrl}`, true]);

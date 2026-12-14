@@ -27,6 +27,7 @@ import {
   pageReady,
   panelCloseButton,
   panelElement,
+  playIntoEndWindow,
   profileList,
   randomAnswer,
   resetPage,
@@ -115,6 +116,13 @@ function counted(server: FakeServer): number {
   return server.requests("POST", "/api/record-playback").length;
 }
 
+/** Waits for the random pick's video to play, and plays it into its end window, where its play counts. */
+async function playPickIntoEndWindow(): Promise<void> {
+  await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain("item-video"));
+  await settle();
+  await playIntoEndWindow();
+}
+
 /** The saves of what a profile keeps, as each names it. */
 function saves(server: FakeServer): unknown[] {
   return server.calls.filter((call) => /^\/api\/profiles\/[^/]+\/(values|filter)$/.test(call.path)).map((call) => [call.path, call.body]);
@@ -139,7 +147,8 @@ describe("the first play", () => {
     expect([server.requests("POST", "/api/random"), server.requests("POST", "/api/library/query"), counted(server)]).toEqual([[], [], 0]);
 
     answer();
-    await waitFor(() => expect(counted(server)).toBe(1));
+    await playPickIntoEndWindow();
+    expect(counted(server)).toBe(1);
     expect(server.requests("GET", STATE)).toHaveLength(1);
     expect(server.requests("POST", "/api/random").map((call) => call.body)).toEqual([
       expect.objectContaining({
@@ -177,8 +186,7 @@ describe("the first play", () => {
     mountPage({ server });
     // Asked for before anything has loaded.
     fireEvent.click(screen.getByRole("button", { name: "Random" }));
-    await waitFor(() => expect((document.getElementById("video") as HTMLVideoElement).src).toContain("item-video"));
-    await settle();
+    await playPickIntoEndWindow();
     expect([server.requests("POST", "/api/random").length, counted(server)]).toEqual([1, 0]);
   });
 
@@ -207,7 +215,8 @@ describe("the first play", () => {
 
     server.on("GET", STATE, () => json(keptState()));
     await pressPlay();
-    await waitFor(() => expect(counted(server)).toBe(1));
+    await playPickIntoEndWindow();
+    expect(counted(server)).toBe(1);
     expect(openNotices()).toEqual([]);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
   });

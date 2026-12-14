@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-14
 
+### M15g - Play Recording by Share Watched
+
+- A video's play counts once it reaches its end window, the resume setting where its saved place clears, by playing, a seek, or Loop repeating it, so skipping through random picks records nothing; short videos and plays with resuming off count by the same window.
+- A photo's play counts once its Advance after time has run, with autoplay on or off, and its count waits while Auto-Pause holds playback but not while the user pauses its timer, since the photo still shows.
+- The WebUI reads the end window from the resume settings as each video starts, and both sides check it with one rule, locked to a shared fixture; a reload's kept place says whether its play counted, so a reopen goes on with the play.
+- Reviews found that the browser repeating a video under Loop fires no `ended`, so at a 0% end window, or before the first read answered, a looping video never counted; it now counts as its position wraps from the end. A failed read or play record now leaves a `last.log` warning, since nothing sends the play again.
+- In Timer mode, a long video the timer advances before its end window records no play, as the rule says.
+- The developer's test passed, with both settings' hints approved as worded: "Works, hints fine". The branch server's log held 24 play starts, of which one video and four photos counted.
+
 ### M15h - Playback History
 
 - The catalog keeps every recorded play with its time in `playback_history`, added empty by v0.17.0's 14 to 15 upgrade step, so plays counted before it have no rows and an item's play count can be higher than its history.

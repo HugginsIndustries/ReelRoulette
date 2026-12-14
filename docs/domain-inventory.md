@@ -119,7 +119,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/LibraryPlaybackService.cs`
   - random picks, each profile's cycle and its reset, and direct play with its refusals, which a playback session's start shares, each answer with a media token for its file.
 - `src/core/ReelRoulette.Server/Services/ResumePositionService.cs`
-  - where each video was left: saves judged by the resume settings' windows and minimum length, a save in the end window clearing the place, and reads within the retention, which each save that writes also applies to the catalog. It takes a clock, which tests set.
+  - where each video was left: saves judged by the resume settings' windows and minimum length, a save in the end window clearing the place, by the end window check the WebUI counts a play by, and reads within the retention, which each save that writes also applies to the catalog. It takes a clock, which tests set.
 - `src/core/ReelRoulette.Server/Services/PlaybackDecisionService.cs`
   - a playable item's playback decision, with the video probed at once and its result stored when it has none or its file changed, its keyframe index read when the decision copies the video, and each decision's `last.log` entry.
 - `src/core/ReelRoulette.Server/Services/PlaybackSessionService.cs`
@@ -846,8 +846,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - random pick, which sends the store's options, takes the profile's Shuffle cycle numbers from each answer that comes before a profile switch, and goes at the end of history from anywhere in it, or, for Random and R with Play behavior's Insert, right after the playing item, where a file that can't play is skipped by picking again with Insert.
     - Previous and Next through history.
     - Stop, which unloads the playing item as a new play unloads the last, without Loading… or a play recorded, empties the history, and drops a random pick or history step still waiting, as a play the user started.
-    - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, through a fresh session that counts no play, and empties the player silently when it can't be reopened or its media fails before it plays.
-    - counting each play once its media starts, through `POST /api/record-playback`, once per attempt, but a reopen's.
+    - what a reload keeps of playback (`place`), and a reload's reopen (`reopen`), which plays the item from its place, playing or paused, through a fresh session that goes on with its play, counted or not as the kept place says, and empties the player silently when it can't be reopened or its media fails before it plays.
+    - counting each play once, through `POST /api/record-playback`: a video's once it reaches its end window, read through `GET /api/resume/settings` as it starts, and a photo's once its Advance after time has run, with a count of its own that Auto-Pause holds; a reopen of a play that had counted counts none.
     - resuming a library play and a history step at the place their answer carries, and saving where a video was left as it plays and as it settles, through `resumeSaves.ts`, a looping video by the same rules, with `settlePlace` for the page going.
     - whether playback waits for the user as Play shows, though not while a video moves on from its end as it repeats or autoplay goes on.
     - whether the media of the attempt playing now failed.
@@ -881,7 +881,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - When an item's media fails, it holds the item's timers and Loading…, lets `playbackRecovery.ts` decide what follows, and plays the fresh session's stream from where the video was, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a pick or history step waits for its session, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or started a fresh session.
-  - Records each play once its media starts, through `POST /api/record-playback`, unless Don't record plays is on, and relays playback steps to `last.log` without file names.
+  - Records each play once enough of it has been watched, through `POST /api/record-playback`, unless Don't record plays is on, and relays playback steps to `last.log` without file names.
   - Each session start's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackSessions.ts`
@@ -899,6 +899,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a video the range request answers `200` or `206`, once, starts the retry: a fresh session saying playback failed, from where the video failed or was headed, after which every fresh session it gets says so too.
     - a stream the server can't make stops on its reason, or empties the player during a reload's reopen.
   - the failure's phase, which the player reads: recovering, waiting on the server's answer, or stopped on a message.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/endWindow.ts`
+  - whether a video's place is in its end window, where its play counts, by the server's check in `ResumePositionService`, both locked to `shared/fixtures/resume-end-window.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/resumeSaves.ts`
   - the throttle of a playing video's place saves, one per 10 s of its time, and the settling saves, skipping one that repeats the last settled place once it has gone; one save goes at a time, each video's latest place waiting, a save unanswered after 10 s aborted, and as the page goes every waiting place goes at once with `keepalive`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/heldFrame.ts`
