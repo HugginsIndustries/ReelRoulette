@@ -449,11 +449,465 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - `NextPosition`'s query uses the index, in a catalog test of its query plan.
 - `dotnet test ReelRoulette.sln` passes.
 
-## v0.20.0 — Accounts
+## v0.20.0 — Subtitles
+
+Show subtitles from files beside a video and tracks inside it, over the picture on every device, and download missing ones for movies.
+
+### M18a - Sidecar Subtitles
+
+- **Status**: ⏳ Planned
+- **Goal**: A video's subtitle files beside it show over the picture on every device, chosen in the player's menu or by the profile's default.
+- **Design**: Subtitles come from beside the video and from inside it, Subtitles are drawn over the picture by the app, Subtitles are chosen in the player's menu, and The profile picks subtitles by default.
+
+#### Decisions
+
+- The server finds a video's subtitle files when its play starts and stores nothing about them, so the catalog and the refresh don't change, and a file added or renamed shows at the next play.
+- The server parses every subtitle into cues and sends them as JSON through the contract, never as WebVTT, so there's one parser, in C#, and nothing to parse in the WebUI.
+- A cue holds its start and end, its lines with their italic, bold, and underline spans, and whether it sits at the top or the bottom.
+- Each subtitle has an id that stays the same from play to play, which the profile's choice and Subtitle Timing Nudge key on.
+- The WebUI picks the current cue from `video.currentTime` in every play mode, with no offset, since the player already treats it as the film's time and streams keep the file's own times.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | The subtitle list in the playback start response, the cues route, the generated WebUI types, and `docs/api.md`. |
+| Server | ⏳ Planned | Finding the subtitle files beside a video, decoding them, parsing them into cues, and serving them. |
+| WebUI | ⏳ Planned | The cue overlay, the player menu's Subtitles items, `C`, and Settings → Playback's Subtitles and Preferred language. |
+
+#### Contract slice
+
+**Scope**
+
+- The playback start response lists the video's subtitles: each one's id, language, label, whether it's forced or SDH, and where it comes from, a file beside the video for now.
+- `GET /api/media/{token}/subtitles/{id}`, or a route like it under the session's media token, answers a subtitle's cues as JSON, as Decisions describes.
+- The generated WebUI types, from `npm run generate:contracts`.
+- `docs/api.md` documents the list and the route.
+
+**Traps**
+
+- `OpenApiRouteContractTests` fails on any mapped route missing from the spec.
+- `PlaybackSessionResponse` holds `playbackSessionId`, `itemId`, `mode`, `delivery`, `reason`, `streamUrl`, and `encodesVideo`, and `PlaybackStartResponse` wraps the session and the item (`shared/api/openapi.yaml`).
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the subtitle list and the cues route, in `OpenApiRouteContractTests` and the WebUI's contract checks.
+- `docs/api.md` documents both, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Server slice
+
+**Scope**
+
+- When a video's play starts, the server finds the subtitle files in the video's own folder whose names start with the video's name without its extension, ignoring case, followed by an optional language and optional flags, each after a dot.
+  - A language is an ISO 639-1 code, an ISO 639-2 code, or an English language name, all read as one language. A file without one is labeled by its file name.
+  - `forced` and `foreign` mark forced subtitles, `sdh` and `cc` mark SDH, `hi` marks SDH after a language, and `default` is ignored.
+  - `.srt`, `.vtt`, `.ass`, and `.ssa` are listed. An ASS file keeps its text and drops its styling, except `{\an7}` to `{\an9}`, which put a cue at the top.
+  - `.idx` with `.sub`, and `.sup`, are pictures and aren't listed.
+- A file is decoded by its byte-order mark (UTF-8, UTF-16), else as strict UTF-8, else as Windows-1252, through .NET's code-page provider.
+- A parser turns SubRip, WebVTT, and ASS text into cues. It keeps `<i>`, `<b>`, and `<u>`, reads `{\an7}` to `{\an9}` as the top, and drops `<font>`, other tags, and SubRip's coordinates after a cue's timing.
+- The cues route serves a subtitle of the session's item, holding the session as the stream's routes do (`TryHoldSession`).
+- `last.log` entries for finding and serving subtitles, with no file name or path.
+
+**Traps**
+
+- 47 of the developer's 138 movies have a subtitle file beside them at the names checked: `.en.srt` 45, `.en.sdh.srt` 5, `.en.forced.srt` 2, and `.en.idx` 2 (measured 2026-12-13, by exact paths, so a lower bound).
+- 4 of those 52 text files aren't UTF-8, and hold only accented letters with no byte in 0x80–0x9F, so Windows-1252 reads them (measured).
+- Of the 52, 15 start with a UTF-8 byte-order mark, 19 use `<i>`, 4 `<b>`, 3 `<font>`, and 2 `{\an8}` (measured).
+- Two of them, named `.en.srt`, hold only a few cues, as forced subtitles do, so they'll read as broken until renamed `.en.forced.srt` (measured; their names are in the main checkout's `artifacts/scratch/subtitles-report/sidecar-details.tsv`).
+- The share matches names ignoring case, and an exact-path check on it took 0.27 ms (measured).
+- A movie's folder holds at most 3 videos, while the developer's other sources hold up to 2,980 videos in one folder, or 5,754 items with photos, and 5 folders hold over 1,000 videos (measured 2026-12-13 on a catalog copy).
+  - Listing such a folder at each play may be slow (inferred), so measure a listing of the largest folder before choosing between listing the folder and checking exact names. Listing a folder on the NAS needs the developer's approval.
+- The refresh lists every file and skips anything that isn't media by its extension (`EnumerateMediaFiles` in `RefreshPipelineService.cs`), and keeps nothing about subtitles.
+- Only a direct session's token keeps the file's path (`PlaybackSessionService.cs`, `ServerMediaTokenStore.cs`), so the cues route finds the file by the session's item id.
+- .NET decodes only ASCII, ISO-8859-1, and the UTF encodings until `Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)` is called ([CodePagesEncodingProvider](https://learn.microsoft.com/en-us/dotnet/api/system.text.codepagesencodingprovider)).
+- ffmpeg's SubRip-to-WebVTT conversion drops `{\an8}` placement, and a code-page file needs its encoding named in advance with `-sub_charenc` ([ffmpeg codecs](https://ffmpeg.org/ffmpeg-codecs.html)), so the server parses subtitles itself.
+- The developer's files follow Jellyfin's naming, which also warns that `hi` alone reads as Hindi ([Jellyfin movies](https://jellyfin.org/docs/general/server/media/movies/)).
+
+**Acceptance**
+
+- Subtitle files beside a video are found by their names, with their language and flags, and picture formats are left out, in Core tests of the name matching.
+- Files with a UTF-8 or UTF-16 byte-order mark, plain UTF-8, and Windows-1252 decode, in Core tests on fixture files.
+- SubRip, WebVTT, and ASS text parse into cues with their spans and top placement, including CRLF line ends, broken numbering, and overlapping cues, in Core tests on fixture files.
+- The playback start lists a video's subtitles, and the cues route serves them for a direct session and a stream session, in route tests.
+- `last.log` entries name no file or path, in the route tests' captured entries.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### WebUI slice
+
+**Scope**
+
+- An overlay over the video draws the current cue, picked from `video.currentTime` each frame through `requestVideoFrameCallback`, and again on each seek.
+- It sits at the bottom of the picture's displayed rectangle, worked out from the stage's size and the video's `videoWidth` and `videoHeight`, and follows resizes. A top cue sits at the picture's top.
+- Its text is sized to the picture's height, and it rises above the controls while they show, as popups do.
+- It stays hidden while Loading… or the held picture shows, and through a copied stream's jump to its place, for which the player gains a signal that the picture is at its place.
+- It keeps showing on the new video element that turning Enhanced audio off renders.
+- The player's menu gains Subtitles items: Off and each of the playing video's subtitles, labeled by language, with forced and SDH marked. A choice lasts for that play.
+- `C` turns subtitles on or off, as Settings → Playback's Subtitles does, and the shortcuts list shows it.
+- Settings → Playback gains Subtitles, Off or On, and Preferred language, English at first, kept in the profile, as The profile picks subtitles by default says.
+- A subtitle that fails to load is worded with `requestFailure`.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe subtitles, and `CHANGELOG.md`'s `[Unreleased]` has a line for them.
+
+**Traps**
+
+- Fullscreen keeps the stage, overlays included, on every device: `requestFullscreen` on `#fullscreen-stage` on the desktop and the Pixel, and pseudo-fullscreen always on the iPad (`stageFullscreen.ts`). Nothing uses the video element's own fullscreen, where only the browser's own cues would show.
+- The video fills the stage with `object-fit: contain`, so its box isn't the picture, and nothing computes the picture's rectangle today (`styles.css`).
+- The player's state for a copied stream's jump to its place is private (`jump` in `player.ts`), and during the jump `currentTime` runs from 0 while the player reports the resume place.
+- `timeupdate` is too coarse for cues, and frame stepping already uses `requestVideoFrameCallback` where the browser has it (`frameStep.ts`).
+- Turning Enhanced audio off renders a new keyed video element (`renewVideo` and `takeOverVideo` in `player.ts`).
+- Stream runs keep the file's own times, `-copyts` with a fixed 1 s `-output_ts_offset` (`PlaybackStreamService.cs`), and hls.js anchors its timeline on the first fragment it loads, so `currentTime` matches the film's time to within its first frame's offset, about 0.02–0.1 s for a typical film (inferred).
+- Safari's native HLS timeline hasn't been compared with direct play, so check a cue on the iPad played both ways first (inferred to match).
+- Popups rise to `bottom: 112px` while the controls show (`.toasts` in `styles.css`).
+- `C` is free among the shortcuts (`src/keyboard/shortcuts.ts`).
+- The player turns off Picture-in-Picture (`disablepictureinpicture` in `Player.tsx`), and Picture-in-Picture doesn't work in an iPadOS home-screen web app anyway ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)).
+- happy-dom renders no cues and no layout, so the overlay's placement is checked by hand.
+
+**Acceptance**
+
+- The overlay shows the cue for the video's time, and none between cues, in player model tests with a fake video.
+- It stays hidden while Loading… or the held picture shows and through a copied stream's jump, in player model tests.
+- It keeps showing after Enhanced audio turns off, in player model tests of the takeover.
+- The player's menu lists Off and the playing video's subtitles, and a choice shows that subtitle, in player screen tests.
+- With Subtitles On, a play starts with a subtitle in the preferred language, one that isn't SDH when there is one, and with it Off, only a forced subtitle in that language shows, in model tests of the choice.
+- `C` and Settings → Playback's Subtitles turn subtitles on and off, and the profile keeps the setting, in screen tests.
+- A subtitle that fails to load shows its failure in plain words, in screen tests.
+- `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone: a film's subtitles show at the bottom of the picture, in fullscreen too.
+
+#### Release checks
+
+- Manual: On the iPad, a film that plays as a stream keeps its subtitles in time from the start and after a seek.
+
+#### Not included
+
+- Subtitle tracks inside files, which is Subtitle Tracks Inside Files.
+- Moving a subtitle's timing, which is Subtitle Timing Nudge.
+- Downloading subtitles, which is Subtitle Search and Download.
+- Picture subtitles, PGS and VobSub, which would need OCR or an encode.
+- ASS styling beyond a cue's top or bottom placement.
+
+### M18b - Subtitle Tracks Inside Files
+
+- **Status**: ⏳ Planned
+- **Goal**: A video's text subtitle tracks inside its file show as its subtitle files do, each read out once and kept.
+- **Depends on**: Sidecar Subtitles.
+- **Design**: Subtitles come from beside the video and from inside it, and A track inside a file is read once.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | The probe's subtitle fields, probing again, reading out a track, and keeping it. |
+| Contract | ⏳ Planned | Tracks in the subtitle list, the cues route's answer while a track is read out, the generated WebUI types, and `docs/api.md`. |
+| WebUI | ⏳ Planned | Preparing subtitles… while a track is read out. |
+
+#### Server slice
+
+**Scope**
+
+- The probe keeps each subtitle track's language, title, and forced and hearing-impaired flags, from ffprobe's tags and dispositions.
+- Videos already probed that have a subtitle track are probed again, once.
+- A text track (`subrip`, `ass`, `ssa`, `mov_text`, `webvtt`) is read out with ffmpeg the first time it's asked for, in one pass that writes every text track of the file, and parsed by Sidecar Subtitles' parser.
+- What's read out is kept in the local data folder by item id, with the file's size and write time, so a replaced file is read again, and it goes when its item leaves the library.
+- One read-out runs at a time, and it holds no encode slot.
+- Picture tracks (`hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle`) aren't listed.
+- `last.log` entries for each read-out, with no file name or path.
+
+**Traps**
+
+- The probe keeps only a subtitle track's kind, codec, and tag, and its ffprobe call, `-show_format -show_streams -of json`, already returns the tags and dispositions (`VideoProbe.cs`, `VideoProbeService.cs`).
+- The probe is JSON in the item's `probe` column, so new fields change no schema.
+- Of the developer's 138 movies, 49 have a text track inside, `subrip` in 39, `mov_text` in 9, and `ass` in 2, and 37 of them have no subtitle file beside them (measured from the probes stored 2026-12-11, in the main checkout's `artifacts/scratch/playback-cutover/ipad-full-retest/items.tsv`).
+- 16 movies have PGS tracks and 11 VobSub, and 17 have only picture tracks (measured, the same way).
+- ffmpeg reads an MKV whole to read out a track: 1.80 GB of a 1.81 GB file in 6.2 s from the NAS, about 290 MB/s (measured 2026-12-13).
+- An MP4's `mov_text` track read 58 MB of a 0.98 GB file in 2.2 s (measured 2026-12-13).
+- The 40 MKVs with a text track are 5.3 GB at the median and 35.5 GB at most, so a first choice waits about 18 s at the median and 2 minutes at most (inferred from the measured rate).
+- `ffmpeg -map 0:s:N` counts subtitle tracks in the order the probe lists them, unless a track had no codec name (inferred).
+- `MediaTools.RunAsync` runs ffmpeg and reads its output to strings.
+- Posters are kept in `thumbnails/movie-posters/` under the local data folder (`MoviePosterStore.cs`, `ServerDataPaths.cs`).
+
+**Acceptance**
+
+- The probe keeps a subtitle track's language, title, and flags, in probe tests on ffprobe fixtures.
+- Videos probed before that have a subtitle track are probed again once, in refresh tests.
+- A text track is read out once and served from what's kept after, and a replaced file is read again, in read-out tests with a short fixture video.
+- Picture tracks aren't listed, in route tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Contract slice
+
+**Scope**
+
+- An entry in the subtitle list says when it's a track inside the file.
+- While a track is read out, the cues route answers that it's being prepared, rather than its cues.
+- The generated WebUI types, and `docs/api.md`.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the track entries and the preparing answer, in contract tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### WebUI slice
+
+**Scope**
+
+- While the cues route answers that a track is being prepared, the overlay shows Preparing subtitles… and asks again every few seconds until its cues come.
+- `CONTEXT.md`, `README.md`, and `docs/architecture.md` describe tracks inside files, and `CHANGELOG.md`'s `[Unreleased]` has a line for them.
+
+**Acceptance**
+
+- Preparing subtitles… shows until the cues come, and then the cues show, in player model tests.
+- `npm run verify` passes, and a spot check on the desktop: a film with a text track inside and no subtitle file beside it shows Preparing subtitles…, then its subtitles.
+
+#### Not included
+
+- Picture tracks, PGS, VobSub, and DVB, which would need OCR or an encode.
+- Reading every track out in the background after a refresh.
+
+### M18c - Subtitle Timing Nudge
+
+- **Status**: ⏳ Planned
+- **Goal**: A subtitle that runs early or late can be moved in half-second steps from the player's menu, kept for that video and subtitle on every device.
+- **Depends on**: Sidecar Subtitles.
+- **Design**: Subtitle timing is nudged in half seconds.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Server | ⏳ Planned | Each video's subtitle offsets in the catalog. |
+| Contract | ⏳ Planned | Each subtitle's offset in the subtitle list, a route that saves it, the generated WebUI types, and `docs/api.md`. |
+| WebUI | ⏳ Planned | Subtitle timing in the player's menu. |
+
+#### Server slice
+
+**Scope**
+
+- The catalog keeps each subtitle's offset by item id and subtitle id, in a table of its own, which the next version's upgrade step adds. It's the release's one catalog change, so this milestone adds the release's upgrade step.
+- An offset goes when its item leaves the library, and stays with an item that moves.
+
+**Traps**
+
+- `resume_positions` keeps per-item playback data in a table of its own, which the upgrade step to the current version added (`LibraryCatalogStore.cs`).
+- `CLAUDE.md`'s One schema version per release rule applies.
+- A subtitle file renamed beside its video gets a new id, so its offset doesn't follow it (inferred).
+
+**Acceptance**
+
+- Offsets are kept by item and subtitle, survive a restart, and go with their item, in catalog tests.
+- A catalog from the previous version upgrades with the new table, in catalog upgrade tests.
+- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
+
+#### Contract slice
+
+**Scope**
+
+- The subtitle list carries each subtitle's offset.
+- A route saves a subtitle's offset for an item.
+- The generated WebUI types, and `docs/api.md`.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the offset and the route, and the route saves an offset, in contract and route tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### WebUI slice
+
+**Scope**
+
+- The player's menu gains Subtitle timing, which moves the showing subtitle half a second earlier or later and shows its offset, applied to the cues at once and saved.
+- `CONTEXT.md` and `README.md` describe it, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Acceptance**
+
+- An offset moves which cue shows for the video's time, in player model tests.
+- Subtitle timing saves the offset, and a later play of the video uses it, in screen tests.
+- `npm run verify` passes, and a spot check on the desktop: nudging a film's subtitles moves them in half seconds.
+
+#### Not included
+
+- Syncing subtitles to the audio on their own, such as with ffsubsync.
+- Stretching a downloaded subtitle made for another frame rate, which is Subtitle Search and Download.
+
+### M18d - OpenSubtitles Account
+
+- **Status**: ⏳ Planned
+- **Goal**: Admin holds the server owner's OpenSubtitles login, checked as it's saved, so the server can download subtitles.
+- **Starts when**: Once the developer has registered ReelRoulette's app key with OpenSubtitles and read its terms for API consumers.
+- **Design**: Missing subtitles are downloaded from OpenSubtitles.
+
+#### Open questions
+
+- Whether subtitles are downloaded in ReelRoulette at all, or filled in outside it, which is `docs/design.md`'s open question Where missing subtitles come from.
+- Whether OpenSubtitles' terms let ReelRoulette's app key sit in its open source code, as Kodi's add-on and Jellyfin's plugin keep theirs. Its terms page refused automated reads.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | A control route that saves the login and answers only whether one is set, the generated WebUI types, and `docs/api.md`. |
+| Server | ⏳ Planned | The login kept beside the TMDB token, checked as it's saved, and the OpenSubtitles client. |
+| WebUI | ⏳ Planned | Admin's OpenSubtitles card. |
+
+#### Contract slice
+
+**Scope**
+
+- `GET` and `POST` on a control route, as `/control/tmdb-settings` does for TMDB: the POST saves or clears the login, and the GET answers only whether one is set.
+- The generated WebUI types, and `docs/api.md`.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the route, in contract tests.
+- `docs/api.md` documents it, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Server slice
+
+**Scope**
+
+- The login is kept in `core-settings.json`, beside the TMDB token, and is never returned or logged.
+- Saving logs in to check it: a login OpenSubtitles refuses isn't saved, and one saved while OpenSubtitles can't be reached is kept unchecked, as TMDB's token is.
+- The OpenSubtitles client sends ReelRoulette's app key and a User-Agent with its name and version on every request, and logs no request.
+- `docs/architecture.md` names OpenSubtitles among the server's outgoing requests.
+
+**Traps**
+
+- The TMDB token is kept in plain text in `core-settings.json`, read through `GetTmdbToken`, and only `HasTmdbToken` is exposed (`CoreSettingsService.cs`, `/control/tmdb-settings`).
+- TMDB's token is checked on save by `TmdbClient.CheckTokenAsync`, refused when TMDB refuses it, and saved unchecked when TMDB can't be reached (`TmdbMetadataService.SaveTokenAsync`).
+- `services.AddHttpClient("tmdb").RemoveAllLoggers()` keeps URLs out of the logs (`ServerHostComposition.cs`).
+- `docs/architecture.md` says TMDB and the update check are the server's only outgoing requests.
+- OpenSubtitles' `POST /login` takes a username and password and answers a token, a `base_url` that later requests must use, and the user's `allowed_downloads` ([OpenSubtitles API spec](https://stoplight.io/api/v1/projects/opensubtitles/opensubtitles-api/nodes/open_api.json)).
+- Login is limited to 1 request a second, 10 a minute, and 30 an hour, and after a 401 the same login isn't tried again (the spec).
+- Every request needs the `Api-Key` header, and a User-Agent naming the app and its version ([getting started](https://opensubtitles.tawk.help/article/getting-started)).
+- How long the login's token lasts isn't in what was read, so whether the server keeps the password to log in again is to check (inferred).
+- Auth Cutover for API and Admin requires that no settings response holds a secret.
+
+**Acceptance**
+
+- A login is checked as it's saved, refused when OpenSubtitles refuses it, kept unchecked when OpenSubtitles can't be reached, and never returned, in server tests with a stub OpenSubtitles.
+- No `last.log` entry holds the login or a URL, in the server tests' captured entries.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- Admin gains an OpenSubtitles card, beside TMDB's, that saves and clears the login and shows whether one is set.
+- A refused login shows the server's reason in plain words.
+- `CONTEXT.md` and `README.md` describe the card, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Acceptance**
+
+- The card saves and clears the login and shows whether one is set, in admin screen tests.
+- A refused login shows its reason, in admin screen tests.
+- `npm run verify` passes, and a spot check on the desktop: saving the developer's login shows it as set.
+
+#### Not included
+
+- Searching and downloading, which is Subtitle Search and Download.
+
+### M18e - Subtitle Search and Download
+
+- **Status**: ⏳ Planned
+- **Goal**: A movie missing subtitles gets them on demand from OpenSubtitles, picked from a list of results through the player's menu, and kept in the server's data folder.
+- **Depends on**: Sidecar Subtitles and OpenSubtitles Account.
+- **Design**: Missing subtitles are downloaded from OpenSubtitles, Downloaded subtitles stay in the server's data folder, and Only admins download subtitles.
+
+#### Decisions
+
+- A search asks by the movie's TMDB id, its file's hash, and the preferred language.
+- Results are ranked with hash matches first, then those whose frame rate matches the file's, then those not machine- or AI-translated, then SDH only when nothing else is there, then the most downloaded.
+
+#### Open questions
+
+- Whether subtitles are downloaded in ReelRoulette at all, or filled in outside it, which is `docs/design.md`'s open question Where missing subtitles come from.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract | ⏳ Planned | The search and download routes, downloaded subtitles in the subtitle list, the generated WebUI types, and `docs/api.md`. |
+| Server | ⏳ Planned | The file hash, search and its ranking, the download, and keeping it. |
+| WebUI | ⏳ Planned | Search for subtitles… in the player's menu, and its list of results. |
+
+#### Contract slice
+
+**Scope**
+
+- A route searches for a movie's subtitles and answers the ranked results: each one's language, release name, SDH, translation marks, downloads, frame rate, and whether it matches the file's hash.
+- A route downloads a chosen result for the movie.
+- An entry in the subtitle list says when it was downloaded.
+- The generated WebUI types, and `docs/api.md`.
+
+**Acceptance**
+
+- OpenAPI and the generated WebUI types carry the routes and the downloaded entries, in contract tests.
+- `docs/api.md` documents them, checked by reading it.
+- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
+
+#### Server slice
+
+**Scope**
+
+- The file's hash, OpenSubtitles' moviehash, read from the movie's first and last 64 KiB.
+- The search, ranked as Decisions says, only for a movie, an item in a source holding movies.
+- The download asks for SubRip, parses it with Sidecar Subtitles' parser, and keeps it in the local data folder by item id. A result made for another frame rate is stretched to the file's.
+- Downloads go when their item leaves the library.
+- A used-up quota, a refused login, and OpenSubtitles being unreachable each answer the user's reason in plain words.
+- `last.log` entries for each search and download, with no file name, path, or login.
+
+**Traps**
+
+- OpenSubtitles' `GET /subtitles` takes `tmdb_id`, `imdb_id`, `moviehash`, `languages`, and hearing-impaired and translation filters, lists hash matches first, flagged `moviehash_match`, and searching is unlimited ([OpenSubtitles API spec](https://stoplight.io/api/v1/projects/opensubtitles/opensubtitles-api/nodes/open_api.json)).
+- A result carries `release`, `download_count`, `hearing_impaired`, `fps`, `ai_translated`, `machine_translated`, `foreign_parts_only`, and `files[].file_id` (the spec).
+- `POST /download` with a `file_id` counts a download against the logged-in user, and answers a link that lasts 3 hours, `remaining`, and `reset_time_utc` (the spec).
+- `sub_format` gives `srt` or `webvtt`, always in UTF-8, and `in_fps` and `out_fps` convert the frame rate (the spec).
+- A free account downloads 20 a day by one help page and 10 by another, so the real figure is `allowed_downloads` ([about the API](https://opensubtitles.tawk.help/article/about-the-api)).
+- The moviehash is the file's size plus the 64-bit sums of its first and last 64 KiB, so it reads 128 KiB, and the official repo has a C# version and test vectors ([oshash](https://github.com/opensubtitles/oshash)).
+- Every movie's file name carries its IMDb id and its folder its TMDB id, but the files are renamed, so their original release names are gone and can't rank results (measured 2026-12-13).
+- 37 of the developer's movies have no subtitles at all, and 17 have only picture tracks (measured).
+
+**Acceptance**
+
+- The hash matches the official test vectors, in Core tests.
+- A search ranks results as Decisions says, in server tests with a stub OpenSubtitles.
+- A download is kept by item id, listed among the movie's subtitles, and removed with its item, in server tests.
+- A used-up quota, a refused login, and an unreachable OpenSubtitles each answer their reason, in server tests.
+- `dotnet test ReelRoulette.sln` passes.
+
+#### WebUI slice
+
+**Scope**
+
+- The player's menu gains Search for subtitles… for a movie, which opens a list of results, best first, with each one's language, release name, SDH, downloads, and a mark for a hash match.
+- Choosing a result downloads it and shows it.
+- A failed search or download shows its reason in plain words.
+- `CONTEXT.md` and `README.md` describe downloading, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Acceptance**
+
+- Search for subtitles… shows only for a movie, in player menu tests.
+- The list shows the results, and choosing one shows its subtitle, in screen tests.
+- A failed search or download shows its reason, in screen tests.
+- `npm run verify` passes, and a spot check on the desktop: a movie without subtitles gets them from Search for subtitles….
+
+#### Release checks
+
+- Manual: On the desktop, Search for subtitles… for a movie without subtitles lists results, and the one chosen shows in time.
+
+#### Not included
+
+- Downloading in the background, for movies without subtitles in the preferred language.
+- Downloads for videos other than movies.
+- Syncing a download to the audio on its own.
+
+## v0.21.0 — Accounts
 
 Require an account PIN from other devices, with per-user source access and each account's own library data.
 
-### M18a1 - Source Access Policy
+### M19a1 - Source Access Policy
 
 - **Status**: ⏳ Planned
 - **Goal**: Every path that reads or serves library items asks one server-side source access policy, which allows everything until per-user permissions exist.
@@ -461,7 +915,7 @@ Require an account PIN from other devices, with per-user source access and each 
 #### Scope
 
 - One policy takes the request's session context and returns the sources it may see.
-- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, `GET /api/thumbnail/{itemId}`, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the TMDB fetch, and `GET /api/sources`.
+- It is applied on every item path: library list query, `/api/library/query-ids`, `/api/library/item-summary`, random selection, `/api/random/cycle`, item play, `GET /api/media/{token}`, the stream's `/api/media/{token}/index.m3u8`, `init.mp4`, and `{index}.m4s`, `GET /api/thumbnail/{itemId}`, `GET /api/poster/{itemId}`, the subtitle routes for cues, timing, search, and download, `POST /api/library/item`, the tag-editor model, auto-tag and duplicate scans, library stats, the TMDB fetch, and `GET /api/sources`.
 - The default policy allows every enabled source, so behavior does not change.
 - A request's sources are those the policy allows and its profile shows, so a profile can only narrow what the policy allows.
 
@@ -482,7 +936,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Accounts, which is Account Store.
 - Per-user grants and their admin UI, which is Per-User Source Permissions.
 
-### M18a2 - Account Store
+### M19a2 - Account Store
 
 - **Status**: ⏳ Planned
 - **Goal**: Accounts live in their own server store, separate from the library catalog.
@@ -519,7 +973,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Handling the first-run setup state, which is Admin First-Run Setup.
 - Trusting localhost connections as admin without an account session, which is PIN Login API and Sessions.
 
-### M18b - PIN Login API and Sessions
+### M19b - PIN Login API and Sessions
 
 - **Status**: ⏳ Planned
 - **Goal**: LAN and remote clients log in with an account PIN and get a session; localhost stays trusted.
@@ -556,7 +1010,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Login, lockout, logout, and session outcomes each write a structured entry with no PIN or session token, shown by a captured entry for each.
 - OpenAPI and `docs/api.md` describe the login and session payloads and the lockout error, checked by reading them.
 
-### M18c - Auth Cutover for API and Admin
+### M19c - Auth Cutover for API and Admin
 
 - **Status**: ⏳ Planned
 - **Goal**: Every API route, the event stream, and the admin section require an account session from LAN and remote clients, and the separate control token is gone.
@@ -570,7 +1024,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Remove the control token, its setting, and its prompt, including the `adminAuthMode` field on `/control/settings` and in `core-settings.json`.
 - No session or token is accepted as a query parameter.
 - `GET` and `POST /api/web-runtime/settings` become admin-only.
-- Admin-only operations (control plane, source and item management, catalog transfer, account administration) reject user-level accounts.
+- Admin-only operations (control plane, source and item management, catalog transfer, account administration, subtitle search and download) reject user-level accounts.
 - Settings reads no longer return secrets.
 - Remove pairing and control-token flows from clients, docs, and contracts. The pairing and control-token problems listed in Traps go with them.
 - The `reelroulette-dev-token` default leaves `appsettings.json` and the `-PairingToken` parameter of `run-server.ps1`.
@@ -617,7 +1071,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - External programmatic API access.
 
-### M18d - Admin First-Run Setup
+### M19d - Admin First-Run Setup
 
 - **Status**: ⏳ Planned
 - **Goal**: The first admin account is created in the admin section, from localhost directly or from another machine with a one-time setup code, before any LAN or remote client can log in.
@@ -650,7 +1104,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On a fresh install, LAN login is blocked until the first admin is created: from localhost without a code, and from another machine only with the setup code from the server log; the code is refused afterwards.
 
-### M18e1 - Per-Account Library Data
+### M19e1 - Per-Account Library Data
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, and profiles, and the library's data from before accounts belongs to the first account.
@@ -697,7 +1151,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Switching accounts from the header, which is Account and Profile Picker.
 
-### M18e2 - WebUI Login Gate
+### M19e2 - WebUI Login Gate
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI asks for a PIN before any library or player surface when it is not opened from the server machine.
@@ -740,7 +1194,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Biometrics.
 - Switching accounts and signing out from the header, which is Account and Profile Picker.
 
-### M18f1 - Account Administration
+### M19f1 - Account Administration
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins create and maintain accounts in the admin section.
@@ -767,7 +1221,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The first account cannot be deleted or demoted, in server tests of first-account protection.
 - Changes persist across restart and apply to later logins, in server tests of account changes and level changes.
 
-### M18f2 - Client Robustness Findings
+### M19f2 - Client Robustness Findings
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI's client and session ids never become an auth secret once login sessions exist.
@@ -796,7 +1250,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The weak build check, which is New Logo and Icons, since it already changes that code.
 - Known bugs in the WebUI and the dev scripts, which `ISSUES.md` lists.
 
-### M18g1 - Account and Profile Picker
+### M19g1 - Account and Profile Picker
 
 - **Status**: ⏳ Planned
 - **Goal**: The header's profile picker also switches accounts, opening another account with its PIN.
@@ -829,7 +1283,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On two devices, switching between two accounts from the picker asks for each PIN and shows only that account's library data and profiles.
 
-### M18g2 - Per-User Source Permissions
+### M19g2 - Per-User Source Permissions
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins choose which sources each user sees, and the source access policy enforces it.
@@ -861,7 +1315,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Invitations.
 - Audit reporting.
 
-### M18h1 - Self-Service PIN Change
+### M19h1 - Self-Service PIN Change
 
 - **Status**: ⏳ Planned
 - **Goal**: Logged-in users change their own PIN from the WebUI.
@@ -886,7 +1340,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Changing the account's own name and color, which is Account and Profile Picker.
 
-### M18h2 - Permission-Aware WebUI
+### M19h2 - Permission-Aware WebUI
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI shows only what the server allows the logged-in user, with clear empty and denied states.
@@ -898,6 +1352,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The profile dialog's Sources tab lists only the sources the server returns for the session.
 - The header's admin icon, always visible before accounts, shows only to admins, including localhost, which is trusted as admin.
 - The admin section is reachable only by admins.
+- The player menu's Search for subtitles… shows only to admins.
 - Messages for a user with no visible sources and for an item that becomes inaccessible.
 - Docs and the testing checklist are updated for per-user source visibility.
 
@@ -907,6 +1362,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Permission changes made in the admin section reach open WebUI sessions through events or requery, in WebUI tests.
 - Client filtering cannot widen what the server returns, in WebUI tests.
 - Users without admin rights do not see the admin icon and cannot open the admin section, in WebUI tests for the admin icon's and admin section's visibility.
+- Users without admin rights don't see Search for subtitles… in the player's menu, in player menu tests.
 
 #### Release checks
 
@@ -918,11 +1374,11 @@ Require an account PIN from other devices, with per-user source access and each 
 - Approval workflows.
 - External sharing.
 
-## v0.21.0 — Interface Polish
+## v0.22.0 — Interface Polish
 
 A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI.
 
-### M19a - WebUI Cleanup and Tooltips
+### M20a - WebUI Cleanup and Tooltips
 
 - **Status**: ⏳ Planned
 - **Goal**: The app's screens are tidier and show less text, with explanations moved into tooltips that the app draws in its own theme and also shows on a long press, so icon names, explanations, and disabled buttons' reasons can be read without a mouse.
@@ -992,7 +1448,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In Firefox on the desktop, hovering an icon button shows the app's tip in the dark and light themes, and on the iPad and an Android phone, long-pressing an icon button and a disabled button shows the same tip without pressing it.
 
-### M19b1 - Animations
+### M20b1 - Animations
 
 - **Status**: ⏳ Planned
 - **Goal**: The side panels, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
@@ -1051,7 +1507,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Settings that turn animations on or off or adjust them, which is Animation Settings and More Surfaces.
 - The motion of dragging tab icons and panels, which is Two Side Panels.
 
-### M19b2 - Customizable Keyboard Shortcuts
+### M20b2 - Customizable Keyboard Shortcuts
 
 - **Status**: ⏳ Planned
 - **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
@@ -1074,7 +1530,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Browser-reserved keys cannot be bound.
 - `npm run verify` passes.
 
-### M19b3 - WebUI Ratings on Tiles
+### M20b3 - WebUI Ratings on Tiles
 
 - **Status**: ⏳ Planned
 - **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
@@ -1098,7 +1554,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - The tile rating looks as this milestone's plan describes, checked in the spot check.
 - `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
 
-### M19c1 - Animation Settings and More Surfaces
+### M20c1 - Animation Settings and More Surfaces
 
 - **Status**: ⏳ Planned
 - **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them in each profile.
@@ -1127,7 +1583,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - With the system's reduce-motion setting on, nothing animates whatever the profile's choice, and with it off, the choice decides, in WebUI tests of each combination.
 - `npm run verify` passes.
 
-### M19c2 - Player Zoom and Pan
+### M20c2 - Player Zoom and Pan
 
 - **Status**: ⏳ Planned
 - **Goal**: The playing photo or video can be zoomed into and the zoomed view panned, by Ctrl+scroll or a trackpad pinch on a desktop and a pinch on touch screens.
@@ -1147,6 +1603,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - When the zoom resets, such as on the next item, isn't settled.
 - The player claims its touches (`touch-action: none` on `.media-container` in `src/styles.css`) and turns away Safari's pinch by cancelling `gesturestart` (`src/ui/Player.tsx`), so a pinch over it never zooms the page.
 - WebUI Context Menus opens the player's menu on a long press on its picture, so a pan that starts by holding still would open it (inferred).
+- Sidecar Subtitles draws subtitles inside the picture's displayed rectangle, so this milestone's plan also says where they sit while the picture is zoomed.
 
 #### Acceptance
 
@@ -1160,7 +1617,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In a desktop browser with Ctrl+scroll and on the iPad with a pinch, zooming into a playing video and panning it works, and a swipe outside a zoomed view still plays the next item.
 
-### M19c3 - WebUI Grid Scrollbar Seek
+### M20c3 - WebUI Grid Scrollbar Seek
 
 - **Status**: ⏳ Planned
 - **Goal**: Dragging the library grid's scrollbar, or an optional timeline rail of the results' dates, letters, or ratings, reaches any part of the results without loading every page before it. Low priority, since filters, sorts, and search already find files without scrolling far down the grid.
@@ -1248,7 +1705,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Manual: In a desktop browser and on a phone, dragging the library grid's scrollbar to the end of a large library shows its last tiles without loading every page before them.
 - Manual: In a desktop browser, the timeline rail's labels follow the sort, and dragging along it jumps the grid to that point.
 
-### M19d - WebUI Volume Boost
+### M20d - WebUI Volume Boost
 
 - **Status**: ⏳ Planned
 - **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
@@ -1280,11 +1737,11 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: With Enhanced audio on, a quiet video played above 100% is louder without distortion, in Chrome, Firefox, and Safari on a desktop and on Android and iOS.
 
-## v0.22.0 — Face Detection
+## v0.23.0 — Face Detection
 
 Detect faces in photos, then in videos.
 
-### M20a - Photo Face Detection Baseline
+### M21a - Photo Face Detection Baseline
 
 - **Status**: ⏳ Planned
 - **Goal**: Deliver reliable face detection for photos with practical UX and performance controls.
@@ -1311,7 +1768,7 @@ Detect faces in photos, then in videos.
 
 - Video face detection, which is Video Face Detection Expansion.
 
-### M20b - Video Face Detection Expansion
+### M21b - Video Face Detection Expansion
 
 - **Status**: ⏳ Planned
 - **Goal**: Extend face detection to video with sampling suited to long media.
@@ -1335,11 +1792,11 @@ Detect faces in photos, then in videos.
 
 - Recognition or identity, only after the detection baseline is stable, and only if separately approved.
 
-## v0.23.0 — Desktop App
+## v0.24.0 — Desktop App
 
 Wrap the WebUI in an optional desktop app for native folder browsing and Save as.
 
-### M21a - Desktop App Shell
+### M22a - Desktop App Shell
 
 - **Status**: ⏳ Planned
 - **Goal**: An optional desktop app wraps the WebUI as-is and adds the native features a browser can't offer: browsing for a source folder and saving the library export with Save as.
@@ -1381,11 +1838,11 @@ Wrap the WebUI in an optional desktop app for native folder browsing and Save as
 
 - Other native features the desktop client had, such as always-on-top; the bridge can offer them later.
 
-## v0.24.0 — TV Shows
+## v0.25.0 — TV Shows
 
 Fill TV episodes' metadata from TMDB, as movies' is.
 
-### M22a - TV Show Metadata from TMDB
+### M23a - TV Show Metadata from TMDB
 
 - **Status**: ⏳ Planned
 - **Goal**: Episodes in a source marked as holding TV shows take their metadata from TMDB, as movies do.
@@ -1462,11 +1919,11 @@ Fill TV episodes' metadata from TMDB, as movies' is.
 - Admin's Holds choice sets a source to TV shows, and Fetch from TMDB shows for an episode, in admin and library screen tests.
 - `npm run verify` passes, and a spot check on the desktop, the iPad, and the phone.
 
-## v0.25.0 — Playback History
+## v0.26.0 — Playback History
 
 Count a play only once enough of it has been watched, and record playback history on the server with analytics from it.
 
-### M23a - Play Recording by Share Watched
+### M24a - Play Recording by Share Watched
 
 - **Status**: ⏳ Planned
 - **Goal**: A play counts only once enough of it has been watched, so skipping through random picks records no play for each skipped file.
@@ -1494,7 +1951,7 @@ Count a play only once enough of it has been watched, and record playback histor
 - `npm run verify` passes.
 - Spot check: skip through a few random picks, then watch one past the settled share, and check their plays in the Info tab.
 
-### M23b - Playback History and Analytics
+### M24b - Playback History and Analytics
 
 - **Status**: ⏳ Planned
 - **Goal**: Record playback history on the server and show analytics from it in the WebUI.

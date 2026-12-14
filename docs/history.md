@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-13
 
+### Docs: Plan a Subtitles release before Accounts
+
+- The developer asked how hard subtitles for movies would be, downloading missing ones from a service such as OpenSubtitles or Wyzie Subs, since "many of my movies already have .srt files beside them, but not all."
+- A read-only report measured at least 47 of the 138 movies with a sidecar subtitle (exact names checked, no folder listed), 37 more with a text track inside the file, 17 with only picture tracks, and 37 with none; reading a text track out of an MKV reads the whole file, 1.8 GB in 6.2 s from the NAS.
+- v0.20.0 — Subtitles comes after v0.19.0: sidecar files and the app's own cue overlay first, then text tracks inside files, a half-second timing nudge, and on-demand OpenSubtitles downloads last, so they can be dropped. Accounts through Playback History moved up one version, to v0.21.0–v0.26.0, with their milestones renumbered M19–M24.
+- The app draws cues over the picture itself rather than through `<track>`, so subtitles look and time the same on every device, in fullscreen and in streams; Wyzie Subs was passed over since its terms rule out one key serving several accounts.
+- Whether downloads belong in ReelRoulette at all is an open question in the design doc, from the developer: "i might change some of the details like whether i fill in the missing subtitles myself outside of ReelRoulette or not."
+- Source Access Policy's item paths gained the poster and stream routes the report found missing, with the subtitle routes.
+
 ### Chore: Clear the WebUI's npm audit findings in its dev tools
 
 - `ws`, which happy-dom brings in for the tests, moved from 8.22.0 to 8.23.2, past GHSA-37g9-w4hg-h9qr; only the lock file changed.
