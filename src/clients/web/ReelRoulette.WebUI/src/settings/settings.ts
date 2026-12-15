@@ -112,6 +112,12 @@ export interface Settings {
    */
   readonly popupSettingsRequest: ReadonlySignal<number>;
   revealPopupSettings(): void;
+  /**
+   * Counts the requests to show the Playback settings, which the Queue is full dialog's Settings makes: each one new, so
+   * asking again shows them again. The Settings tab moves to Playback for each.
+   */
+  readonly playbackSettingsRequest: ReadonlySignal<number>;
+  revealPlaybackSettings(): void;
   /** How far J and L seek, in seconds: 1, 5, or 10, and 5 by default. */
   readonly seekStep: ReadonlySignal<SeekStep>;
   setSeekStep(step: SeekStep): void;
@@ -143,6 +149,7 @@ export function createSettings(options: SettingsOptions): Settings {
   const { value: tileNames, set: setTileNames } = values.setting(TILE_NAMES_KEY, readBoolean(false));
   const { value: showSeconds, set: setShowSeconds } = values.setting(SHOW_SECONDS_KEY, readBoolean(false));
   const popupSettingsRequest = signal(0);
+  const playbackSettingsRequest = signal(0);
   const { value: seekStep, set: setSeekStep } = values.setting(SEEK_STEP_KEY, readAccepted(DEFAULT_SEEK_STEP, isSeekStep));
   const shortcutsRequest = signal(0);
   const { value: layoutMeasurements, set: setLayoutMeasurements } = values.setting(LAYOUT_MEASUREMENTS_KEY, readBoolean(false));
@@ -169,6 +176,10 @@ export function createSettings(options: SettingsOptions): Settings {
     popupSettingsRequest,
     revealPopupSettings() {
       popupSettingsRequest.value += 1;
+    },
+    playbackSettingsRequest,
+    revealPlaybackSettings() {
+      playbackSettingsRequest.value += 1;
     },
     seekStep,
     setSeekStep,

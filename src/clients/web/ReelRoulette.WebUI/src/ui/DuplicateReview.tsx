@@ -1,11 +1,11 @@
-import { useRef, useState } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import { deleteLabel, fileSizeText, folderOfPath, playsLine, reviewCounts, reviewSummary, tagsLine, type DuplicateFile, type ReviewGroup } from "../admin/duplicateReview";
-import { buildThumbnailUrl } from "../library/libraryGridTile";
 import { basenameFromPath } from "../playback/nowPlaying";
 import { ratingText } from "../rating/rating";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
+import { ItemThumbnail } from "./ItemThumbnail";
 import { useMenuSurface } from "./Menu";
 
 /**
@@ -76,9 +76,8 @@ function ReviewGroupCard({ group, index, total }: { group: ReviewGroup; index: n
  * keeps it, copies its path, and shows it in the file manager while the server offers that to this browser.
  */
 function ReviewFileCard({ file, group, index, name }: { file: DuplicateFile; group: ReviewGroup; index: number; name: string }) {
-  const { admin, config, fileLocation } = useApp();
+  const { admin, fileLocation } = useApp();
   const card = useRef<HTMLDivElement>(null);
-  const [noThumbnail, setNoThumbnail] = useState(false);
   const fileName = basenameFromPath(file.fullPath);
   const state = group.keep === null ? "" : group.keep === file.itemId ? " is-kept" : " is-deleted";
   const keep = () => admin.duplicates.keep(index, file.itemId);
@@ -90,7 +89,7 @@ function ReviewFileCard({ file, group, index, name }: { file: DuplicateFile; gro
   return (
     <div class={`review-file menu-surface${state}`} ref={card} data-item-id={file.itemId}>
       <div class="review-art">
-        {noThumbnail ? null : <img src={buildThumbnailUrl(config.apiBaseUrl, file.itemId)} alt="" loading="lazy" draggable={false} onError={() => setNoThumbnail(true)} />}
+        <ItemThumbnail itemId={file.itemId} />
       </div>
       <div class="review-meta">
         <span class="review-name">{fileName}</span>

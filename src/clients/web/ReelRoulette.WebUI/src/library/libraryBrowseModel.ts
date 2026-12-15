@@ -1,7 +1,7 @@
 import type { components } from "../types/openapi.generated";
 
 /** A sort the library query takes. */
-export type LibrarySortMode = NonNullable<components["schemas"]["LibraryQueryRequest"]["sortMode"]>;
+export type LibrarySortMode = components["schemas"]["LibrarySortMode"];
 
 /**
  * Each sort, in the order the Library tab lists them: its name there, and its direction button's text for each
@@ -54,11 +54,3 @@ export function formatBrowseResultSummary(matchingCount: number, totalCount: num
   return `${matchingCount.toLocaleString()} / ${totalCount.toLocaleString()} shown`;
 }
 
-/**
- * The selection bar's count, "{selected} / {matching} selected", such as "15 / 615 selected", grouped as the count line
- * is. While the match count isn't known, as after a failed reload, it reads "{selected} selected".
- */
-export function formatSelectionCount(selectedCount: number, matchingCount: number | null): string {
-  const selected = selectedCount.toLocaleString();
-  return matchingCount === null ? `${selected} selected` : `${selected} / ${matchingCount.toLocaleString()} selected`;
-}

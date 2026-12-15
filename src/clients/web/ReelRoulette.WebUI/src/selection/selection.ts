@@ -1,4 +1,57 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
+import type { MenuItem } from "../ui/menuModel";
+
+/** The selection check's class, on what a list can select, and the class it and its host take while selected. */
+export const SELECT_CHECK_CLASS = "select-check";
+export const SELECTED_CLASS = "is-selected";
+
+/** Clear selection, in the selection bars and their menus, and on the Info tab's Selected file. */
+export const CLEAR_SELECTION = { label: "Clear selection", icon: "deselect" };
+/** Why Selected file's Clear selection is disabled. */
+export const NOTHING_SELECTED_REASON = "Nothing selected";
+
+/** How many are selected, out of how many there are when that is known, with the numbers grouped. */
+export function formatSelectionCount(selectedCount: number, totalCount: number | null): string {
+  const selected = selectedCount.toLocaleString();
+  return totalCount === null ? `${selected} selected` : `${selected} / ${totalCount.toLocaleString()} selected`;
+}
+
+/** Select, first in a menu that acts on one thing alone, such as a tile's: it picks it, starting selection if it is off. */
+export function selectMenuItem(selection: Selection, id: string): MenuItem {
+  return {
+    label: "Select",
+    icon: "check_circle",
+    onPick() {
+      if (!selection.has(id)) {
+        selection.toggle(id);
+      }
+    }
+  };
+}
+
+/** A click on something a list can select, such as a Library tile or a Queue row, and whether it landed on its check. */
+export interface SelectClick {
+  onCheck: boolean;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}
+
+/**
+ * What a click on `id` does to `selection`: Shift picks the range to it in `order`'s order, and a click on its check,
+ * Ctrl or Cmd, or any click while selecting picks it or takes it out. Returns false for a click that selects nothing,
+ * which plays what it landed on.
+ */
+export function selectOnClick(selection: Selection, id: string, click: SelectClick, order: () => readonly string[]): boolean {
+  if (click.shiftKey) {
+    selection.addRange(id, order());
+  } else if (click.onCheck || click.ctrlKey || click.metaKey || selection.active.peek()) {
+    selection.toggle(id);
+  } else {
+    return false;
+  }
+  return true;
+}
 
 /**
  * A selection of what a list shows, by id, such as the Library tab's items or the Tags tab's tags, with the one

@@ -322,8 +322,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
     void refresh.request();
   }
 
-  store.current.subscribe((playing) => {
-    lastPlayed.started(playing?.itemId);
+  store.playingItemId.subscribe((itemId) => {
+    lastPlayed.started(itemId);
     lastPlayedChanged.value += 1;
     request();
   });

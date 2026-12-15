@@ -80,11 +80,15 @@ public sealed class OpenApiRouteContractTests : IDisposable
             $"Missing from ServerEventEnvelope.payload's oneOf: [{string.Join(", ", missingFromEnvelope)}]. In its oneOf but not a *Payload schema: [{string.Join(", ", notPayloads)}].");
     }
 
-    // The library query's sort modes in the spec are the server's, so a new mode can't go unlisted.
+    // The library's sort modes in the spec are the server's, so a new mode can't go unlisted, and the list query and the
+    // items read take the same ones.
     [Fact]
-    public void LibraryQuerySortModes_MatchTheServersSortModes()
+    public void LibrarySortModes_MatchTheServersSortModes()
     {
-        Assert.Equal(Enum.GetNames<LibraryListSort>(), OpenApiSpec.ReadSchemaPropertyEnum("LibraryQueryRequest", "sortMode"));
+        var modes = Enum.GetNames<LibraryListSort>();
+        Assert.Equal(modes, OpenApiSpec.ReadSchemaEnum("LibrarySortMode"));
+        Assert.Equal(modes, OpenApiSpec.ReadSchemaPropertyEnum("LibraryQueryRequest", "sortMode"));
+        Assert.Equal(modes, OpenApiSpec.ReadSchemaPropertyEnum("LibraryItemsRequest", "sortMode"));
     }
 
     // The date filters' presets in the spec are the ones the server reads, so the generated WebUI types offer no other.

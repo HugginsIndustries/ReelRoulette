@@ -1077,12 +1077,29 @@ public sealed class PlaybackSettingsSnapshot
     /// server whose CPU can't keep two encodes up with playing can lower it.
     /// </summary>
     public int MaxConcurrentVideoEncodes { get; set; } = 2;
+
+    /// <summary>
+    /// The most files each device's queue holds, from 100 to 9,999, 999 by default. The server keeps no queue, so it refuses
+    /// nothing for it: each client keeps its own within it. A settings file saved before it existed reads the default.
+    /// </summary>
+    public int MaxQueueSize { get; set; } = 999;
 }
 
 /// <summary>A playback settings save: each field left out or null keeps its stored value.</summary>
 public sealed class PlaybackSettingsUpdateRequest
 {
     public int? MaxConcurrentVideoEncodes { get; set; }
+
+    public int? MaxQueueSize { get; set; }
+}
+
+/// <summary>A save changed the playback settings, which every device follows the queue's limit from.</summary>
+public sealed class PlaybackSettingsChangedPayload
+{
+    public const string EventType = "playbackSettingsChanged";
+
+    /// <summary>The playback settings after the change.</summary>
+    public PlaybackSettingsSnapshot Settings { get; set; } = new();
 }
 
 public sealed class WebRuntimeSettingsSnapshot
@@ -1770,6 +1787,17 @@ public sealed class LibraryIdsQueryResponse
 {
     /// <summary>The catalog id of every item the query matches.</summary>
     public List<string> Ids { get; set; } = [];
+}
+
+/// <summary>The items to read, each once, in the library's sort or in the order first named.</summary>
+public sealed class LibraryItemsRequest
+{
+    public List<string>? ItemIds { get; set; }
+
+    /// <summary>A sort as the list query takes it, or null to keep the order each item was first named in.</summary>
+    public string? SortMode { get; set; }
+
+    public bool? SortDescending { get; set; }
 }
 
 public sealed class LibraryItemSummaryRequest

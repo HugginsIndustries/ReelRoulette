@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultFilterState, HEADER_PRESET_STARRED_VALUE, serializeFilterStateForApi, type FilterState } from "../filter/filterStateModel";
 import type { Profile } from "../profiles/profileModel";
-import { createAppStore, type ApiPreset, type AppStoreOptions, type KeptFilter, type PlayingItem } from "../state/appStore";
+import { effect } from "@preact/signals";
+import { createAppStore, type ApiPreset, type AppStore, type AppStoreOptions, type KeptFilter, type PlayingItem } from "../state/appStore";
+import { playbackItemOf, STARTING_QUEUE_LIMIT, type QueuedItem } from "../state/playQueue";
+import { progressive as progressiveStream } from "./sessionAnswer";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { createDeviceStore } from "../state/deviceStore";
@@ -129,6 +132,13 @@ describe("createAppStore", () => {
     expect(storage.writtenKeys).toEqual([]);
   });
 
+  it("keeps Drop oldest files automatically, off until set, in the profile", () => {
+    const { store, kept } = setup();
+    expect(store.dropOldest.value).toBe(false);
+    store.setDropOldest(true);
+    expect([store.dropOldest.value, kept.settings]).toEqual([true, { "playback.dropOldest": true }]);
+  });
+
   it("counts plays only while it holds the active profile's values and Don't record plays is off in them, with a last.log line each time that changes", () => {
     const { store, relayed } = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
     expect([store.profileReady.value, store.recordsPlays.value]).toEqual([false, false]);
@@ -251,80 +261,6 @@ describe("createAppStore", () => {
     expect(store.presetMenu.value).toEqual({ entries: [{ label: "Error loading presets", value: "" }], selectedValue: "", message: true });
     expect(store.selectedPresetValue()).toBe("");
   });
-
-  it("adds a random pick, or with Jump a file played from the library, at the end of history from anywhere in it, keeping every entry", () => {
-    const { store } = setup();
-    const item = (itemId: string): PlayingItem => ({
-      id: `/media/${itemId}.mp4`,
-      itemId,
-      fileName: `${itemId}.mp4`,
-      mediaType: "video",
-      stream: null,
-      isFavorite: false,
-      isBlacklisted: false,
-      rating: null,
-      resumePosition: null
-    });
-
-    store.appendHistory(item("a"));
-    store.appendHistory(item("b"));
-    store.appendHistory(item("c"));
-    expect(store.stepHistory(1)).toBe(false);
-    expect(store.stepHistory(-1)).toBe(true);
-    expect(store.stepHistory(-1)).toBe(true);
-    expect(store.current.value?.itemId).toBe("a");
-    expect(store.stepHistory(-1)).toBe(false);
-
-    store.appendHistory(item("d"));
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["a", "b", "c", "d"]);
-    expect(store.historyIndex.value).toBe(3);
-    expect(store.current.value?.itemId).toBe("d");
-    expect(store.stepHistory(-1)).toBe(true);
-    expect(store.current.value?.itemId).toBe("c");
-  });
-
-  it("inserts a random pick, or with Insert a file played from the library, right after the playing entry, keeping the entries after it", () => {
-    const { store } = setup();
-    const item = (itemId: string): PlayingItem => ({
-      id: `/media/${itemId}.mp4`,
-      itemId,
-      fileName: `${itemId}.mp4`,
-      mediaType: "video",
-      stream: null,
-      isFavorite: false,
-      isBlacklisted: false,
-      rating: null,
-      resumePosition: null
-    });
-
-    store.insertHistory(item("a"));
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["a"]);
-    expect(store.historyIndex.value).toBe(0);
-    store.appendHistory(item("b"));
-    store.appendHistory(item("c"));
-    expect(store.stepHistory(-1)).toBe(true);
-    expect(store.stepHistory(-1)).toBe(true);
-
-    store.insertHistory(item("d"));
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["a", "d", "b", "c"]);
-    expect(store.historyIndex.value).toBe(1);
-    expect(store.current.value?.itemId).toBe("d");
-    expect(store.stepHistory(1)).toBe(true);
-    expect(store.current.value?.itemId).toBe("b");
-
-    // At the end of the history, Insert adds at the end, as Jump does.
-    expect(store.stepHistory(1)).toBe(true);
-    store.insertHistory(item("e"));
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["a", "d", "b", "c", "e"]);
-    expect(store.historyIndex.value).toBe(4);
-  });
-
-  it("does not step through history before anything plays", () => {
-    const { store } = setup();
-    expect(store.stepHistory(1)).toBe(false);
-    expect(store.stepHistory(-1)).toBe(false);
-    expect(store.current.value).toBeNull();
-  });
 });
 
 const MAIN = MAIN_PROFILE;
@@ -353,6 +289,368 @@ function loaded(active: Profile, filter: KeptFilter = null, profiles: Profile[] 
   enterProfile(result.store, profiles, active, profileState({ filter }));
   return result;
 }
+
+describe("the queue", () => {
+  const item = (itemId: string): PlayingItem => ({
+    id: `/media/${itemId}.mp4`,
+    itemId,
+    fileName: `${itemId}.mp4`,
+    mediaType: "video",
+    stream: null,
+    isFavorite: false,
+    isBlacklisted: false,
+    rating: null,
+    resumePosition: null
+  });
+  const queued = (itemId: string): QueuedItem => ({ item: playbackItemOf(item(itemId)), thumbnailVersion: `v-${itemId}` });
+
+  /** A store playing `ids` in turn, through Jump, with the entry at `index` playing. */
+  function playing(ids: string[], index = ids.length - 1) {
+    const page = setup();
+    for (const itemId of ids) {
+      page.store.playItem(item(itemId), "end");
+    }
+    for (let at = ids.length - 1; at > index; at--) {
+      page.store.stepQueue(-1);
+    }
+    return page;
+  }
+
+  function queuedIds(store: AppStore): string[] {
+    return store.queue.value.map((entry) => entry.item.itemId);
+  }
+
+  /** The queue's items and index each time either changed, as an effect sees them. */
+  function watch(store: AppStore): Array<[string[], number]> {
+    const seen: Array<[string[], number]> = [];
+    effect(() => {
+      seen.push([store.queue.value.map((entry) => entry.item.itemId), store.queueIndex.value]);
+    });
+    seen.length = 0;
+    return seen;
+  }
+
+  it("plays a random pick, or with Jump a file played from the library, at the end, and with Insert right after the playing entry, keeping every entry", () => {
+    const { store } = playing(["a", "b", "c"], 0);
+    const seen = watch(store);
+
+    store.playItem(item("d"), "next");
+    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["a", "d", "b", "c"], 1, "d"]);
+    store.playItem(item("e"), "end", { thumbnailVersion: "v-e", hasThumbnail: true });
+    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["a", "d", "b", "c", "e"], 4, "e"]);
+    expect(store.queue.value[4]).toMatchObject({ thumbnailVersion: "v-e", hasThumbnail: true });
+    // At the queue's end, Insert plays at the end, as Jump does.
+    store.playItem(item("f"), "next");
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["a", "d", "b", "c", "e", "f"], 5]);
+    // The list and the index change together.
+    expect(seen).toEqual([
+      [["a", "d", "b", "c"], 1],
+      [["a", "d", "b", "c", "e"], 4],
+      [["a", "d", "b", "c", "e", "f"], 5]
+    ]);
+  });
+
+  it("steps through the entries, each played as a copy of its item, which keeps the playing item's changes as it leaves", () => {
+    const { store } = playing(["a", "b", "c"]);
+    expect(store.stepQueue(1)).toBe(false);
+    store.current.value!.isFavorite = true;
+
+    expect(store.stepQueue(-1)).toBe(true);
+    expect([store.current.value?.itemId, store.queueIndex.value]).toEqual(["b", 1]);
+    expect(store.current.value).not.toBe(store.queue.value[1]!.item);
+    expect(store.current.value!.stream).toBeNull();
+    expect(store.queue.value[2]!.item.isFavorite).toBe(true);
+    expect(store.stepQueue(-1)).toBe(true);
+    expect(store.stepQueue(-1)).toBe(false);
+    expect(store.current.value?.itemId).toBe("a");
+
+    expect(store.playEntry(store.queue.value[2]!.key)).toBe(true);
+    expect([store.current.value?.itemId, store.current.value?.isFavorite, store.queueIndex.value]).toEqual(["c", true, 2]);
+    expect(store.playEntry(-5)).toBe(false);
+  });
+
+  it("takes a session's answer as the playing item, refreshing its entry", () => {
+    const { store } = playing(["a", "b"]);
+    const answered = { ...item("b"), title: "Bee", rating: 4, stream: progressiveStream("/api/media/b") };
+    store.takePlaying(answered);
+    expect(store.current.value).toBe(answered);
+    expect(store.queue.value[1]!.item).toEqual(playbackItemOf(answered));
+    expect(store.queue.value[1]!.item).not.toHaveProperty("stream");
+  });
+
+  it("puts Play next's entries right after the playing entry and Add to queue's at the end, playing nothing", () => {
+    const { store } = playing(["a", "b", "c"], 1);
+    const playingItem = store.current.value;
+    const seen = watch(store);
+
+    store.playNext([queued("x"), queued("y")]);
+    store.addToQueue([queued("z")]);
+
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["a", "b", "x", "y", "c", "z"], 1]);
+    expect(store.current.value).toBe(playingItem);
+    expect(seen).toEqual([
+      [["a", "b", "x", "y", "c"], 1],
+      [["a", "b", "x", "y", "c", "z"], 1]
+    ]);
+    // An item can be queued twice, each its own entry.
+    store.addToQueue([queued("a")]);
+    expect(new Set(store.queue.value.map((entry) => entry.key)).size).toBe(7);
+    expect(store.queue.value[6]!.thumbnailVersion).toBe("v-a");
+  });
+
+  /** A store whose queue holds as many entries as it can, the one at `index` playing, with Drop oldest files automatically on. */
+  function full(index: number) {
+    const page = setup();
+    page.store.setDropOldest(true);
+    page.store.addToQueue(Array.from({ length: STARTING_QUEUE_LIMIT }, (_, at) => queued(`i${at}`)));
+    page.store.playEntry(page.store.queue.value[index]!.key);
+    return page;
+  }
+
+  it("has room for what the limit leaves, and with Drop oldest files automatically on, for the played entries too", () => {
+    const { store } = full(3);
+    expect(store.queueRoom.value).toBe(3);
+    store.setDropOldest(false);
+    expect(store.queueRoom.value).toBe(0);
+  });
+
+  it("keeps every entry of a queue past a lowered limit, with no room until it's under, and with Drop oldest files automatically on, drops played entries down to the limit as files join", () => {
+    const { store } = full(100);
+    store.setDropOldest(false);
+    store.setQueueLimit(950);
+    expect([store.queue.value.length, store.queueRoom.value]).toEqual([STARTING_QUEUE_LIMIT, -49]);
+
+    store.setDropOldest(true);
+    expect(store.queueRoom.value).toBe(51);
+    store.addToQueue([queued("x")]);
+    expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.queueIndex.value, store.current.value?.itemId]).toEqual([
+      950,
+      "i50",
+      "x",
+      50,
+      "i100"
+    ]);
+  });
+
+  it("with Drop oldest files automatically on, drops as few of the oldest played entries as files joining a full queue need, logging how many", () => {
+    const { store, relayed } = full(3);
+
+    store.addToQueue([queued("x")]);
+    expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.queueIndex.value, store.current.value?.itemId]).toEqual([
+      STARTING_QUEUE_LIMIT,
+      "i1",
+      "x",
+      2,
+      "i3"
+    ]);
+    store.playNext([queued("y"), queued("z")]);
+    expect([store.queue.value.length, queuedIds(store).slice(0, 4), store.queueIndex.value]).toEqual([STARTING_QUEUE_LIMIT, ["i3", "y", "z", "i4"], 0]);
+    store.stepQueue(1);
+    store.playItem(item("w"), "end");
+    expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.current.value?.itemId]).toEqual([STARTING_QUEUE_LIMIT, "y", "w", "w"]);
+    expect(relayed.filter((line) => line.startsWith("queue="))).toEqual([
+      "queue=dropped-oldest count=1",
+      "queue=dropped-oldest count=2",
+      "queue=dropped-oldest count=1"
+    ]);
+  });
+
+  it("with Drop oldest files automatically off, drops no entry, though only its callers keep the queue within its limit", () => {
+    const { store, relayed } = full(3);
+    store.setDropOldest(false);
+    store.addToQueue([queued("x")]);
+    store.playItem(item("w"), "next");
+    expect([queuedIds(store)[0], relayed.filter((line) => line.startsWith("queue="))]).toEqual(["i0", []]);
+  });
+
+  it("drops nothing while the queue has room", () => {
+    const { store } = playing(["a", "b", "c"], 2);
+    store.setDropOldest(true);
+    store.addToQueue([queued("d")]);
+    store.playItem(item("e"), "next");
+    expect(queuedIds(store)).toEqual(["a", "b", "c", "e", "d"]);
+  });
+
+  it("removes any entry but the playing one, and moves entries, keeping the playing entry's place", () => {
+    const { store } = playing(["a", "b", "c", "d"], 2);
+    const key = (itemId: string) => store.queue.value.find((entry) => entry.item.itemId === itemId)!.key;
+
+    expect(store.removeFromQueue([key("c")])).toBe(false);
+    expect(store.removeFromQueue([key("a")])).toBe(true);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["b", "c", "d"], 1]);
+    expect(store.removeFromQueue([key("d")])).toBe(true);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["b", "c"], 1]);
+
+    store.addToQueue([queued("e"), queued("f")]);
+    store.moveInQueue([key("f")], 0);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["f", "b", "c", "e"], 2]);
+    store.moveInQueue([key("c")], 3);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["f", "b", "e", "c"], 3]);
+    expect(store.current.value?.itemId).toBe("c");
+  });
+
+  it("removes several entries at once, leaving the playing one, and moves several as one block in their queue order", () => {
+    const { store } = playing(["a", "b", "c", "d", "e"], 2);
+    const key = (itemId: string) => store.queue.value.find((entry) => entry.item.itemId === itemId)!.key;
+
+    expect(store.removeFromQueue([key("d"), key("c"), key("a")])).toBe(true);
+    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["b", "c", "e"], 1, "c"]);
+
+    store.moveInQueue([key("e"), key("b")], 1);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["c", "b", "e"], 0]);
+  });
+
+  it("clears every entry but the playing one, or every entry with nothing playing", () => {
+    const { store } = playing(["a", "b", "c"], 1);
+    store.clearQueue();
+    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["b"], 0, "b"]);
+
+    store.stopPlaying(false);
+    store.clearQueue();
+    expect([queuedIds(store), store.queueIndex.value, store.current.value]).toEqual([[], -1, null]);
+    expect(store.stepQueue(1)).toBe(false);
+    expect(store.stepQueue(-1)).toBe(false);
+  });
+
+  it("keeps the queue and the entry last played once nothing plays, so a step forward plays the entry after it and one back plays it again", () => {
+    const { store } = playing(["a", "b", "c"], 1);
+    store.current.value!.rating = 3;
+    store.stopPlaying(false);
+    expect([store.current.value, queuedIds(store), store.queueIndex.value]).toEqual([null, ["a", "b", "c"], 1]);
+    expect(store.queue.value[1]!.item.rating).toBe(3);
+
+    expect(store.stepQueue(1)).toBe(true);
+    expect([store.current.value?.itemId, store.queueIndex.value]).toEqual(["c", 2]);
+    store.stopPlaying(false);
+    expect(store.stepQueue(-1)).toBe(true);
+    expect([store.current.value?.itemId, store.queueIndex.value]).toEqual(["c", 2]);
+    store.stopPlaying(false);
+    expect(store.stepQueue(1)).toBe(false);
+
+    // Taking out the entry last played moves on to the one before it, so the entry that followed it plays next.
+    store.playEntry(store.queue.value[0]!.key);
+    store.stopPlaying(false);
+    expect(store.removeFromQueue([store.queue.value[0]!.key])).toBe(true);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["b", "c"], -1]);
+    expect(store.stepQueue(-1)).toBe(false);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("b");
+  });
+
+  it("puts the index back on the entry that played last when Stop finds the playing entry still waiting for its session, so that entry plays next", () => {
+    const { store } = playing(["a", "b", "c", "d"], 0);
+    const answer = (itemId: string): PlayingItem => ({ ...item(itemId), stream: progressiveStream(`/api/media/${itemId}`) });
+    const key = (itemId: string) => store.queue.value.find((entry) => entry.item.itemId === itemId)!.key;
+    store.takePlaying(answer("a"));
+    store.stepQueue(1);
+    store.stepQueue(1);
+
+    store.stopPlaying(true);
+    expect([store.current.value, store.queueIndex.value]).toEqual([null, 0]);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("b");
+
+    // Once the entry that played last is taken out, the nearest entry before it that stays takes its place.
+    store.takePlaying(answer("b"));
+    store.playEntry(key("d"));
+    expect(store.removeFromQueue([key("b")])).toBe(true);
+    store.stopPlaying(true);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["a", "c", "d"], 0]);
+
+    // A library play comes with its session's answer, so it has played; a step back from it leaves the entry it stepped
+    // back to, still waiting, to play next.
+    store.playItem(answer("e"), "end");
+    store.stepQueue(-1);
+    store.stopPlaying(true);
+    expect(store.queueIndex.value).toBe(1);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("d");
+  });
+
+  it("leaves a tapped earlier entry that Stop finds still waiting for its session to play next", () => {
+    const { store } = playing(["a", "b", "c", "d"], 2);
+    store.takePlaying({ ...item("c"), stream: progressiveStream("/api/media/c") });
+    store.playEntry(store.queue.value[1]!.key);
+    store.stopPlaying(true);
+    expect(store.queueIndex.value).toBe(0);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("b");
+  });
+
+  it("puts the index back before the first entry when Stop finds the first play still waiting", () => {
+    const { store } = setup();
+    store.addToQueue([queued("a"), queued("b")]);
+    store.playEntry(store.queue.value[1]!.key);
+    store.stopPlaying(true);
+    expect(store.queueIndex.value).toBe(-1);
+  });
+
+  it("takes out every entry of items leaving the library but the playing one, the index staying with its entry or the nearest before it", () => {
+    const { store } = playing(["a", "b", "c", "a", "d"], 2);
+    store.dropFromQueue(["a", "c", "x"]);
+    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["b", "c", "d"], 1, "c"]);
+
+    store.stopPlaying(false);
+    store.dropFromQueue(["c"]);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["b", "d"], 0]);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("d");
+  });
+
+  it("takes a library read's thumbnail for every entry of its item, leaving the others", () => {
+    const { store } = playing(["a", "b", "a"], 1);
+    store.takeThumbnails(new Map([["a", { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } }]]));
+    expect(store.queue.value.map(({ thumbnailVersion, hasThumbnail, thumbnailSize }) => ({ thumbnailVersion, hasThumbnail, thumbnailSize }))).toEqual([
+      { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } },
+      { thumbnailVersion: null, hasThumbnail: undefined, thumbnailSize: undefined },
+      { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } }
+    ]);
+    expect(store.queueIndex.value).toBe(1);
+  });
+
+  it("does not step before anything has played, and then plays the first entry forward", () => {
+    const { store } = setup();
+    expect([store.stepQueue(1), store.stepQueue(-1), store.current.value]).toEqual([false, false, null]);
+
+    store.addToQueue([queued("a"), queued("b")]);
+    expect(store.queueIndex.value).toBe(-1);
+    expect(store.stepQueue(-1)).toBe(false);
+    expect(store.stepQueue(1)).toBe(true);
+    expect([store.current.value?.itemId, store.queueIndex.value]).toEqual(["a", 0]);
+  });
+
+  it("restores a reload's queue only while the queue is empty and nothing plays", () => {
+    const { store } = setup();
+    expect(store.restoreQueue([queued("a"), queued("b"), queued("c")], 1)).toBe(true);
+    expect([queuedIds(store), store.queueIndex.value, store.current.value]).toEqual([["a", "b", "c"], 1, null]);
+    expect(store.restoreQueue([queued("x")], 0)).toBe(false);
+    expect(queuedIds(store)).toEqual(["a", "b", "c"]);
+
+    const other = setup().store;
+    other.playItem(item("p"), "end");
+    other.clearQueue();
+    expect(other.restoreQueue([queued("x")], 0)).toBe(false);
+    expect(queuedIds(other)).toEqual(["p"]);
+  });
+
+  it("takes a title and path for every entry of the item, as new entries the queue's watchers hear", () => {
+    const { store } = playing(["a", "b"]);
+    store.addToQueue([queued("a")]);
+    const seen = watch(store);
+
+    store.reviseQueued("a", { title: "Ay", path: "/moved/a.mp4" });
+    expect(store.queue.value.map((entry) => [entry.item.title ?? null, entry.item.id])).toEqual([
+      ["Ay", "/moved/a.mp4"],
+      [null, "/media/b.mp4"],
+      ["Ay", "/moved/a.mp4"]
+    ]);
+    store.reviseQueued("a", { title: null });
+    expect(store.queue.value[0]!.item).not.toHaveProperty("title");
+    // The same details again change nothing.
+    store.reviseQueued("a", { title: null, path: "/moved/a.mp4" });
+    expect(seen).toHaveLength(2);
+  });
+});
 
 describe("the current filter", () => {
   const labels = (store: ReturnType<typeof setup>["store"]) => store.presetMenu.value.entries.map((entry) => entry.label);

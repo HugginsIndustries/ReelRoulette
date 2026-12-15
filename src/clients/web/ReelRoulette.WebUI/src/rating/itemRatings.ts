@@ -36,7 +36,7 @@ export interface ItemRatings {
   /** Sets the item's rating, or clears it with null, sending a key's change once the keys pause. */
   set(item: RatedItem, rating: number | null, options: { byKey: boolean }): void;
   /**
-   * Takes the playing item's rating as a new read gives it, such as a history step's play answer or the player's read
+   * Takes the playing item's rating as a new read gives it, such as a queue step's play answer or the player's read
    * after a resync, so a change made while the item wasn't playing shows, though this device no longer keeps it.
    */
   takeRead(itemId: string, rating: number | null): void;

@@ -27,13 +27,38 @@ import type { TagCatalogSnapshot } from "../tags/tagCatalog";
 import { reviseCategoryIds, reviseFilter, type TagCatalogChange } from "../tags/tagCatalogChange";
 import type { components } from "../types/openapi.generated";
 import { isBoolean, isRecord, type DeviceStore } from "./deviceStore";
+import {
+  clearEntries,
+  dropItems,
+  EMPTY_QUEUE,
+  entryIndex,
+  insertEntries,
+  keptPlace,
+  moveEntries,
+  playbackItemOf,
+  playingItemOf,
+  queueRoom,
+  removeEntries,
+  STARTING_QUEUE_LIMIT,
+  stepTarget,
+  withRoom,
+  withThumbnail,
+  type EntryThumbnail,
+  type QueuedItem,
+  type QueueEntry,
+  type QueueState
+} from "./playQueue";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "./profileValues";
 
-/** The settings the profile keeps: Advance after, the timer both autoplay modes use, the autoplay ones, and Don't record plays. */
+/**
+ * The settings the profile keeps: Advance after, the timer both autoplay modes use, the autoplay ones, the queue's, and
+ * Don't record plays.
+ */
 const ADVANCE_AFTER_KEY = "playback.advanceAfter";
 const AUTOPLAY_MODE_KEY = "playback.autoplayMode";
 const LOOP_STOPS_AUTOPLAY_KEY = "playback.loopStopsAutoplay";
 const PLAY_BEHAVIOR_KEY = "playback.playBehavior";
+const DROP_OLDEST_KEY = "playback.dropOldest";
 const DONT_RECORD_PLAYS_KEY = "developer.dontRecordPlays";
 /** The player's Loop and Autoplay, in the per-device store. */
 const LOOP_KEY = "player.loop";
@@ -57,8 +82,8 @@ export type PlaybackItem = components["schemas"]["PlaybackItemResponse"];
 export type PlaybackStream = Pick<components["schemas"]["PlaybackSessionResponse"], "streamUrl" | "delivery" | "encodesVideo">;
 
 /**
- * An item in the history: its details, as its latest session's start or the random pick that found it gave them, and
- * the stream of its latest session, null until its first session starts.
+ * The playing item: its details, as its session's start, the random pick that found it, or its queue entry gave them,
+ * and its session's stream, null until its session starts.
  */
 export type PlayingItem = PlaybackItem & { stream: PlaybackStream | null };
 
@@ -72,8 +97,8 @@ export type RandomCycle = components["schemas"]["RandomPickCycleResponse"];
 export type AutoplayMode = "normal" | "timer";
 
 /**
- * Where a pick from the Random button or R, or a file played from the library, goes in the history: right after the
- * playing item with Insert, or at its end with Jump.
+ * Where a pick from the Random button or R, or a file played from the library, goes in the queue: right after the
+ * playing entry with Insert, ahead of what's queued, or at its end with Jump, after everything queued.
  */
 export type PlayBehavior = "insert" | "jump";
 
@@ -145,12 +170,20 @@ export interface AppStoreEvents {
 export interface AppStore {
   readonly identity: ClientIdentity;
   readonly current: Signal<PlayingItem | null>;
+  /**
+   * The playing item's id, or null while nothing plays. It changes only when another item plays, not when a session's
+   * answer refreshes the same item's details, so what belongs to the item playing, such as its menus, follows it.
+   */
+  readonly playingItemId: ReadonlySignal<string | null>;
   /** Counts playback attempts, so relayed lines from one attempt can be told apart. */
   readonly playAttemptId: Signal<number>;
-  /** The items played, oldest first. Previous and Next move through it. */
-  readonly history: Signal<PlayingItem[]>;
-  /** The playing item's place in `history`, or -1 before anything plays. */
-  readonly historyIndex: Signal<number>;
+  /**
+   * The queue's entries, as `QueueState` says: what has played, oldest first, the playing entry, and what's queued after
+   * it. Previous and Next move through it. Change it with the queue's methods.
+   */
+  readonly queue: ReadonlySignal<readonly QueueEntry[]>;
+  /** The playing entry's place in `queue`, or with nothing playing, the place of the entry last played, or -1 before any. */
+  readonly queueIndex: ReadonlySignal<number>;
   /** The player's Loop, kept on this device. Change it with `setLoop`. */
   readonly loop: ReadonlySignal<boolean>;
   /** The player's Autoplay, kept on this device. Change it with `setAutoplay`. */
@@ -204,16 +237,28 @@ export interface AppStore {
   readonly loopStopsAutoplay: ReadonlySignal<boolean>;
   /**
    * The Settings tab's Play behavior, Insert until set, kept in the profile: where a pick from the player's Random
-   * button or R, and a file played from the library, go in the history. Change it with `setPlayBehavior`.
+   * button or R, and a file played from the library, go in the queue. Change it with `setPlayBehavior`.
    */
   readonly playBehavior: ReadonlySignal<PlayBehavior>;
+  /**
+   * The Settings tab's Drop oldest files automatically, off until set, kept in the profile: on, the oldest played entries
+   * make room as files join a full queue; off, a full queue takes no more. Change it with `setDropOldest`.
+   */
+  readonly dropOldest: ReadonlySignal<boolean>;
+  /**
+   * The most files the queue holds: Admin's Max queue size, which every device follows, or `STARTING_QUEUE_LIMIT` until
+   * it's read. Change it with `setQueueLimit`.
+   */
+  readonly queueLimit: ReadonlySignal<number>;
+  /** How many more files the queue takes, as `queueRoom` says. */
+  readonly queueRoom: ReadonlySignal<number>;
   /**
    * The Settings tab's Don't record plays in this profile, off until set, kept in the profile: while it is on, no play
    * in it counts. Change it with `setDontRecordPlays`.
    */
   readonly dontRecordPlays: ReadonlySignal<boolean>;
   /**
-   * A play counts, whether a random pick, a history step, or a library play: the page holds the active profile's values,
+   * A play counts, whether a random pick, a queue step, or a library play: the page holds the active profile's values,
    * and Don't record plays is off in them.
    */
   readonly recordsPlays: ReadonlySignal<boolean>;
@@ -368,23 +413,64 @@ export interface AppStore {
   setAutoplayMode(mode: AutoplayMode): void;
   setLoopStopsAutoplay(on: boolean): void;
   setPlayBehavior(behavior: PlayBehavior): void;
+  setDropOldest(on: boolean): void;
+  setQueueLimit(limit: number): void;
   setDontRecordPlays(on: boolean): void;
   setLoop(on: boolean): void;
   setAutoplay(on: boolean): void;
   /**
-   * Makes `item` the playing item and adds it at the end of the history, keeping every entry, as a random pick goes
-   * there from anywhere in it, and as Jump puts a file played from the library.
+   * Makes `item` the playing item, in a new entry: with "next", right after the playing entry, or with nothing playing,
+   * the entry last played, as Insert puts a Random pick or a file played from the library; with "end", at the queue's
+   * end, as Jump puts them and as a pick at the end goes. Only the oldest played entries are dropped, to make room in a
+   * full queue while Drop oldest files automatically is on; a caller checks `queueRoom` first. `thumbnail` is what a
+   * library read said of its thumbnail, when one did.
    */
-  appendHistory(item: PlayingItem): void;
+  playItem(item: PlayingItem, place: "next" | "end", thumbnail?: EntryThumbnail): void;
   /**
-   * Makes `item` the playing item and puts it in the history right after the playing entry, keeping the entries after
-   * it, as Insert puts a Random pick or a file played from the library.
+   * Makes the entry a step reaches the playing item, before its session starts: the entry before or after the playing
+   * one, or with nothing playing, the entry after the one last played forward, or that entry again back. Returns false
+   * when there's none.
    */
-  insertHistory(item: PlayingItem): void;
-  /** Makes the previous or next history entry the playing item. Returns false at either end of history. */
-  stepHistory(step: -1 | 1): boolean;
-  /** Empties the history, so nothing plays, as on a fresh page, as Stop leaves it. */
-  clearHistory(): void;
+  stepQueue(step: -1 | 1): boolean;
+  /** Makes the entry with `key` the playing item, before its session starts. Returns false when the queue has none. */
+  playEntry(key: number): boolean;
+  /** Takes `item`, the answer of the playing entry's session, as the playing item, and refreshes the entry from it. */
+  takePlaying(item: PlayingItem): void;
+  /**
+   * Nothing plays, and the queue keeps its entries and its index, which marks the entry last played, as Stop leaves it.
+   * With `waiting`, the playing entry was still waiting for its session's answer, so it hasn't played and stays to play:
+   * the index goes to the entry that played last, or to the entry before the waiting one when that is earlier, as after a
+   * step back or a tap on an earlier row, so the waiting entry plays next. A pick that jumped to the queue's end waits
+   * behind the entries queued ahead of it.
+   */
+  stopPlaying(waiting: boolean): void;
+  /**
+   * Puts `items` right after the playing entry, or with nothing playing, the entry last played, without playing them,
+   * making room as `playItem` does.
+   */
+  playNext(items: readonly QueuedItem[]): void;
+  /** Puts `items` at the queue's end, without playing them, making room as `playItem` does. */
+  addToQueue(items: readonly QueuedItem[]): void;
+  /** Takes out the entries with `keys`, but not the playing one, as `removeEntries` says. Returns whether it took any. */
+  removeFromQueue(keys: readonly number[]): boolean;
+  /** Moves the entries with `keys` together, in their queue order, to `to`, as `moveEntries` says. */
+  moveInQueue(keys: readonly number[], to: number): void;
+  /** Leaves only the playing entry, or nothing with nothing playing. */
+  clearQueue(): void;
+  /** Takes out every entry of the items `itemIds` names, as items leaving the library do, but not the playing one. */
+  dropFromQueue(itemIds: readonly string[]): void;
+  /**
+   * A reload's queue: `items`, with `index` marking the entry that played, while the queue is still empty and nothing
+   * plays, so a play the user started meanwhile stands. Returns whether it took them.
+   */
+  restoreQueue(items: readonly QueuedItem[], index: number): boolean;
+  /** Takes what a library read said of each item's thumbnail, by item id, for every entry of the item. */
+  takeThumbnails(thumbnails: ReadonlyMap<string, EntryThumbnail>): void;
+  /**
+   * Takes `title`, or null for none, as the title of every entry of the item with `itemId`, and `path`, when given, as
+   * its path, as `PlayingDetails` takes them for the playing item.
+   */
+  reviseQueued(itemId: string, details: { title: string | null; path?: string }): void;
   on<K extends keyof AppStoreEvents>(event: K, listener: AppStoreEvents[K]): void;
 }
 
@@ -496,17 +582,92 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const autoplayMode = values.setting(AUTOPLAY_MODE_KEY, readAccepted<AutoplayMode>("normal", isAutoplayMode));
   const loopStopsAutoplay = values.setting(LOOP_STOPS_AUTOPLAY_KEY, readBoolean(true));
   const playBehavior = values.setting(PLAY_BEHAVIOR_KEY, readAccepted<PlayBehavior>("insert", isPlayBehavior));
+  const dropOldest = values.setting(DROP_OLDEST_KEY, readBoolean(false));
+  const queueLimit = signal(STARTING_QUEUE_LIMIT);
   const dontRecordPlays = values.setting(DONT_RECORD_PLAYS_KEY, readBoolean(false));
   const randomOptions = values.randomOptions(readRandomOptions);
   const profileReady = computed(() => entered.value && (profiles.value?.some((profile) => profile.id === activeProfileId.value) ?? false));
   const noLibrary = computed(() => libraryState.value !== "ready");
+  const queueState = signal<QueueState>(EMPTY_QUEUE);
+  let nextQueueKey = 1;
+  /**
+   * The key of the entry that played last: the one whose session answered last, or that a reload's queue marks, or null
+   * before any has. An entry Stop finds still waiting for its session's answer goes back to this one.
+   */
+  let playedKey: number | null = null;
 
+  /**
+   * Makes `next` the queue. The entry that played last, once taken out, gives way to the nearest entry before it that
+   * stays, as the index does.
+   */
+  function setQueue(next: QueueState): void {
+    const before = queueState.peek();
+    if (playedKey !== null && entryIndex(next, playedKey) < 0) {
+      playedKey = next.entries[keptPlace(before.entries, next.entries, entryIndex(before, playedKey))]?.key ?? null;
+    }
+    queueState.value = next;
+  }
+
+  /** The entry at the queue's index has played: its session answered. */
+  function markPlayed(): void {
+    const queue = queueState.peek();
+    playedKey = queue.entries[queue.index]?.key ?? null;
+  }
+
+  /** The queue with room for `count` more files, made with its oldest played entries while Drop oldest is on. */
+  function makingRoom(queue: QueueState, count: number): QueueState {
+    if (!dropOldest.value.peek()) {
+      return queue;
+    }
+    const roomy = withRoom(queue, count, queueLimit.peek());
+    const dropped = queue.entries.length - roomy.entries.length;
+    if (dropped > 0) {
+      options.relay("info", `queue=dropped-oldest count=${dropped}`);
+    }
+    return roomy;
+  }
+
+  function keyed(items: readonly QueuedItem[]): QueueEntry[] {
+    return items.map((queued) => ({ key: nextQueueKey++, ...queued }));
+  }
+
+  /**
+   * The queue with the playing entry holding the playing item's details as they are now, which its favorite, blacklist,
+   * rating, title, and path may have changed since its session's answer, so a step back to it shows them.
+   */
+  function withPlayingKept(queue: QueueState): QueueState {
+    const playing = store.current.peek();
+    const entry = queue.entries[queue.index];
+    if (!playing || entry?.item.itemId !== playing.itemId) {
+      return queue;
+    }
+    const entries = [...queue.entries];
+    entries[queue.index] = { ...entry, item: playbackItemOf(playing) };
+    return { ...queue, entries };
+  }
+
+  /** The queue as the playing entry leaves it, keeping the playing item's details. */
+  function leavePlaying(): QueueState {
+    return withPlayingKept(queueState.peek());
+  }
+
+  /** Makes the entry at `at` the playing item, before its session starts. */
+  function playAt(at: number): void {
+    batch(() => {
+      const queue = leavePlaying();
+      setQueue({ ...queue, index: at });
+      store.current.value = playingItemOf(queue.entries[at]!);
+    });
+  }
+
+  const current = signal<PlayingItem | null>(null);
   const store: AppStore = {
     identity: options.identity,
-    current: signal<PlayingItem | null>(null),
+    current,
+    playingItemId: computed(() => current.value?.itemId ?? null),
     playAttemptId: signal(0),
-    history: signal<PlayingItem[]>([]),
-    historyIndex: signal(-1),
+    queue: computed(() => queueState.value.entries),
+    queueIndex: computed(() => queueState.value.index),
     loop,
     autoplay,
     presets,
@@ -525,6 +686,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     autoplayMode: autoplayMode.value,
     loopStopsAutoplay: loopStopsAutoplay.value,
     playBehavior: playBehavior.value,
+    dropOldest: dropOldest.value,
+    queueLimit,
+    queueRoom: computed(() => queueRoom(queueState.value, dropOldest.value.value, queueLimit.value)),
     dontRecordPlays: dontRecordPlays.value,
     recordsPlays: computed(() => profileReady.value && !dontRecordPlays.value.value),
     sources: signal<FilterSource[] | null>(null),
@@ -750,6 +914,11 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     setAutoplayMode: autoplayMode.set,
     setLoopStopsAutoplay: loopStopsAutoplay.set,
     setPlayBehavior: playBehavior.set,
+    setDropOldest: dropOldest.set,
+
+    setQueueLimit(limit) {
+      queueLimit.value = limit;
+    },
     setDontRecordPlays: dontRecordPlays.set,
 
     setLoop(on) {
@@ -762,39 +931,130 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       options.device.write(AUTOPLAY_KEY, on);
     },
 
-    appendHistory(item) {
-      store.current.value = item;
-      const history = [...store.history.peek(), item];
-      store.history.value = history;
-      store.historyIndex.value = history.length - 1;
+    playItem(item, place, thumbnail = { thumbnailVersion: null }) {
+      batch(() => {
+        const queue = makingRoom(leavePlaying(), 1);
+        const at = place === "next" ? queue.index + 1 : queue.entries.length;
+        const entry: QueueEntry = { key: nextQueueKey++, item: playbackItemOf(item), ...thumbnail };
+        setQueue({ ...insertEntries(queue, at, [entry]), index: at });
+        // A library play comes with its session's answer, its stream; a random pick's answer is still to come.
+        if (item.stream) {
+          markPlayed();
+        }
+        store.current.value = item;
+      });
     },
 
-    insertHistory(item) {
-      store.current.value = item;
-      const index = store.historyIndex.peek() + 1;
-      const history = [...store.history.peek()];
-      history.splice(index, 0, item);
-      store.history.value = history;
-      store.historyIndex.value = index;
-    },
-
-    stepHistory(step) {
-      const history = store.history.peek();
-      const index = store.historyIndex.peek() + step;
-      if (store.historyIndex.peek() < 0 || index < 0 || index >= history.length) {
+    stepQueue(step) {
+      const at = stepTarget(queueState.peek(), step, store.current.peek() !== null);
+      if (at === null) {
         return false;
       }
-      store.historyIndex.value = index;
-      store.current.value = history[index]!;
+      playAt(at);
       return true;
     },
 
-    clearHistory() {
+    playEntry(key) {
+      const at = entryIndex(queueState.peek(), key);
+      if (at < 0) {
+        return false;
+      }
+      playAt(at);
+      return true;
+    },
+
+    takePlaying(item) {
       batch(() => {
-        store.current.value = null;
-        store.history.value = [];
-        store.historyIndex.value = -1;
+        store.current.value = item;
+        setQueue(withPlayingKept(queueState.peek()));
+        markPlayed();
       });
+    },
+
+    stopPlaying(waiting) {
+      batch(() => {
+        const queue = leavePlaying();
+        const played = playedKey === null ? -1 : entryIndex(queue, playedKey);
+        setQueue({ ...queue, index: waiting ? Math.min(played, queue.index - 1) : queue.index });
+        store.current.value = null;
+      });
+    },
+
+    playNext(items) {
+      const queue = makingRoom(queueState.peek(), items.length);
+      setQueue(insertEntries(queue, queue.index + 1, keyed(items)));
+    },
+
+    addToQueue(items) {
+      const queue = makingRoom(queueState.peek(), items.length);
+      setQueue(insertEntries(queue, queue.entries.length, keyed(items)));
+    },
+
+    removeFromQueue(keys) {
+      const queue = removeEntries(queueState.peek(), new Set(keys), store.current.peek() !== null);
+      if (!queue) {
+        return false;
+      }
+      setQueue(queue);
+      return true;
+    },
+
+    moveInQueue(keys, to) {
+      setQueue(moveEntries(queueState.peek(), new Set(keys), to));
+    },
+
+    clearQueue() {
+      setQueue(clearEntries(withPlayingKept(queueState.peek()), store.current.peek() !== null));
+    },
+
+    dropFromQueue(itemIds) {
+      setQueue(dropItems(queueState.peek(), new Set(itemIds), store.current.peek() !== null));
+    },
+
+    restoreQueue(items, index) {
+      if (queueState.peek().entries.length > 0 || store.current.peek()) {
+        return false;
+      }
+      setQueue({ entries: keyed(items), index: Math.max(-1, Math.min(index, items.length - 1)) });
+      markPlayed();
+      return true;
+    },
+
+    takeThumbnails(thumbnails) {
+      const queue = queueState.peek();
+      let changed = false;
+      const entries = queue.entries.map((entry) => {
+        const thumbnail = thumbnails.get(entry.item.itemId);
+        if (!thumbnail) {
+          return entry;
+        }
+        changed = true;
+        return withThumbnail(entry, thumbnail);
+      });
+      if (changed) {
+        setQueue({ ...queue, entries });
+      }
+    },
+
+    reviseQueued(itemId, { title, path }) {
+      let changed = false;
+      const entries = queueState.peek().entries.map((entry) => {
+        const item = entry.item;
+        if (item.itemId !== itemId) {
+          return entry;
+        }
+        const retitled = (item.title ?? null) !== title;
+        const moved = path !== undefined && item.id !== path;
+        if (!retitled && !moved) {
+          return entry;
+        }
+        changed = true;
+        const { title: _title, ...untitled } = item;
+        return { ...entry, item: { ...untitled, ...(title === null ? {} : { title }), id: moved ? path : item.id } };
+      });
+      if (changed) {
+        setQueue({ ...queueState.peek(), entries });
+      }
     },
 
     on(event, listener) {

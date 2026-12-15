@@ -152,13 +152,14 @@ describe("grid tile update", () => {
     expect(changesBy(tile.element, () => tile.setSelected(true))).toHaveLength(0);
   });
 
-  it("changes only its mark and the check icon's tooltip when selected", () => {
+  it("changes only its mark and the check icon's mark and tooltip when selected", () => {
     const tile = createGridTile("item-1", view, false);
     const check = within(tile.element).getByTitle("Select");
 
     const records = changesBy(tile.element, () => tile.setSelected(true));
     expect(records.map((record) => [record.target, record.attributeName])).toEqual([
       [tile.element, "class"],
+      [check, "class"],
       [check, "title"]
     ]);
   });

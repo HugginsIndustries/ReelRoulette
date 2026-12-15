@@ -1,4 +1,6 @@
 import { Fragment, type ComponentChildren } from "preact";
+import { useRef } from "preact/hooks";
+import { useSectionRequest } from "./sectionRequest";
 
 /** One choice of a group of radio buttons: its name, and a line under it when the name needs one. */
 export interface Choice<T extends string> {
@@ -7,10 +9,15 @@ export interface Choice<T extends string> {
   description?: string;
 }
 
-/** A section of a settings-style tab under its heading, whose id, `{id}-heading`, can name a group of choices in it. */
-export function Section({ id, title, children }: { id: string; title: string; children: ComponentChildren }) {
+/**
+ * A section of a settings-style tab under its heading, whose id, `{id}-heading`, can name a group of choices in it. The
+ * tab scrolls to it each time `request`, when given, counts another.
+ */
+export function Section({ id, title, request, children }: { id: string; title: string; request?: number; children: ComponentChildren }) {
+  const section = useRef<HTMLElement>(null);
+  useSectionRequest(request ?? 0, section);
   return (
-    <section class="settings-section">
+    <section class="settings-section" ref={section}>
       <h3 id={`${id}-heading`}>{title}</h3>
       {children}
     </section>

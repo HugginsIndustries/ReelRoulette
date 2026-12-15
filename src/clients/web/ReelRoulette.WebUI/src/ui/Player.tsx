@@ -275,8 +275,9 @@ export function Player() {
     }
 
     event.stopPropagation();
+    // With nothing playing, a tap on Tap to play… does what Play does.
     if (!store.current.peek()) {
-      void player.pickRandom();
+      player.playOrPause();
       return;
     }
 
@@ -328,8 +329,8 @@ export function Player() {
         <div class="overlay-controls-row overlay-controls-transport">
           <button id="prev-btn" class={OVERLAY_BUTTON} aria-label="Previous" title="Previous" onClick={press(player.previous)}><span class="material-symbol-icon">skip_previous</span></button>
           <button id="play-btn" class={`${OVERLAY_BUTTON} overlay-btn-play`} aria-label="Play/Pause" title="Play/Pause" disabled={play.disabled} onClick={press(player.playOrPause)}><span class="material-symbol-icon">{play.showsPause ? "pause" : "play_arrow"}</span></button>
-          <button id="next-btn" class={OVERLAY_BUTTON} aria-label="Next" title="Next" onClick={press(player.next)}><span class="material-symbol-icon">skip_next</span></button>
-          <button id="random-btn" class={OVERLAY_BUTTON} aria-label="Random" title="Random" onClick={press(player.pickRandom)}><span class="material-symbol-icon">casino</span></button>
+          <button id="next-btn" class={OVERLAY_BUTTON} aria-label="Next" title={player.nextReason.value ?? "Next"} disabled={player.nextReason.value !== null} onClick={press(player.next)}><span class="material-symbol-icon">skip_next</span></button>
+          <button id="random-btn" class={OVERLAY_BUTTON} aria-label="Random" title={player.randomReason.value ?? "Random"} disabled={player.randomReason.value !== null} onClick={press(player.pickRandom)}><span class="material-symbol-icon">casino</span></button>
           <button id="loop-btn" class={lit(OVERLAY_TOGGLE, store.loop.value)} aria-label="Loop" title="Loop" onClick={press(player.toggleLoop)}><span class="material-symbol-icon">repeat_one</span></button>
           <button id="autoplay-btn" class={lit(OVERLAY_TOGGLE, store.autoplay.value)} aria-label="Autoplay" title="Autoplay" onClick={press(player.toggleAutoplay)}><span class="material-symbol-icon">autoplay</span></button>
           <button id="fullscreen-btn" class={OVERLAY_BUTTON} aria-label="Fullscreen" title="Fullscreen" onClick={press(fullscreen.toggle)}><span class="material-symbol-icon">{fullscreen.active.value ? "fullscreen_exit" : "fullscreen"}</span></button>

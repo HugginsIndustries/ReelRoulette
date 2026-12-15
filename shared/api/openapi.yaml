@@ -1736,6 +1736,45 @@ paths:
         "503":
           $ref: "#/components/responses/LibraryUnavailable"
 
+  /api/library/items:
+    post:
+      summary: Read the named library items
+      description: |
+        Returns each named item that `POST /api/library/query` would list, once, with the list query's thumbnail,
+        poster, and resume fields: ids no item has, and items in disabled sources, are left out, and no profile or
+        filter applies. With `sortMode`, the items come in that sort and `sortDescending`, with the list query's ties;
+        without it, in the order each was first named. No ids answer no items. The WebUI's queue reads its entries
+        through it, for a selection and after a reload. Each request writes one `last.log` line with how many ids it
+        named, how many items it found, and the elapsed time.
+      operationId: postLibraryItems
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryItemsRequest"
+      responses:
+        "200":
+          description: The named items the library lists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryItemsResponse"
+        "400":
+          description: Invalid sortMode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized when auth is required and request is not paired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/LibraryUnavailable"
+
   /api/library/stats:
     get:
       summary: Get library statistics
@@ -2933,9 +2972,9 @@ paths:
       summary: Update the playback settings
       description: |
         Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
-        `maxConcurrentVideoEncodes` to 1–16, persists the result, and returns the stored snapshot. A new limit applies at
-        once: a raised one starts runs waiting for a slot, and a lowered one stops no run, so runs past it go on until they
-        end. It publishes nothing.
+        `maxConcurrentVideoEncodes` to 1–16 and `maxQueueSize` to 100–9,999, persists the result, and returns the stored
+        snapshot. A new encode limit applies at once: a raised one starts runs waiting for a slot, and a lowered one stops
+        no run, so runs past it go on until they end. A save that changes either publishes `playbackSettingsChanged`.
       operationId: postPlaybackSettings
       requestBody:
         required: true
@@ -4840,6 +4879,22 @@ components:
           type: string
           nullable: true
 
+    LibrarySortMode:
+      type: string
+      description: |
+        How library items are ordered. `Name` sorts by the item's title, or else its file's name, ignoring case.
+        `ReleaseDate` sorts items without a release date first ascending and last descending, as the other sorts treat
+        a missing value.
+      enum:
+        - Name
+        - LastPlayed
+        - PlayCount
+        - Duration
+        - DateAdded
+        - DateCreated
+        - Rating
+        - ReleaseDate
+
     LibraryQueryRequest:
       type: object
       properties:
@@ -4858,20 +4913,9 @@ components:
             Title, filename, or relative-path substring, ignoring case. Blank or whitespace matches every
             enabled-source item.
         sortMode:
-          type: string
+          allOf:
+            - $ref: "#/components/schemas/LibrarySortMode"
           nullable: true
-          description: |
-            `Name` sorts by the item's title, or else its file's name, ignoring case. `ReleaseDate` sorts items
-            without a release date first ascending and last descending, as the other sorts treat a missing value.
-          enum:
-            - Name
-            - LastPlayed
-            - PlayCount
-            - Duration
-            - DateAdded
-            - DateCreated
-            - Rating
-            - ReleaseDate
           default: Name
         sortDescending:
           type: boolean
@@ -4916,6 +4960,40 @@ components:
           format: int32
           description: Count after search and before filter.
 
+    LibraryItemsRequest:
+      type: object
+      required:
+        - itemIds
+      properties:
+        itemIds:
+          type: array
+          description: >
+            Catalog item ids. Ids match exactly, and an item named more than once is answered once, where it was first
+            named.
+          items:
+            type: string
+        sortMode:
+          allOf:
+            - $ref: "#/components/schemas/LibrarySortMode"
+          nullable: true
+          description: >
+            Orders the items as `POST /api/library/query` sorts, with its ties. Omitted or null keeps the order each
+            item was first named in.
+        sortDescending:
+          type: boolean
+          default: false
+          description: As in `LibraryQueryRequest`, with `sortMode`.
+
+    LibraryItemsResponse:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibraryProjectionItem"
+
     LibraryItemReadRequest:
       type: object
       required:
@@ -4927,7 +5005,7 @@ components:
 
     LibraryProjectionItem:
       type: object
-      description: One library item. List query adds thumbnail and poster layout fields, which are not stored in the catalog, and the video's resume position at serve time. None of them is part of the single-item read.
+      description: One library item. The list query and the items read add thumbnail and poster layout fields, which are not stored in the catalog, and the video's resume position at serve time. None of them is part of the single-item read.
       required:
         - id
         - sourceId
@@ -5824,6 +5902,7 @@ components:
             - $ref: "#/components/schemas/PresetCatalogChangedPayload"
             - $ref: "#/components/schemas/ProfilesChangedPayload"
             - $ref: "#/components/schemas/RandomCycleChangedPayload"
+            - $ref: "#/components/schemas/PlaybackSettingsChangedPayload"
             - $ref: "#/components/schemas/SourceStateChangedPayload"
             - $ref: "#/components/schemas/SourceAddedPayload"
             - $ref: "#/components/schemas/SourceUpdatedPayload"
@@ -6923,7 +7002,7 @@ components:
 
     PlaybackSettingsSnapshot:
       type: object
-      required: [maxConcurrentVideoEncodes]
+      required: [maxConcurrentVideoEncodes, maxQueueSize]
       properties:
         maxConcurrentVideoEncodes:
           type: integer
@@ -6933,6 +7012,13 @@ components:
             default. A request that would start one past it waits for a slot, first come, first served. A remux and a
             transcode of only the audio don't wait. A seek's run takes over its session's slot while that session's run
             still encodes, and waits like any request once it has finished.
+        maxQueueSize:
+          type: integer
+          format: int32
+          description: >
+            The most files each device's queue holds (100-9,999). 999 by default. The server keeps no queue, so it refuses
+            nothing for it: each client keeps its own queue within it. A queue already past it keeps its files and takes no
+            more until it's under, unless the client drops played files to make room.
 
     PlaybackSettingsUpdateRequest:
       type: object
@@ -6943,6 +7029,11 @@ components:
           format: int32
           nullable: true
           description: Clamped to 1-16.
+        maxQueueSize:
+          type: integer
+          format: int32
+          nullable: true
+          description: Clamped to 100-9,999.
 
     PlaybackDiagnosticsResponse:
       type: object
@@ -8032,6 +8123,17 @@ components:
           type: string
           nullable: true
           description: The client whose request made the change, so it can tell its own change from another device's.
+
+    PlaybackSettingsChangedPayload:
+      type: object
+      description: >-
+        Published by each `POST /api/playback/settings` that changes the playback settings, with the settings after the
+        change, so every device follows the queue's limit.
+      required:
+        - settings
+      properties:
+        settings:
+          $ref: "#/components/schemas/PlaybackSettingsSnapshot"
 
     RandomCycleChangedPayload:
       type: object

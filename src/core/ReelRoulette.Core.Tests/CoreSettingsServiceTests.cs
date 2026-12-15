@@ -49,6 +49,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(5, resume.MinimumLengthMinutes);
         Assert.Equal(365, resume.RetentionDays);
         Assert.Equal(2, playback.MaxConcurrentVideoEncodes);
+        Assert.Equal(999, playback.MaxQueueSize);
     }
 
     // A post with every field saves each one as it always has: clamped, with blanks saved as their defaults.
@@ -73,7 +74,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         });
         Assert.True(controlApply.Result.Accepted);
         Post(service, "resume", """{"enabled":false,"startWindowPercent":80,"endWindowPercent":-5,"minimumLengthMinutes":1000,"retentionDays":0}""");
-        Post(service, "playback", """{"maxConcurrentVideoEncodes":40}""");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":40,"maxQueueSize":20000}""");
 
         var reload = CreateService();
         var refresh = reload.GetRefreshSettings();
@@ -107,6 +108,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(600, resume.MinimumLengthMinutes);
         Assert.Equal(1, resume.RetentionDays);
         Assert.Equal(16, playback.MaxConcurrentVideoEncodes);
+        Assert.Equal(9999, playback.MaxQueueSize);
     }
 
     [Theory]
@@ -124,20 +126,55 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(saved, CreateService().GetPlaybackSettings().MaxConcurrentVideoEncodes);
     }
 
-    [Fact]
-    public void PlaybackPost_TellsWhatChanged_OnlyWhenTheLimitChanges()
+    [Theory]
+    [InlineData(99, 100)]
+    [InlineData(-3, 100)]
+    [InlineData(100, 100)]
+    [InlineData(2500, 2500)]
+    [InlineData(9999, 9999)]
+    [InlineData(10000, 9999)]
+    public void PlaybackPost_KeepsTheQueueSizeFrom100To9999(int posted, int saved)
     {
         Directory.CreateDirectory(_tempDir);
         var service = CreateService();
-        var told = new List<int>();
-        service.PlaybackSettingsChanged += settings => told.Add(settings.MaxConcurrentVideoEncodes);
+
+        Post(service, "playback", $$"""{"maxQueueSize":{{posted}}}""");
+
+        Assert.Equal(saved, CreateService().GetPlaybackSettings().MaxQueueSize);
+    }
+
+    // A file saved before the queue size existed reads its default, and the server writes it in once as it starts.
+    [Fact]
+    public void Constructor_WithoutTheQueueSize_ReadsItsDefault_AndAddsItOnce()
+    {
+        Directory.CreateDirectory(_tempDir);
+        Post(CreateService(), "playback", """{"maxConcurrentVideoEncodes":4}""");
+        var saved = ReadSettingsFile().AsObject();
+        saved["playback"]!.AsObject().Remove("maxQueueSize");
+        File.WriteAllText(SettingsPath, saved.ToJsonString());
+
+        var started = CreateService();
+
+        Assert.Equal((4, 999), (started.GetPlaybackSettings().MaxConcurrentVideoEncodes, started.GetPlaybackSettings().MaxQueueSize));
+        Assert.Equal(999, ReadSettingsFile()["playback"]!["maxQueueSize"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void PlaybackPost_TellsWhatChanged_OnlyWhenASettingChanges()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var service = CreateService();
+        var told = new List<(int, int)>();
+        service.PlaybackSettingsChanged += settings => told.Add((settings.MaxConcurrentVideoEncodes, settings.MaxQueueSize));
 
         Post(service, "playback", """{"maxConcurrentVideoEncodes":4}""");
         Post(service, "playback", """{"maxConcurrentVideoEncodes":4}""");
         Post(service, "playback", "{}");
         Post(service, "playback", """{"maxConcurrentVideoEncodes":1}""");
+        Post(service, "playback", """{"maxQueueSize":500}""");
+        Post(service, "playback", """{"maxQueueSize":500}""");
 
-        Assert.Equal([4, 1], told);
+        Assert.Equal([(4, 999), (1, 999), (1, 500)], told);
     }
 
     // A partial post changes the field it names and nothing else on disk: not the section's other fields, and not the
@@ -153,6 +190,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
     [InlineData("resume", """{"retentionDays":30}""", "retentionDays", "30")]
     [InlineData("resume", """{"startWindowPercent":5}""", "startWindowPercent", "5")]
     [InlineData("playback", """{"maxConcurrentVideoEncodes":2}""", "maxConcurrentVideoEncodes", "2")]
+    [InlineData("playback", """{"maxQueueSize":999}""", "maxQueueSize", "999")]
     public void PartialPost_ChangesOnlyTheFieldItNames_OnDisk(string section, string body, string field, string savedJson)
     {
         var service = CreateServiceWithEverySettingChanged();
@@ -765,7 +803,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             {"port":46000,"bindOnLan":true,"mdnsEnabled":false,"lanHostname":"den","authMode":"Off","sharedToken":"web-token"}
             """);
         Post(service, "resume", """{"enabled":false,"startWindowPercent":2,"endWindowPercent":4,"minimumLengthMinutes":20,"retentionDays":90}""");
-        Post(service, "playback", """{"maxConcurrentVideoEncodes":5}""");
+        Post(service, "playback", """{"maxConcurrentVideoEncodes":5,"maxQueueSize":1500}""");
         return service;
     }
 

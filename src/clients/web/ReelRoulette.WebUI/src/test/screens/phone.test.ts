@@ -126,6 +126,9 @@ describe("a phone on its side", () => {
     await click(panelButton());
     expect(stage().dataset.panelMode).toBe("overlay");
     expect(currentStyle(panel()).position).toBe("fixed");
+    // The overlay's lower tab row keeps its tabs 40 px, narrowing toward 36 px only while the row can't fit them all.
+    const style = currentStyle(tab("Library"));
+    expect([style.width, style.flexBasis, style.flexShrink, style.minWidth, style.height]).toEqual(["40px", "auto", "1", "36px", "40px"]);
   });
 
   it("keeps the normal layout on a tablet in landscape, at 500 px of height, and on a short window with a mouse", async () => {
@@ -227,8 +230,10 @@ describe("a phone on its side", () => {
     await mount(server);
 
     await click(panelButton());
-    // The shared tab rule gives tabs their 44 px as a minimum size.
-    expect([currentStyle(tab("Library")).minWidth, currentStyle(tab("Library")).minHeight]).toEqual(["44px", "44px"]);
+    // The shared tab rule gives tabs their 44 px height; the panel's tabs are 44 px wide, narrowing toward 36 px only
+    // while the row is too narrow for them all.
+    const style = currentStyle(tab("Library"));
+    expect([style.width, style.flexBasis, style.flexShrink, style.minWidth, style.minHeight]).toEqual(["44px", "auto", "1", "36px", "44px"]);
     await click(tab("Filter"));
     expect(currentStyle(document.querySelector(".preset-tab-sections .text-tab")!).minHeight).toBe("44px");
 

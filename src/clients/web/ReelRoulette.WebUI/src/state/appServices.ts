@@ -9,6 +9,10 @@ import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
 import { createCatalogFilters } from "../filter/catalogFilters";
 import { createInfoTab, type InfoTab } from "../info/infoTab";
+import { createQueueFull, type QueueFull } from "../queue/queueFull";
+import { followQueueLimit } from "../queue/queueLimit";
+import { createQueueTab, type QueueTab } from "../queue/queueTab";
+import { followQueueThumbnails } from "../queue/queueThumbnails";
 import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
@@ -111,6 +115,9 @@ export interface AppServices {
   tagSelection: TagSelection;
   tagsEdit: TagsEdit;
   infoTab: InfoTab;
+  queueTab: QueueTab;
+  /** The queue's limit, and the Queue is full dialog that what would add to a full queue opens. */
+  queueFull: QueueFull;
   randomization: RandomizationTab;
   /** The profiles the header's picker switches between, and Add Profile and Edit Profile. */
   profiles: Profiles;
@@ -259,13 +266,15 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     compressor: compression.compressor
   });
   // The ratings this device sets and shows, which the Info tab's stars, the player's, and the rating keys set, and
-  // which a history step's play answer reads again.
+  // which a queue step's play answer reads again.
   const ratings = createItemRatings({ store, api, connection, dialogs, notifications });
   // The playing item's title, which the header, the Info tab, and the Tags tab name it by.
   const playingDetails = createPlayingDetails({ store, connection });
   // The Info tab's metadata editors, which its Edit and the menus' Edit metadata… open.
   const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
-  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails });
+  const queueFull = createQueueFull({ store, relay });
+  followQueueLimit({ store, api, connection, relay });
+  const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, queueFull, notifications, ratings, playingDetails });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // A panel opening closes the list behind the bell and the rating's popover.
   let opened = { left: false, right: false };
@@ -295,6 +304,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     player,
     dialogs,
     notifications,
+    queueFull,
     controlAccess,
     fileLocation,
     panel,
@@ -371,6 +381,10 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagCatalog,
     copyText
   });
+  const queueTab = createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device });
+  // An item that leaves the library leaves the queue.
+  connection.on("itemsRemoved", (payload) => store.dropFromQueue(payload.itemIds));
+  followQueueThumbnails({ store, api });
   const infoTab = createInfoTab({
     store,
     api,
@@ -403,7 +417,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     stop: () => infoTab.stop()
   });
   // Auto-Pause, created after it, says whether a reopened item it held waits for its resume.
-  const reloadPlace = createReloadPlace({ player, admin, connection, autoPauseWants: () => autoPause.wants.peek() });
+  const reloadPlace = createReloadPlace({ player, store, api, admin, connection, autoPauseWants: () => autoPause.wants.peek() });
   const tagSelection = createTagSelection({ store, tagEditor, connection });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
   /**
@@ -415,6 +429,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const overlayOpen = computed(
     () =>
       dialogs.open.value.length > 0 ||
+      queueFull.shown.value ||
       profiles.dialog.value !== null ||
       tagsEdit.view.value !== null ||
       library.bulk.rateDialog.value !== null ||
@@ -438,8 +453,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const filterMenus = createFilterMenus({ filterDialog, store, copyText });
   const notificationMenus = createNotificationMenus({ notifications, copyText });
   const settings = createSettings({ device, values });
-  // The bell's list and H show what they ask for, which is in the Settings tab's own section.
-  for (const request of [settings.popupSettingsRequest, settings.shortcutsRequest]) {
+  // The bell's list, H, and the Queue is full dialog show what they ask for, which is in the Settings tab's own section.
+  for (const request of [settings.popupSettingsRequest, settings.shortcutsRequest, settings.playbackSettingsRequest]) {
     followChanges(request, () => valuesTabs.settings.showSection("values"));
   }
   const ambient = createAmbient({
@@ -465,6 +480,10 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
         library.open();
       },
       leave: () => library.close()
+    },
+    queue: {
+      enter: () => queueTab.open(),
+      leave: () => queueTab.close()
     },
     tags: {
       enter: () => tagEditor.open(),
@@ -534,6 +553,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagSelection,
     tagsEdit,
     infoTab,
+    queueTab,
+    queueFull,
     randomization,
     valuesTabs,
     profiles,

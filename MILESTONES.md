@@ -6,191 +6,10 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose how each video plays per session, count a play once enough is watched, keep every play, and queue and save playlists.
 
-### M15i - Queue
-
-- **Status**: ⏳ Planned
-- **Goal**: The Next and Previous history becomes a queue that the Queue tab shows and edits, that the Library adds to without playing, and that Stop and reloads keep.
-- **Design**: The queue is the Next and Previous history, Items join the queue from the Library, The queue lasts its tab, Stop ends playback, A reload picks up where the page was, A video played again resumes where it was left, and Each device keeps its own layout.
-
-#### Decisions
-
-- The store's history becomes the queue: a list of entries, each with a key unique within the page, since an item can be queued twice, and an index, the playing entry's, or with nothing playing, the entry last played.
-- `history`, `historyIndex`, `appendHistory`, `insertHistory`, `stepHistory`, and `clearHistory` are renamed to queue terms through their callers and tests, since their meaning changes.
-- An entry holds what its row shows: the item id, file name, title, media type, duration, and thumbnail version when known. A play takes its item from its session's answer as the playing item and refreshes its entry from it, so a queued entry needs nothing more to play, and entries no longer share objects with the playing item.
-- Every queued entry plays as a step through Next does: a fresh session that resumes a video where it was left.
-- Play behavior keeps its meaning, by position: Insert plays the item right after the playing entry, ahead of what's queued, and Jump plays it at the end, after everything queued, which it then passes.
-- `POST /api/library/items` reads the details of named items, in the Library's sort or in the order named. It serves a selection's Play next and Add to queue, the queue's restore after a reload, and Playlists' loads.
-- The queue is kept through a reload as its item ids, with the playing entry's index, in a sessionStorage entry of its own beside `rr_reload`, so a queue too big to store never costs the reload its playing place.
-- The Queue tab sets no unsaved-changes dot and holds no reload, since its edits apply at once and survive both a reload and a profile switch.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Contract | ⏳ Planned | `POST /api/library/items`, the generated WebUI types, and `docs/api.md`. |
-| Server | ⏳ Planned | The items read, in the Library's sort or the order named. |
-| Queue model | ⏳ Planned | The store's queue and its edits, the player's callers, Stop keeping the queue, and the reload keeping it. |
-| Library menus | ⏳ Planned | Play next and Add to queue for a tile and for a selection. |
-| Queue tab | ⏳ Planned | The Queue tab and its list: thumbnails, a tap to play, drag, remove, and Clear. |
-
-#### Contract slice
-
-**Scope**
-
-- `POST /api/library/items` (`{ itemIds, sortMode?, sortDescending? }`) answers `{ items }`, each a `LibraryProjectionItem` with the list query's thumbnail fields, once per item.
-  - With `sortMode`, they come in that sort and `sortDescending`, with the list query's ties; without it, in the order each was first named.
-  - Ids the library doesn't have, and items in disabled sources, are left out, as the list query leaves them out.
-- The generated WebUI types, from `npm run generate:contracts`.
-- `docs/api.md` documents the route.
-
-**Traps**
-
-- `POST /api/library/item` reads one item, without the thumbnail fields or a resume position, and `POST /api/library/query-ids` answers ids in no order (`shared/api/openapi.yaml`).
-- `OpenApiRouteContractTests` fails on any mapped route missing from the spec.
-- A whole-library selection of the developer's ~49k items would answer about 30 MB of JSON, at the ~600 characters a playing item measured as JSON (inferred).
-
-**Acceptance**
-
-- OpenAPI and the generated WebUI types carry the route, in `OpenApiRouteContractTests` and the WebUI's contract checks.
-- `docs/api.md` documents it, checked by reading it.
-- `npm run verify` and `dotnet test ReelRoulette.sln` pass.
-
-#### Server slice
-
-**Scope**
-
-- The route reads the named items with their thumbnail fields, as the list query enriches its items (`enrichItems` in `LibraryOperationsService.cs`), and sorts them with the list query's sort and ties when asked.
-- Each request writes one `Library items` line to `last.log` with how many ids it named, how many it found, and its elapsed time.
-
-**Traps**
-
-- The list query's sort and ties live in Core's list query (`LibraryCatalogListQuery.cs`), so reuse them rather than sorting a second way (inferred).
-- Name sort is accent-sensitive and ignores case, and ties break by the name, then the item id (`docs/api.md`).
-- Reads by id go in chunks of 500 through `ForEachIdChunk` (`LibraryCatalogSession.cs`).
-- The enabled-source join is in the list query (`LibraryCatalogListQuery.cs`).
-
-**Acceptance**
-
-- Named items come back with their thumbnail fields, in the sort asked for or in the order first named, once each, with unknown ids and items in disabled sources left out, in route tests.
-- `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
-
-#### Queue model slice
-
-**Scope**
-
-- `state/appStore.ts` holds the queue as Decisions describes, with edits that play nothing, each by entry key:
-  - Play next puts entries right after the playing entry, or with nothing playing, right after the entry last played.
-  - Add to queue puts entries at the end.
-  - Remove takes out any entry but the playing one, and move puts an entry at another place.
-  - Clear leaves only the playing entry, or none with nothing playing.
-  - Playing an entry plays it as a step does, and counts as the user's play, as a press of Next does.
-- The list and the index change together, in one `batch`.
-- The player's callers keep their meaning:
-  - Next, autoplay, and a skip step forward, and pick at random at the end, each pick joining the end.
-  - Previous steps back.
-  - Random, R, and a library tile follow Play behavior, as Decisions says.
-  - A reopen plays the kept playing entry in its place rather than appending it.
-- Stop ends playback and keeps the queue and its index, and so does a failed reopen.
-  - With nothing playing, Play, a tap on Tap to play…, and Next play the entry after the one last played, or pick at random at the queue's end, and Previous plays the entry last played.
-- Every entry follows title and path changes (`playback/playingDetails.ts`) with a signal the queue's rows hear, not only the playing item's.
-- The queue is kept through a reload as Decisions describes:
-  - It's written as `rr_reload` is, on `pagehide` and as the tab hides, and read once and dropped as the page starts.
-  - It's restored once the server is ready, through `POST /api/library/items`, which leaves out entries whose items left the library or whose source is off, before the reopen plays its entry.
-  - A reload while stopped restores the queue with nothing playing.
-- `CONTEXT.md` and `docs/architecture.md` describe the queue in place of the history.
-
-**Traps**
-
-- Every history change today plays its item: `appendHistory` and `insertHistory` set the playing item, and neither is batched (`state/appStore.ts`).
-- `stepHistory` refuses while the index is below 0, and Stop and a failed reopen empty the history through `empty()` (`playback/player.ts`).
-- Play with nothing playing picks at the end (`playOrPause` in `player.ts`), while a tap on Tap to play… picks by Play behavior (`onAreaClick` in `ui/Player.tsx`). They agree today only because Stop empties the history.
-- A reopen needs nothing playing and appends its item (`reopen` in `player.ts`).
-- A skip stops at the oldest entry by reading the index, and an inserted pick that fails picks again with Insert (`failed` in `player.ts`).
-- In no-library mode, a step plays the entry's own stream (`stepHistory` in `player.ts`), which a queued or restored entry doesn't have.
-- Entries share objects with the playing item, and `loadMedia` and `playFreshStream` change `item.stream` in place (`player.ts`).
-- A session's answer refreshes only favorite, blacklist, rating, title, and path today (`takeItemRead` in `player.ts`), not duration, loudness, or media type, which `loadMedia` reads from the entry.
-- `playingDetails` changes entries in place and signals only the playing item's change (`playback/playingDetails.ts`).
-- Delete files… moves on with `player.next()` when the playing item was deleted, and leaves its other entries (`library/bulkActions.ts`).
-- `rr_reload`'s write swallows a quota error (`state/storedJson.ts`), and sessionStorage holds 5 MiB per origin, throwing `QuotaExceededError` past it ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)).
-- An item id is 39 characters as JSON, so the developer's ~49k items fit in 1.9 MB, while a whole playing item is about 606 characters, 5.9 MB for 10,000 (measured 2026-12-14 with node).
-- The history's tests are in `test/appStore.test.ts`, `test/player.test.ts`, `test/screens/player.test.ts`, `test/library.test.ts`, `test/screens/header.test.ts`, `test/screens/info.test.ts`, and `test/screens/serverBuild.test.ts`, and no unit test covers `state/reloadPlace.ts`.
-
-**Acceptance**
-
-- Play next, Add to queue, remove, move, and Clear change the queue without changing what plays, and keep the playing entry's place, in store tests.
-- Next, autoplay, and a skip play the next entry and pick at random at the end, Previous steps back, and a played entry resumes, in player tests.
-- Stop and a failed reopen keep the queue, and then Play, a tap, and Next play the entry after the one last played, and Previous that entry, in player tests and player screen tests.
-- A reload restores the queue in order, reopening the playing entry in its place and leaving out entries whose items left the library, and a reload while stopped restores it with nothing playing, in reload place tests and player screen tests of the reload.
-- A queue too big for sessionStorage still leaves the reload its playing place, in reload place tests.
-- `npm run verify` passes.
-
-#### Library menus slice
-
-**Scope**
-
-- The Library's tile menu and selection menu offer Play next and Add to queue, as Items join the queue from the Library says.
-  - One tile's entry comes from its loaded details.
-  - A selection's entries come from `POST /api/library/items` with the Library's sort.
-- A read that fails says "Adding to the queue failed:" with the server's reason, worded with `requestFailure`.
-- `CONTEXT.md` describes the two items.
-
-**Traps**
-
-- Both menus list `bulk.menuGroups` (`library/bulkActions.ts`) after `readMenuFacts`, and a tile's menu targets the whole selection when its tile is selected (`openTileMenu` in `library/library.ts`).
-- A selection is a `Set` of ids in the order they were picked, and Select all adds `query-ids`' ids, which come in no order (`selection/selection.ts`, `library/library.ts`).
-- The loaded window covers only what has been scrolled into view, so a selection's details come from the server, and the Library's sort is in its query session (`library/libraryQuerySession.ts`).
-
-**Acceptance**
-
-- Play next and Add to queue put a tile's item, or a selection in the Library's order, right after the playing entry or at the end, without changing what plays, in library tests and Library screen tests.
-- A failed read shows its failure in plain words, in Library screen tests.
-- `npm run verify` passes.
-
-#### Queue tab slice
-
-**Scope**
-
-- A Queue tab joins the side panels' tabs (`panel/panelLayout.ts`, `ui/Panel.tsx`, `state/appServices.ts`), after Library in a new device's order.
-  - `readLayout` puts any tab a kept layout doesn't list at the end of the side holding the Library tab, as Each device keeps its own layout says, so the Queue tab never opens a panel and button of its own.
-- Its list shows each entry's thumbnail and its title, or else its file name, as The queue is the Next and Previous history says.
-  - A tap on a row plays it, its drag handle moves it, and its X removes it. The playing row's X is disabled, with a tooltip saying the playing item can't be removed.
-  - The tab opens scrolled to the playing entry.
-- Rows have a fixed height, and the list renders only the rows near its viewport, as the Library grid does.
-  - A drag places rows by their index rather than measuring each rendered row, a mode `useReorder` gains, keeping its auto-scroll.
-- Clear is an icon button with a tooltip in the tab's bottom bar. It asks first when it would throw away entries that haven't played, and is disabled with a tooltip while there's nothing to clear.
-- Rows load their thumbnail with its version when the entry has one (`buildThumbnailUrl` in `library/libraryGridTile.ts`), and show the frame thumbnail, never a poster.
-- `CONTEXT.md`, `README.md`, `docs/architecture.md`, and `docs/domain-inventory.md` describe the Queue tab, and `CHANGELOG.md`'s `[Unreleased]` has a line for the queue.
-
-**Traps**
-
-- A kept layout that doesn't list a tab puts it at the end of the right side (`readLayout` in `panel/panelLayout.ts`, tested in `panelLayout.test.ts` and `panelHost.test.ts`), and every side with tabs gets a panel button (`buttonSides` in `panelLayout.ts`).
-- `TABS` and `connectTabs` are typed by `PanelTab`, so the compiler asks for the new tab's entries, and the tab dot's record needs an explicit null for Queue (`ui/Panel.tsx`).
-- About 20 tests hard-code the six-tab list, in `panelLayout.test.ts`, `panelHost.test.ts`, and `screens/panel.test.ts`.
-- `useReorder` measures every row as a drag starts and gives up when one isn't rendered, and writes a transform on every row each move (`ui/Reorder.tsx`).
-- Autoplay's Advance after is 10 s by default (`state/appStore.ts`), so a slideshow adds 360 entries an hour, and a day's run thousands (inferred).
-- Only the Library grid is virtualized, placing its rows from their index (`library/libraryGridVirtualizer.ts`), and every panel list renders every row (measured by grep).
-- A thumbnail asked for without its current `v` is fetched `no-cache` and revalidated (`docs/api.md`), and a random pick's or a session's item carries no thumbnail version (`PlaybackItemResponse`).
-- Posters show only on Library tiles, as `docs/design.md`'s Movie tiles show posters says.
-- happy-dom does no layout, so the list's rendering near the viewport is tested with set sizes (inferred).
-
-**Acceptance**
-
-- The tab lists the queue with played entries dimmed and the playing one marked, and opens on the playing entry, in Queue tab screen tests.
-- A tap plays a row, a drag moves it, X removes it while the playing row's X is disabled, and Clear leaves only the playing entry, asking first when unplayed entries would go, in Queue tab screen tests.
-- A long queue renders only the rows near its viewport, and a drag past rows that weren't rendered drops in place, in queue list and reorder tests.
-- A kept layout without the tab gets it at the end of the Library tab's side, on either side, in panel layout tests and panel host tests.
-- `npm run verify` passes, and a spot check on the desktop, the phone, and the iPad: queue a few items from the Library, play through them, drag one, and reload.
-
-#### Not included
-
-- Saved playlists, which is Playlists.
-- Dropping the entries of items that leave the library while the page is open: they're skipped when they play, as the history's are.
-
 ### M15j - Playlists
 
 - **Status**: ⏳ Planned
 - **Goal**: Saved playlists, kept in the catalog for every device, are played, loaded, and saved from the Queue tab's Playlists subtab, each with its own filter preset and Show in.
-- **Depends on**: Queue, whose queue, tab, and items read this milestone builds on.
 - **Design**: A playlist is a saved queue, The Queue tab holds the queue and the playlists, The Queue tab names its playlist, A playlist is edited through the queue, Playing a playlist replaces the queue, A playlist keeps a filter preset, A playlist leaves out what the profile hides, Something new shows in every profile, and Playlists have their own page in the profile dialog.
 
 #### Decisions
@@ -204,6 +23,7 @@ Let the server choose how each video plays per session, count a play once enough
   - The WebUI reads the list again when the active profile changes, on `profilesChanged`, and on the source events (`sourceAdded`, `sourceUpdated`, `sourceStateChanged`, `sourceRemoved`), which can change what a profile shows.
 - The loaded playlist is kept through a reload as its id, beside the queue, and found again in the playlist list, so its name and star are as the server has them, and one deleted meanwhile leaves the heading on Unsaved.
 - Code names keep saved playlists apart from the HLS playlist the server already names (`PlaybackStreamService.cs`, `getMediaStreamPlaylist`).
+- A playlist holds no more entries than the queue held when it was saved, since it's saved from the queue, so the server adds no refusal for its size: the WebUI only ever saves the queue. A Max queue size lowered since can leave a playlist bigger than the queue holds, which playing or loading fits, as `docs/design.md`'s A playlist is a saved queue says.
 
 #### Slices
 
@@ -212,7 +32,7 @@ Let the server choose how each video plays per session, count a play once enough
 | Contract | ⏳ Planned | The playlist routes with each profile's view, `playlistCatalogChanged`, profiles' hidden playlists, the playlist visibility kind, the generated WebUI types, and `docs/api.md`. |
 | Server | ⏳ Planned | The tables in the 14 to 15 step, and the playlists' store, service, routes, event, visibility, and item removal. |
 | Playlists subtab | ⏳ Planned | The Queue tab's subtabs and heading, and the Playlists subtab with its rows, menus, Edit Playlist, and popups. |
-| Save and discard | ⏳ Planned | The bottom bar's Discard changes and Save playlist, with its dialog. |
+| Save and discard | ⏳ Planned | The selection bar's Discard changes and Save playlist, with its dialog. |
 | Profile dialog | ⏳ Planned | The profile dialog's Playlists page. |
 
 #### Contract slice
@@ -294,6 +114,8 @@ Let the server choose how each video plays per session, count a play once enough
   - Update and Update from queue ask first while the playlist's `hiddenItemCount` isn't zero, in an in-app confirmation with Save and Cancel, worded as the app's other confirmations are, such as `Saving over "{name}" drops {n} of its files that this profile doesn't show.`
 - Edit Playlist holds the name, the filter preset, Default or one of the filter presets the profile shows, and Show in, saved at once. It sends the filter preset only when it changed, so a profile that hides the playlist's preset, where it shows Default, doesn't overwrite it.
 - Play, Load Playlist, and Add to queue act as Playing a playlist replaces the queue says, and Play and Load apply the playlist's filter preset as Decisions resolves it, as `store.pickHeaderPreset` does.
+  - Add to queue is disabled with `roomReason` when the playlist's entries don't fit the queue's room, and checks again with `queueFull.blocks` as it adds, as the Library's Add to queue does.
+  - The developer's call for a playlist over the queue's limit: "dropping the end of the list down to the limit would be better for UX. then the playlist starts the same and just looses the files over the limit." Play and Load put the playlist's first files, up to the store's `queueLimit`, into the queue, with a popup saying how many were left out, and the saved playlist keeps them until it's saved over.
   - They ask first only when they'd throw away entries after the playing one while the queue isn't its loaded playlist unchanged.
 - Another device's changes show as popups, as presets' do (`filter/presetEvents.ts`, made general).
   - A change to the loaded playlist leaves the queue as it is, starred, as The Queue tab names its playlist says, and its delete leaves the queue too, the heading going to Unsaved.
@@ -320,6 +142,7 @@ Let the server choose how each video plays per session, count a play once enough
 - Create New Playlist From Current Queue, Load Playlist, Update, Play, Add to queue, Update from queue, Edit Playlist, Copy name, Delete…, and dragging rows act and save at once, in Playlists screen tests.
 - Playing a playlist applies its filter preset, or the profile's default filter when the profile hides the preset or it's gone, in store tests.
 - Playing or loading asks first only when unplayed, unsaved entries would go, in Playlists screen tests.
+- Playing or loading a playlist over the queue's limit puts its first files, up to the limit, into the queue, pops up how many were left out, and leaves the saved playlist whole, in Playlists screen tests.
 - Update and Update from queue ask first, naming how many entries the save drops, only while the profile doesn't show some of the playlist's entries, and Cancel saves nothing, in Playlists screen tests.
 - The list is read again when the profile changes, on `profilesChanged`, and on the source events, in playlist store tests.
 - Another device's changes show as popups, and a change to the loaded playlist leaves the queue as it is, starred, in playlist event tests and Queue tab screen tests.
@@ -331,12 +154,12 @@ Let the server choose how each video plays per session, count a play once enough
 
 **Scope**
 
-- The Queue tab's bottom bar holds Clear, then Discard changes and Save playlist where the preset tabs hold Discard changes and Apply, as A playlist is edited through the queue says, with `PresetTab`'s Apply made a prop for its label, icon, and enabling.
+- The Queue subtab's selection bar holds Discard changes and Save playlist after Queue actions, where the preset tabs hold Discard changes and Apply, as A playlist is edited through the queue says, with `PresetTab`'s Apply made a prop for its label, icon, and enabling.
 - Discard changes is disabled, with a tooltip, while no playlist is loaded or nothing changed, and keeps the filter as it is.
 - Save playlist's dialog takes a new name or another playlist to save over, and a filter preset, and the saved playlist becomes the loaded one.
   - Saving over a playlist whose `hiddenItemCount` isn't zero asks first, with the confirmation Update asks, and saving as a new playlist asks nothing.
-- Clear asks first only when it would throw away entries that haven't played and aren't the loaded playlist unchanged, as Play and Load ask.
-- `CONTEXT.md` describes the bottom bar.
+- Queue actions' Clear queue asks first only when it would throw away entries that haven't played and aren't the loaded playlist unchanged, as Play and Load ask.
+- `CONTEXT.md` describes the bar's new buttons.
 
 **Traps**
 
@@ -350,7 +173,7 @@ Let the server choose how each video plays per session, count a play once enough
 - Discard changes is disabled without a loaded playlist or changes, puts the playlist back, and keeps what's playing when the playlist holds it, in Queue tab screen tests.
 - Save playlist saves the queue as a new playlist or over another one, with its filter preset, and the heading names it afterwards, in Queue tab screen tests.
 - Saving over a playlist the profile doesn't fully show asks first, naming how many entries it drops, while saving as a new playlist asks nothing, in Queue tab screen tests.
-- Clear asks first only when it would throw away unplayed entries that aren't the loaded playlist unchanged, in Queue tab screen tests.
+- Clear queue asks first only when it would throw away unplayed entries that aren't the loaded playlist unchanged, in Queue tab screen tests.
 - `npm run verify` passes, and a spot check on the desktop, the phone, and the iPad: save the queue as a playlist, change the queue, discard the change, and play the playlist from another device.
 
 #### Profile dialog slice

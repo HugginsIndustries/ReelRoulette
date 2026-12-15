@@ -4,7 +4,7 @@
  * The panel host keeps a layout on the device and applies it to the page.
  */
 
-export type PanelTab = "library" | "tags" | "info" | "filter" | "randomization" | "settings";
+export type PanelTab = "library" | "queue" | "tags" | "info" | "filter" | "randomization" | "settings";
 export type PanelSide = "left" | "right";
 /**
  * Two panels, one on each side of the player; the panels merged into one beside the player; or the merged panel as
@@ -13,7 +13,7 @@ export type PanelSide = "left" | "right";
 export type PanelMode = "split" | "merged" | "overlay";
 
 /** Every tab, in the order a device starts with. */
-export const PANEL_TABS: readonly PanelTab[] = ["library", "tags", "info", "filter", "randomization", "settings"];
+export const PANEL_TABS: readonly PanelTab[] = ["library", "queue", "tags", "info", "filter", "randomization", "settings"];
 export const PANEL_SIDES: readonly PanelSide[] = ["left", "right"];
 export const PANEL_MIN_WIDTH = 360;
 export const PANEL_DEFAULT_WIDTH = 420;
@@ -139,8 +139,9 @@ function readTabs(value: unknown, taken: Set<PanelTab>): PanelTab[] {
 
 /**
  * The layout a device kept, read field by field, so a field that can't be read takes the first layout's value and the
- * rest stand: a tab listed twice stays where it is listed first, the left side's first, and a tab it doesn't list joins
- * the end of the right side.
+ * rest stand: a tab listed twice stays where it is listed first, the left side's first, and a tab it doesn't list, as
+ * one a later build adds, joins the side holding the Library tab, so it never opens a panel of its own, at its place in
+ * the first order: right after the nearest tab before it there that the side holds, or first when the side holds none.
  */
 export function readLayout(value: unknown): PanelLayout {
   const first = firstLayout();
@@ -157,7 +158,13 @@ export function readLayout(value: unknown): PanelLayout {
   };
   const leftTabs = readTabs(field(field(value, "left"), "tabs"), taken);
   const rightTabs = readTabs(field(field(value, "right"), "tabs"), taken);
-  rightTabs.push(...PANEL_TABS.filter((tab) => !taken.has(tab)));
+  const home = leftTabs.includes("library") ? leftTabs : rightTabs;
+  PANEL_TABS.forEach((tab, order) => {
+    if (!taken.has(tab)) {
+      const before = PANEL_TABS.slice(0, order).filter((earlier) => home.includes(earlier)).at(-1);
+      home.splice(before === undefined ? 0 : home.indexOf(before) + 1, 0, tab);
+    }
+  });
   const merged = field(value, "merged");
   const mergedSide = field(merged, "side");
   const front = field(value, "front");

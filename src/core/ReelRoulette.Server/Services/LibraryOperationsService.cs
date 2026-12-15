@@ -143,8 +143,59 @@ public sealed class LibraryOperationsService
             });
         }
 
+        var items = ListedItemsJson(page.Items);
+        enrichItems?.Invoke(items);
+        _serverLog.Append(
+            ServerLogLevel.Info,
+            $"Library query offset={offset} limit={limit} sort={sort} descending={request.SortDescending ?? false} total={page.TotalCount} baseline={page.SearchBaselineCount} returned={page.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+        return LibraryQueryOutcome.Ok(new JsonObject
+        {
+            ["items"] = items,
+            ["totalCount"] = page.TotalCount,
+            ["searchBaselineCount"] = page.SearchBaselineCount
+        });
+    }
+
+    /// <summary>
+    /// The named items the library lists, each once, in the request's sort or in the order first named, each with what
+    /// <paramref name="enrichItems"/> adds, as the list query's items, or the reason the sort is refused. It writes one
+    /// <c>last.log</c> line after enriching them.
+    /// </summary>
+    public LibraryQueryOutcome ReadLibraryItems(LibraryItemsRequest? request, Action<JsonArray>? enrichItems = null)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        request ??= new LibraryItemsRequest();
+        LibraryListSort? sort = null;
+        // A blank sort keeps the order named, where the list query takes it as Name.
+        if (!string.IsNullOrWhiteSpace(request.SortMode))
+        {
+            if (!TryParseSort(request.SortMode, out var parsed, out var sortError))
+            {
+                return LibraryQueryOutcome.Reject(sortError!);
+            }
+
+            sort = parsed;
+        }
+
+        List<LibraryCatalogItem> found;
+        lock (_lock)
+        {
+            found = _catalog.Session.ReadListedItems(request.ItemIds, sort, request.SortDescending ?? false);
+        }
+
+        var items = ListedItemsJson(found);
+        enrichItems?.Invoke(items);
+        _serverLog.Append(
+            ServerLogLevel.Info,
+            $"Library items requested={request.ItemIds?.Count ?? 0} found={found.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+        return LibraryQueryOutcome.Ok(new JsonObject { ["items"] = items });
+    }
+
+    /// <summary>Listed items as the list query answers them, with their thumbnails' sizes when both are known.</summary>
+    private static JsonArray ListedItemsJson(IEnumerable<LibraryCatalogItem> listed)
+    {
         var items = new JsonArray();
-        foreach (var item in page.Items)
+        foreach (var item in listed)
         {
             var node = LibraryCatalogSession.ToItemJson(item);
             if (item.ThumbnailWidth is > 0 && item.ThumbnailHeight is > 0)
@@ -156,16 +207,7 @@ public sealed class LibraryOperationsService
             items.Add(node);
         }
 
-        enrichItems?.Invoke(items);
-        _serverLog.Append(
-            ServerLogLevel.Info,
-            $"Library query offset={offset} limit={limit} sort={sort} descending={request.SortDescending ?? false} total={page.TotalCount} baseline={page.SearchBaselineCount} returned={page.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}.");
-        return LibraryQueryOutcome.Ok(new JsonObject
-        {
-            ["items"] = items,
-            ["totalCount"] = page.TotalCount,
-            ["searchBaselineCount"] = page.SearchBaselineCount
-        });
+        return items;
     }
 
     /// <summary>

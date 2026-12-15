@@ -80,6 +80,8 @@ export interface ServerConnectionEvents {
   profilesChanged: EventListener<"profilesChanged">;
   /** A pick or a reset, on this device or another, changed a profile's shuffle cycle. */
   randomCycleChanged: EventListener<"randomCycleChanged">;
+  /** Admin's playback settings changed, on this device or another, with the settings as they now are. */
+  playbackSettingsChanged: EventListener<"playbackSettingsChanged">;
   /** A refresh run finished or failed, with its status. Sent once per run. */
   refreshCompleted: (snapshot: RefreshStatusSnapshot) => void;
   /**
@@ -180,6 +182,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     sourceRemoved: [],
     profilesChanged: [],
     randomCycleChanged: [],
+    playbackSettingsChanged: [],
     refreshCompleted: [],
     refreshKeptSources: [],
     resyncRequired: [],
@@ -597,6 +600,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         randomCycleChanged(payload) {
           emit("randomCycleChanged", payload);
+        },
+        playbackSettingsChanged(payload) {
+          emit("playbackSettingsChanged", payload);
         },
         refreshStatusChanged(payload) {
           const snapshot = payload.snapshot;

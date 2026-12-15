@@ -40,6 +40,7 @@ const SERVER_EVENT_SCHEMAS = {
   presetCatalogChanged: "PresetCatalogChangedPayload",
   profilesChanged: "ProfilesChangedPayload",
   randomCycleChanged: "RandomCycleChangedPayload",
+  playbackSettingsChanged: "PlaybackSettingsChangedPayload",
   sourceAdded: "SourceAddedPayload",
   sourceUpdated: "SourceUpdatedPayload",
   sourceStateChanged: "SourceStateChangedPayload",

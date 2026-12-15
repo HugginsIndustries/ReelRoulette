@@ -73,7 +73,7 @@ ReelRoulette is a thin-client, API-first system:
   - Plays counted before the history was kept have no rows, so an item's play count can be higher than its rows.
   - No route reads the history.
 - The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
-  - A library play and a history step of a video start at the place their session start's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
+  - A library play and a queue step of a video start at the place their session start's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
   - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, with a `playback=resume-jump` line. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.
   - Once a video has played, the player saves its place every 10 s of its time, either way, so a seek saves at once, without settling, one save at a time, each video's latest place waiting its turn and a save unanswered after 10 s giving way, and saves it settling as it pauses, by the user or Auto-Pause, as it is left for another play or Stop, as it ends, at its end, and as the page goes or its tab hides, sent with `keepalive`.
   - A looping video saves by the same rules: a save in its end window clears its place as a finish does, and after a loop its saves record where it is again.
@@ -194,6 +194,8 @@ ReelRoulette is a thin-client, API-first system:
   - Each publishes one event for the request when any named item is in the library.
   - The single favorite, blacklist, and rating routes write through the same code.
 - `POST /api/library/query-ids` answers the id of every item the library query with the same filter and search matches, with no paging or cap, for selecting them all, or, with `itemIds`, only those of them that match, for checking a selection.
+- `POST /api/library/items` answers the named items the library query lists, each once, from one read, as the query answers items: those in enabled sources, with no profile or filter, in the sort given with the query's ties, or else in the order each was first named, leaving out ids no item has.
+  - It writes one `last.log` line with how many were named and found, and its elapsed time.
 - `POST /api/library/delete-files` deletes the named items' files from disk outside the operations lock, then removes the items whose files it deleted, with their tags, in one write, and keeps an item whose file isn't on disk or can't be deleted, naming it in its answer.
   - It is an admin action, accepted by the `/control` routes' check, so from another machine only with a control session or the control token, and any other caller gets 403 with `control_token_required`.
 - A tag-editor model read answers how many of the named items hold each tag, and how many of them are in the library, not each item's tags.
@@ -284,7 +286,7 @@ ReelRoulette is a thin-client, API-first system:
 - Every play starts a fresh playback session through `POST /api/playback/sessions` (persisted library **id** only), which answers the session and its item, the one a random pick carries, with where the video was left, and records no play; deterministic `404` / `409` / `415` errors with optional `code` on `ErrorResponse`.
   - The session start reads that item and its source.
   - It does not block blacklisted items.
-- A play counts once enough of it has been watched, as `docs/design.md`'s A play counts once it's watched to its end window says: the WebUI records it through `POST /api/record-playback` once per play, for a library play, a history step, a random pick, and an Insert pick alike, so a skipped file, or one that fails to load, counts none (`src/playback/player.ts`).
+- A play counts once enough of it has been watched, as `docs/design.md`'s A play counts once it's watched to its end window says: the WebUI records it through `POST /api/record-playback` once per play, for a library play, a queue step, a random pick, and an Insert pick alike, so a skipped file, or one that fails to load, counts none (`src/playback/player.ts`).
   - A video counts once it has played into its end window, the resume settings' `endWindowPercent` at its end, checked as its time updates and at its end, so a seek into it counts as playing into it does, and as the browser repeats it from its end while Loop has it, which fires no `ended`. A video shorter than the minimum length, and one played while resuming is off, count by it too.
   - The end window check is the server's, implemented in each (`src/playback/endWindow.ts`, `ResumePositionService.InEndWindow`) and locked to `shared/fixtures/resume-end-window.json`.
   - The player reads the end window through `GET /api/resume/settings` as each video with a play to count starts, so a changed setting counts the next video by it. Until its answer arrives, a video counts by the share the server last gave, or, before the page's first answer, only at its end, which every end window holds, as a video whose length the browser can't know does.
@@ -382,7 +384,7 @@ ReelRoulette is a thin-client, API-first system:
   - Its files are in `streams/`, beside the thumbnails, in the local data folder or under `REELROULETTE_DATA_DIR`, and go when the session ends, when the server stops, and at start for any a crash left.
   - A server whose ffmpeg has no libx264, for a stream that encodes the video, or can't run it, fails the stream with a reason, and a `last.log` warning without the file's name or path.
   - The server encodes the video of at most `maxConcurrentVideoEncodes` streams at once, from `core-settings.json`'s `playback` group, 2 by default, from 1 to 16. A stream past it waits its turn, and fails with a reason saying so after a minute. A stream that copies the video never waits, and a seek within a stream takes over its run's slot while that run still encodes, waiting like any request once it has finished.
-  - The limit has its own route pair, `/api/playback/settings`, open without a library as the other settings' are, and a change applies at once and publishes nothing.
+  - The limit has its own route pair, `/api/playback/settings`, open without a library as the other settings' are, and a change applies at once and publishes `playbackSettingsChanged`, which the WebUI follows the queue's limit from.
   - `GET /control/playback/diagnostics`, a control route beside `/control/status`, lists the live playback sessions, the most recently used first, each with its item, mode, reason, client and page, last use, and what its stream is doing, with how many encodes run and how many wait. It reads no library, so it answers without one.
 - Movies take their metadata from TMDB, in a refresh's `tmdbMetadata` stage, after the name sort keys, and through `POST /api/library/tmdb-fetch`, which fetches the named items' movies whatever their fetch state.
   - A movie is a video in an enabled source of movies whose file name or own folder's name carries `{tmdb-N}`, so an extra in a subfolder of a movie's folder isn't one. Its edition is the `{edition-X}` in its file name.
@@ -424,7 +426,7 @@ ReelRoulette is a thin-client, API-first system:
   - Presets, the library, and panels remembered open load when a check first finds the server with a library, and not again while later checks find it still so.
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
-  - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panels with their Library, Tags, Info, Filter, Randomization, and Settings tabs (the library, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
+  - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panels with their Library, Queue, Tags, Info, Filter, Randomization, and Settings tabs (the library, the queue, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
   - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
   - A startup error shows its message as text.
     - It ends with what to try: reload the page, or check that the ReelRoulette server is running.
@@ -434,25 +436,44 @@ ReelRoulette is a thin-client, API-first system:
   - A pick the server does not answer within 10 seconds is cancelled, shows "Random selection failed: The server didn't answer in time." in the in-app notice, and relays a `playback=random-pick-timeout` line to `last.log`.
   - A pick that answers after the user started another play since it was last asked for is dropped, and relays a `playback=random-pick-stale` line.
     - The user's plays count from the press of Next or Random, a Previous that steps back, Stop, or the choice of a library tile; autoplay and a skip on from a file that failed don't count.
-- The player's Random button (`casino`), between Next and Loop, picks from anywhere in the history, as R does.
-- The Settings tab's Play behavior places a pick from the Random button or R, and a file chosen from the library, in the history: right after the playing item with Insert, the default, or at the end with Jump, keeping every entry either way.
+- Previous and Next move through the queue (`src/state/playQueue.ts`, held by `src/state/appStore.ts`): what has played, the playing entry, and what's queued after it, as `docs/design.md`'s The queue is the Next and Previous history says.
+  - Each entry has a key unique within the page, so an item can be queued twice, and holds its item as its latest session's answer, the random pick that found it, or the library read that queued it gave it, with its thumbnail's version when known, and whether it has a thumbnail, with its size, when a library read said.
+  - A play of an entry starts from a copy of its item, and its session's answer becomes the playing item and refreshes the entry, so the entry needs nothing more to play.
+  - Next, autoplay, and a skip play the entry after the playing one, and pick at random at the queue's end, the pick joining its end. Every entry plays as a step through Next does, from a fresh session that resumes a video where it was left.
+  - Every entry of an item follows its title and path changes, as the playing item does.
+  - An item that leaves the library, as `itemsRemoved` names it, leaves the queue, every entry of it but the playing one, and the entry last played gives way to the nearest entry before it that stays.
+  - While the server runs without a library, Next, Previous, and a play of an entry show the "Cannot play" notice a pick shows, and move nothing.
+- The queue holds at most Admin's Max queue size, 999 by default (`queueLimit` in `src/state/appStore.ts`), as `docs/design.md`'s Max queue size limits the queue and A full queue says so say.
+  - Each device reads it from `GET /api/playback/settings` once the server is ready and after a resync, and takes each `playbackSettingsChanged`, so a change reaches every device at once (`src/queue/queueLimit.ts`). Until the first read it's 999, and a read that fails keeps the limit it has, writing `queue=limit-read-failed` to `last.log`.
+  - Its room is the limit less its entries, and with Drop oldest files automatically on, plus the played entries before the index, the oldest of which drop, as few as the files joining need, writing `queue=dropped-oldest count={n}` to `last.log`.
+  - A queue past a limit lowered under it keeps its entries and has no room until it's under, though with Drop oldest files automatically on, files joining drop played entries down to the limit first.
+  - A pick checks the room before it asks the server, so autoplay, a skip, Next, Play, a tap on Tap to play…, and R at a full queue's end ask for none, and a Library tile's play starts no session. Each opens the Queue is full dialog instead (`src/queue/queueFull.ts`, `src/ui/QueueFullDialog.tsx`) and writes `queue=full count={n} room={n}` to `last.log`.
+  - The player's Next, where it would pick, and Random are disabled with "Queue is full" as their tooltip while the queue has no room.
+  - The dialog, titled "Queue is full", says how many files the queue holds, its current limit, and how to keep playing. Settings in its text closes it and opens the Settings tab's own section scrolled to Playback. Clear queue clears as Queue actions' Clear queue does, asking first as it does, and closes it once it has; Close, which starts focused, a click outside, and Android's back gesture close it.
+- The player's Random button (`casino`), between Next and Loop, picks from anywhere in the queue, as R does.
+- The Settings tab's Play behavior places a pick from the Random button or R, and a file chosen from the library, in the queue: right after the playing entry with Insert, the default, ahead of what's queued, or at the end with Jump, after everything queued, keeping every entry either way but those Drop oldest files automatically drops in a full queue.
   - A random pick Insert put there that can't play is skipped by picking again with Insert.
-- Every other random pick, Next and autoplay at the end of the history and Play with nothing playing, goes at the end.
-- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, puts the player back as a fresh page has it, and relays a `playback=stop` line.
-  - The playing item stops, with no Loading… and no play recorded, the Next and Previous history empties, and the player says "Tap to play, or open the panel to choose a preset or filter." again, so Play, a tap, or Next picks at random.
-  - A random pick or a history step still waiting plays nothing when it answers, while a library tile's play still waiting plays.
+- Every other random pick, Next and autoplay at the queue's end and Play with nothing left to play, goes at the end.
+- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, ends playback, keeping the queue, and relays a `playback=stop` line.
+  - The playing item stops, with no Loading… and no play recorded, and the player says "Tap to play, or open the panel to choose a preset or filter." again.
+  - The queue keeps its entries and the entry last played, so Play, a tap, or Next plays the entry after it, or picks at random at the queue's end, and Previous plays it again.
+  - A random pick or a queue step still waiting plays nothing when it answers, while a library tile's play still waiting plays.
+  - An entry still waiting for its session hasn't played, so Stop puts the index on the entry whose session answered last, or on the entry before the waiting one when that is earlier, as after Previous or a tap on an earlier row, and Play plays the waiting entry next. A pick that jumped to the queue's end waits behind the entries queued ahead of it.
   - Play pressed while a pick from before it still waits sends nothing, and shows Loading… until that pick plays.
   - Fullscreen and Enhanced audio stay as they are.
-- A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from one `sessionStorage` entry, `rr_reload`, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
-  - The page reads the entry once as it starts and drops it, so a restored tab reopens the place it kept as it hid, never an older one.
-  - Once the server is ready and the profile's values have loaded, it reopens the item that was playing through a fresh session, and relays a `playback=reopen` line.
+- A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from two `sessionStorage` entries, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
+  - `rr_reload` holds the place, and `rr_queue` the queue's item ids with the index of the entry that played, apart, so a queue too big to store never costs the reload its place.
+  - The page reads the entries once as it starts and drops them, so a restored tab reopens the place it kept as it hid, never an older one.
+  - Once the server is ready, it restores the queue through `POST /api/library/items`, leaving out entries whose items left the library or whose source is off, and marking the entry that played, or once its item has gone, the entry before it.
+    - A read that fails restores nothing and relays a `queue=restore-failed` line, and a play the user starts first stands.
+  - Then, once the profile's values have loaded, it reopens the item that was playing through a fresh session, and relays a `playback=reopen` line.
   - The reopen goes on with the item's play: the entry keeps whether it had counted, so one that had counts no other, and one that hadn't counts once it has been watched, as any play does, a photo's count starting again as it shows.
-  - The item starts the Next and Previous history, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
+  - The item plays as the queue's entry that played, in its place, or joins the queue's end when the queue doesn't hold it there, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
   - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
-  - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves the player empty with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
+  - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves nothing playing, keeping the queue, with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
   - It reopens the admin section on the page it showed, asking for the control token as opening it does where the server needs one.
-  - A new tab or a fresh start of the installed app has no entry and starts empty, as does a reload after Stop or with nothing playing.
-  - The library's search, selection, and scroll position, and the Next and Previous history, start over.
+  - A new tab or a fresh start of the installed app has no entries and starts empty, and a reload after Stop or with nothing playing restores the queue with nothing playing.
+  - The library's search, selection, and scroll position start over.
 - Each pick sends the Randomization tab's options, and its answer brings the profile's Shuffle cycle numbers, which the cycle card shows.
 
 #### Player indicator
@@ -467,7 +488,7 @@ ReelRoulette is a thin-client, API-first system:
 - Nothing shows while the server asks for pairing.
 - A media load's wait ends on its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, never by a timeout, and buffering partway through a video doesn't count.
   - After its error it lasts until the server's answer has stopped the player, skipped the file, or started a fresh session.
-  - A random pick's or history step's wait for its session lasts until the server answers, through Auto-Pause.
+  - A random pick's or queue step's wait for its session lasts until the server answers, through Auto-Pause.
 - It stays clear of the corner buttons on both sides and ends a long state in an ellipsis.
   - On a player narrower than 600 px, which the page measures and marks with `is-narrow` on the player column, it sits below them.
 - Each state relays its text to `last.log` once when it starts showing, and a refresh once per stage.
@@ -578,7 +599,8 @@ ReelRoulette is a thin-client, API-first system:
   - The server answers a media token that expired or a restart dropped with `404` too, so a `404` for a stream not renewed since the media last played first starts a fresh session: its start's `404` alone means missing, and its stream plays on.
 - Autoplay, Next, Previous, and random picks skip a file this browser can't play or a missing one in the same direction with a Skipped files popup, up to ten in a row.
   - A library choice, the couldn't-load message, the next one after ten skips, and Previous at the oldest entry stop on the message, holding the photo timer.
-- A random pick starts its session once it joins the history, as the last item unloads, and every step through the history, by Next, Previous, autoplay, or a skip, starts a fresh one, each counting its play once enough of it has been watched, except while the server runs without a library, when the step plays the entry's kept stream and counts nothing.
+- A random pick starts its session once it joins the queue, as the last item unloads, and every step through the queue, by Next, Previous, autoplay, a skip, or a tap on a Queue tab row, starts a fresh one, each counting its play once enough of it has been watched.
+  - While the server runs without a library, a step shows the notice a pick shows and moves nothing.
 - A session's start waits 20 s at most, longer than the other playback requests' 10 s, since the server may probe the video and read its keyframe index first.
 - The first session start of a page sends the browser's hints, its container and codec keys read from `canPlayType` and its `playsLacedAudio` flag, false in Firefox, by its user agent, and relays them once in a `playback=playback-hints` line, as the contract's keys, or `none`, and the flag.
 - Each session start names the browser's client id and the tab's session id, as the event stream does.
@@ -622,7 +644,7 @@ ReelRoulette is a thin-client, API-first system:
   - A page load requests the profile list and its profile's values together once the server is ready, and reads the default profile's instead when its own is gone.
   - Until they are read, each value is at its default, but for the startup theme, and the Library tab's first query waits for them.
   - Taking them saves nothing, and applies them at once, the filter included. Enhanced audio they turn on starts on the next tap or key.
-- A play waits for the values before it builds its request: a random pick, a history step, and a library tile's play. Loading… shows while a play waits, and one that finds no read under way starts one, with a play's 10 s limit.
+- A play waits for the values before it builds its request: a random pick, a queue step, and a library tile's play. Loading… shows while a play waits, and one that finds no read under way starts one, with a play's 10 s limit.
   - When they can't be read, the play doesn't start, and the notice says "Profile load failed: {why}", or only the pairing prompt shows for a 401. The next play reads them again.
   - A play counts only while the page holds its active profile's values and Don't record plays is off as the page has it, an unsaved preview included.
   - The Library, Filter, Randomization, and Settings tabs say "Profile load failed: {why}" in place of what they show, without a notice. Opening one of them reads the values again, as a resync and the server becoming ready do.
@@ -638,7 +660,7 @@ ReelRoulette is a thin-client, API-first system:
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
   - What each device keeps, such as the volume, Mute, and the panels' layout, stays as it is.
-  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file, leaving the playing item and the history as they are.
+  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file, leaving the playing item and the queue as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
 - The library query and its ids-only query, random picks and the cycle, the Info tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
@@ -684,10 +706,11 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Side panels
 
-- The tabs sit in up to two side panels, one on each side of the player, each showing one of its tabs at a time: Library (`browse`), Tags (`tag`), Info (`info`), Filter (`filter_alt`), Randomization (`casino`), and Settings (`settings`).
+- The tabs sit in up to two side panels, one on each side of the player, each showing one of its tabs at a time: Library (`browse`), Queue (`playlist_play`), Tags (`tag`), Info (`info`), Filter (`filter_alt`), Randomization (`casino`), and Settings (`settings`).
   - Each tab sits on one side, in an order of its side, and a side without tabs has no panel.
   - A device starts with every tab on the right, in that order, and the panel closed, and the layout is whatever the user drags from then on.
 - Each panel has a row of icon-only tabs, each with a tooltip and an accessible name, and a Close at the row's end.
+  - The tabs are 44 px wide, or 40 px on a short screen, narrowing toward 36 px only while a row can't fit them all with its divider and Close, as a 360 px panel's can't.
 - From 1,200 px of viewport width, each side's panel sits beside the player on its own side.
   - 1,200 px is about the least that fits two panels and the player at their narrowest, their handles, and the page's padding side by side.
 - From 800 to 1,199 px, the panels merge into one beside the player, whose tab row lists the left side's tabs, a thin divider, and the right side's tabs, each in its order.
@@ -730,14 +753,14 @@ ReelRoulette is a thin-client, API-first system:
   - Merging, splitting, and swapping the panels' sides move no tab page, so no page renders again.
 - A per-device store (`localStorage` entries `rr_device.<key>` as JSON, read with a fallback) keeps the panels' layout across a page refresh, as one entry, `panel.layout`, read field by field.
   - It holds each side's tabs in order, whether it is open, its shown tab and its width, the merged panel's side and width, and the side shown last.
-  - A tab it doesn't list joins the end of the right side.
+  - A tab it doesn't list joins the side holding the Library tab, so it opens no panel of its own, right after the nearest tab before it in a new device's order that the side holds, or first when the side holds none.
   - Panels remembered open open on their tabs when the page loads, and those tabs start as if just shown once the server is ready, or turns out to have no library.
   - A Filter or Tags tab that shows when a check finds the server ready loads then, keeping its changes, so one that started while the server had no library loads once it has one.
 - While the last check found the server running without a library:
   - The panels still open.
   - The Library tab shows "Running without a library. {the server's message}" as an error in place of the grid.
   - The Filter and Tags tabs load nothing.
-  - Play, a tap, or Next at the end of history shows the in-app notice "Cannot play: the server is running without a library.".
+  - Play, a tap, Next, Previous, R, the Random button, and a tap on a Queue tab row show the in-app notice "Cannot play: the server is running without a library." and move nothing in the queue.
   - The Filter, Settings, and Randomization tabs' Apply, the Tags tab's Save, and Auto Tag do nothing, and the Filter and Tags tabs load nothing for a server event.
 - A fresh page load plays nothing until the user starts something; a reload in the same tab reopens what played, as below.
 - Before anything plays, the player says "Tap to play, or open the panel to choose a preset or filter.".
@@ -826,7 +849,7 @@ ReelRoulette is a thin-client, API-first system:
   - Its name and tooltip are "Rating", or "Rating, {rating}" while rated, such as "Rating, 3.5 stars".
 - The rating is Item Ratings' for the playing item, with the `rating` of the item its session start answers as its read, so the star follows this device's change while it waits or is on its way, the server's answer, and `itemRatingChanged`.
   - A rating the server confirms for the playing item, or an event brings for it, also becomes its read, as its favorite does, so the star keeps it through a resync.
-  - A history step's session start gives it a new read, so it shows a change made while another item played.
+  - A queue step's session start gives it a new read, so it shows a change made while another item played.
 - Pressing the star does nothing while nothing plays or while the server asks for pairing.
 - Otherwise it opens the rating's popover, the Info tab's five stars (`src/ui/RatingStars.tsx`), named Rating, at the player's center, where the volume indicator shows, with no background: empty stars white and set stars orange, each glyph with the corner buttons' drop shadow as a text shadow.
   - The stars work as the Info tab's do, built anew each time the popover opens.
@@ -853,7 +876,7 @@ ReelRoulette is a thin-client, API-first system:
 #### Keyboard shortcuts (`src/keyboard/shortcuts.ts`)
 
 - From any key press the focused element leaves to the page:
-  - K or Space plays or pauses as Play does, picking with nothing playing, and pauses and resumes a photo's timer.
+  - K or Space plays or pauses as Play does, and pauses and resumes a photo's timer. With nothing playing, as after Stop, it plays the entry after the one last played, picking at random only at the queue's end.
   - J and L seek a video back and forward by the seek step, within its length, leaving it playing or paused, and show the seek indicator.
   - The left and right arrows play the previous and next item.
   - R picks as Random does.
@@ -990,7 +1013,7 @@ ReelRoulette is a thin-client, API-first system:
   - A mode change acts at once while a panel is open.
   - It follows the mode from when the profile's values are first read, starting from what shows then without pausing anything, so it never pauses the play that was waiting for them.
 - It pauses the video, or holds a photo's timer, Autoplay's or Loop's, keeping the time it had left, and resumes only what it paused, a photo's timer with that time, without loading the photo again or recording its play again.
-- It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a history step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
+- It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a queue step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
 - Playback the user paused stays paused.
 - A play or pause made while a panel is open, or an item the user starts then, stands and ends the hold.
 - Each pause and resume that acts, and each item that starts paused, relays a `playback=auto-pause` or `playback=auto-resume` line to `last.log`.
@@ -1059,7 +1082,7 @@ ReelRoulette is a thin-client, API-first system:
   - Restore… works without a library, and is disabled as Import Library… is, with "A refresh is running.", "An import is running.", or "A restore is running.".
 - Resume holds Resume videos where they were left, Start window and End window (0–50 %), Minimum length (0–600 minutes), and Keep places for (1–3650 days), each flagged outside its range, and Save sends `POST /api/resume/settings` with only the fields that changed, popping up "Resume settings saved.".
   - End window's hint says a play counts once the video reaches it.
-- Playback holds Videos encoded at once (1–16), flagged outside its range, with the hint "Videos past this wait their turn to start. Lower it if playback stutters while several devices play.", and Save sends `POST /api/playback/settings` with the value when it changed, popping up "Playback settings saved.".
+- Playback holds Videos encoded at once (1–16), with the hint "Videos past this wait their turn to start. Lower it if playback stutters while several devices play.", and Max queue size (100–9,999), with the hint "The most files the queue holds, on every device. A queue already past it keeps its files and takes no more until it's under, unless the "Drop oldest files automatically" setting makes room.", each flagged outside its range, and Save sends `POST /api/playback/settings` with the fields that changed, popping up "Playback settings saved.".
 - The settings fields use the field validation pattern: an empty field disables Save, and a flagged one holds it, its press moving to the field.
 - Sources (`folder`), a list card placed after Backups and before TMDB, lists every source from the library's stats, in the Filter tab's order, each row with its enable checkbox, its name, its path, "{media} media: {videos} videos, {photos} photos · {hours} h · {with} with audio, {without} without", followed by " · Videos only" or " · Photos only" when it takes only one type and " · Movies" when it holds movies, and Edit (`edit_note`, "Edit source").
   - The card's heading has two icon buttons: Refresh sources (`sync`), which starts a refresh of the whole library, which the player's indicator and the bell's list show, disabled as Refresh Now is; and Add source (`add`), which opens Add Source, disabled without a library. Each tooltip names it, or says why it's disabled.
@@ -1121,7 +1144,7 @@ ReelRoulette is a thin-client, API-first system:
 
 - Current file, then Selected file, then Library, with Show exact times (`calendar_clock`) at the right of its header, as Auto Tag sits in the Tags tab's: off by default, orange while on, and kept per device as `info.exactTimes`.
 - The header's now-playing name, the item's title or else its file name without the extension, opens the panel on it with a click, and its tooltip is the full name, then "Show info".
-  - It follows a title change from `itemMetadataChanged`, a history step's session start, and the player's read after a resync, which keep the playing item's title in place, the last two with its path, so after a source's folder moves, Copy path in the player's and the header's menus and the Info tab's path follow it (`src/playback/playingDetails.ts`).
+  - It follows a title change from `itemMetadataChanged`, a queue step's session start, and the player's read after a resync, which keep the playing item's title in place, the last two with its path, so after a source's folder moves, Copy path in the player's and the header's menus and the Info tab's path follow it (`src/playback/playingDetails.ts`).
 - The Library section's cards count only the active profile's sources, from `GET /api/library/stats?profileId=`, and load again on a profile switch and on a change to the profile's sources; the baseline loudness, loaded without one, covers the whole library.
 - With nothing playing, Current file says "Nothing is playing."
   - Otherwise it shows the playing item's title, or else its file name without the extension, and the file's full path, each with a menu of the file items, whose Copy title copies the name shown and Copy name the whole file name, as Context menus below describes.
@@ -1260,6 +1283,7 @@ ReelRoulette is a thin-client, API-first system:
   - Loop stops autoplay, on by default, with its hint.
   - Seek step, which J and L seek by, 1 second, 5 seconds, or 10 seconds, 5 by default and kept as `player.seekStep`.
   - Play behavior, Insert, the default, or Jump, each with its line, kept as `playback.playBehavior`, with the hint "For the player's Random button, R, and files played from the library."
+  - Drop oldest files automatically, off by default and kept as `playback.dropOldest`, with the hint "The queue holds up to {n} files. On, the oldest played files make room for new ones once it's full; off, nothing more joins a full queue.", naming the queue's current limit. The Queue is full dialog's Settings opens the tab scrolled to Playback.
 - Audio has:
   - Volume step, 1, 2, 5, or 10%, 5 by default and kept as `audio.volumeStep`, which [ and ] step by too, with the hint "Also for the scroll wheel and a two-finger drag over the player."
   - Then Enhanced audio, on by default and kept as `audio.enhanced`, described as "Processes audio in the app, for loudness normalization and compression."
@@ -1309,7 +1333,7 @@ ReelRoulette is a thin-client, API-first system:
 - The app's version is the repository's `.version` without its leading `v`, which the build reads, and the build output check fails unless the built scripts hold it.
 - Developer, the last section, is for testing, as in a profile of its own:
   - Don't record plays in this profile, off by default and kept as `developer.dontRecordPlays`, with the hint "Plays in this profile leave play counts, last played times, and where videos were left as they were. The player shows Counts disabled while this is on.", stops every play in the profile from counting:
-    - No play posts `POST /api/record-playback`, a random pick, a history step, and a library tile's play alike, and the player saves no place.
+    - No play posts `POST /api/record-playback`, a random pick, a queue step, and a library tile's play alike, and the player saves no place.
     - A random pick still moves the profile's Shuffle cycle.
     - While it is on, the player shows Counts disabled with the `play_disabled` icon under the bell, or below the indicator on a narrow player, in the developer style (magenta on a dashed border, the `--dev` and `--dev-bg` tokens), showing and hiding with the player's controls, as the bell does, in fullscreen too, under any popups.
     - `last.log` gets a line each time it changes, as it does when a page loads with it on or a switch changes it.
@@ -1532,11 +1556,12 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Drag reordering
 
-- Tag categories and presets reorder by the drag handle at the start of each row.
+- Tag categories, presets, and the Queue tab's entries reorder by the drag handle at the start of each row.
   - The handle is the only place a drag starts, so a drag elsewhere on a row scrolls on a touch screen.
   - A drag starts once the pointer has moved a few pixels, the dragged row follows it within the list, the rows it passes slide out of its way, the list scrolls near its edges, and a dragged category hides its tags until it is dropped.
   - A drop leaves the list where it was scrolled to, and a cancelled pointer leaves the order as it was.
-  - Uncategorized stays last, and a new order stays pending until Save or Apply.
+  - Uncategorized stays last, and a new order of categories or presets stays pending until Save or Apply, while the queue's applies at once.
+  - A drag on a selected Queue row's handle moves every selected row: they gather into the dragged row as it lifts, the list scrolling so it stays under the pointer, and land as one block in their queue order, even dropped where the dragged row started, the list scrolling so the dragged row stays where it was dropped. A cancelled pointer shows them back in their places, the list scrolling back where it was.
   - In a profile, only the dragged one moves, and the ones it hides keep their order, as Profile visibility describes.
 
 #### Context menus (`src/ui/menuOpener.ts`, started by the app's root)
@@ -1753,7 +1778,12 @@ ReelRoulette is a thin-client, API-first system:
   - Clear selection (`deselect`).
   - "{n} / {matching} selected" with both numbers grouped as the count line groups them, or "{n} selected" while the match count isn't known.
   - At its far right, Selection actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, a pick, or the tab hiding.
-- The menu (`src/ui/Menu.tsx`, the app's menu list, whose items each have an icon at their left and can be red or disabled with their reason as their tooltip, in groups with a rule between them) holds:
+- The menu (`src/ui/Menu.tsx`, the app's menu list, whose items each have an icon at their left and can be red, disabled with their reason as their tooltip, or an option with a check at their right while it's on, its place kept while it's off, in groups with a rule between them) holds:
+  - Play next (`queue_play_next`) and Add to queue (`add_to_queue`), first, which put the items right after the playing entry, or at the queue's end, playing nothing, and pop up "Queued {n} files to play next." or "Added {n} files to the queue." under the menus' popup key.
+    - One tile's item comes from what its menu read, its loaded tile's details.
+    - A selection's come from `POST /api/library/items` with the Library's sort and direction, so they join in the order the Library shows them, leaving out items that have left the library.
+    - A read that fails says "Adding to the queue failed:" with the server's reason in the notice, and queues nothing.
+    - Both are disabled for more items than the queue has room for, with "Queue is full", or "Only {n} more files fit" while some fit, as their tooltip, counted from the ids, so a selection too big reads nothing. A selection the queue filled up during its read joins nothing and opens the Queue is full dialog.
   - Add to favorites (`heart_plus`), Remove from favorites (`heart_minus`), Add to blacklist (`thumb_down`), and Remove from blacklist (`thumb_up`), each shown only while it would change some of the items the menu acts on, and each one `POST /api/bulk/item-state` for every selected id with the device's `clientId`.
   - Rate… (`star`), a dialog titled "Rate {n} items" whose stars only choose, starting at the item's rating when it rates one and empty for several, with Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen, each one `POST /api/bulk/rating`.
   - Edit tags… (`tag`), which opens the Tags tab on the items the menu acts on.
@@ -1791,6 +1821,41 @@ ReelRoulette is a thin-client, API-first system:
   - Items selected while the answer is on its way stay.
   - A selection ending drops the answer.
   - A check that fails only logs.
+
+#### Queue tab (the panel's, `src/queue/queueTab.ts`, `src/ui/QueueTab.tsx`)
+
+- The Queue tab lists the queue in order: the entries that have played dimmed, the playing entry with its name orange and bold, and the entries queued after it.
+  - With nothing playing, the entry last played shows as played too.
+  - Each row has its drag handle, its frame thumbnail at the version its entry holds, its title or else its file name without the extension, and at its right the selection check, a Library tile's, as Selection below describes.
+  - The thumbnail is left out, and not asked for, when the entry's library read said the item has none, and once its image fails to load (`src/ui/ItemThumbnail.tsx`, which duplicate review's cards share).
+  - The thumbnail is 72 px wide and as tall as its picture's shape makes it, from 40 px for a widescreen video to 96 px, and shows the whole picture, with bars above and below a wider one or at the sides of a taller one. The row is 16 px taller than its thumbnail.
+  - A thumbnail whose size isn't known, or that has none, takes the least height. Its size comes with the entry from a library read, so rows lay out before their pictures load.
+  - An entry that joins without a library read's thumbnail, as a random pick's or a reopened item's does, takes it from `POST /api/library/items` (`src/queue/queueThumbnails.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails writes `queue=thumbnails-failed` to `last.log`, its items asked for again when the queue next changes.
+  - With nothing queued, it says "Nothing is queued.".
+- Each time the tab shows, the list opens on the playing entry, or with nothing playing on the entry last played: centered with Auto scroll on while something plays, and otherwise with the row before it at the top.
+- Auto scroll, in Queue actions' menu (`vertical_align_center`), shows a check at its right while it's on, the menu's shared way of showing an option's state. It's on until turned off, kept on the device as `queue.autoScroll`.
+  - While it's on, the list centers the playing row in its visible height, as near as its ends let it, each time a different entry starts playing while the tab shows, and as the tab opens. A play that passes through nothing playing as its session starts centers once, and a play of the entry that last played, as Previous after Stop's, moves nothing, whether or not the list followed that entry.
+  - It centers the playing row again once the row grows, as a random pick's does when its thumbnail's size arrives.
+  - A change scrolls smoothly, or at once under `prefers-reduced-motion` or for the first play since the page loaded, as a reload's reopen, and one during a drag centers once the drag ends. The user scrolls freely in between, and the queue changing moves nothing.
+- The list renders only the rows near its viewport, each placed after the heights of the rows before it (`src/ui/virtualList.ts`), so a long queue stays quick.
+- Its edits apply at once, so the tab holds no unsaved changes, and its icon takes no dot.
+  - A tap on a row plays its entry as a step through Next does, closing the overlay as a Library tile's play does, while a tap on the playing row leaves it playing.
+  - A drag by its handle moves the entry, as Drag reordering describes, rendering the rows it passes as the list scrolls, and a random pick joining the queue's end mid-drag leaves the drag going, as do the oldest rows dropping from its top to make room, the list scrolling so the rest stay where they were. Only a row the drag moves leaving the queue, or rows joining or leaving elsewhere, ends it without a move.
+- A right-click on a row, or a long press with a finger or a pen on its thumbnail or name, opens its menu at the pointer, as a Library tile's does, through the shared context menu.
+  - It acts on the selection when the row is selected, in queue order, and otherwise on that row alone, which shows the Library tile's 2 px orange ring while the menu is open, leaving the selection.
+  - On a row alone it starts with Select (`check_circle`), which starts selection with the row or adds it.
+  - Play next (`queue_play_next`) and Add to queue (`add_to_queue`) queue copies of the entries, right after the playing entry, or the entry last played with nothing playing, or at the queue's end, with the Library menus' popups, "Queued {n} files to play next." and "Added {n} files to the queue.".
+  - Both are disabled for more entries than the queue has room for, with the Library menus' reasons.
+  - Remove from queue (`remove_from_queue`) takes the entries out, never the playing one, and shows only while it would take one.
+  - The menu closes once its row leaves the queue, as when the oldest entries drop to make room.
+- Selection, by entry, since an item can be queued twice, works as the Library's does, through the shared `src/selection/selection.ts`:
+  - The row's check shows faded while a mouse is over the row, on a device that can hover, bright with the pointer on it, on every row while selecting, and orange when selected, its tooltip "Select" or "Deselect".
+  - Clicking it, a Shift, Ctrl, or Cmd+click on a row, or Select in a row's menu starts selection.
+  - While selecting, a tap or click on a row, or a Ctrl or Cmd+click, adds or removes it rather than playing it, Shift+click adds every row from the last one chosen to the one clicked, and deselecting the last row ends selection.
+  - It lasts while the panel shows another tab or is closed, and ends on Clear selection, on Clear queue, and when its last entries leave the queue.
+- The bar at the tab's foot always shows "{n} / {queued} selected", both numbers grouped as the Library's count groups them, and at its right Queue actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, a pick, or the tab hiding.
+  - With a selection, its menu holds Play next, Add to queue, and Remove from queue for the selection, then Clear selection (`deselect`), then Clear queue (`clear_all`); with none, Clear queue alone; and last, always, Auto scroll, so Queue actions is never disabled.
+  - Clear queue removes every entry but the playing one, shown while that would change the queue, and while entries that haven't played would go, it asks first, "Clear the queue? {n} files that haven't played will be removed.", with a red Clear and Cancel.
 
 #### Logo and name
 

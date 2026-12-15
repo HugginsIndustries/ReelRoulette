@@ -60,7 +60,7 @@ export function sessionStream(start: PlaybackStart): PlaybackStream {
   return { streamUrl, delivery, encodesVideo };
 }
 
-/** The item a session's start answered, holding its session's stream, as the history keeps it. */
+/** The item a session's start answered, holding its session's stream, as the playing item holds it. */
 export function startedItem(start: PlaybackStart): PlayingItem & { stream: PlaybackStream } {
   return { ...start.item, stream: sessionStream(start) };
 }

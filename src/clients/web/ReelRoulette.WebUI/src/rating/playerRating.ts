@@ -26,7 +26,7 @@ export interface PlayerRating {
 }
 
 export interface PlayerRatingOptions {
-  store: Pick<AppStore, "current" | "pairingRequired">;
+  store: Pick<AppStore, "current" | "playingItemId" | "pairingRequired">;
   ratings: Pick<ItemRatings, "shown" | "set">;
   audio: Pick<AudioStage, "indicatorShown" | "hideIndicator">;
 }
@@ -60,7 +60,7 @@ export function createPlayerRating(options: PlayerRatingOptions): PlayerRating {
   }
 
   // Another item playing closes the popover, so a rating goes only to the item it was opened for.
-  store.current.subscribe(closePopover);
+  store.playingItemId.subscribe(closePopover);
   // The volume indicator shows where the popover does, so a volume change or M closes it and the two never show at once.
   effect(() => {
     if (audio.indicatorShown.value) untracked(closePopover);

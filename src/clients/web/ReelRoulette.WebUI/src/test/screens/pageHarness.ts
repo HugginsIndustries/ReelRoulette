@@ -11,13 +11,16 @@ import type { PanelLayout, PanelTab } from "../../panel/panelLayout";
 import { renderApp } from "../../shell";
 import type { ProfileState } from "../../profiles/profileModel";
 import { createAppServices, type AppServices } from "../../state/appServices";
-import type { KeptFilter } from "../../state/appStore";
+import type { KeptFilter, PlaybackItem } from "../../state/appStore";
+import { STARTING_QUEUE_LIMIT } from "../../state/playQueue";
+import type { components } from "../../types/openapi.generated";
 import { mergeValues, sameValues, type KeptValues, type ProfileValuesKind } from "../../state/profileValues";
 import type { RuntimeConfig } from "../../types/runtimeConfig";
 import { App } from "../../ui/App";
 import { createFakePresets, type FakePreset, type FakePresets } from "../fakePresetServer";
 import { enterProfile, MAIN_PROFILE, profileList, profileState } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
+import { testItemResponse } from "../contractFixtures";
 import { sessionAnswer } from "../sessionAnswer";
 import { VERSION_ANSWER } from "../versionAnswer";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
@@ -90,6 +93,9 @@ export const EMPTY_CYCLE = { picked: 0, eligible: 0, remaining: 0 };
  * the last 10% of a video, is where a video's play counts.
  */
 export const RESUME_SETTINGS = { enabled: true, startWindowPercent: 5, endWindowPercent: 10, minimumLengthMinutes: 5, retentionDays: 365 };
+
+/** The playback settings the fake server answers, at the server's defaults. */
+export const PLAYBACK_SETTINGS = { maxConcurrentVideoEncodes: 2, maxQueueSize: STARTING_QUEUE_LIMIT };
 
 /**
  * What each profile keeps, by its id. Every fake server in a test reads and writes it, as a page that loads again, or
@@ -191,6 +197,21 @@ function profileStateReply(call: FetchCall): Response | null {
   return action === "state" ? json(answeredState(state)) : status(200);
 }
 
+/** A playing item's fixture as the library's reads answer it. */
+function libraryItemOf(item: { itemId: string } & Partial<PlaybackItem>): components["schemas"]["LibraryProjectionItem"] {
+  return testItemResponse({
+    id: item.itemId,
+    ...(item.id ? { fullPath: item.id } : {}),
+    ...(item.fileName ? { fileName: item.fileName } : {}),
+    ...(item.title ? { title: item.title } : {}),
+    mediaType: item.mediaType === "photo" ? 1 : 0,
+    ...(item.durationSeconds != null ? { durationSeconds: item.durationSeconds } : {}),
+    isFavorite: item.isFavorite === true,
+    isBlacklisted: item.isBlacklisted === true,
+    ...(item.rating != null ? { rating: item.rating } : {})
+  });
+}
+
 /**
  * Answers the page's requests by method and path. Unknown routes answer 404. `POST /api/playback/sessions` answers by
  * its item: with what `onSession` says for it, or with a direct session for an item a random pick answered with or
@@ -215,6 +236,7 @@ export class FakeServer {
     this.on("POST", "/api/random/cycle", () => json(EMPTY_CYCLE));
     this.on("POST", "/api/random/reset", () => status(204));
     this.on("GET", "/api/resume/settings", () => json(RESUME_SETTINGS));
+    this.on("GET", "/api/playback/settings", () => json(PLAYBACK_SETTINGS));
     this.on("POST", "/api/playback/sessions", (call) => {
       const itemId = String(call.body?.itemId ?? "");
       const reply = this.sessionReplies.get(itemId);
@@ -223,6 +245,15 @@ export class FakeServer {
       }
       const item = this.sessionItems.get(itemId);
       return item ? sessionAnswer(item) : json({ error: "Item not found", code: "play_item_not_found" }, 404);
+    });
+    // The items read answers the items the server can start a session for, once each, in the order first named.
+    this.on("POST", "/api/library/items", (call) => {
+      const named = new Set<string>((call.body as { itemIds?: string[] } | undefined)?.itemIds ?? []);
+      const items = [...named].flatMap((itemId) => {
+        const item = this.sessionItems.get(itemId);
+        return item ? [libraryItemOf(item)] : [];
+      });
+      return json({ items });
     });
   }
 
@@ -293,7 +324,7 @@ export class FakeServer {
     return status(404);
   };
 
-  /** Starts a direct session for each of these items, answering it with the item, as for a history step or a tile. */
+  /** Starts a direct session for each of these items, answering it with the item, as for a queue step or a tile. */
   startsSessionsFor(...items: Array<{ itemId: string }>): this {
     for (const item of items) {
       this.sessionItems.set(item.itemId, item);
@@ -1567,6 +1598,15 @@ export async function pageReady(server: FakeServer): Promise<void> {
       throw new Error("The page hasn't found the server ready.");
     }
   });
+}
+
+/** The event stream a page opened last, as a page mounted with services opens once it connects. */
+export function latestStream(): FakeEventSource {
+  const stream = createdSources.at(-1);
+  if (!stream) {
+    throw new Error("The page has not opened an event stream.");
+  }
+  return stream;
 }
 
 /** Lets pending fetch replies and the renders they cause finish. */

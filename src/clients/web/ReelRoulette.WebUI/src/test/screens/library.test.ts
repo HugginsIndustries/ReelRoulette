@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, clearQuestion, clearedText } from "../../library/bulkActions";
+import { HttpStatusError, requestFailure } from "../../api/serverRequest";
+import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, clearQuestion, clearedText, QUEUE_FAILED } from "../../library/bulkActions";
+import { QUEUE_ACTIONS } from "../../queue/queueActions";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +11,8 @@ import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { MIXED } from "../../info/infoModel";
 import { NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
 import { METADATA_FIELDS, NO_METADATA } from "../../library/itemMetadata";
-import { NOTHING_SELECTED_REASON } from "../../library/librarySelection";
+import { NOTHING_SELECTED_REASON } from "../../selection/selection";
+import { MENU_RING_CLASS } from "../../ui/menuModel";
 import { readLayout } from "../../panel/panelLayout";
 import { countText } from "../../text/countText";
 import { NOTHING_SELECTED_TEXT, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
@@ -207,6 +210,16 @@ function serveLibrary(server: FakeServer, items: LibraryRow[]): FakeLibrary {
     return json({ ids: asked ? ids.filter((id) => asked.has(id)) : ids });
   });
   server.on("GET", "/api/sources", () => json(library.sources));
+  // As the server does: the named items in the library, once each, in the Library's order when a sort is asked for, or
+  // else in the order each was first named.
+  server.on("POST", "/api/library/items", (call) => {
+    const named = [...new Set<string>(call.body?.itemIds ?? [])];
+    const byId = new Map(library.items.map((item) => [String(item.id), item]));
+    const items = call.body?.sortMode
+      ? library.items.filter((item) => named.includes(String(item.id)))
+      : named.flatMap((id) => byId.get(id) ?? []);
+    return json({ items });
+  });
   // As the server does: how many of the named items are in the library, and how many of them are in each state.
   server.on("POST", "/api/library/item-summary", (call) => {
     const asked = new Set<string>(call.body?.itemIds ?? []);
@@ -2104,14 +2117,14 @@ function barButton(name: "Select all" | "Clear selection" | "Selection actions")
 
 /** The bar's parts, leaving out the menu's items: each button's name, or the count's text. */
 function barParts(): string[] {
-  return Array.from(selectionBar()!.querySelectorAll("button, .library-selection-count"))
+  return Array.from(selectionBar()!.querySelectorAll("button, .selection-count"))
     .filter((part) => !part.closest(".menu"))
     .map((part) => (part instanceof HTMLButtonElement ? part.getAttribute("aria-label") ?? "" : part.textContent ?? ""));
 }
 
 /** The selection bar's count, such as "1 / 3 selected". */
 function selectedCountText(): string {
-  return selectionBar()!.querySelector(".library-selection-count")!.textContent ?? "";
+  return selectionBar()!.querySelector(".selection-count")!.textContent ?? "";
 }
 
 function selectionMenu(): HTMLElement {
@@ -2165,7 +2178,7 @@ describe("selection", () => {
     const { server } = await mountLibrary(libraryItems(3));
     await openLibrary();
     expect(selectionBar()).toBeNull();
-    expect(["item-1", "item-2", "item-3"].map((id) => currentStyle(check(id)).display)).toEqual(["none", "none", "none"]);
+    expect(["item-1", "item-2", "item-3"].map((id) => currentStyle(check(id)).visibility)).toEqual(["hidden", "hidden", "hidden"]);
     expect(check("item-2").title).toBe("Select");
 
     await click(check("item-2").firstElementChild!);
@@ -2174,7 +2187,7 @@ describe("selection", () => {
     expect(selecting()).toBe(true);
     expect(selectedTiles()).toEqual(["item-2"]);
     expect(check("item-2").title).toBe("Deselect");
-    expect(["item-1", "item-2", "item-3"].map((id) => currentStyle(check(id)).display)).toEqual(["flex", "flex", "flex"]);
+    expect(["item-1", "item-2", "item-3"].map((id) => currentStyle(check(id)).visibility)).toEqual(["visible", "visible", "visible"]);
     const [unselected, selected] = [currentStyle(check("item-1")), currentStyle(check("item-2"))];
     expect(selected.opacity).not.toBe(unselected.opacity);
     expect(selected.color).toBe(currentStyle(document.documentElement).getPropertyValue("--huggins-orange").trim());
@@ -2206,10 +2219,10 @@ describe("selection", () => {
   it("shows the check icon, and restyles the check and the thumbnail, on hover only where the device can hover", () => {
     const css = stylesheetText();
     const hover = mediaBlocks(css, "(hover: hover)").join("\n").replace(/\s+/g, " ");
-    expect(hover).toContain(".library-grid-tile:hover .library-grid-tile-check { display: flex; }");
-    expect(hover).toContain(".library-grid-tile-check:hover {");
+    expect(hover).toContain(".select-host:hover .select-check { visibility: visible; }");
+    expect(hover).toContain(".select-check:hover {");
     expect(hover).toContain(".library-grid-tile:hover .library-grid-tile-media {");
-    expect(outsideMedia(css, "(hover: hover)")).not.toMatch(/library-grid-tile[\w-]*:hover/);
+    expect(outsideMedia(css, "(hover: hover)")).not.toMatch(/(library-grid-tile|select)[\w-]*:hover/);
   });
 
   it("keeps a thumbnail from being dragged, so a long press opens its tile's menu rather than lifting the picture", () => {
@@ -2567,6 +2580,8 @@ describe("bulk actions", () => {
     expect(menuItems().every((button) => !button.disabled)).toBe(true);
     expect(menuLabels(selectionMenu())).toEqual(
       new Set([
+        "Play next",
+        "Add to queue",
         "Add to favorites",
         "Remove from favorites",
         "Add to blacklist",
@@ -3610,12 +3625,80 @@ describe("kept sources", () => {
   });
 });
 
+describe("queueing from the Library", () => {
+  const mediaUrl = (index: number) => `${API_BASE_URL}/api/media/item-${index}?token=t`;
+
+  function mountQueueable(setup: (server: FakeServer) => void = () => {}): Promise<LibraryPage> {
+    return mountLibrary(libraryItems(3), (server) => {
+      server.startsSessionsFor(playResponse(1), playResponse(2), playResponse(3));
+      setup(server);
+    });
+  }
+
+  it("a tile's Play next and Add to queue queue its item without playing it, and Next then plays them in turn", async () => {
+    const { server } = await mountQueueable();
+    await openLibrary();
+    await click(tile("item-1")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(1)));
+
+    for (const [itemId, label] of [["item-3", "Add to queue"], ["item-2", "Play next"]] as const) {
+      rightClick(tile(itemId)!);
+      await flush();
+      await click(menuItemIn(contextMenuShown()!, label));
+    }
+    expect([video().src, server.sessionStarts("item-2"), server.sessionStarts("item-3")]).toEqual([mediaUrl(1), [], []]);
+    expect(popupsShown()).toContain(QUEUE_ACTIONS.find((action) => action.where === "next")!.done(countText(1, "file")));
+    expect(server.requests("POST", "/api/library/items")).toEqual([]);
+
+    await click(document.getElementById("next-btn")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(2)));
+    await click(document.getElementById("next-btn")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(3)));
+  });
+
+  it("a selection joins in the Library's order, which Play then plays from with nothing playing", async () => {
+    const { server } = await mountQueueable();
+    await openLibrary();
+    await click(check("item-3"));
+    await click(tile("item-1")!);
+
+    await pickAction("Add to queue");
+    await flush();
+    expect(server.requests("POST", "/api/library/items").map((call) => call.body)).toEqual([
+      { itemIds: ["item-3", "item-1"], sortMode: "Name", sortDescending: false }
+    ]);
+    expect(popupsShown()).toContain(QUEUE_ACTIONS.find((action) => action.where === "end")!.done(countText(2, "file")));
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
+
+    await click(document.getElementById("play-btn")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(1)));
+    await click(document.getElementById("next-btn")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(3)));
+  });
+
+  it("a read that fails shows its failure in the notice and queues nothing", async () => {
+    const reason = "The library is busy.";
+    const { server } = await mountQueueable((server) => server.on("POST", "/api/library/items", () => json({ error: reason }, 503)));
+    await openLibrary();
+    await click(check("item-2"));
+    await click(tile("item-1")!);
+
+    await pickAction("Play next");
+    await waitFor(() => expect(openNotices()).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, reason)).text]));
+    await closeNotices();
+    await click(document.getElementById("next-btn")!);
+    // With nothing queued, Next picks at random.
+    await waitFor(() => expect(server.requests("POST", "/api/random")).toHaveLength(1));
+    expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
+  });
+});
+
 describe("a tile's menu", () => {
   const MENU_WIDTH = 240;
   const MENU_HEIGHT = 300;
 
   function ringed(itemId: string): boolean {
-    return tile(itemId)!.classList.contains("is-menu-target");
+    return tile(itemId)!.classList.contains(MENU_RING_CLASS);
   }
 
   it("opens at a mouse's right-click in place of the browser's menu, in the fullscreen stage, with the tile ringed and the items that apply to it", async () => {
@@ -3634,11 +3717,11 @@ describe("a tile's menu", () => {
     expect([currentStyle(host).position, currentStyle(host).zIndex]).toEqual(["fixed", "1500"]);
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(
-      new Set(["Select", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Copy title", "Copy name", "Copy path", "Delete file…"])
+      new Set(["Select", "Play next", "Add to queue", "Remove from favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Copy title", "Copy name", "Copy path", "Delete file…"])
     );
     expect([menuItemIn(menu, "Clear playback stats…").disabled, menuItemIn(menu, "Clear playback stats…").title]).toEqual([true, CLEAR_PLAYBACK_STATS.nothingReason]);
     expect(ringed("item-1")).toBe(true);
-    expect(stylesheetText()).toMatch(/\.library-grid-tile\.is-menu-target::after \{[^}]*border:/);
+    expect(stylesheetText()).toMatch(/\.menu-ring::after \{[^}]*border:/);
     // Its items come from the loaded tile, so it asks the server nothing.
     expect(server.requests("POST", "/api/library/item-summary")).toEqual([]);
     // A right-click on the menu opens nothing more.
@@ -3811,7 +3894,7 @@ describe("a tile's menu", () => {
     await flush();
     expect(server.requests("POST", "/api/library/item-summary").map((call) => call.body)).toEqual([{ itemIds: ids }]);
     expect(menuLabels(contextMenuShown()!)).toEqual(
-      new Set(["Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Delete files…"])
+      new Set(["Play next", "Add to queue", "Add to favorites", "Add to blacklist", "Rate…", "Edit tags…", "Edit metadata…", "Show info", "Clear playback stats…", "Clear resume points…", "Delete files…"])
     );
     expect(menuItemIn(contextMenuShown()!, "Clear playback stats…").title).toBe(CLEAR_PLAYBACK_STATS.nothingReason);
   });
@@ -3922,6 +4005,8 @@ describe("a menu on one item's file", () => {
 
     expect(await selectionActions()).toEqual(
       new Set([
+        "Play next",
+        "Add to queue",
         "Add to favorites",
         "Remove from favorites",
         "Add to blacklist",

@@ -254,10 +254,10 @@ describe("panel button", () => {
 });
 
 describe("tabs", () => {
-  it("are Library, Tags, Info, Filter, Randomization, and Settings, each with a tooltip and an accessible name", async () => {
+  it("are Library, Queue, Tags, Info, Filter, Randomization, and Settings, each with a tooltip and an accessible name", async () => {
     await mount();
     const tabs = within(tabRow()).getAllByRole("tab", { hidden: true });
-    const names = new Set(["Library", "Tags", "Info", "Filter", "Randomization", "Settings"]);
+    const names = new Set(["Library", "Queue", "Tags", "Info", "Filter", "Randomization", "Settings"]);
 
     expect(new Set(tabs.map((button) => button.getAttribute("aria-label")))).toEqual(names);
     expect(new Set(tabs.map((button) => button.title))).toEqual(names);
@@ -509,13 +509,13 @@ describe("two panels", () => {
     keepPanelLayout(twoSided(["library", "info"], (layout) => showTab(showTab(layout, "tags"), "library")));
     await mount();
     expect([stage().dataset.panelMode, shownPanels()]).toEqual(["split", [["left", "library"], ["right", "tags"]]]);
-    expect([rowOf(shownFrame("left")), rowOf(shownFrame("right"))]).toEqual([["Library", "Info"], ["Tags", "Filter", "Randomization", "Settings"]]);
+    expect([rowOf(shownFrame("left")), rowOf(shownFrame("right"))]).toEqual([["Library", "Info"], ["Queue", "Tags", "Filter", "Randomization", "Settings"]]);
 
     setViewport({ width: 1199, height: 900 });
     await settle();
     // The merged panel shows the tab shown last, on its own side, the right.
     expect([stage().dataset.panelMode, shownPanels()]).toEqual(["merged", [["right", "library"]]]);
-    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Info", "|", "Tags", "Filter", "Randomization", "Settings"]);
+    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Info", "|", "Queue", "Tags", "Filter", "Randomization", "Settings"]);
 
     setViewport({ width: 1400, height: 900 });
     await settle();
@@ -526,7 +526,7 @@ describe("two panels", () => {
     setViewport({ width: 1000, height: 900 });
     await mount();
     await click(panelButton());
-    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Tags", "Info", "Filter", "Randomization", "Settings"]);
+    expect(rowOf(shownFrame("right"))).toEqual(["Library", "Queue", "Tags", "Info", "Filter", "Randomization", "Settings"]);
   });
 
   it("keep each tab's page element through merging, splitting, and swapping sides, so no page renders again", async () => {
@@ -747,21 +747,21 @@ describe("dragging", () => {
       keepPanelLayout(showTab(firstLayout(), "tags"));
       await mount();
       layOut();
-      // Info's center, at 1,106 px, passes Filter's midpoint, at 1,154 px.
-      await drag(tabButton("info"), { x: 1160, y: 38 }, pointerType);
-      expect(panels()).toEqual([["right", "library", "tags*", "filter", "info", "randomization", "settings"]]);
-      expect(keptPanelLayout()?.right.tabs).toEqual(["library", "tags", "filter", "info", "randomization", "settings"]);
+      // Info's center, at 1,154 px, passes Filter's midpoint, at 1,202 px.
+      await drag(tabButton("info"), { x: 1208, y: 38 }, pointerType);
+      expect(panels()).toEqual([["right", "library", "queue", "tags*", "filter", "info", "randomization", "settings"]]);
+      expect(keptPanelLayout()?.right.tabs).toEqual(["library", "queue", "tags", "filter", "info", "randomization", "settings"]);
     });
 
     it(`moves a tab dragged by ${pointerType} onto the other panel's row there, where it shows`, async () => {
-      keepPanelLayout(twoSided(["library", "info"], toggleAll));
+      keepPanelLayout(twoSided(["library", "info"], (layout) => showTab(toggleAll(layout), "tags")));
       await mount();
       layOut();
       // Between Library, centered at 30 px, and Info, at 78 px.
       await drag(tabButton("tags"), { x: 60, y: 38 }, pointerType);
       expect(panels()).toEqual([
         ["left", "library", "tags*", "info"],
-        ["right", "filter*", "randomization", "settings"]
+        ["right", "queue", "filter*", "randomization", "settings"]
       ]);
       // Its page shows in the left panel, the only one it has.
       const pages = document.querySelectorAll<HTMLElement>("#panel-page-tags");
@@ -776,13 +776,13 @@ describe("dragging", () => {
     press(tabButton("library"), { x: 1120, y: 38 });
     const ghost = () => document.querySelector<HTMLElement>(".panel-tab-ghost");
     expect([ghost()?.classList.contains("is-lifted"), tabButton("library").classList.contains("is-drag-source")]).toEqual([false, true]);
-    expect([tabButton("tags").style.transform, tabButton("info").style.transform, tabButton("filter").style.transform]).toEqual(["translateX(-48px)", "translateX(-48px)", ""]);
+    expect([tabButton("queue").style.transform, tabButton("tags").style.transform, tabButton("info").style.transform]).toEqual(["translateX(-48px)", "translateX(-48px)", ""]);
     expect(tabButton("library").closest(".panel-tablist")!.classList.contains("slides")).toBe(true);
     fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 1120, clientY: 300 });
     expect(ghost()?.classList.contains("is-lifted")).toBe(true);
     await drop(tabButton("library"), { x: 1120, y: 300 });
     expect([ghost(), tabButton("library").classList.contains("is-drag-source"), tabButton("tags").style.transform]).toEqual([null, false, ""]);
-    expect(panels()).toEqual([["right", "library", "tags*", "info", "filter", "randomization", "settings"]]);
+    expect(panels()).toEqual([["right", "library", "queue", "tags*", "info", "filter", "randomization", "settings"]]);
   });
 
   it("slides nothing with reduced motion", async () => {
@@ -802,7 +802,7 @@ describe("dragging", () => {
     press(tabButton("library"), { x: 1160, y: 38 }, "touch");
     fireEvent.pointerCancel(document, { pointerId: 1, pointerType: "touch" });
     await settle();
-    expect(panels()).toEqual([["right", "library", "tags*", "info", "filter", "randomization", "settings"]]);
+    expect(panels()).toEqual([["right", "library", "queue", "tags*", "info", "filter", "randomization", "settings"]]);
     expect([document.querySelector(".panel-tab-ghost"), tabButton("info").style.transform]).toEqual([null, ""]);
   });
 
@@ -813,7 +813,7 @@ describe("dragging", () => {
     const at = centerOf(tabButton("filter"));
     fireEvent.pointerDown(tabButton("filter"), { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: at.x, clientY: at.y });
     await drop(tabButton("filter"), at, "touch");
-    expect(panels()).toEqual([["right", "library", "tags", "info", "filter*", "randomization", "settings"]]);
+    expect(panels()).toEqual([["right", "library", "queue", "tags", "info", "filter*", "randomization", "settings"]]);
   });
 
   it("opens a panel on the other side with a tab dropped over the place that panel will take, outlined there, and hides a panel whose last tab is dragged out", async () => {
@@ -829,12 +829,12 @@ describe("dragging", () => {
     await drop(tabButton("settings"), { x: 300, y: 300 });
     expect(panels()).toEqual([
       ["left", "settings*"],
-      ["right", "library", "tags*", "info", "filter", "randomization"]
+      ["right", "library", "queue", "tags*", "info", "filter", "randomization"]
     ]);
     expect(outline()).toBeNull();
 
     await drag(tabButton("settings"), { x: 1360, y: 38 });
-    expect(panels()).toEqual([["right", "library", "tags", "info", "filter", "randomization", "settings*"]]);
+    expect(panels()).toEqual([["right", "library", "queue", "tags", "info", "filter", "randomization", "settings*"]]);
   });
 
   it("outlines a panel a tab opens at the width it will open at beside the panel it leaves, only while a drop there opens it", async () => {
@@ -872,11 +872,11 @@ describe("dragging", () => {
     expect(document.querySelector<HTMLElement>(".panel-tab-divider")!.hidden).toBe(false);
     await drop(tabButton("library"), { x: 980, y: 38 });
     expect(keptPanelLayout()?.left.tabs).toEqual(["library"]);
-    expect(panels()).toEqual([["right", "library*", "|", "tags", "info", "filter", "randomization", "settings"]]);
+    expect(panels()).toEqual([["right", "library*", "|", "queue", "tags", "info", "filter", "randomization", "settings"]]);
 
-    // Tags, centered at 1,063 px after the divider, dropped on Library's right half goes after it on the left.
+    // Tags, centered at 1,111 px after the divider and Queue, dropped on Library's right half goes after it on the left.
     await drag(tabButton("tags"), { x: 1015, y: 38 });
-    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs]).toEqual([["library", "tags"], ["info", "filter", "randomization", "settings"]]);
+    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs]).toEqual([["library", "tags"], ["queue", "info", "filter", "randomization", "settings"]]);
   });
 
   it("swaps a panel dragged by its grip past the player's middle with the panel there, outlined in its place, and leaves it short of the middle", async () => {
@@ -895,7 +895,7 @@ describe("dragging", () => {
     expect([outline()!.hidden, outline()!.style.left, outline()!.style.width]).toEqual([false, "980px", "420px"]);
     await drop(grip("left"), { x: 900, y: 300 });
     expect(panels()).toEqual([
-      ["left", "tags*", "filter", "randomization", "settings"],
+      ["left", "queue*", "tags", "filter", "randomization", "settings"],
       ["right", "library*", "info"]
     ]);
     expect(outline()).toBeNull();
@@ -914,10 +914,10 @@ describe("dragging", () => {
     // Library dragged across the divider to the row's end leaves every tab in one group, which the panel keeps on its
     // side, the left, rather than moving.
     await drag(tabButton("library"), { x: 400, y: 38 });
-    expect([keptPanelLayout()?.left.tabs.length, keptPanelLayout()?.right.tabs, panels()[0]![0]]).toEqual([6, [], "left"]);
+    expect([keptPanelLayout()?.left.tabs.length, keptPanelLayout()?.right.tabs, panels()[0]![0]]).toEqual([7, [], "left"]);
     // With every tab on one side, the sides swap, so the panel is on the right beside the player too.
     await drag(grip(), { x: 900, y: 300 });
-    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs.length, panels()[0]![0]]).toEqual([[], 6, "right"]);
+    expect([keptPanelLayout()?.left.tabs, keptPanelLayout()?.right.tabs.length, panels()[0]![0]]).toEqual([[], 7, "right"]);
   });
 });
 

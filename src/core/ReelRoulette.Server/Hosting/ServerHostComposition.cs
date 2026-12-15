@@ -282,6 +282,8 @@ public static class ServerHostComposition
 
         app.MapPost("/api/library/item", ReadLibraryItem);
 
+        app.MapPost("/api/library/items", ReadLibraryItems);
+
         app.MapPost("/api/library/query", QueryLibrary);
 
         app.MapPost("/api/library/query-ids", QueryLibraryIds);
@@ -774,9 +776,17 @@ public static class ServerHostComposition
 
     internal static IResult GetPlaybackSettings(CoreSettingsService settings) => Results.Ok(settings.GetPlaybackSettings());
 
-    /// <summary>Saves the playback settings sent, clamped, and returns the stored snapshot. A new limit applies at once.</summary>
-    internal static IResult UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request, CoreSettingsService settings) =>
-        Results.Ok(settings.UpdatePlaybackSettings(request));
+    /// <summary>Saves the playback settings, publishing <c>playbackSettingsChanged</c> when the save changes them.</summary>
+    internal static IResult UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request, CoreSettingsService settings, ServerStateService state)
+    {
+        var (saved, changed) = settings.UpdatePlaybackSettings(request);
+        if (changed)
+        {
+            state.PublishExternal(PlaybackSettingsChangedPayload.EventType, new PlaybackSettingsChangedPayload { Settings = saved });
+        }
+
+        return Results.Ok(saved);
+    }
 
     internal static IResult GetPresets(LibraryPresetService presets)
     {
@@ -1623,21 +1633,38 @@ public static class ServerHostComposition
         ResumePositionService resume,
         LibraryProfileService profiles)
     {
-        var outcome = operations.QueryLibrary(
-            request,
-            items =>
-            {
-                refresh.EnrichListedItems(items);
-                posters.EnrichListedItems(items);
-                resume.EnrichListedItems(items);
-            },
-            profiles.ResolveView(request?.ProfileId));
+        var outcome = operations.QueryLibrary(request, items => EnrichListedItems(items, refresh, posters, resume), profiles.ResolveView(request?.ProfileId));
         if (!outcome.Accepted || outcome.Body == null)
         {
             return Results.BadRequest(new { error = outcome.Error ?? "Invalid library query" });
         }
 
         return Results.Json(outcome.Body);
+    }
+
+    /// <summary>
+    /// The named items the library lists, in the Library's sort or the order named, each with its thumbnail's, its
+    /// poster's, and its resume fields, as the library query's.
+    /// </summary>
+    internal static IResult ReadLibraryItems(
+        LibraryItemsRequest? request,
+        LibraryOperationsService operations,
+        RefreshPipelineService refresh,
+        MoviePosterStore posters,
+        ResumePositionService resume)
+    {
+        var outcome = operations.ReadLibraryItems(request, items => EnrichListedItems(items, refresh, posters, resume));
+        return !outcome.Accepted || outcome.Body == null
+            ? Results.BadRequest(new { error = outcome.Error ?? "Invalid library items read" })
+            : Results.Json(outcome.Body);
+    }
+
+    /// <summary>Adds the thumbnail's, the poster's, and the resume fields to listed items, as the library's reads answer them.</summary>
+    private static void EnrichListedItems(JsonArray items, RefreshPipelineService refresh, MoviePosterStore posters, ResumePositionService resume)
+    {
+        refresh.EnrichListedItems(items);
+        posters.EnrichListedItems(items);
+        resume.EnrichListedItems(items);
     }
 
     /// <summary>The library's stats, with totals over the sources of the profile the query names.</summary>

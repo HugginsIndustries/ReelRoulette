@@ -35,10 +35,10 @@
   /* The side panel and its icons. */
   --surface: #111111;
   --surface-border: #333333;
-  /* A selected library tile is this grey around its inset thumbnail, and a disc of this color behind its check icon
-     shows the check mark. */
+  /* A selected library tile is this grey around its inset thumbnail, and a disc of this color behind a selected check
+     icon shows the check mark. */
   --tile-selected-bg: #333333;
-  --tile-check-disc: #000000;
+  --select-check-disc: #000000;
   --icon: #ffffff;
   /* Every other row of a list of rows, such as the Info tab's, so a line reads across at a glance. */
   --row-shade: rgba(255, 255, 255, 0.06);
@@ -78,7 +78,7 @@ html.theme-light {
   --surface: #f4f5f8;
   --surface-border: #c5cad3;
   --tile-selected-bg: #e0e3e8;
-  --tile-check-disc: #ffffff;
+  --select-check-disc: #ffffff;
   --icon: #333333;
   --row-shade: rgba(0, 0, 0, 0.05);
   --dev: #a000b8;
@@ -357,6 +357,19 @@ html.theme-light .app-dialog {
 .dialog-spacer {
   flex: 1;
 }
+/* A link inside a sentence, such as a dialog's text naming where a setting is: a button that reads as part of the text. */
+.text-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--huggins-orange);
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .text-link:hover { color: var(--huggins-orange-hover); }
+}
 
 /* The app's menu: actions in groups with a rule between them, each with its icon at its left in the item's color, one
    look for every menu. Its container places it. */
@@ -403,6 +416,14 @@ html.theme-light .app-dialog {
 .menu-danger {
   color: var(--error);
 }
+/* An option's check sits at the item's right, and keeps its place while the option is off. */
+.menu-check {
+  margin-left: auto;
+  visibility: hidden;
+}
+.menu-item.is-checked .menu-check {
+  visibility: visible;
+}
 .menu-rule {
   border: 0;
   border-top: 1px solid var(--surface-border);
@@ -423,6 +444,83 @@ html.theme-light .app-dialog {
 /* A surface with a menu, which a long press opens, shows no callout of the browser's own, such as Safari's image menu. */
 .menu-surface {
   -webkit-touch-callout: none;
+}
+/* What a menu acts on alone, in a list that can select, such as a Library tile or a Queue row, rather than on the
+   selection: an orange ring inside its edge while the menu is open. The selected ones' own checks show what a menu on
+   the selection reaches. Its element is positioned. */
+.menu-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--huggins-orange);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+/* Selection's check, as Google Photos does it: one icon, a white circle with a check mark, on what a list can select,
+   such as a Library tile or a Queue row, which places it. It shows faded with the pointer over what holds it
+   (`.select-host`) and on every one while selecting (inside `.is-selecting`), bright with the pointer on it, and filled
+   orange when selected. Hidden, it keeps its room. A soft drop shadow keeps it readable on a bright thumbnail; selected,
+   the shadow is drawn around the mark as a whole, so none of it falls inside the check mark, and a disc behind the icon
+   shows the check mark black inside the orange circle, whatever is behind it, and white in the light theme. */
+.select-check {
+  display: flex;
+  visibility: hidden;
+  border-radius: 50%;
+  color: #fff;
+  opacity: 0.6;
+  transition: opacity 0.1s;
+}
+.select-check .material-symbol-icon {
+  font-size: 26px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
+}
+@media (hover: hover) {
+  .select-host:hover .select-check {
+    visibility: visible;
+  }
+  .select-check:hover {
+    opacity: 1;
+  }
+}
+.is-selecting .select-check {
+  visibility: visible;
+}
+.select-check.is-selected {
+  visibility: visible;
+  opacity: 1;
+  color: var(--huggins-orange);
+  background: radial-gradient(circle closest-side, var(--select-check-disc) 0 76%, transparent 80%);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
+}
+.select-check.is-selected .material-symbol-icon.is-filled {
+  filter: none;
+}
+
+/* A selection bar, at the foot of a list that can select: how many are selected at its left, and at its right a menu
+   button, whose menu opens above the bar. */
+.selection-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.selection-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selection-actions {
+  position: relative;
+  flex: 0 0 auto;
+}
+.selection-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
 }
 
 /* Icon-only buttons in the panel's tabs and Auto Tag. */
@@ -1819,6 +1917,69 @@ body.sorting * {
   cursor: grabbing !important;
 }
 
+/* The Queue tab: its list renders only the rows near its viewport, each placed after the rows before it, with the
+   selection bar at the tab's foot. A row's thumbnail is 72 px wide and as tall as its picture's shape makes it, from 40 to 96 px, which
+   the row sets, showing the whole picture with bars on two sides where the shapes differ. Played rows are dimmed and
+   the playing one's name is orange. */
+.queue-tab {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+}
+.queue-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.queue-rows { position: relative; }
+.queue-empty { margin: 0; color: var(--muted-fg); }
+.queue-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--surface);
+}
+.queue-row-play {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.queue-thumb {
+  flex: 0 0 auto;
+  width: 72px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+.queue-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; -webkit-user-drag: none; }
+.queue-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-row.is-played .queue-thumb,
+.queue-row.is-played .queue-name { opacity: 0.5; }
+.queue-row.is-playing .queue-name { color: var(--huggins-orange); font-weight: 700; }
+.queue-row.is-dragging { z-index: 5; background: var(--surface-raised); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+/* The selection check sits at the row's right, in a 44 px slot, as wide as an icon button. */
+.queue-row .select-check { flex: 0 0 auto; margin: 0 9px; }
+
 /* The Library tab. Its controls and the Filters and Random lines share one height. */
 .library-overlay {
   --library-line-height: 32px;
@@ -1928,59 +2089,21 @@ body.sorting * {
 .library-grid-tile:active .library-grid-tile-media {
   opacity: 0.72;
 }
-/* Selection, as Google Photos does it: one icon, a white circle with a check mark, at the tile's top left. It shows
-   faded with the pointer over a tile and on every tile while selecting, bright with the pointer on it, and filled
-   orange on a selected tile, which is grey around its inset thumbnail. */
-.library-grid-tile-check {
+/* The selection check sits at the tile's top left. */
+.library-grid-tile .select-check {
   position: absolute;
   top: 4px;
   left: 4px;
   z-index: 2;
-  display: none;
-  border-radius: 50%;
-  color: #fff;
-  opacity: 0.6;
-  transition: opacity 0.1s;
-}
-.library-grid-tile-check .material-symbol-icon {
-  font-size: 26px;
-}
-@media (hover: hover) {
-  .library-grid-tile:hover .library-grid-tile-check {
-    display: flex;
-  }
-  .library-grid-tile-check:hover {
-    opacity: 1;
-  }
-}
-.library-overlay.is-selecting .library-grid-tile-check {
-  display: flex;
 }
 /* A selected tile is grey around its thumbnail, inset 8 px on every side with 4 px corners, whose image covers the inset
-   as it covers the tile (object-fit: cover). A disc behind the selected icon shows its check mark black inside the
-   orange circle, whatever the thumbnail behind it, and white in the light theme. */
+   as it covers the tile (object-fit: cover). */
 .library-grid-tile.is-selected {
   background: var(--tile-selected-bg);
 }
 .library-grid-tile.is-selected .library-grid-tile-media {
   inset: 8px;
   border-radius: 4px;
-}
-.library-grid-tile.is-selected .library-grid-tile-check {
-  display: flex;
-  opacity: 1;
-  color: var(--huggins-orange);
-  background: radial-gradient(circle closest-side, var(--tile-check-disc) 0 76%, transparent 80%);
-}
-/* The tile a menu acts on alone, rather than on the selection: an orange ring inside its edge while the menu is open.
-   The selected tiles' own marks show what a menu on the selection reaches. */
-.library-grid-tile.is-menu-target::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--huggins-orange);
-  border-radius: 4px;
-  pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .library-grid-tile-media {
@@ -2002,15 +2125,9 @@ body.sorting * {
   object-fit: cover;
   -webkit-user-drag: none;
 }
-/* The tiles' icons are filled, with a soft drop shadow so they stay readable on bright thumbnails. Selected, the check
-   icon's shadow is drawn around the mark as a whole, its disc and the circle together, so none of it falls inside the
-   check mark, which would grey a white one. */
-.library-grid-tile .material-symbol-icon.is-filled,
-.library-grid-tile.is-selected .library-grid-tile-check {
+/* The tiles' icons are filled, with a soft drop shadow so they stay readable on bright thumbnails. */
+.library-grid-tile .material-symbol-icon.is-filled {
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
-}
-.library-grid-tile.is-selected .library-grid-tile-check .material-symbol-icon.is-filled {
-  filter: none;
 }
 .library-grid-tile-badge {
   position: absolute;
@@ -2086,31 +2203,7 @@ body.sorting * {
   font-size: 1rem;
   line-height: 1.5;
 }
-/* While selecting, below the grid: Select all, Clear selection, the count, and Selection actions at the far end, whose
-   menu opens above it, over the grid. */
-.library-selection-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.library-selection-count {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.library-selection-actions {
-  position: relative;
-  flex: 0 0 auto;
-}
-.library-selection-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-}
+
 /* Rate…: the Info tab's stars, centered, with the rating they choose under them. */
 .rate-dialog .rating {
   margin: 6px auto 0;
@@ -2390,10 +2483,20 @@ html.theme-light .panel {
   touch-action: none;
   -webkit-touch-callout: none;
 }
+/* Every tab row, a panel's beside the player, the merged panel's with its divider, and the overlay's, keeps its tabs
+   44 px wide, or 40 px on a short screen, narrowing them toward 36 px only while the row is too narrow for them all, as
+   a 360 px panel's is. Each tab's width is set, not only its flex basis, since a row sizes its tab list from its tabs'
+   widths, and a basis alone would leave the list as narrow as their minimums. */
 .panel-tablist {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+.panel-tab {
+  width: 44px;
+  flex: 0 1 auto;
+  min-width: 36px;
 }
 /* A dot marks the Filter, Tags, and Info tabs, the player's panel buttons, the Filter tab's Apply, the Tags tab's Save,
    and the Info tab's metadata editor's Save while they hold unsaved changes. */
@@ -2702,7 +2805,6 @@ body.short-screen .panel-tabs {
 body.short-screen .panel-tab {
   width: 40px;
   height: 40px;
-  min-width: 40px;
   min-height: 40px;
 }
 /* The selected tab's underline keeps its place under the lower tab row. */
@@ -2712,7 +2814,8 @@ body.short-screen .panel-tab[aria-selected="true"]::after {
 body.short-screen .library-overlay,
 body.short-screen .preset-tab,
 body.short-screen .tag-editor,
-body.short-screen .info-tab {
+body.short-screen .info-tab,
+body.short-screen .queue-tab {
   padding: 6px 10px;
   gap: 6px;
 }
@@ -2761,12 +2864,12 @@ body.short-screen .dialog-body {
 }
 
 /* The element a context menu acts on is tinted while the menu is open, as a pointer tints a menu's item, with 4 px
-   corners unless it has its own shape, as a popup, a tag, and an API events box do. A library tile keeps its ring
-   instead. It comes last, so it shows over an element's own shadow, such as a green or orange tag's ring. */
-.is-menu-target:not(.library-grid-tile) {
+   corners unless it has its own shape, as a popup, a tag, and an API events box do. One its menu rings instead isn't
+   tinted, which also gives the rule the weight to show over a tag's own ring. It comes last, so it shows over an element's own shadow, such as a green or orange tag's ring. */
+.is-menu-target:not(.menu-ring) {
   box-shadow: inset 0 0 0 100vmax rgba(127, 127, 127, 0.16);
 }
-.is-menu-target:not(.toast, .tag-chip, .info-tag, .library-grid-tile, .logbox) {
+.is-menu-target:not(.toast, .tag-chip, .info-tag, .logbox) {
   border-radius: 4px;
 }
 

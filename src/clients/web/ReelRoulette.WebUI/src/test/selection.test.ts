@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSelection } from "../selection/selection";
+import { createSelection, formatSelectionCount } from "../selection/selection";
 
 const ORDER = ["a", "b", "c", "d", "e", "f"];
 
@@ -97,5 +97,13 @@ describe("selection", () => {
     expect([selection.active.value, selection.count.value]).toEqual([false, 0]);
     selection.addRange("e", ORDER);
     expect(selection.ids()).toEqual(["e"]);
+  });
+});
+
+describe("formatSelectionCount", () => {
+  it("reads the count as selected / total with grouped numbers, or only the selected while no total is known", () => {
+    expect(formatSelectionCount(15, 615)).toBe("15 / 615 selected");
+    expect(formatSelectionCount(1234, 49466)).toBe(`${(1234).toLocaleString()} / ${(49466).toLocaleString()} selected`);
+    expect(formatSelectionCount(3, null)).toBe("3 selected");
   });
 });

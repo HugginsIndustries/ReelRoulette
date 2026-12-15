@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { unauthorizedLogText } from "../api/serverRequest";
+import { HttpStatusError, requestFailure, unauthorizedLogText } from "../api/serverRequest";
 import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
-import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, type BulkTarget, type ClearAction, type InfoTarget } from "../library/bulkActions";
+import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, QUEUE_FAILED, type BulkTarget, type ClearAction, type InfoTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
 import { createLibrary, GRID_ZOOM_FIGURES_STAY_MS } from "../library/library";
 import { LIBRARY_LOAD_TIMEOUT_MESSAGE } from "../library/libraryOverlayModel";
 import type { LibraryGridController, LibraryGridCoverage, LibraryGridOptions } from "../library/libraryGridController";
-import type { NotifyRequest } from "../notifications/notifications";
+import { ITEMS_POPUP_KEY, type NotifyRequest } from "../notifications/notifications";
 import type { PlaybackHints } from "../playback/playbackHints";
 import { SESSION_START_TIMEOUT_MS, startPlaybackSession } from "../playback/playbackSessions";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
+import { QUEUE_ACTIONS } from "../queue/queueActions";
+import { createQueueFull, QUEUE_FULL, roomReason } from "../queue/queueFull";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
+import { playbackItemOf, STARTING_QUEUE_LIMIT, type QueuedItem } from "../state/playQueue";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createDeviceStore, type DeviceStorage } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
@@ -19,6 +22,7 @@ import { NO_LIBRARY_PLAY_NOTICE, noLibraryText } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
 import { createSourceList } from "../state/sourceList";
 import { createTagCatalog } from "../tags/tagCatalog";
+import { countText } from "../text/countText";
 import { createCopyText } from "../ui/copyText";
 import { createContextMenu } from "../ui/menuModel";
 import { enterProfile, LOADED_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
@@ -47,6 +51,11 @@ const PLAYED: PlayingItem = {
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** `count` files to queue, as many as the queue holds unless given, none of them a test library's items. */
+function fullQueue(count = STARTING_QUEUE_LIMIT): QueuedItem[] {
+  return Array.from({ length: count }, (_, index) => ({ item: playbackItemOf({ ...PLAYED, itemId: `queued-${index}` }), thumbnailVersion: null }));
 }
 
 function libraryItems(count: number, overrides: Partial<components["schemas"]["LibraryProjectionItem"]> = {}) {
@@ -232,6 +241,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   const showInfo = vi.fn((_target: InfoTarget) => {});
   /** The Info tab's Edit metadata…, which points its selected file at the items, ready to edit. */
   const editMetadata = vi.fn(async (_target: InfoTarget) => {});
+  const queueFull = createQueueFull({ store, relay: () => {} });
   const service = createLibrary({
     config: { apiBaseUrl: "http://server/", sseUrl: "http://server/api/events" },
     store,
@@ -242,6 +252,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     player,
     dialogs,
     notifications,
+    queueFull,
     controlAccess: { ensure: () => Promise.resolve(true) },
     fileLocation: createFileLocation({
       api,
@@ -268,6 +279,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   service.attach();
   return {
     library: service,
+    queueFull,
     contextMenu,
     editTags,
     showInfo,
@@ -854,15 +866,30 @@ describe("play", () => {
     await settle();
     expect([loads.length, t.sessionStarts("item-1")]).toEqual([3, []]);
     enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "playback.playBehavior": "jump" } }));
-    t.store.history.value = [{ ...PLAYED, itemId: "item-9" }, { ...PLAYED, itemId: "item-8" }];
-    t.store.historyIndex.value = 0;
+    t.store.restoreQueue(
+      ["item-9", "item-8"].map((itemId) => ({ item: playbackItemOf({ ...PLAYED, itemId }), thumbnailVersion: null })),
+      0
+    );
     loads.at(-1)!({ loaded: true });
     await settle();
     expect(t.sessionStarts("item-1")).toHaveLength(1);
-    expect(t.store.history.value.map((item) => item.itemId)).toEqual(["item-9", "item-8", PLAYED.itemId]);
+    expect(t.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-9", "item-8", PLAYED.itemId]);
   });
 
-  it("joins history, closes the panel as the overlay, and then plays as a library choice", async () => {
+  it("keeps what its loaded tile read of its thumbnail in its entry", async () => {
+    const t = setup();
+    t.fakeLibrary.items = libraryItems(3, { hasThumbnail: true, thumbnailVersion: "v7" });
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
+    t.emit("serverReady");
+    await settle();
+    t.showTab();
+
+    await t.library.clickTile("item-1", PLAIN);
+
+    expect(t.store.queue.peek()[0]).toMatchObject({ thumbnailVersion: "v7", hasThumbnail: true });
+  });
+
+  it("joins the queue, closes the panel as the overlay, and then plays as a library choice", async () => {
     const t = setup();
     t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
     t.showTab();
@@ -871,11 +898,22 @@ describe("play", () => {
 
     expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.playCalls).toEqual(["current=item-1 closeIfOverlay=1 origin=library"]);
-    expect(t.store.history.peek()).toHaveLength(1);
+    expect(t.store.queue.peek()).toHaveLength(1);
     expect(t.relayed.filter((line) => line.startsWith("playback="))).toEqual([
       "playback=library-play-start attempt=0 hasCurrent=false",
       "playback=library-play-success attempt=0 hasCurrent=true"
     ]);
+  });
+
+  it("a tile's play opens the Queue is full dialog in place of starting while the queue has no room", async () => {
+    const t = setup();
+    t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
+    t.showTab();
+    t.store.addToQueue(fullQueue());
+
+    await t.library.clickTile("item-1", PLAIN);
+
+    expect([t.queueFull.shown.value, t.sessionStarts("item-1"), t.store.queue.value.length]).toEqual([true, [], STARTING_QUEUE_LIMIT]);
   });
 
   it("ignores a play while one is loading", async () => {
@@ -1619,6 +1657,8 @@ describe("menus", () => {
     expect(t.contextMenu.view.peek()!.point).toEqual(POINT);
     expect(tileMenuItems(t)).toEqual([
       "Select",
+      "Play next",
+      "Add to queue",
       "Remove from favorites",
       "Add to blacklist",
       "Rate…",
@@ -1643,6 +1683,8 @@ describe("menus", () => {
     await t.library.openTileMenu("item-1", POINT);
     expect(tileMenuItems(t)).toEqual([
       "Select",
+      "Play next",
+      "Add to queue",
       "Add to favorites",
       "Add to blacklist",
       "Rate…",
@@ -1733,6 +1775,45 @@ describe("menus", () => {
     expect(t.panel.showTab.mock.calls).toEqual([["info"], ["info"], ["info"]]);
   });
 
+  it("disables Play next and Add to queue for more files than the queue has room for, saying how many fit, and reads none of a selection's items", async () => {
+    const t = await shown();
+    const queueing = (reason: string | null) => QUEUE_ACTIONS.map((action) => (reason ? `${action.label} (${reason})` : action.label));
+    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1));
+
+    await t.library.openTileMenu("item-3", POINT);
+    expect(tileMenuItems(t)!.slice(1, 3)).toEqual(queueing(null));
+    t.contextMenu.close();
+    t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
+    t.library.clickTile("item-2", { ...PLAIN, onCheck: true });
+    await t.library.toggleSelectionMenu();
+    expect(selectionMenuItems(t).slice(0, 2)).toEqual(queueing(roomReason(2, 1)));
+
+    t.store.addToQueue(fullQueue(1));
+    await t.library.toggleSelectionMenu();
+    await t.library.toggleSelectionMenu();
+    expect(selectionMenuItems(t).slice(0, 2)).toEqual(queueing(QUEUE_FULL));
+    await t.library.openTileMenu("item-3", POINT);
+    expect(tileMenuItems(t)!.slice(1, 3)).toEqual(queueing(QUEUE_FULL));
+    expect(t.requests("/api/library/items")).toEqual([]);
+  });
+
+  it("queues none of a selection's files once the queue has filled while they were read, opening the Queue is full dialog", async () => {
+    const t = await shown();
+    let answer!: () => void;
+    t.replies.set("/api/library/items", () => new Promise<Response>((resolve) => (answer = () => resolve(json({ items: libraryItems(2) })))));
+    t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
+    t.library.clickTile("item-2", { ...PLAIN, onCheck: true });
+    await t.library.toggleSelectionMenu();
+    t.library.selectionMenuGroups.peek().flat().find((item) => item.label === "Add to queue")!.onPick({} as HTMLElement);
+    await settle();
+
+    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1));
+    answer();
+    await settle();
+
+    expect([t.store.queue.value.length, t.queueFull.shown.value]).toEqual([STARTING_QUEUE_LIMIT - 1, true]);
+  });
+
   it("shows one menu at a time: a tile's menu closes the Selection actions menu, and that menu closes a tile's", async () => {
     const t = await shown();
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
@@ -1821,6 +1902,8 @@ describe("menus", () => {
     await opening;
     expect(t.library.selection.menuOpen.peek()).toBe(true);
     expect(selectionMenuItems(t)).toEqual([
+      "Play next",
+      "Add to queue",
       "Remove from favorites",
       "Add to blacklist",
       "Rate…",
@@ -1867,6 +1950,91 @@ describe("menus", () => {
     expect(t.requests("/api/library/item-summary")).toHaveLength(2);
   });
 
+  describe("Play next and Add to queue", () => {
+    /** The queue's item ids, each with its thumbnail's version and whether a library read said it has one. */
+    const queued = (t: Shown) => t.store.queue.peek().map((entry) => [entry.item.itemId, entry.thumbnailVersion, entry.hasThumbnail]);
+
+    /** Plays the first of `itemIds` with the rest queued after it, as the queue holds them. */
+    function playing(t: Shown, ...itemIds: string[]) {
+      t.store.restoreQueue(
+        itemIds.map((itemId) => ({ item: playbackItemOf({ ...PLAYED, itemId }), thumbnailVersion: null })),
+        0
+      );
+      t.store.playEntry(t.store.queue.peek()[0]!.key);
+      return t.store.current.peek();
+    }
+
+    function pickInSelectionMenu(t: Shown, label: string): void {
+      const item = t.library.selectionMenuGroups.peek().flat().find((candidate) => candidate.label === label)!;
+      t.library.selection.closeMenu();
+      item.onPick({} as HTMLElement);
+    }
+
+    const done = (where: "next" | "end", count: number) => ({
+      kind: "actions",
+      text: QUEUE_ACTIONS.find((action) => action.where === where)!.done(countText(count, "file")),
+      key: ITEMS_POPUP_KEY
+    });
+
+    it("put a tile's item from its loaded tile right after the playing entry, or at the queue's end, playing nothing", async () => {
+      const t = await shown(libraryItems(3, { hasThumbnail: true, thumbnailVersion: "v7" }));
+      const current = playing(t, "item-9", "item-8");
+
+      await t.library.openTileMenu("item-2", POINT);
+      await pick(t, "Play next");
+      await t.library.openTileMenu("item-3", POINT);
+      await pick(t, "Add to queue");
+
+      expect(queued(t)).toEqual([
+        ["item-9", null, undefined],
+        ["item-2", "v7", true],
+        ["item-8", null, undefined],
+        ["item-3", "v7", true]
+      ]);
+      expect(t.store.queue.peek()[1]!.item).toMatchObject({ id: "/media/item-2.mp4", fileName: "clip 2.mp4", mediaType: "video" });
+      expect([t.store.current.peek(), t.store.queueIndex.peek(), t.player.playCurrent.mock.calls]).toEqual([current, 0, []]);
+      expect(t.requests("/api/library/items")).toEqual([]);
+      expect(t.notified).toEqual([done("next", 1), done("end", 1)]);
+    });
+
+    it("put a selection past the loaded tiles in the Library's sort, read from the server", async () => {
+      const t = await selectedPastLoaded();
+      t.library.setSortMode("Duration");
+      await settle();
+      t.replies.set("/api/library/item-summary", () => json(ALL_FAVORITES));
+      // The server answers them in that sort, leaving out an item that has left the library.
+      t.replies.set("/api/library/items", () => json({ items: libraryItems(3).reverse() }));
+      playing(t, "item-9", "item-8");
+
+      for (const label of ["Play next", "Add to queue"]) {
+        await t.library.toggleSelectionMenu();
+        pickInSelectionMenu(t, label);
+        await settle();
+      }
+
+      const read = { itemIds: t.library.selection.ids(), sortMode: "Duration", sortDescending: true };
+      expect(t.requests("/api/library/items").map((request) => request.body)).toEqual([read, read]);
+      expect(queued(t).map(([itemId]) => itemId)).toEqual(["item-9", "item-3", "item-2", "item-1", "item-8", "item-3", "item-2", "item-1"]);
+      expect([t.store.current.peek()?.itemId, t.store.queueIndex.peek()]).toEqual(["item-9", 0]);
+      expect(t.notified.slice(-2)).toEqual([done("next", 3), done("end", 3)]);
+      expect(t.library.selection.count.peek()).toBe(250);
+    });
+
+    it("show a failed read in the notice and queue nothing", async () => {
+      const t = await selectedPastLoaded();
+      t.replies.set("/api/library/item-summary", () => json(ALL_FAVORITES));
+      t.replies.set("/api/library/items", () => json({ error: "The library is busy." }, 503));
+      const before = t.notified.length;
+
+      await t.library.toggleSelectionMenu();
+      pickInSelectionMenu(t, "Add to queue");
+      await settle();
+
+      expect(t.notices).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, "The library is busy.")).text]);
+      expect([t.store.queue.peek(), t.notified.length]).toEqual([[], before]);
+    });
+  });
+
   describe("Fetch from TMDB", () => {
     const MOVIES = { ...SOURCE_1, id: "source-movies", contents: "movies" as const };
     const MOVIES_OFF = { ...SOURCE_1, id: "source-off", isEnabled: false, contents: "movies" as const };
@@ -1904,6 +2072,8 @@ describe("menus", () => {
 
       expect(tileMenuItems(t)).toEqual([
         "Select",
+        "Play next",
+        "Add to queue",
         "Add to favorites",
         "Add to blacklist",
         "Rate…",
@@ -1940,14 +2110,14 @@ describe("menus", () => {
 
       await t.library.openTileMenu("movie", POINT);
       await pick(t, "Fetch from TMDB");
-      expect(t.notified.map((request) => [request.text, request.key])).toEqual([["Fetching 1 movie from TMDB…", "bulk"]]);
+      expect(t.notified.map((request) => [request.text, request.key])).toEqual([["Fetching 1 movie from TMDB…", ITEMS_POPUP_KEY]]);
 
       answer(json({ fetched: 1, changed: 1, failed: 0, problem: null }));
       await settle();
       expect(t.requests("/api/library/tmdb-fetch").map((request) => request.body)).toEqual([{ itemIds: ["movie"], clientId: "client-1" }]);
       expect(t.notified.map((request) => [request.text, request.key])).toEqual([
-        ["Fetching 1 movie from TMDB…", "bulk"],
-        ["Fetched 1 movie from TMDB.", "bulk"]
+        ["Fetching 1 movie from TMDB…", ITEMS_POPUP_KEY],
+        ["Fetched 1 movie from TMDB.", ITEMS_POPUP_KEY]
       ]);
       expect(t.notices).toEqual([]);
     });
@@ -2030,6 +2200,8 @@ describe("menus", () => {
     await t.library.toggleSelectionMenu();
     expect(t.library.selection.menuOpen.peek()).toBe(true);
     expect(selectionMenuItems(t)).toEqual([
+      "Play next",
+      "Add to queue",
       "Add to favorites",
       "Remove from favorites",
       "Add to blacklist",

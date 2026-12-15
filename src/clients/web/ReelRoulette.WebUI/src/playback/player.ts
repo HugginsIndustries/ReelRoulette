@@ -1,4 +1,4 @@
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 import {
   noAnswerFailure,
   noticeRequestFailure,
@@ -14,11 +14,13 @@ import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { playRefusalFailure } from "../library/libraryPlayModel";
 import { errorType, failureLine, playbackTraceLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
+import { QUEUE_FULL, type QueueFull } from "../queue/queueFull";
 import { createItemFlags } from "../rating/itemFlags";
 import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, PlaybackItem, PlaybackStream, PlayingItem } from "../state/appStore";
 import { playRefusalNotice } from "../state/lastingStates";
+import { stepTarget } from "../state/playQueue";
 import type { ServerConnection } from "../state/serverConnection";
 import type { AudioStage } from "./audioStage";
 import { createFrameClock, type FramedVideo } from "./frameStep";
@@ -185,7 +187,7 @@ export interface PlayOptions {
 }
 
 /**
- * Plays the current item and history, and runs the player's controls and autoplay. On a photo autoplay will advance,
+ * Plays the current item and the queue, and runs the player's controls and autoplay. On a photo autoplay will advance,
  * the scrub bar shows the photo's timer, which Play/Pause holds and resumes and the bar moves, until it ends.
  *
  * Autoplay advances a photo after Advance after, and a video at its end in Normal mode or after Advance after in Timer
@@ -199,8 +201,8 @@ export interface PlayOptions {
  * the start marker, or autoplay goes on, as at the video's end. Nothing keeps them: another item, or the same one played
  * again, starts without them, and turning Loop off clears them.
  *
- * Every play starts a fresh playback session, which gives it its stream, and never reuses one: a random pick, a history
- * step, a library choice, a reload's reopen, and each renewal after a failure. Failure recovery (`playbackRecovery.ts`)
+ * Every play starts a fresh playback session, which gives it its stream, and never reuses one: a random pick, a queue
+ * step or entry, a library choice, a reload's reopen, and each renewal after a failure. Failure recovery (`playbackRecovery.ts`)
  * decides what follows a failure: a video that had played gets a fresh session and plays on from where it was, unless
  * it failed again at the place it last recovered from, and anything else asks the server about the file. A file this browser can't play, or a missing one, reached by autoplay,
  * Next, Previous, or a random pick is skipped with a Skipped files popup, up to ten in a row, and any other failure
@@ -208,6 +210,13 @@ export interface PlayOptions {
  */
 export interface Player {
   readonly playButton: ReadonlySignal<PlayButtonView>;
+  /**
+   * Why the Next button is disabled, or null while it isn't: at the queue's end, where it would pick, a full queue takes
+   * no pick.
+   */
+  readonly nextReason: ReadonlySignal<string | null>;
+  /** Why the Random button is disabled, or null while it isn't: a full queue takes no pick. */
+  readonly randomReason: ReadonlySignal<string | null>;
   /**
    * Playback waits for the user, as Play shows: before anything plays, once the user or Auto-Pause pauses, at the end
    * of a video nothing plays on from, or when the browser won't play it. Not on a photo whose timer the bar doesn't
@@ -253,7 +262,7 @@ export interface Player {
    */
   takeOverVideo(video: VideoElement): void;
   /**
-   * Starts a session for a library choice, for `playCurrent` to play once it has joined the history. While the start is
+   * Starts a session for a library choice, for `playCurrent` to play once it has joined the queue. While the start is
    * on its way, the playing item plays on, and a failure of its media waits: it goes on once the start is refused or
    * unanswered, and is dropped once the choice plays, so the new session's start ending the playing item's stream never
    * starts a recovery.
@@ -270,23 +279,32 @@ export interface Player {
    */
   noteUserPlay(): void;
   /**
-   * Picks a new item, as Next does at the end of history and Random from anywhere in it, and puts it where Play
-   * behavior says: at the end with Jump, or right after the playing item with Insert. A press starts the count of files
-   * skipped in a row over, as Next, Previous, and the first Play do.
+   * Picks a new item, as Next does at the queue's end and Random from anywhere in it, and puts it where Play behavior
+   * says: at the end with Jump, or right after the playing entry with Insert. A press starts the count of files skipped
+   * in a row over, as Next, Previous, and the first Play do.
    */
   pickRandom(): Promise<void>;
   /**
-   * The play button: picks when nothing is playing, otherwise plays or pauses the video, or holds and resumes a
-   * photo's timer while the bar shows it.
+   * The play button: with nothing playing, does what Next does, otherwise plays or pauses the video, or holds and
+   * resumes a photo's timer while the bar shows it.
    */
   playOrPause(): void;
-  /** Steps forward in history, or picks at its end. */
+  /**
+   * Steps forward in the queue, as `AppStore.stepQueue` says, or picks at its end. With nothing playing, it plays the
+   * entry after the one last played.
+   */
   next(): void;
+  /** Steps back in the queue, or with nothing playing, plays the entry last played again. */
   previous(): void;
   /**
-   * Stop: puts the player back as a fresh page has it. The playing item stops as a new play stops the last one, without
-   * Loading… or a play recorded, the history empties, and a random pick or history step still waiting plays nothing.
-   * Nothing happens with nothing playing.
+   * Plays the queue's entry with `key` as a step through Next plays its entry, a play the user started. Returns false
+   * when the queue has no such entry, or while the server runs without a library, which shows its notice.
+   */
+  playEntry(key: number): boolean;
+  /**
+   * Stop: nothing plays, and the queue keeps its entries and the entry last played, so Play, Next, and Previous go on
+   * from there. The playing item stops as a new play stops the last one, without Loading… or a play recorded, and a
+   * random pick or queue step still waiting plays nothing. Nothing happens with nothing playing.
    */
   stop(): void;
   /**
@@ -302,11 +320,13 @@ export interface Player {
   settlePlace(): void;
   /**
    * A reload's reopen of `place`, with nothing playing: once the profile's values have loaded, starts a fresh session
-   * for the item, starts the history with it, and plays it from its position, or shows it paused there, going on with its
+   * for the item, plays it as the queue's entry that played when the reload's queue marks it there, or else adds it at
+   * the queue's end, and plays it from its position, or shows it paused there, going on with its
    * play: one that had counted counts no other, and one that hadn't counts as any play does.
    * One Auto-Pause held loads held by Auto-Pause while `autoPauseWants` says it wants playback paused as the media loads,
    * for Auto-Resume to play once the cover goes. An item that can't be reopened, refused, unanswered, or failing before its
-   * media plays, leaves the player empty, with a `last.log` line and no notice. A play the user starts first drops it.
+   * media plays, leaves nothing playing, keeping the queue, with a `last.log` line and no notice. A play the user starts
+   * first drops it.
    */
   reopen(place: PlayingPlace, autoPauseWants: () => boolean): Promise<void>;
   toggleLoop(): void;
@@ -357,7 +377,7 @@ export interface Player {
   endLoopMarkDrag(): void;
   /**
    * Auto-Pause: pauses the video, or holds a photo's timer, keeping the time it has left, and holds playback until
-   * `autoResume`, so an item that starts meanwhile, as a random pick or a history step answers or a file is skipped,
+   * `autoResume`, so an item that starts meanwhile, as a random pick or a queue step answers or a file is skipped,
    * starts paused. The user's own play or pause, or an item they start, hands playback back to them.
    */
   autoPause(): void;
@@ -388,13 +408,15 @@ export interface PlayerOptions {
   audio: Pick<AudioStage, "play" | "pause" | "pausing" | "cancelPause" | "setSilenced">;
   api: AppApi;
   connection: ServerConnection;
-  /** Loads the active profile's values, which a random pick and a history step wait for. */
+  /** Loads the active profile's values, which a random pick and a queue step wait for. */
   profileLoader: Pick<ProfileLoader, "ensureLoaded">;
   /**
    * The in-app dialogs, for a pick or play that fails, a favorite or blacklist the server doesn't take, and media that
    * can't play and isn't skipped.
    */
   dialogs: Pick<Dialogs, "notice">;
+  /** The queue's limit, which a pick checks first, opening the Queue is full dialog in place of a pick that won't fit. */
+  queueFull: Pick<QueueFull, "blocks">;
   /** The one-off messages: a favorite or blacklist change made here, or on another device, and a skipped file. */
   notifications: Pick<Notifications, "notify">;
   /** The ratings this device shows, which take the rating a play answer, or the read after a resync, gives the item. */
@@ -468,7 +490,7 @@ const HAVE_FUTURE_DATA = 3;
 const LOOP_WRAP_SECONDS = 1;
 
 export function createPlayer(options: PlayerOptions): Player {
-  const { store, audio, api, connection, profileLoader, dialogs, notifications, ratings, playingDetails } = options;
+  const { store, audio, api, connection, profileLoader, dialogs, queueFull, notifications, ratings, playingDetails } = options;
   const trace = createPlaybackTrace(store, api);
   const traceVideoEvent = createVideoEventTrace(trace);
   const canPlayType: CanPlayType = options.canPlayType ?? ((type) => document.createElement("video").canPlayType(type));
@@ -483,6 +505,11 @@ export function createPlayer(options: PlayerOptions): Player {
   );
 
   const playButton = signal<PlayButtonView>({ disabled: false, showsPause: false });
+  const randomReason = computed(() => (store.queueRoom.value < 1 ? QUEUE_FULL : null));
+  const nextReason = computed(() => {
+    const queue = { entries: store.queue.value, index: store.queueIndex.value };
+    return stepTarget(queue, 1, store.current.value !== null) === null ? randomReason.value : null;
+  });
   const paused = signal(true);
   const seekBar = signal<SeekBarView>({ disabled: true, label: "Seek" });
   const videoKey = signal(0);
@@ -547,7 +574,7 @@ export function createPlayer(options: PlayerOptions): Player {
   let attemptOrigin: AttemptOrigin = "forward";
   /** Files skipped in a row, which starts over when a file loads and when the user starts a play. */
   let skips = 0;
-  /** A random pick or a history step waits for its session, with nothing shown yet. */
+  /** A random pick or a queue step waits for its session, with nothing shown yet. */
   let sessionWaiting = false;
   /**
    * A library choice's session start is on its way, or went ahead and its play hasn't begun, so a failure of the playing
@@ -1069,7 +1096,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const play = playButton.peek();
     // The browser pauses a video at its end just before its `ended`, which repeats it or moves on, so that pause
     // doesn't wait for the user. Neither does the time between items, once an item starts and before its media shows,
-    // as while a history step waits for its fresh session.
+    // as while a queue step waits for its fresh session.
     const movesOn = videoShown() && elements!.video.ended && (stretching || hasLoopMarks(marks) || autoplayGoesOn());
     const betweenItems = !!store.current.peek() && !videoShown() && !photoShown();
     paused.value = !play.disabled && !play.showsPause && !movesOn && !betweenItems;
@@ -1237,7 +1264,7 @@ export function createPlayer(options: PlayerOptions): Player {
     store.playAttemptId.value += 1;
     const attemptId = store.playAttemptId.peek();
     attemptOrigin = origin;
-    // Every attempt waits for its media, a history step or a photo shown again too, until it plays, loads, or fails.
+    // Every attempt waits for its media, a queue step or a photo shown again too, until it plays, loads, or fails.
     store.loading.hold("media");
     trace("info", "start", { mediaType: item.mediaType });
     unload();
@@ -1494,21 +1521,35 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Steps through the history, forward or back, and plays the entry once a fresh session starts, counting its one play
-   * once enough of it has been watched, unless Don't record plays is on. Returns false at either end of the history.
-   * While the server runs without a library, it starts no session, so an entry plays with the stream it has, and nothing
-   * is recorded.
+   * Steps through the queue, forward or back, as `AppStore.stepQueue` says, and plays the entry it reaches. Returns false
+   * when there's no entry to step to. While the server runs without a library, no session can start, so it shows the
+   * notice a pick shows and moves nothing.
    */
-  function stepHistory(step: -1 | 1): boolean {
-    if (!store.stepHistory(step)) return false;
-    if (!elements) return true;
+  function stepQueue(step: -1 | 1): boolean {
+    const queue = { entries: store.queue.peek(), index: store.queueIndex.peek() };
+    if (stepTarget(queue, step, store.current.peek() !== null) === null) return false;
+    if (refusedWithoutLibrary()) return true;
+    store.stepQueue(step);
+    playEntered(step < 0 ? "back" : "forward");
+    return true;
+  }
+
+  /**
+   * Plays the queue's entry that just became the playing item once a fresh session starts, resuming a video where it
+   * was left, and counting its one play once enough of it has been watched, unless Don't record plays is on.
+   */
+  function playEntered(origin: AttemptOrigin): void {
+    if (!elements) return;
     const item = store.current.peek()!;
-    const attemptId = beginAttempt(item, step < 0 ? "back" : "forward");
-    if (store.noLibrary.peek() && item.stream) {
-      loadMedia(item, item.stream, attemptId);
-    } else {
-      playWithSession(item, attemptId, { resumes: true });
-    }
+    playWithSession(item, beginAttempt(item, origin), { resumes: true });
+  }
+
+  /** While the server runs without a library, nothing can play: a play shows the notice saying so, and does nothing else. */
+  function refusedWithoutLibrary(): boolean {
+    const refusal = playRefusalNotice(store);
+    if (!refusal) return false;
+    settleFailedMedia();
+    void dialogs.notice(refusal);
     return true;
   }
 
@@ -1615,10 +1656,10 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Plays an attempt that has no stream yet, a random pick or a history step, once a fresh session starts. It waits for
+   * Plays an attempt that has no stream yet, a random pick or a queue step, once a fresh session starts. It waits for
    * the profile's values, so its play counts as `recordsPlays` says once enough of it has been watched. The session's
-   * item becomes the entry's favorite, blacklist, and rating, so a change made while the entry wasn't playing shows, and
-   * with `resumes`, as for a history step, a video resumes where it was left, as a library play does.
+   * item becomes the playing item and its entry's, so a change made while the entry wasn't playing shows, and with
+   * `resumes`, as for a queue step, a video resumes where it was left, as a library play does.
    */
   function playWithSession(item: PlayingItem, attemptId: number, { resumes }: { resumes: boolean }): void {
     sessionWaiting = true;
@@ -1656,11 +1697,13 @@ export function createPlayer(options: PlayerOptions): Player {
       sessionStartFailed(attempt, answer, "session-start-failed");
       return;
     }
+    const answered: PlayingItem = { ...answer.start.item, stream: null };
+    store.takePlaying(answered);
     takeItemRead(item.itemId, answerRead(answer.start.item));
     if (resumes) {
       resumeFrom(answer.start.item);
     }
-    loadMedia(item, sessionStream(answer.start), attemptId);
+    loadMedia(answered, sessionStream(answer.start), attemptId);
   }
 
   /**
@@ -1733,7 +1776,7 @@ export function createPlayer(options: PlayerOptions): Player {
     }
     recovery.goOn();
     const fileName = playingFileName(store.current.peek()!);
-    const atOldest = attemptOrigin === "back" && store.historyIndex.peek() <= 0;
+    const atOldest = attemptOrigin === "back" && store.queueIndex.peek() <= 0;
     const chosen = attemptOrigin === "library" || attemptOrigin === "reopened";
     if (failure === "unreadable" || chosen || skips >= SKIP_LIMIT || atOldest) {
       stopOn(mediaFailureMessage(attempt.mediaType, failure, fileName));
@@ -1742,7 +1785,7 @@ export function createPlayer(options: PlayerOptions): Player {
     skips += 1;
     notifications.notify({ kind: "skips", text: skipText(failure), detail: fileName, key: "skip" });
     if (attemptOrigin === "back") {
-      stepHistory(-1);
+      stepQueue(-1);
     } else if (attemptOrigin === "inserted") {
       void pick("afterCurrent");
     } else {
@@ -1765,15 +1808,16 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Puts the player back as a fresh page has it, as Stop does: the playing item unloads, the player's own waits for
-   * Loading… end, the history empties, and Tap to play… shows. A library play still waiting holds Loading… until it
-   * answers, and plays.
+   * Leaves nothing playing, as Stop does: the playing item unloads, the player's own waits for Loading… end, the queue
+   * keeps its entries and the entry last played, which a random pick or queue step still waiting for its session isn't,
+   * and Tap to play… shows. A library play still waiting holds Loading… until it answers, and plays.
    */
   function empty(): void {
+    const waiting = sessionWaiting;
     unload();
     store.loading.release("media");
     store.loading.release("pick");
-    store.clearHistory();
+    store.stopPlaying(waiting);
     timeText.value = NO_TIME;
     elements!.emptyState.style.display = "";
     showPlayState();
@@ -1826,15 +1870,15 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Picks with the applied filter and the Randomization tab's options, once the page holds the profile's values, and
-   * puts the pick at the end of the history or, with `afterCurrent`, right after the playing item. Each answer brings
+   * puts the pick at the end of the queue or, with `afterCurrent`, right after the playing entry. Each answer brings
    * the profile's Shuffle cycle numbers. A pick that answers after the user started another play since it was last asked for, such as with Previous or a library
    * tile, is dropped, so the user's choice stands.
    */
   async function pick(placement: "end" | "afterCurrent" = "end"): Promise<void> {
-    const refusal = playRefusalNotice(store);
-    if (refusal) {
+    if (refusedWithoutLibrary()) return;
+    // A full queue takes no pick, so nothing is asked for, and the Queue is full dialog says why.
+    if (queueFull.blocks()) {
       settleFailedMedia();
-      void dialogs.notice(refusal);
       return;
     }
 
@@ -1889,15 +1933,15 @@ export function createPlayer(options: PlayerOptions): Player {
       }
 
       // The media holds Loading… before the pick lets go of it, so a pick and its media load are one loading period.
-      // A pick goes at the end of history, or right after the playing item, keeping every entry either way, wherever in
-      // it the press came from.
+      // A pick goes at the end of the queue, or right after the playing entry, wherever in it the press came from, keeping
+      // every entry either way, but the oldest played ones Drop oldest files automatically drops in a full queue.
       // Its session starts once it plays.
       const picked: PlayingItem = { ...outcome.item, stream: null };
       if (placement === "afterCurrent") {
-        store.insertHistory(picked);
+        store.playItem(picked, "next");
         play("inserted");
       } else {
-        store.appendHistory(picked);
+        store.playItem(picked, "end");
         play("forward");
       }
     } finally {
@@ -1917,9 +1961,9 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
-  /** Steps forward in history, or picks at its end, as autoplay, Next, and a skip forward do. */
+  /** Steps forward in the queue, or picks at its end, as autoplay, Next, and a skip forward do. */
   function advance(): void {
-    if (!stepHistory(1)) {
+    if (!stepQueue(1)) {
       void pick();
     }
   }
@@ -1983,6 +2027,8 @@ export function createPlayer(options: PlayerOptions): Player {
 
   return {
     playButton,
+    nextReason,
+    randomReason,
     paused,
     seekBar,
     videoKey,
@@ -2086,7 +2132,7 @@ export function createPlayer(options: PlayerOptions): Player {
     playOrPause() {
       if (!store.current.peek()) {
         userPressed();
-        void pick();
+        advance();
         return;
       }
       if (photoShown()) {
@@ -2122,17 +2168,26 @@ export function createPlayer(options: PlayerOptions): Player {
 
     previous() {
       userStarted();
-      // At the oldest entry, or with nothing playing, Previous starts nothing, so a pick waiting still plays.
-      if (stepHistory(-1)) {
+      // At the oldest entry, or before anything has played, Previous starts nothing, so a pick waiting still plays.
+      if (stepQueue(-1)) {
         userPlays += 1;
       }
+    },
+
+    playEntry(key) {
+      if (!store.queue.peek().some((entry) => entry.key === key)) return false;
+      userPressed();
+      if (refusedWithoutLibrary()) return false;
+      store.playEntry(key);
+      playEntered("forward");
+      return true;
     },
 
     stop() {
       if (!store.current.peek() || !elements) return;
       trace("info", "stop");
       // The user's own choice, which ends Auto-Pause's hold, and which a pick waiting since gives way to, as to a play
-      // they started. A history step waiting, or a failed item still recovering or asking about its file, finds nothing
+      // they started. A queue step waiting, or a failed item still recovering or asking about its file, finds nothing
       // playing and stops.
       userPressed();
       empty();
@@ -2152,7 +2207,7 @@ export function createPlayer(options: PlayerOptions): Player {
           counted: uncountedPlay === null
         };
       }
-      // A history step waiting for its media plays once it comes, and a reopen not yet at its place is still headed
+      // A queue step waiting for its media plays once it comes, and a reopen not yet at its place is still headed
       // there.
       return {
         itemId: item.itemId,
@@ -2195,7 +2250,16 @@ export function createPlayer(options: PlayerOptions): Player {
       }
       const item = startedItem(answer.start);
       trace("info", "reopen", { mediaType: item.mediaType });
-      store.appendHistory(item);
+      // The reload's queue marks the entry that played, which plays in its place.
+      const kept = store.queue.peek()[store.queueIndex.peek()];
+      if (kept?.item.itemId === item.itemId) {
+        batch(() => {
+          store.playEntry(kept.key);
+          store.takePlaying(item);
+        });
+      } else {
+        store.playItem(item, "end");
+      }
       const attemptId = beginAttempt(item, "reopened", { counted: place.counted });
       reopening = true;
       if (item.mediaType === "video" && place.position > 0) {

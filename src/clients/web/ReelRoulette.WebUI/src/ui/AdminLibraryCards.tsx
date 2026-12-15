@@ -10,6 +10,7 @@ import {
   parallelismProblem,
   playbackSettingsChanges,
   playbackValues,
+  queueLimitProblem,
   refreshIntervalProblem,
   refreshLine,
   refreshSettingsChanges,
@@ -467,18 +468,24 @@ export function ResumeCard({ cardRef }: { cardRef: CardRef }) {
 
 // ---- Playback ----
 
-type PlaybackField = "encodeLimit";
-const PLAYBACK_FIELDS: readonly PlaybackField[] = ["encodeLimit"];
-export const PLAYBACK_FIELD_NAMES: Record<PlaybackField, string> = { encodeLimit: "the videos encoded at once" };
-const NO_PLAYBACK_VALUES: PlaybackValues = { encodeLimit: "" };
+type PlaybackField = "encodeLimit" | "queueLimit";
+const PLAYBACK_FIELDS: readonly PlaybackField[] = ["encodeLimit", "queueLimit"];
+export const PLAYBACK_FIELD_NAMES: Record<PlaybackField, string> = { encodeLimit: "the videos encoded at once", queueLimit: "the max queue size" };
+const NO_PLAYBACK_VALUES: PlaybackValues = { encodeLimit: "", queueLimit: "" };
 
-/** Playback: how many videos the server encodes at once, for every device. */
+/** Max queue size's hint. */
+const QUEUE_LIMIT_HINT = "The most files the queue holds, on every device. A queue already past it keeps its files and takes no more until it's under, unless the \"Drop oldest files automatically\" setting makes room.";
+
+/** Playback: how many videos the server encodes at once, and the most files the queue holds, for every device. */
 export function PlaybackCard({ cardRef }: { cardRef: CardRef }) {
   const { admin } = useApp();
   const playback = admin.data.value.playback;
   const { values, edit, clear } = useSettingsEdits(playback ? playbackValues(playback) : null, NO_PLAYBACK_VALUES);
   const reveal = useMemo(() => createFieldReveal<PlaybackField>(), []);
-  const problems: Record<PlaybackField, FieldProblem | null> = { encodeLimit: encodeLimitProblem(values.encodeLimit) };
+  const problems: Record<PlaybackField, FieldProblem | null> = {
+    encodeLimit: encodeLimitProblem(values.encodeLimit),
+    queueLimit: queueLimitProblem(values.queueLimit)
+  };
   async function save(): Promise<void> {
     if (playback && (await admin.savePlaybackSettings(playbackSettingsChanges(playback, values)))) clear();
   }
@@ -498,6 +505,16 @@ export function PlaybackCard({ cardRef }: { cardRef: CardRef }) {
         value={values.encodeLimit}
         problem={problems.encodeLimit}
         onInput={(encodeLimit) => edit({ encodeLimit })}
+      />
+      <NumberSetting
+        id="admin-playback-queue-size"
+        label="Max queue size"
+        hint={QUEUE_LIMIT_HINT}
+        field="queueLimit"
+        reveal={reveal}
+        value={values.queueLimit}
+        problem={problems.queueLimit}
+        onInput={(queueLimit) => edit({ queueLimit })}
       />
       <SettingsSave id="admin-playback-save" fields={PLAYBACK_FIELDS} problems={problems} names={PLAYBACK_FIELD_NAMES} reveal={reveal} loaded={playback !== null} onSave={() => void save()} />
     </section>

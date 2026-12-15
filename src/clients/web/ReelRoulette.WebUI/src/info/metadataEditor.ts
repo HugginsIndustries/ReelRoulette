@@ -1,9 +1,8 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
-import { BULK_POPUP_KEY } from "../library/bulkActions";
 import { METADATA_FIELDS, type ItemMetadata, type MetadataField } from "../library/itemMetadata";
-import type { Notifications } from "../notifications/notifications";
+import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { countText } from "../text/countText";
@@ -135,7 +134,7 @@ export function createMetadataEditor(options: MetadataEditorOptions): MetadataEd
       api.postJson("/api/bulk/metadata", { itemIds: [...items.itemIds], metadata: edit, clientId })
     );
     if (answer) {
-      notifications.notify({ kind: "actions", text: `Saved the metadata of ${countText(answer.count, "item")}.`, key: BULK_POPUP_KEY });
+      notifications.notify({ kind: "actions", text: `Saved the metadata of ${countText(answer.count, "item")}.`, key: ITEMS_POPUP_KEY });
     }
     return answer !== null;
   }

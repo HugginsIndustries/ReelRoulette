@@ -1,0 +1,346 @@
+import { computed, signal, type ReadonlySignal } from "@preact/signals";
+import type { Dialogs } from "../dialogs/dialogs";
+import { shownName } from "../library/itemMetadata";
+import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
+import type { PanelHost } from "../panel/panelHost";
+import type { Player } from "../playback/player";
+import { queueActionItems, type QueueAction } from "./queueActions";
+import type { QueueFull } from "./queueFull";
+import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
+import type { AppStore } from "../state/appStore";
+import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import type { QueueEntry, QueuedItem, ThumbnailSize } from "../state/playQueue";
+import { countText } from "../text/countText";
+import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
+import type { WindowPoint } from "../ui/placement";
+
+/** A row's thumbnail's width, which its height follows by the picture's shape, between the least and the most height. */
+export const QUEUE_THUMBNAIL_WIDTH = 72;
+export const QUEUE_THUMBNAIL_MIN_HEIGHT = 40;
+export const QUEUE_THUMBNAIL_MAX_HEIGHT = 96;
+
+/** The room a row keeps above and below its thumbnail together. */
+const ROW_PADDING = 16;
+
+/** The shortest row's height, a row whose thumbnail is the least height, as one whose size isn't known is. */
+export const QUEUE_ROW_MIN_HEIGHT = QUEUE_THUMBNAIL_MIN_HEIGHT + ROW_PADDING;
+
+/**
+ * A thumbnail's height in its row: its width's share of the picture's shape, a whole number of pixels, at least the
+ * least height and at most the most, or the least height while its size isn't known. The whole picture shows within it.
+ */
+export function queueThumbnailHeight(size: ThumbnailSize | undefined): number {
+  if (!size) {
+    return QUEUE_THUMBNAIL_MIN_HEIGHT;
+  }
+  const height = Math.floor((QUEUE_THUMBNAIL_WIDTH * size.height) / size.width);
+  return Math.min(QUEUE_THUMBNAIL_MAX_HEIGHT, Math.max(QUEUE_THUMBNAIL_MIN_HEIGHT, height));
+}
+
+/** An entry that has played, the playing one, or one still to play. */
+export type QueueRowState = "played" | "playing" | "upcoming";
+
+/** One entry of the queue as its row shows it. */
+export interface QueueRow {
+  key: number;
+  itemId: string;
+  /** Its title, or else its file name without the extension. */
+  name: string;
+  thumbnailVersion: string | null;
+  /** Whether it has a thumbnail, when a library read said. */
+  hasThumbnail?: boolean;
+  thumbnailHeight: number;
+  /** The row's height, which its thumbnail's sets. */
+  height: number;
+  state: QueueRowState;
+}
+
+/** Where this device keeps Auto scroll. */
+const AUTO_SCROLL_KEY = "queue.autoScroll";
+
+/** Clear queue's question, when it would throw away `count` entries that haven't played. */
+export function clearQueueQuestion(count: number): string {
+  return count === 1
+    ? "Clear the queue? 1 file that hasn't played will be removed."
+    : `Clear the queue? ${countText(count, "file")} that haven't played will be removed.`;
+}
+
+/**
+ * The rows of `entries`, the queue's, with `index` the playing entry's, or with nothing playing, the entry last played's:
+ * the entries before it have played, and so has it while nothing plays.
+ */
+export function queueRows(entries: readonly QueueEntry[], index: number, playing: boolean): QueueRow[] {
+  return entries.map((entry, at) => {
+    const thumbnailHeight = queueThumbnailHeight(entry.thumbnailSize);
+    return {
+      key: entry.key,
+      itemId: entry.item.itemId,
+      name: shownName(entry.item.title, entry.item.fileName),
+      thumbnailVersion: entry.thumbnailVersion,
+      hasThumbnail: entry.hasThumbnail,
+      thumbnailHeight,
+      height: thumbnailHeight + ROW_PADDING,
+      state: at < index || (at === index && !playing) ? "played" : at === index ? "playing" : "upcoming"
+    };
+  });
+}
+
+/**
+ * Where the list, whose rows sit at `offsets`, opens scrolled to: the row before the playing one at its top, so the tab
+ * opens on the playing entry.
+ */
+export function openingScrollTop(offsets: readonly number[], index: number): number {
+  return offsets[Math.max(0, index - 1)] ?? 0;
+}
+
+/**
+ * Where the list, whose rows sit at `offsets`, the last being its whole height, scrolls to center the row at `index` in
+ * its visible `height`: the row's middle at the view's middle, as near as the list's ends let it.
+ */
+export function centeredScrollTop(offsets: readonly number[], index: number, height: number): number {
+  const top = offsets[index] ?? 0;
+  const bottom = offsets[index + 1] ?? top;
+  const end = offsets[offsets.length - 1] ?? 0;
+  return Math.max(0, Math.min(end - height, Math.round((top + bottom - height) / 2)));
+}
+
+/**
+ * The Queue tab: the queue's rows, and its edits, each applied at once, so it holds no unsaved changes.
+ * - A tap on a row plays it as the user's play, closing the overlay as a Library tile's play does, and a drag moves it.
+ * - Its rows are selected as Library tiles are, by entry, since an item can be queued twice, and a drag on a selected
+ *   row moves every selected row, as one block in their queue order. The selection lasts while the tab hides, and ends
+ *   when its last entries leave the queue.
+ * - A row's menu acts on the selection when the row is selected, and otherwise on the row alone, which shows the ring.
+ *   It closes once its row leaves the queue.
+ * - Queue actions' menu acts on the selection, clears it, and clears the queue, asking first when that would throw away
+ *   entries that haven't played, and turns Auto scroll on and off, so it always offers something.
+ * - Auto scroll, on until this device turns it off, centers the playing row as the playing entry changes and as the tab
+ *   opens, which the list does, as `centeredScrollTop` says.
+ * - Play next and Add to queue are disabled for more files than the queue has room for, as `roomReason` says.
+ */
+export interface QueueTab {
+  readonly rows: ReadonlySignal<QueueRow[]>;
+  /** The selected rows, by their entries' keys as text. */
+  readonly selection: Selection;
+  /** The row whose menu is open on it alone, which shows the ring, or null. */
+  readonly ringedKey: ReadonlySignal<number | null>;
+  readonly actionsOpen: ReadonlySignal<boolean>;
+  readonly actionsGroups: ReadonlySignal<MenuGroups>;
+  /** Counts each time the tab shows, so its list scrolls to the playing entry then. */
+  readonly opened: ReadonlySignal<number>;
+  /** Whether the tab shows, between `open` and `close`. */
+  readonly shown: ReadonlySignal<boolean>;
+  /** The playing entry's key, or null with nothing playing. */
+  readonly playingKey: ReadonlySignal<number | null>;
+  /** Auto scroll, kept on this device, on until turned off. Change it with `setAutoScroll`. */
+  readonly autoScroll: ReadonlySignal<boolean>;
+  setAutoScroll(on: boolean): void;
+  /** The index the list opens on: the playing entry's, or the entry last played's. */
+  openingIndex(): number;
+  open(): void;
+  /** The tab hides: its menus close, and the selection stays. */
+  close(): void;
+  /** A click on the row with `key`: it selects as `selectOnClick` says, and otherwise plays the row. */
+  click(key: number, click: SelectClick): void;
+  openRowMenu(key: number, point: WindowPoint): void;
+  toggleActions(): void;
+  closeActions(): void;
+  /**
+   * Clear queue: leaves only the playing entry, asking first when that would throw away entries that haven't played, and
+   * ends the selection. Returns whether it cleared.
+   */
+  clearQueue(): Promise<boolean>;
+  /** The rows that move with the row `key` when it's dragged: the selected ones, in queue order, when it's selected. */
+  group(key: string): readonly string[];
+  /** Moves the rows `moved` names, as one block in their queue order, to `to`, counted among the rows that stay. */
+  move(to: number, moved: readonly string[]): void;
+}
+
+export interface QueueTabOptions {
+  store: Pick<
+    AppStore,
+    "queue" | "queueIndex" | "queueRoom" | "current" | "playNext" | "addToQueue" | "removeFromQueue" | "moveInQueue" | "clearQueue"
+  >;
+  player: Pick<Player, "playEntry">;
+  /** The queue's limit, which copies check again as they join, since the room can change while their menu is open. */
+  queueFull: Pick<QueueFull, "blocks">;
+  dialogs: Pick<Dialogs, "confirm">;
+  panel: Pick<PanelHost, "closeIfOverlay">;
+  contextMenu: Pick<ContextMenu, "open" | "close">;
+  notifications: Pick<Notifications, "notify">;
+  device: Pick<DeviceStore, "read" | "write">;
+}
+
+export function createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device }: QueueTabOptions): QueueTab {
+  const rows = computed(() => queueRows(store.queue.value, store.queueIndex.value, store.current.value !== null));
+  const selection = createSelection();
+  const ringedKey = signal<number | null>(null);
+  const actionsOpen = signal(false);
+  const opened = signal(0);
+  const shown = signal(false);
+  const autoScroll = signal(device.read(AUTO_SCROLL_KEY, true, isBoolean));
+  const playing = computed(() => (store.current.value === null ? null : (store.queue.value[store.queueIndex.value]?.key ?? null)));
+  /** The row menu showing, by the key of the row it opened on, or null. */
+  let rowMenu: { key: number } | null = null;
+
+  /** The selected entries' keys, in queue order. */
+  function selectedKeys(): number[] {
+    return store.queue.peek().flatMap((entry) => (selection.has(String(entry.key)) ? [entry.key] : []));
+  }
+
+  /** Whether removing the entries `keys` would take any out, since the playing entry stays. */
+  function removes(keys: readonly number[]): boolean {
+    const playingNow = playing.peek();
+    return keys.some((key) => key !== playingNow);
+  }
+
+  /** Whether Clear queue would change the queue: it leaves only the playing entry. */
+  function clears(): boolean {
+    const count = store.queue.peek().length;
+    return count > 1 || (count === 1 && store.current.peek() === null);
+  }
+
+  /** Copies of the entries `keys`, in queue order, right after the playing entry or at the end, as `action` says. */
+  function queueCopies(action: QueueAction, keys: readonly number[]): void {
+    const wanted = new Set(keys);
+    const copies: QueuedItem[] = store.queue.peek().flatMap(({ key, ...copy }) => (wanted.has(key) ? [copy] : []));
+    if (queueFull.blocks(copies.length)) {
+      return;
+    }
+    if (action.where === "next") {
+      store.playNext(copies);
+    } else {
+      store.addToQueue(copies);
+    }
+    notifications.notify({ kind: "actions", text: action.done(countText(copies.length, "file")), key: ITEMS_POPUP_KEY });
+  }
+
+  /** What acts on the entries `keys`: copies of them played next or added at the end, and Remove from queue. */
+  function entryItems(keys: readonly number[]): MenuGroups {
+    const queueing = queueActionItems(keys.length, store.queueRoom.peek(), (action) => queueCopies(action, keys));
+    const removing: MenuItem[] = removes(keys)
+      ? [{ label: "Remove from queue", icon: "remove_from_queue", onPick: () => void store.removeFromQueue(keys) }]
+      : [];
+    return [queueing, removing];
+  }
+
+  async function clearQueue(): Promise<boolean> {
+    const unplayed = store.queue.peek().length - store.queueIndex.peek() - 1;
+    if (unplayed > 0 && !(await dialogs.confirm({ message: clearQueueQuestion(unplayed), confirmLabel: "Clear", danger: true }))) {
+      return false;
+    }
+    store.clearQueue();
+    selection.clear();
+    return true;
+  }
+
+  function setAutoScroll(on: boolean): void {
+    autoScroll.value = on;
+    device.write(AUTO_SCROLL_KEY, on);
+  }
+
+  const actionsGroups = computed<MenuGroups>(() => {
+    selection.version.value;
+    store.queue.value;
+    store.queueIndex.value;
+    store.queueRoom.value;
+    store.current.value;
+    const clearing: MenuItem[] = clears() ? [{ label: "Clear queue", icon: "clear_all", onPick: () => void clearQueue() }] : [];
+    const on = autoScroll.value;
+    const viewing: MenuItem[] = [{ label: "Auto scroll", icon: "vertical_align_center", checked: on, onPick: () => setAutoScroll(!on) }];
+    if (!selection.active.peek()) {
+      return [clearing, viewing];
+    }
+    const [queueing, removing] = entryItems(selectedKeys());
+    return [[...queueing!, ...removing!], [{ ...CLEAR_SELECTION, onPick: selection.clear }], clearing, viewing];
+  });
+
+  // The selection keeps only entries still queued, so it ends when its last entries leave.
+  store.queue.subscribe((queue) => {
+    const queued = new Set(queue.map((entry) => String(entry.key)));
+    selection.remove(selection.ids().filter((id) => !queued.has(id)));
+  });
+
+  // A row's menu closes once its row leaves the queue, as when the oldest entries drop to make room. One on the selection
+  // closes so too, since its row is one of the selected.
+  store.queue.subscribe((queue) => {
+    if (rowMenu && !queue.some((entry) => entry.key === rowMenu!.key)) {
+      contextMenu.close();
+    }
+  });
+
+  return {
+    rows,
+    selection,
+    ringedKey,
+    actionsOpen,
+    actionsGroups,
+    opened,
+    shown,
+    playingKey: playing,
+    autoScroll,
+    setAutoScroll,
+    openingIndex: () => Math.max(0, store.queueIndex.peek()),
+
+    open() {
+      shown.value = true;
+      opened.value++;
+    },
+
+    close() {
+      shown.value = false;
+      actionsOpen.value = false;
+      if (rowMenu) {
+        contextMenu.close();
+      }
+    },
+
+    click(key, click) {
+      const order = () => store.queue.peek().map((entry) => String(entry.key));
+      if (selectOnClick(selection, String(key), click, order)) {
+        return;
+      }
+      // A tap on the playing row leaves it playing.
+      if (key !== playing.peek() && player.playEntry(key)) {
+        panel.closeIfOverlay();
+      }
+    },
+
+    openRowMenu(key, point) {
+      const onSelection = selection.has(String(key));
+      const keys = onSelection ? selectedKeys() : [key];
+      const groups = entryItems(keys);
+      const shown = { key };
+      contextMenu.open({
+        point,
+        groups: onSelection ? groups : [[selectMenuItem(selection, String(key))], ...groups],
+        onClose() {
+          if (rowMenu === shown) {
+            rowMenu = null;
+            ringedKey.value = null;
+          }
+        }
+      });
+      rowMenu = shown;
+      ringedKey.value = onSelection ? null : key;
+    },
+
+    toggleActions() {
+      actionsOpen.value = !actionsOpen.peek();
+    },
+
+    closeActions() {
+      actionsOpen.value = false;
+    },
+
+    clearQueue,
+
+    group(key) {
+      return selection.has(key) ? selectedKeys().map(String) : [key];
+    },
+
+    move(to, moved) {
+      store.moveInQueue(moved.map(Number), to);
+    }
+  };
+}

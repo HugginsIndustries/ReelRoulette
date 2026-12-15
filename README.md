@@ -176,7 +176,7 @@ reel.example.com {
   - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
   - When ReelRoulette has been updated, the page reloads itself to load the new version, bringing back what was playing. While a reload would lose something, such as changes you haven't applied, an open dialog, or a save on its way, **ReelRoulette updated · Tap to reload** appears there instead, and the page reloads as soon as nothing would be lost. Tap it to reload at once.
 - **The panels** hold the tabs, one on each side of the player, on a screen at least 1,200 px wide.
-  - The six tabs are icons. They start in one panel on the right, in this order: **Library**, a window of tiles; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
+  - The seven tabs are icons. They start in one panel on the right, in this order: **Library**, a window of tiles; **Queue**, a list with a music note; **Tags**, a `#`; **Info**, an `i` in a circle; **Filter**, a funnel; **Randomization**, a die; and **Settings**, a gear.
   - Each panel opens and closes with its own button on the player, on its own side, and closes with its own **Close**.
   - On a wide screen a panel sits beside the player. Drag the bar between them to change its width. With two panels, widening one narrows the other once the player is at its narrowest.
   - Showing a tab, from a menu or a link, opens the panel that holds it and leaves the other panel as it is.
@@ -190,17 +190,23 @@ reel.example.com {
 ### Playing
 
 - **Random**, the dice button, plays something at random from the library, following your filters and randomization options.
-  - **Play behavior** in Settings decides whether the pick goes right after what's playing (**Insert**, at first) or at the end of your history (**Jump**).
-- **Previous** and **Next** step through your history. Next at its end picks something new at random.
+  - **Play behavior** in Settings decides whether the pick goes right after what's playing, ahead of anything queued (**Insert**, at first), or at the end of your queue (**Jump**).
+- **Previous** and **Next** step through your queue: what's played, what's playing, and what's queued after it. Next at its end picks something new at random, which joins the queue.
+  - **The Queue tab** lists your queue, opening on what's playing, with what's played dimmed. Tap a file to play it, or drag it by its handle to move it.
+  - Right-click a file in the queue, or long-press it, for its menu: **Play next** and **Add to queue** queue it again, right after what's playing or at the end, and **Remove from queue** takes it out.
+  - Select files in the queue as you do in the Library, with the check circle at a file's right, **Select** in its menu, or Ctrl-click or Shift-click. While you're selecting, tapping a file selects it instead of playing it, its menu acts on every selected file, and dragging one moves them all together.
+  - The bar at the tab's foot shows how many are selected, and its three dots hold the selection's actions, **Clear selection**, and **Clear queue**, which removes everything but what's playing, and asks first while files you haven't played would go.
+  - **Auto scroll**, also in the three dots, keeps what's playing in the middle of the list as each file starts, so you see what just played and what's coming; scroll freely in between. It's on at first, and each device keeps its own.
+  - The queue holds up to 999 files, or the **Max queue size** set in Admin. Once it's full, nothing more joins it, and what would add a file says so, until you clear the queue or remove files from it. Turn on **Drop oldest files automatically** in Settings' Playback section to have the oldest files you've played make room instead, so playback goes on.
   - On a touch screen, swipe right for previous and left for next.
 - **Play/Pause** pauses a video, or a photo's timer.
-- **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, leaving the player as it is when ReelRoulette opens. Your history starts over, and the next play picks at random.
+- **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, keeping your queue: Play, a tap, or Next plays what comes after the file you stopped, and Previous plays that file again.
 - **Resuming:** ReelRoulette remembers where you left each video, on every device. Playing it again from the library, or stepping back to it with Previous or Next, picks up there, on any device. A random pick starts from the beginning.
   - A video you watch to its last part counts as finished and starts from the beginning next time. A place in a video's first part isn't kept, and short videos keep none. The admin section's **Resume** card sets these, or turns resuming off.
   - A Library tile shows how far into a video you got with a thin bar along its bottom, filled orange up to where you left it over a dark gray track, as the time bar is.
   - **Clear resume points…** in the Library's menus makes videos start from the beginning again.
 - **Plays:** a video counts as played once you watch it to its last part, the part where it counts as finished, so a video you skip records no play. A photo counts once its **Advance after** time has run, with autoplay on or off.
-- Reloading the page brings back what was playing, at the same place, and the admin section if it was open. The browser may hold a video paused until you tap it. A new tab, or starting the installed app afresh, opens with nothing playing.
+- Reloading the page brings back your queue and what was playing, at the same place, and the admin section if it was open. Files that have left the library since drop out of the queue. The browser may hold a video paused until you tap it. A new tab, or starting the installed app afresh, opens with nothing playing.
 - Drag the **time bar** to move through a video. On a photo, it shows the photo's timer.
 - Double-tap the left or right half of the player to jump back or forward by the **Seek step**.
 - Change the volume with the volume slider, the scroll wheel over the player, or two fingers dragged up or down on it.
@@ -271,6 +277,7 @@ reel.example.com {
 - With a mouse, point at a tile to show its check circle at the top left, and click it, or Ctrl-click or Shift-click the tile, to start selecting. Shift-click selects a range.
 - On a touch screen, long-press a tile and choose **Select**. While you're selecting, tapping a tile adds it to the selection instead of playing it.
 - The selection bar shows how many are selected, with **Select all**, **Clear selection**, and a menu of actions for the selection, the three dots:
+  - **Play next** puts them right after what's playing, and **Add to queue** at the end of your queue, in the order the Library shows them, without playing them.
   - **Add to favorites**, **Remove from favorites**, **Add to blacklist**, and **Remove from blacklist**.
   - **Rate…** rates them all at once.
   - **Edit tags…** opens the Tags tab on them.
@@ -408,6 +415,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
 - **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished, clearing its place and counting its play, the shortest video that keeps one, and how many days a place is kept.
 - **Playback:** **Videos encoded at once**, how many videos ReelRoulette re-encodes at once for devices that can't play them as they are. Videos past it wait their turn to start. Lower it if playback stutters while several devices play.
+  - **Max queue size**, the most files the queue holds on every device, from 100 to 9,999. A queue already bigger than a size you lower it to keeps its files and takes no more until it's under, unless Drop oldest files automatically makes room.
 - **Duplicates:** **Scan** finds identical files, and the review lets you choose which copy to keep in each group. The copies you don't keep are deleted from disk, after asking you.
 - **Activity:** the **Log Viewer**, which shows the server's log with filters, the devices connected now, **Playback sessions**, what each device is playing and whether it's being converted or waiting its turn, and **API events**, the server's recent incoming and outgoing events.
 

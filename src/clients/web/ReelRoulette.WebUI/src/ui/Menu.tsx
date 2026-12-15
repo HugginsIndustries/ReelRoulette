@@ -1,7 +1,7 @@
 import { createPortal, Fragment, type RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { useApp } from "./appContext";
-import { MENU_TARGET_CLASS, type ContextMenuView, type MenuGroups } from "./menuModel";
+import { MENU_CHECKED_CLASS, MENU_TARGET_CLASS, type ContextMenuView, type MenuGroups, type MenuItem } from "./menuModel";
 import { placeAtPoint } from "./placement";
 
 export interface MenuProps {
@@ -15,9 +15,18 @@ export interface MenuProps {
   onClose: () => void;
 }
 
+/** A menu item's classes: red for a danger, and checked while its option is on. */
+function itemClass(item: MenuItem): string {
+  const classes = ["menu-item"];
+  if (item.danger) classes.push("menu-danger");
+  if (item.checked) classes.push(MENU_CHECKED_CLASS);
+  return classes.join(" ");
+}
+
 /**
- * The app's menu: a list of actions in groups, each with its icon at its left, one look for every menu. It renders
- * only the list, and its container places it.
+ * The app's menu: a list of actions in groups, each with its icon at its left, one look for every menu. An item for an
+ * option shows a check at its right while it's on, its place kept while it's off, so the menu's width never changes. It
+ * renders only the list, and its container places it.
  */
 export function Menu({ id, class: extraClass, hidden, groups, onClose }: MenuProps) {
   const shown = groups.filter((group) => group.length > 0);
@@ -30,7 +39,7 @@ export function Menu({ id, class: extraClass, hidden, groups, onClose }: MenuPro
             <button
               key={item.label}
               type="button"
-              class={item.danger ? "menu-item menu-danger" : "menu-item"}
+              class={itemClass(item)}
               disabled={!!item.disabledReason}
               title={item.disabledReason ?? undefined}
               onClick={(event) => {
@@ -40,6 +49,11 @@ export function Menu({ id, class: extraClass, hidden, groups, onClose }: MenuPro
             >
               <span class="material-symbol-icon" aria-hidden="true">{item.icon}</span>
               {item.label}
+              {item.checked === undefined ? null : (
+                <span class="material-symbol-icon menu-check" aria-hidden="true">
+                  check
+                </span>
+              )}
             </button>
           ))}
         </Fragment>

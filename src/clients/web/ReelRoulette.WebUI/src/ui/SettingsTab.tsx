@@ -9,6 +9,7 @@ import type { AutoPauseMode } from "../playback/autoPause";
 import { automaticLine, TARGET_LUFS, type NormalizationTarget } from "../playback/loudnessNormalization";
 import { CUSTOM_RANGES, type CompressionStrength, type CompressorValues } from "../playback/compression";
 import type { HideControlsMode } from "../playback/playerControls";
+import { queueHoldsText } from "../queue/queueFull";
 import {
   advanceAfterProblem,
   boostLimitProblem,
@@ -41,9 +42,9 @@ const VOLUME_STEP_CHOICES: readonly Choice<`${VolumeStep}`>[] = VOLUME_STEPS.map
 
 const SEEK_STEP_CHOICES: readonly Choice<`${SeekStep}`>[] = SEEK_STEPS.map((step) => ({ value: `${step}`, title: step === 1 ? "1 second" : `${step} seconds` }));
 
-const PLAY_BEHAVIOR_CHOICES: readonly Choice<PlayBehavior>[] = [
-  { value: "insert", title: "Insert", description: "Puts the item right after the current one, keeping the plays ahead after it." },
-  { value: "jump", title: "Jump", description: "Adds the item at the end of the history." }
+export const PLAY_BEHAVIOR_CHOICES: readonly Choice<PlayBehavior>[] = [
+  { value: "insert", title: "Insert", description: "Puts the item right after the current one, ahead of what's queued." },
+  { value: "jump", title: "Jump", description: "Adds the item at the end of the queue, after everything queued." }
 ];
 
 /** Target loudness's choices, Automatic's line naming the library's baseline once it has loaded. */
@@ -174,13 +175,13 @@ const AUTO_PAUSE_CHOICES: readonly Choice<AutoPauseMode>[] = [
  * as they arrive.
  */
 export function SettingsTab() {
-  const { store, valuesTabs } = useApp();
+  const { store, valuesTabs, settings } = useApp();
   const ready = store.profileReady.value;
   const arriving = !ready && !store.pairingRequired.value && !store.reconnecting.value && profileHeldText(store) === null;
   return (
     <ValuesTabPanel tab={valuesTabs.settings} prefix="settings">
         <ProfileContents>
-          <Section id="settings-playback" title="Playback">
+          <Section id="settings-playback" title="Playback" request={settings.playbackSettingsRequest.value}>
             <PlaybackSettings />
           </Section>
           <Section id="settings-audio" title="Audio">
@@ -242,10 +243,15 @@ function SettingField({ within = true, resets = 0, ...field }: SettingFieldProps
   );
 }
 
+/** Drop oldest files automatically's hint, which names the queue's `limit`. */
+export function dropOldestHint(limit: number): string {
+  return `${queueHoldsText(limit)} On, the oldest played files make room for new ones once it's full; off, nothing more joins a full queue.`;
+}
+
 /**
  * Autoplay mode, Advance after, and Loop stops autoplay, which the store keeps and the player follows at once, the seek
- * step, which J and L seek by, and Play behavior, which the store keeps for the player's Random button and R and for
- * files played from the library.
+ * step, which J and L seek by, Play behavior, which the store keeps for the player's Random button and R and for files
+ * played from the library, and Drop oldest files automatically, which the store follows as files join a full queue.
  */
 function PlaybackSettings() {
   const { store, settings } = useApp();
@@ -281,6 +287,13 @@ function PlaybackSettings() {
         value={store.playBehavior.value}
         onChange={store.setPlayBehavior}
         hint="For the player's Random button, R, and files played from the library."
+      />
+      <Checkbox
+        id="settings-drop-oldest"
+        label="Drop oldest files automatically"
+        hint={dropOldestHint(store.queueLimit.value)}
+        checked={store.dropOldest.value}
+        onChange={store.setDropOldest}
       />
     </>
   );

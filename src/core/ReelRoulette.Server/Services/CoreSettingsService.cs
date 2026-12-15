@@ -226,20 +226,28 @@ public sealed class CoreSettingsService
     {
         lock (_lock)
         {
-            return new PlaybackSettingsSnapshot { MaxConcurrentVideoEncodes = _playbackSettings.MaxConcurrentVideoEncodes };
+            return new PlaybackSettingsSnapshot
+            {
+                MaxConcurrentVideoEncodes = _playbackSettings.MaxConcurrentVideoEncodes,
+                MaxQueueSize = _playbackSettings.MaxQueueSize
+            };
         }
     }
 
-    /// <summary>Saves the fields the request sends, each one left out or null keeping its stored value.</summary>
-    public PlaybackSettingsSnapshot UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request)
+    /// <summary>
+    /// Saves the fields the request sends, each one left out or null keeping its stored value, and gives the settings as
+    /// stored and whether the save changed them.
+    /// </summary>
+    public (PlaybackSettingsSnapshot Settings, bool Changed) UpdatePlaybackSettings(PlaybackSettingsUpdateRequest request)
     {
         PlaybackSettingsSnapshot updated;
         bool changed;
         lock (_lock)
         {
-            var before = _playbackSettings.MaxConcurrentVideoEncodes;
-            SetPlaybackValues(_playbackSettings, request.MaxConcurrentVideoEncodes);
-            changed = _playbackSettings.MaxConcurrentVideoEncodes != before;
+            var before = GetPlaybackSettings();
+            SetPlaybackValues(_playbackSettings, request.MaxConcurrentVideoEncodes, request.MaxQueueSize);
+            changed = _playbackSettings.MaxConcurrentVideoEncodes != before.MaxConcurrentVideoEncodes
+                || _playbackSettings.MaxQueueSize != before.MaxQueueSize;
             PersistSettings();
             updated = GetPlaybackSettings();
         }
@@ -249,15 +257,23 @@ public sealed class CoreSettingsService
             PlaybackSettingsChanged?.Invoke(updated);
         }
 
-        return updated;
+        return (updated, changed);
     }
 
-    /// <summary>Sets each playback value given, kept within its limits: from 1 to 16 video encodes at once.</summary>
-    private static void SetPlaybackValues(PlaybackSettingsSnapshot settings, int? maxConcurrentVideoEncodes)
+    /// <summary>
+    /// Sets each playback value given, kept within its limits: from 1 to 16 video encodes at once, and a queue of 100 to
+    /// 9,999 files.
+    /// </summary>
+    private static void SetPlaybackValues(PlaybackSettingsSnapshot settings, int? maxConcurrentVideoEncodes, int? maxQueueSize)
     {
         if (maxConcurrentVideoEncodes is { } encodes)
         {
             settings.MaxConcurrentVideoEncodes = Math.Clamp(encodes, 1, 16);
+        }
+
+        if (maxQueueSize is { } size)
+        {
+            settings.MaxQueueSize = Math.Clamp(size, 100, 9999);
         }
     }
 
@@ -507,7 +523,7 @@ public sealed class CoreSettingsService
 
                 if (parsed.Playback != null)
                 {
-                    SetPlaybackValues(playback, parsed.Playback.MaxConcurrentVideoEncodes);
+                    SetPlaybackValues(playback, parsed.Playback.MaxConcurrentVideoEncodes, parsed.Playback.MaxQueueSize);
                 }
 
                 tmdb.ApiReadAccessToken = StoredToken(parsed.Tmdb?.ApiReadAccessToken);
@@ -663,7 +679,9 @@ public sealed class CoreSettingsService
                 return true;
             }
 
-            if (!root.TryGetProperty("playback", out var playback) || !HasObjectProperty(playback, "maxConcurrentVideoEncodes"))
+            if (!root.TryGetProperty("playback", out var playback) ||
+                !HasObjectProperty(playback, "maxConcurrentVideoEncodes") ||
+                !HasObjectProperty(playback, "maxQueueSize"))
             {
                 return true;
             }

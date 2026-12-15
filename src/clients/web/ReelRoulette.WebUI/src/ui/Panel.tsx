@@ -3,6 +3,7 @@ import type { ComponentType } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { PANEL_FRAMES, type PanelFrame } from "../panel/panelHost";
 import { PANEL_TABS, type PanelTab } from "../panel/panelLayout";
+import { QueueTab } from "./QueueTab";
 import { useApp } from "./appContext";
 import { FilterDialog } from "./FilterDialog";
 import { InfoTab } from "./InfoTab";
@@ -16,6 +17,7 @@ import { TagEditor } from "./TagEditor";
 
 const TABS: Record<PanelTab, { label: string; icon: string; Page: ComponentType }> = {
   library: { label: "Library", icon: "browse", Page: LibraryOverlay },
+  queue: { label: "Queue", icon: "playlist_play", Page: QueueTab },
   tags: { label: "Tags", icon: "tag", Page: TagEditor },
   info: { label: "Info", icon: "info", Page: InfoTab },
   filter: { label: "Filter", icon: "filter_alt", Page: FilterDialog },
@@ -161,8 +163,8 @@ function PanelTabs({ frame }: { frame: PanelFrame }) {
   const listsAll = view.listsAll.value;
   const merged = panel.mode.value !== "split";
   const shown = layout[holds].shown;
-  // The Library tab holds no changes, so it has no dot.
-  const dots: Record<PanelTab, boolean | null> = { library: null, ...unsaved.value };
+  // The Library and Queue tabs hold no changes, so they have no dot: the queue's edits apply at once.
+  const dots: Record<PanelTab, boolean | null> = { library: null, queue: null, ...unsaved.value };
 
   const tab = (name: PanelTab) => {
     const { label, icon } = TABS[name];

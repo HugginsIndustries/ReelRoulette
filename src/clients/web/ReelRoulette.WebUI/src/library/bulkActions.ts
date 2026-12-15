@@ -3,24 +3,25 @@ import type { ControlAccess } from "../api/controlAccess";
 import type { JsonRoute, RouteOptionsArg, RouteResponse } from "../api/routes";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
-import type { Notifications } from "../notifications/notifications";
+import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { Player } from "../playback/player";
+import { queueActionItems, type QueueAction } from "../queue/queueActions";
+import type { QueueFull } from "../queue/queueFull";
 import { ratingText } from "../rating/rating";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
+import { queuedFromLibrary } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import type { MenuGroups, MenuItem } from "../ui/menuModel";
 import type { FileLocation } from "./fileLocation";
 import { shownName } from "./itemMetadata";
+import { readLibraryItems, type LibraryItemsSort } from "./libraryItemRead";
 import type { LibraryProjectionItem } from "./libraryProjectionModel";
 import type { LibrarySelection } from "./librarySelection";
 import { FETCH_FROM_TMDB, fetchingFromTmdbText, tmdbFetchMessage } from "./tmdbFetch";
 
 type BulkFlag = components["schemas"]["BulkItemStateRequest"]["flag"];
-
-/** The popups' key, so a bulk action's popup replaces the last one's. */
-export const BULK_POPUP_KEY = "bulk";
 
 /** Rate's tooltip while no rating is chosen. */
 export const CHOOSE_RATING_REASON = "Choose a rating first";
@@ -68,6 +69,9 @@ export function clearQuestion(action: ClearAction, count: number): string {
 export function clearedText(action: ClearAction, count: number): string {
   return `Cleared ${action.what} for ${countText(count, "item")}.`;
 }
+
+/** What a queue action's failed read says, before the server's reason. */
+export const QUEUE_FAILED = "Adding to the queue failed";
 
 /** Show info, as the library's menus and the menus on the playing item show it. */
 export const SHOW_INFO = { label: "Show info", icon: "info" };
@@ -222,7 +226,7 @@ export interface BulkActions {
   /** The ids `target` names: the selected items' now, or its one item's. */
   targetIds(target: BulkTarget): string[];
   /**
-   * A menu's items for `target`, in their groups: the favorite and blacklist actions that apply to the items the
+   * A menu's items for `target`, in their groups: Play next and Add to queue; the favorite and blacklist actions that apply to the items the
    * summary describes, or all four while it is null, as when its read failed; Rate…, which starts at the rating of the
    * one item it acts on; Edit tags…; Edit metadata… and Show info, on one item only once its read worked; Fetch from
    * TMDB, while one of the items is in a source of movies, or while that can't be told; Clear playback stats… and Clear
@@ -243,6 +247,12 @@ export interface BulkActions {
   /** Delete files…, which the player's menu shares, on `target`, reading Delete file… for one item. */
   deleteFilesItem(target: BulkTarget): MenuItem;
   setFlag(action: BulkFlagAction, target: BulkTarget): Promise<void>;
+  /**
+   * Play next or Add to queue: puts `item`, the one item a menu read, or else the items `target` names, read in the
+   * Library's sort, where `action` says, playing nothing, and pops up how many it queued. A read that fails shows in the
+   * notice.
+   */
+  queue(action: QueueAction, target: BulkTarget, item: LibraryProjectionItem | null): Promise<void>;
   /**
    * Fetch from TMDB: pops up that it's fetching the `movieCount` movies, or the items when that isn't known, fetches the
    * movies among the items, whatever their fetch state, and pops up how many it fetched, or shows what failed or stopped
@@ -269,14 +279,18 @@ export interface BulkActions {
 }
 
 export interface BulkActionsOptions {
-  store: Pick<AppStore, "identity" | "current">;
+  store: Pick<AppStore, "identity" | "current" | "playNext" | "addToQueue" | "queueRoom">;
   api: Pick<AppApi, "postJson">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
   controlAccess: Pick<ControlAccess, "ensure">;
+  /** The queue's limit, which disables Play next and Add to queue for more files than fit. */
+  queueFull: Pick<QueueFull, "blocks">;
   selection: LibrarySelection;
   /** Copy path and Show in File Manager, for a menu on one item. */
   fileLocation: Pick<FileLocation, "menuItems">;
+  /** The Library's sort, which a selection joins the queue in. */
+  sort(): LibraryItemsSort;
   /** Next, which a delete that removes the playing item moves on with. */
   player: Pick<Player, "next">;
   /** Edit tags…: points the Tags tab at the items and shows it. */
@@ -288,13 +302,13 @@ export interface BulkActionsOptions {
 }
 
 export function createBulkActions(options: BulkActionsOptions): BulkActions {
-  const { store, api, dialogs, notifications, controlAccess, selection, fileLocation, player } = options;
+  const { store, api, dialogs, notifications, controlAccess, queueFull, selection, fileLocation, player } = options;
   const rateDialog = signal<RateDialogView | null>(null);
   /** The items the Rate dialog rates, as its menu named them when it opened. */
   let rateIds: string[] = [];
 
   function popup(text: string): void {
-    notifications.notify({ kind: "actions", text, key: BULK_POPUP_KEY });
+    notifications.notify({ kind: "actions", text, key: ITEMS_POPUP_KEY });
   }
 
   function post<R extends JsonRoute<"post">>(
@@ -338,6 +352,8 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
         : [];
       const info: InfoTarget | null = target.kind === "selection" ? { kind: "selection" } : item ? { kind: "item", item } : null;
       return [
+        // Counted from the ids alone, so a selection too big for the queue reads nothing.
+        queueActionItems(targetIds(target).length, store.queueRoom.peek(), (action) => void actions.queue(action, target, item)),
         BULK_FLAG_ACTIONS.filter((action) => !summary || action.applies(summary)).map((action) => ({
           label: action.label,
           icon: action.icon,
@@ -393,6 +409,27 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       if (answer) {
         popup(action.done(countText(answer.count, "item")));
       }
+    },
+
+    async queue(action, target, item) {
+      // One item's menu read it whole, from its loaded tile when it had one, so it needs no other read.
+      const items =
+        item && target.kind === "item"
+          ? [item]
+          : await readWithNotice(dialogs, QUEUE_FAILED, () =>
+              readLibraryItems(api, targetIds(target), target.kind === "selection" ? options.sort() : null)
+            );
+      // The queue may have filled while the items were read.
+      if (!items || queueFull.blocks(items.length)) {
+        return;
+      }
+      const entries = items.map(queuedFromLibrary);
+      if (action.where === "next") {
+        store.playNext(entries);
+      } else {
+        store.addToQueue(entries);
+      }
+      popup(action.done(countText(entries.length, "file")));
     },
 
     async fetchFromTmdb(target, movieCount) {

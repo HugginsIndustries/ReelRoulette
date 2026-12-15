@@ -119,7 +119,7 @@ Reconnect/resync behavior:
 - The server also publishes `resyncRequired` to every stream, and keeps it for replay: after clear-stats, with reason `playbackStatsCleared`, after an import replaces the library, with reason `libraryReplaced`, after a source's folder moves, with reason `sourceMoved`, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, with that event's type as its reason and a `last.log` line saying so, one for all of an Auto Tag apply's.
   - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
   - At about 147 bytes an item, a change to all of a 49,466-item catalog would otherwise send each device 7.2 MB and keep it in the replay history.
-- WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each session start of a history step brings its item's flags and rating.
+- WebUI player: on `resyncRequired`, it reads the playing item again with `POST /api/library/item`, taking its favorite, blacklist, and rating, and each session start of a queue step brings its item's flags and rating.
 - Each refresh stage publishes `refreshStatusChanged` as it starts, as the run's `currentStage`, then its progress at most every 500 ms, the source stage's fingerprinting included. The source stage also publishes as it reaches each source, in each listing, and each stage's completion event is always published.
 - WebUI Library tab: `resyncRequired` and the four source events reload the loaded list-query window whether the tab is shown or hidden, keeping its scroll position. The source events', a finished refresh's, `itemsRemoved`'s, and `itemPostersChanged`'s reloads go through one coalesced reload, one in flight at a time, and `resyncRequired` reloads at once, replacing a reload in flight, so a reconnect recovers from a request that stalled. Favorite, blacklist, playback, tag, metadata, and rating updates patch that window or reload it the same way, and an event for many items, such as `bulkItemStateChanged`, patches every loaded tile it names or reloads the window once. `itemsRemoved` reloads the window once.
 - WebUI presets: each `presetCatalogChanged`, the page's own changes included, and each `resyncRequired` reload the presets, a burst sharing one reload.
@@ -158,6 +158,7 @@ Reconnect/resync behavior:
   - It is published once for the write, only when it changed an item, and goes to every client.
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `playbackSettingsChanged`, from each `POST /api/playback/settings` that changes the playback settings, includes `settings`, the playback settings after the change, from which the WebUI takes the queue's limit.
 - `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once.
@@ -468,7 +469,7 @@ Reconnect/resync behavior:
   - `itemId` is the persisted library **`id`**, never `fullPath`. The server reads that item and whether its source is enabled, and does not load the rest of the catalog.
   - A session records no play and publishes no event: a play counts once enough of it has been watched, when the WebUI posts `POST /api/record-playback`, so a skipped file, or one that fails to load, counts none.
   - Blacklist does **not** block it.
-  - The WebUI starts a fresh session for every play: a random pick, a library tile, every step through its history, by Next, Previous, autoplay, or a skip, a recovery after a failure, and a reload's reopen. It never reuses one.
+  - The WebUI starts a fresh session for every play: a random pick, a library tile, every step through its queue, by Next, Previous, autoplay, a skip, or a tap on an entry, a recovery after a failure, and a reload's reopen. It never reuses one.
 - `item` is `PlaybackItemResponse`, the item a random pick's `item` carries: `id` is the full path, `itemId` the catalog item id, `fileName` the file's name, and `title` the item's title, present only once set, which the WebUI shows in place of the file's name.
   - `integratedLoudness` and `peakDb` are the loudness scan's integrated loudness in LUFS and true peak in dBTP, or null where it hasn't measured them, which the WebUI's loudness normalization reads.
   - `rating` is the item's rating in stars, from 0.5 to 5 in half-star steps, or null for none, which the WebUI's player shows.
@@ -575,6 +576,13 @@ Reconnect/resync behavior:
   - The WebUI's menus on one item it hasn't loaded read it: Selection actions on one selected item, and the player's menu while the playing item isn't a loaded tile.
   - A blank id returns **400**.
   - A missing item returns **404**.
+- `POST /api/library/items` (`{ itemIds, sortMode?, sortDescending? }`) — the named items `POST /api/library/query` would list, each once, as `{ items }`, for the WebUI's queue: a selection's Play next and Add to queue, and the queue's restore after a reload.
+  - Ids match exactly, and an item named more than once comes back once; ids no item has, and items in disabled sources, are left out, and no profile or filter applies.
+  - With `sortMode`, the items come in that sort and `sortDescending`, with the list query's ties; without it, in the order each was first named.
+  - Each item is a list-query item, with its thumbnail and poster fields and its `resumePosition`.
+  - No ids answer no items, and an invalid `sortMode` returns **400**.
+  - It publishes no event.
+  - Each request writes one `Library items` line to `last.log` with how many ids it named, how many items it found, and its elapsed time.
 - `GET /api/library/catalog-checkpoint` — a standalone SQLite copy of the live catalog, produced while `library.db` is open, which admin's Export Library downloads.
   - It is an admin action, as the source routes are: any other caller gets **403** with `control_token_required` and "Exporting the library is an admin action, which needs the server's control token.".
   - The copy is written beside the catalog as `library.db.export-*.db`, not in the temp folder, and is deleted once the download ends; a start deletes one left behind.
@@ -654,10 +662,12 @@ Reconnect/resync behavior:
 
 - `GET /api/playback/settings`
 - `POST /api/playback/settings`
-- The playback snapshot's one field is `maxConcurrentVideoEncodes`, how many streams the server encodes the video of at once (default 2, clamped to 1–16).
-  - `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
-  - Settings persist in `core-settings.json`, and a new limit applies at once: a raised one starts streams waiting for a slot, and a lowered one stops none, so those past it go on until they end.
-  - A change publishes nothing.
+- The playback snapshot's fields:
+  - `maxConcurrentVideoEncodes`, how many streams the server encodes the video of at once (default 2, clamped to 1–16).
+  - `maxQueueSize`, the most files each device's queue holds (default 999, clamped to 100–9,999). The server keeps no queue and refuses nothing for it: the WebUI keeps its queue within it, and a queue already past it keeps its files and takes no more until it's under, unless Drop oldest files automatically drops played files down to it.
+- `POST` saves the fields its body sends, each field it leaves out or sends as null keeping its stored value, and returns the stored snapshot after clamping.
+- Settings persist in `core-settings.json`, and a new encode limit applies at once: a raised one starts streams waiting for a slot, and a lowered one stops none, so those past it go on until they end.
+- A save that changes either publishes `playbackSettingsChanged`, and the WebUI reads the settings once the server is ready and after a resync, so every device follows the queue's limit.
 
 ### Web runtime settings
 

@@ -6,6 +6,7 @@ import { createAudioStage } from "../playback/audioStage";
 import { COMPRESSION_PRESETS } from "../playback/compression";
 import { autoPauseWants, createAutoPause, type AutoPauseMode } from "../playback/autoPause";
 import { createPlayer, type PlayerElements } from "../playback/player";
+import { createQueueFull } from "../queue/queueFull";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
@@ -150,6 +151,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     connection,
     profileLoader: LOADED_PROFILE,
     dialogs: { notice: () => Promise.resolve() },
+    queueFull: createQueueFull({ store, relay: () => {} }),
     notifications: { notify() {} },
     ratings: { takeRead() {} },
     playingDetails: { take() {} },
@@ -176,7 +178,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
   const autoTagOpen = signal(false);
   createAutoPause({ mode: signal(mode), ready: signal(true), panel, overPage: autoTagOpen, player });
 
-  store.appendHistory({ ...item });
+  store.playItem({ ...item }, "end");
   player.playCurrent();
   return {
     store,

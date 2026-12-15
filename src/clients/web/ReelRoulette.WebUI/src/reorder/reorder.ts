@@ -42,22 +42,32 @@ function midpoint(span: Span): number {
   return (span.start + span.end) / 2;
 }
 
+/** The first index from `low` up to `high` whose box `past` holds for, or `high` when none does, by a search. */
+function firstPast(boxes: readonly Span[], low: number, high: number, past: (box: Span) => boolean): number {
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (past(boxes[middle]!)) {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
+  }
+  return low;
+}
+
 /**
  * Where the dragged item lands: past each item whose midpoint its center has crossed. `boxes` are the items as laid out
  * once the dragged item shows lifted, in order, with the dragged item at `from`, and `center` is where its center is
- * now, measured the same way.
+ * now, measured the same way. The midpoints only grow, so a search finds the place, however long the list.
  */
 export function dropIndex(boxes: readonly Span[], from: number, center: number): number {
-  let to = from;
-  while (to > 0 && center < midpoint(boxes[to - 1]!)) {
-    to--;
+  // Back to the first item before it whose midpoint the center is above.
+  const back = firstPast(boxes, 0, from, (box) => center < midpoint(box));
+  if (back < from) {
+    return back;
   }
-  if (to === from) {
-    while (to < boxes.length - 1 && center > midpoint(boxes[to + 1]!)) {
-      to++;
-    }
-  }
-  return to;
+  // On past the last item after it whose midpoint the center is below.
+  return firstPast(boxes, from + 1, boxes.length, (box) => center <= midpoint(box)) - 1;
 }
 
 /**

@@ -163,13 +163,13 @@ describe("panel host", () => {
       panel.togglePanel("right");
       panel.togglePanel("left");
       expect(shownFrames()).toEqual(["right"]);
-      expect([panel.buttonTabs("left"), panel.buttonTabs("right")]).toEqual([["library"], ["tags", "info", "filter", "randomization", "settings"]]);
+      expect([panel.buttonTabs("left"), panel.buttonTabs("right")]).toEqual([["library"], ["queue", "tags", "info", "filter", "randomization", "settings"]]);
     });
 
     it("gives the merged panel one button on its side, covering every tab", () => {
       const { panel } = setup({ layout: twoSided(["library"]), width: 1000 });
       expect(panel.buttonSides()).toEqual(["right"]);
-      expect(panel.buttonTabs("right")).toEqual(["library", "tags", "info", "filter", "randomization", "settings"]);
+      expect(panel.buttonTabs("right")).toEqual(["library", "queue", "tags", "info", "filter", "randomization", "settings"]);
     });
 
     it("P closes every open panel, and with none open opens every panel with tabs", () => {
@@ -209,13 +209,13 @@ describe("panel host", () => {
       panel.showTab("library");
       // Moved to the left: the sides swap, every tab now on the left.
       panel.movePanel();
-      expect([kept()?.merged.side, kept()?.left.tabs.length]).toEqual(["left", 6]);
+      expect([kept()?.merged.side, kept()?.left.tabs.length]).toEqual(["left", 7]);
       // Tags dragged across the divider into the empty right group: the panel stays on the left.
       panel.moveTab("tags", 0);
       expect([kept()?.merged, kept()?.right.tabs]).toEqual([{ side: "left", width: 420 }, ["tags"]]);
       // Dragged back, the right group empties, and the left still holds every tab, where the panel is.
       panel.moveTab("tags", 1);
-      expect([kept()?.merged.side, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual(["left", 6, []]);
+      expect([kept()?.merged.side, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual(["left", 7, []]);
       const shown = frames.findIndex((frame) => !frame.panel.hidden);
       expect(panel.frames[shown as 0 | 1].side.peek()).toBe("left");
     });
@@ -224,7 +224,7 @@ describe("panel host", () => {
       const both = twoSided(["library"], (layout) => showTab({ ...layout, merged: { side: "left", width: 500 } }, "library"));
       const { panel, kept } = setup({ layout: both, width: 1000 });
       panel.moveTab("library", 0);
-      expect([kept()?.merged, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual([{ side: "left", width: 500 }, 6, []]);
+      expect([kept()?.merged, kept()?.left.tabs.length, kept()?.right.tabs]).toEqual([{ side: "left", width: 500 }, 7, []]);
     });
   });
 
@@ -366,9 +366,17 @@ describe("panel host", () => {
       expect([again.panel.layout.peek().right.shown, again.panel.layout.peek().right.open, again.panel.layout.peek().left.tabs]).toEqual(["info", true, ["library"]]);
     });
 
-    it("shows a tab a kept layout doesn't list at the end of the right panel", () => {
-      const { panel } = setup({ layout: { left: { tabs: ["library", "tags"], open: true, shown: "tags" }, right: { tabs: ["info", "filter", "randomization"] } } });
-      expect(panel.layout.peek().right.tabs).toEqual(["info", "filter", "randomization", "settings"]);
+    it("shows a tab a kept layout doesn't list in the panel holding the Library tab, at its place in the first order, on either side", () => {
+      const left = setup({ layout: { left: { tabs: ["library", "tags"], open: true, shown: "tags" }, right: { tabs: ["info", "filter", "randomization"] } } });
+      expect([left.panel.layout.peek().left.tabs, left.panel.layout.peek().right.tabs]).toEqual([
+        ["library", "queue", "tags", "settings"],
+        ["info", "filter", "randomization"]
+      ]);
+      const right = setup({ layout: { left: { tabs: ["tags"], open: true, shown: "tags" }, right: { tabs: ["info", "library"] } } });
+      expect([right.panel.layout.peek().left.tabs, right.panel.layout.peek().right.tabs]).toEqual([
+        ["tags"],
+        ["info", "filter", "randomization", "settings", "library", "queue"]
+      ]);
     });
 
     it("starts with the first layout, closed, when nothing was kept", () => {

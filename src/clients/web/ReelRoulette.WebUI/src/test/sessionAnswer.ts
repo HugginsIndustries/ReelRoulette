@@ -1,7 +1,7 @@
 import type { PlaybackStart } from "../playback/playbackSessions";
 import type { PlaybackStream } from "../state/appStore";
 
-/** A direct session's stream of one file, as a history entry's fixture carries it. */
+/** A direct session's stream of one file, as a playing item's fixture carries it. */
 export function progressive(streamUrl: string): PlaybackStream {
   return { streamUrl, delivery: "progressive", encodesVideo: false };
 }
@@ -16,7 +16,7 @@ export function defaultStreamUrl(item: FixtureItem): string {
 
 /**
  * The body of a `POST /api/playback/sessions` answer: a direct session streaming `streamUrl`, and `item` without the
- * stream the history gives it.
+ * stream the playing item holds.
  */
 export function startedBody<T extends FixtureItem>(item: T, streamUrl: string = defaultStreamUrl(item)): PlaybackStart {
   const { stream: _stream, ...details } = item;
@@ -39,7 +39,7 @@ export function sessionAnswer<T extends FixtureItem>(item: T, streamUrl?: string
   return new Response(JSON.stringify(startedBody(item, streamUrl)), { headers: { "Content-Type": "application/json" } });
 }
 
-/** An item as a random pick answers it: without the stream a history entry's fixture carries. */
+/** An item as a random pick answers it: without the stream a playing item's fixture carries. */
 export function pickedItem<T extends FixtureItem>(item: T): Omit<T, "stream"> {
   const { stream: _stream, ...picked } = item;
   return picked;

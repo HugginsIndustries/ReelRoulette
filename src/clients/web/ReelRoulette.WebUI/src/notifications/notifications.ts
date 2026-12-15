@@ -50,6 +50,12 @@ export const RECENT_MESSAGES_KEY = "notifications.recent";
 /** A change to the popup settings: the settings it names, and the kinds it names, each in turn. */
 export type PopupSettingsChange = Partial<Omit<PopupSettings, "kinds">> & { kinds?: Partial<Record<NotificationKind, boolean>> };
 
+/**
+ * The key of the popups saying what an action on library items did, from the Library's menus, the Queue's, or the
+ * metadata editor, so each replaces the last one's.
+ */
+export const ITEMS_POPUP_KEY = "items";
+
 /** The sample popup's key, so a second sample replaces the one showing. */
 export const SAMPLE_POPUP_KEY = "preview";
 

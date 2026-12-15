@@ -917,6 +917,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the named library items
+         * @description Returns each named item that `POST /api/library/query` would list, once, with the list query's thumbnail,
+         *     poster, and resume fields: ids no item has, and items in disabled sources, are left out, and no profile or
+         *     filter applies. With `sortMode`, the items come in that sort and `sortDescending`, with the list query's ties;
+         *     without it, in the order each was first named. No ids answer no items. The WebUI's queue reads its entries
+         *     through it, for a selection and after a reload. Each request writes one `last.log` line with how many ids it
+         *     named, how many items it found, and the elapsed time.
+         */
+        post: operations["postLibraryItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/stats": {
         parameters: {
             query?: never;
@@ -1568,9 +1593,9 @@ export interface paths {
         /**
          * Update the playback settings
          * @description Saves the fields the request sends, and each field left out or null keeps its stored value. Clamps
-         *     `maxConcurrentVideoEncodes` to 1–16, persists the result, and returns the stored snapshot. A new limit applies at
-         *     once: a raised one starts runs waiting for a slot, and a lowered one stops no run, so runs past it go on until they
-         *     end. It publishes nothing.
+         *     `maxConcurrentVideoEncodes` to 1–16 and `maxQueueSize` to 100–9,999, persists the result, and returns the stored
+         *     snapshot. A new encode limit applies at once: a raised one starts runs waiting for a slot, and a lowered one stops
+         *     no run, so runs past it go on until they end. A save that changes either publishes `playbackSettingsChanged`.
          */
         post: operations["postPlaybackSettings"];
         delete?: never;
@@ -2606,6 +2631,13 @@ export interface components {
             mixed: boolean;
             value: string | null;
         };
+        /**
+         * @description How library items are ordered. `Name` sorts by the item's title, or else its file's name, ignoring case.
+         *     `ReleaseDate` sorts items without a release date first ascending and last descending, as the other sorts treat
+         *     a missing value.
+         * @enum {string}
+         */
+        LibrarySortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | "ReleaseDate";
         LibraryQueryRequest: {
             /**
              * @description Omitted or null applies no filter predicates, so blacklisted items are listed. A present object uses
@@ -2618,13 +2650,8 @@ export interface components {
              *     enabled-source item.
              */
             search?: string | null;
-            /**
-             * @description `Name` sorts by the item's title, or else its file's name, ignoring case. `ReleaseDate` sorts items
-             *     without a release date first ascending and last descending, as the other sorts treat a missing value.
-             * @default Name
-             * @enum {string|null}
-             */
-            sortMode: "Name" | "LastPlayed" | "PlayCount" | "Duration" | "DateAdded" | "DateCreated" | "Rating" | "ReleaseDate" | null;
+            /** @default Name */
+            sortMode: components["schemas"]["LibrarySortMode"] | null;
             /**
              * @description Direction of the primary sort key only. Filename and item id tie-breaks stay ascending.
              * @default false
@@ -2657,11 +2684,25 @@ export interface components {
              */
             searchBaselineCount: number;
         };
+        LibraryItemsRequest: {
+            /** @description Catalog item ids. Ids match exactly, and an item named more than once is answered once, where it was first named. */
+            itemIds: string[];
+            /** @description Orders the items as `POST /api/library/query` sorts, with its ties. Omitted or null keeps the order each item was first named in. */
+            sortMode?: components["schemas"]["LibrarySortMode"] | null;
+            /**
+             * @description As in `LibraryQueryRequest`, with `sortMode`.
+             * @default false
+             */
+            sortDescending: boolean;
+        };
+        LibraryItemsResponse: {
+            items: components["schemas"]["LibraryProjectionItem"][];
+        };
         LibraryItemReadRequest: {
             /** @description Catalog item id. */
             id: string;
         };
-        /** @description One library item. List query adds thumbnail and poster layout fields, which are not stored in the catalog, and the video's resume position at serve time. None of them is part of the single-item read. */
+        /** @description One library item. The list query and the items read add thumbnail and poster layout fields, which are not stored in the catalog, and the video's resume position at serve time. None of them is part of the single-item read. */
         LibraryProjectionItem: {
             id: string;
             sourceId: string;
@@ -3157,7 +3198,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemMetadataChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResumePositionChangedPayload"] | components["schemas"]["ResumePositionsClearedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["ItemPostersChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemMetadataChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResumePositionChangedPayload"] | components["schemas"]["ResumePositionsClearedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["ItemPostersChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["PlaybackSettingsChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -3687,6 +3728,11 @@ export interface components {
              * @description How many remux and transcode runs that encode the video may go at once, from every device (1-16). 2 by default. A request that would start one past it waits for a slot, first come, first served. A remux and a transcode of only the audio don't wait. A seek's run takes over its session's slot while that session's run still encodes, and waits like any request once it has finished.
              */
             maxConcurrentVideoEncodes: number;
+            /**
+             * Format: int32
+             * @description The most files each device's queue holds (100-9,999). 999 by default. The server keeps no queue, so it refuses nothing for it: each client keeps its own queue within it. A queue already past it keeps its files and takes no more until it's under, unless the client drops played files to make room.
+             */
+            maxQueueSize: number;
         };
         /** @description A playback settings save. Each field left out or null keeps its stored value. */
         PlaybackSettingsUpdateRequest: {
@@ -3695,6 +3741,11 @@ export interface components {
              * @description Clamped to 1-16.
              */
             maxConcurrentVideoEncodes?: number | null;
+            /**
+             * Format: int32
+             * @description Clamped to 100-9,999.
+             */
+            maxQueueSize?: number | null;
         };
         PlaybackDiagnosticsResponse: {
             /**
@@ -4315,6 +4366,10 @@ export interface components {
             newProfiles: components["schemas"]["NewProfilesResponse"];
             /** @description The client whose request made the change, so it can tell its own change from another device's. */
             clientId: string | null;
+        };
+        /** @description Published by each `POST /api/playback/settings` that changes the playback settings, with the settings after the change, so every device follows the queue's limit. */
+        PlaybackSettingsChangedPayload: {
+            settings: components["schemas"]["PlaybackSettingsSnapshot"];
         };
         /** @description Published by each random pick and each reset of a shuffle cycle. It has no cycle numbers, since they depend on each page's own filter and options, so a page on the profile reads its own again with `POST /api/random/cycle`. */
         RandomCycleChangedPayload: {
@@ -6509,6 +6564,49 @@ export interface operations {
             };
             /** @description Item was not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postLibraryItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description The named items the library lists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemsResponse"];
+                };
+            };
+            /** @description Invalid sortMode */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

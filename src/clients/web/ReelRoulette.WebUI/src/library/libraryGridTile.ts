@@ -1,4 +1,5 @@
-import { MENU_TARGET_CLASS } from "../ui/menuModel";
+import { SELECT_CHECK_CLASS, SELECTED_CLASS } from "../selection/selection";
+import { MENU_RING_CLASS } from "../ui/menuModel";
 import type { ResumePosition } from "./libraryProjectionModel";
 
 export function buildThumbnailUrl(apiBaseUrl: string, itemId: string, version: string | null = null): string {
@@ -22,10 +23,6 @@ function buildItemImageUrl(apiBaseUrl: string, route: "thumbnail" | "poster", it
 
 /** The class that marks the playing item's tile. */
 const PLAYING_TILE_CLASS = "is-playing";
-/** The class that marks a selected item's tile. */
-const SELECTED_TILE_CLASS = "is-selected";
-/** The class of a tile's check icon, which selects it. */
-export const TILE_CHECK_CLASS = "library-grid-tile-check";
 
 /** What a tile shows. */
 export interface GridTileView {
@@ -56,7 +53,7 @@ export interface GridTile {
   update(view: GridTileView): void;
   setPlaying(playing: boolean): void;
   setSelected(selected: boolean): void;
-  /** Marks the tile as the one its menu acts on alone, which the stylesheet rings in place of the menu's tint. */
+  /** Marks the tile as the one its menu acts on alone, which shows the ring. */
   setMenuTarget(target: boolean): void;
 }
 
@@ -96,7 +93,7 @@ function tileImage(url: string): HTMLImageElement {
  * its share of the video, on the playing tile too.
  */
 export function createGridTile(itemId: string, view: GridTileView, playing: boolean, selected = false): GridTile {
-  const element = block("library-grid-tile menu-surface");
+  const element = block("library-grid-tile menu-surface select-host");
   element.dataset.itemId = itemId;
   const media = block("library-grid-tile-media");
   const scrim = block("library-grid-tile-scrim");
@@ -105,7 +102,7 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
   const nameBar = block("library-grid-tile-name");
   media.append(scrim, playingIcon, nameBar);
   const check = document.createElement("span");
-  check.className = TILE_CHECK_CLASS;
+  check.className = SELECT_CHECK_CLASS;
   check.append(filledIcon("check_circle"));
   element.append(media, check);
 
@@ -197,12 +194,13 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
       return;
     }
     shownSelected = isSelected;
-    element.classList.toggle(SELECTED_TILE_CLASS, isSelected);
+    element.classList.toggle(SELECTED_CLASS, isSelected);
+    check.classList.toggle(SELECTED_CLASS, isSelected);
     check.title = isSelected ? "Deselect" : "Select";
   }
 
   function setMenuTarget(target: boolean): void {
-    element.classList.toggle(MENU_TARGET_CLASS, target);
+    element.classList.toggle(MENU_RING_CLASS, target);
   }
 
   update(view);

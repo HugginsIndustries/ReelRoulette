@@ -51,7 +51,7 @@ export interface PlayingItemMenus {
 }
 
 export interface PlayingItemMenusOptions {
-  store: Pick<AppStore, "current">;
+  store: Pick<AppStore, "current" | "playingItemId">;
   player: Pick<Player, "favorite" | "blacklisted" | "toggleFavorite" | "toggleBlacklist">;
   playerRating: Pick<PlayerRating, "openPopover">;
   playerControls: Pick<PlayerControls, "hold">;
@@ -147,7 +147,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
   }
 
   // Another item playing closes a menu on the one before, and drops the player's menu about to open.
-  store.current.subscribe(() => {
+  store.playingItemId.subscribe(() => {
     dropRead();
     if (shown) {
       contextMenu.close();

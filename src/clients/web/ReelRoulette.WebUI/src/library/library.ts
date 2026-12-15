@@ -16,12 +16,15 @@ import type { PanelHost } from "../panel/panelHost";
 import { SESSION_START_TIMEOUT_MS, startedItem } from "../playback/playbackSessions";
 import { createPlaybackTrace } from "../playback/playbackTrace";
 import type { Player } from "../playback/player";
+import type { QueueFull } from "../queue/queueFull";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { profileSources, showsSource } from "../profiles/profileModel";
+import { selectMenuItem, selectOnClick, type SelectClick } from "../selection/selection";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
+import { thumbnailOf } from "../state/playQueue";
 import { followChanges, readBoolean, type ProfileValues } from "../state/profileValues";
 import { playRefusalNotice, profileHeldText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
@@ -29,7 +32,7 @@ import type { SourceList } from "../state/sourceList";
 import type { TagCatalog } from "../tags/tagCatalog";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import type { RefreshKeptSource } from "../types/serverContracts";
-import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
+import type { ContextMenu, MenuGroups } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
 import { createBulkActions, summarizeLoaded, type BulkActions, type BulkSummary, type BulkTarget, type MenuFacts, type InfoTarget } from "./bulkActions";
 import type { FileLocation } from "./fileLocation";
@@ -95,14 +98,6 @@ function isRememberedSort(value: unknown): value is RememberedSort {
 
 /** Select all's tooltip while it is disabled. */
 export const ALL_SELECTED_REASON = "Everything is already selected";
-
-/** How a tile was clicked: on its check icon, and with which keys held. */
-export interface TileClick {
-  onCheck: boolean;
-  shiftKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-}
 
 /** The source list as loaded, null when its load failed, or "unauthorized" when the server answered 401. */
 type SourcesLoad = FilterSource[] | null | "unauthorized";
@@ -196,7 +191,7 @@ export interface Library {
    * server, closes the panel as the overlay, and hands the item to the player, resolving once the play ends. A play that
    * fails shows in the notice; one the server answers with 401 shows the pairing prompt.
    */
-  clickTile(itemId: string, click: TileClick): Promise<void>;
+  clickTile(itemId: string, click: SelectClick): Promise<void>;
   /**
    * Picks every item the grid's search and filter match, loaded or not, from the server. A press while one is under way
    * does nothing, an answer that comes after selection ended is dropped, and a failure shows in the notice.
@@ -249,6 +244,8 @@ export interface LibraryOptions {
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   /** The one-off messages, for a later page that fails to load and the bulk actions' popups. */
   notifications: Pick<Notifications, "notify">;
+  /** The queue's limit, which a tile's play and the menus' queue actions check first. */
+  queueFull: Pick<QueueFull, "blocks">;
   /** Asks for the control token before the delete action, when the server wants it. */
   controlAccess: Pick<ControlAccess, "ensure">;
   /** Copy path and Show in File Manager, in a menu on one item. */
@@ -279,7 +276,7 @@ export interface LibraryOptions {
 }
 
 export function createLibrary(options: LibraryOptions): Library {
-  const { store, api, connection, profileLoader, sources, player, panel, device, dialogs, notifications, controlAccess, tagCatalog, contextMenu } = options;
+  const { store, api, connection, profileLoader, sources, player, panel, device, dialogs, notifications, queueFull, controlAccess, tagCatalog, contextMenu } = options;
   const trace = createPlaybackTrace(store, api);
   const apiBaseUrl = String(options.config.apiBaseUrl || "").replace(/\/+$/, "");
   const createGrid: CreateLibraryGrid =
@@ -320,8 +317,13 @@ export function createLibrary(options: LibraryOptions): Library {
     dialogs,
     notifications,
     controlAccess,
+    queueFull,
     selection,
     fileLocation: options.fileLocation,
+    sort() {
+      const { sortMode, sortDescending } = controls.peek();
+      return { sortMode, sortDescending };
+    },
     player,
     async editTags(target) {
       if (await options.editTags(target)) {
@@ -637,6 +639,10 @@ export function createLibrary(options: LibraryOptions): Library {
     if (playInFlight) {
       return;
     }
+    // A full queue takes no tile's play, and the Queue is full dialog says why.
+    if (queueFull.blocks()) {
+      return;
+    }
 
     playInFlight = true;
     store.loading.hold("play");
@@ -672,12 +678,10 @@ export function createLibrary(options: LibraryOptions): Library {
       }
 
       const item = startedItem(result.started);
-      // The file goes where Play behavior says: right after the playing item, or at the end. No entry is dropped.
-      if (store.playBehavior.peek() === "insert") {
-        store.insertHistory(item);
-      } else {
-        store.appendHistory(item);
-      }
+      // The file goes where Play behavior says: right after the playing entry, or at the queue's end. No entry is dropped,
+      // but the oldest played ones Drop oldest files automatically drops in a full queue.
+      const loaded = loadedItem(itemId);
+      store.playItem(item, store.playBehavior.peek() === "insert" ? "next" : "end", loaded ? thumbnailOf(loaded) : undefined);
       panel.closeIfOverlay();
       trace("info", "library-play-success");
       // A library play resumes where the video was left, and a file that can't play shows its message rather than being
@@ -697,12 +701,8 @@ export function createLibrary(options: LibraryOptions): Library {
     }
   }
 
-  async function clickTile(itemId: string, click: TileClick): Promise<void> {
-    if (click.shiftKey) {
-      selection.addRange(itemId, session.snapshot().items.map((item) => item.id));
-    } else if (click.onCheck || click.ctrlKey || click.metaKey || selection.active.peek()) {
-      selection.toggle(itemId);
-    } else {
+  async function clickTile(itemId: string, click: SelectClick): Promise<void> {
+    if (!selectOnClick(selection, itemId, click, () => session.snapshot().items.map((item) => item.id))) {
       await play(itemId);
     }
   }
@@ -891,7 +891,7 @@ export function createLibrary(options: LibraryOptions): Library {
     const shown = { itemId, target };
     contextMenu.open({
       point,
-      groups: target.kind === "item" ? [[selectItem(itemId)], ...groups] : groups,
+      groups: target.kind === "item" ? [[selectMenuItem(selection, itemId)], ...groups] : groups,
       onClose() {
         if (tileMenu === shown) {
           tileMenu = null;
@@ -901,19 +901,6 @@ export function createLibrary(options: LibraryOptions): Library {
     });
     tileMenu = shown;
     grid?.setMenuItemId(ringedItemId());
-  }
-
-  /** Select, first in a tile's menu that acts on the tile alone: it picks the tile, starting selection if it is off. */
-  function selectItem(itemId: string): MenuItem {
-    return {
-      label: "Select",
-      icon: "check_circle",
-      onPick() {
-        if (!selection.has(itemId)) {
-          selection.toggle(itemId);
-        }
-      }
-    };
   }
 
   /** A tile's menu closes when its tile leaves the grid: its item leaves the loaded window, or a message replaces it. */

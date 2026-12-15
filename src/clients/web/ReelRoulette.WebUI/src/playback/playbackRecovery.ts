@@ -37,7 +37,7 @@ export interface RecoveryPlayer {
    * blacklist, rating, title, and path from it: a photo shows again, and a video goes on from `position`.
    */
   playOn(attempt: ArmedAttempt, start: PlaybackStart, position: number): void;
-  /** A fresh session's start the server refused or didn't answer, which goes on as a history step's does. */
+  /** A fresh session's start the server refused or didn't answer, which goes on as a queue step's does. */
   requestFailed(attempt: ArmedAttempt, answer: Exclude<SessionAnswer, { kind: "started" }>, event: string): void;
   /** Goes on from a failure whose cause is known, skipping the file or stopping on its message. */
   failed(attempt: ArmedAttempt, failure: MediaFailure): void;
@@ -161,7 +161,7 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
   /**
    * A video that had played failed, as when a server restart drops its session: it gets a fresh session that counts no
    * second play, and plays on from where it was, playing or paused as it was. While the server can't be
-   * reached it waits for the connection, with no dialog. A refused request goes on as a history step's does.
+   * reached it waits for the connection, with no dialog. A refused request goes on as a queue step's does.
    */
   async function recover(attempt: ArmedAttempt, position: number): Promise<void> {
     const item = store.current.peek()!;
@@ -251,7 +251,7 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
 
   /**
    * Starts a fresh session for a file whose range request answered 404: the session start's 404 means the file is
-   * missing, and a fresh session plays on, since only the last one was gone. Any other answer goes on as a history
+   * missing, and a fresh session plays on, since only the last one was gone. Any other answer goes on as a queue
    * step's does.
    */
   async function recheck(attempt: ArmedAttempt, item: PlayingItem): Promise<void> {

@@ -5,6 +5,7 @@ import { statusLogLine } from "../../logging/relayLogLines";
 import { DOUBLE_TAP_MS } from "../../playback/mediaGestures";
 import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
+import type { AppStore } from "../../state/appStore";
 import { RELOAD_PLACE_KEY } from "../../state/reloadPlace";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
@@ -261,6 +262,11 @@ function hideControlsOnClick(): void {
 
 function isPseudoFullscreen(): boolean {
   return stage().classList.contains("fullscreen-pseudo");
+}
+
+/** The queue's items, in order. */
+function queuedIds(store: Pick<AppStore, "queue">): string[] {
+  return store.queue.value.map((entry) => entry.item.itemId);
 }
 
 function randomPicks(server: FakeServer): number {
@@ -616,7 +622,7 @@ describe("transport", () => {
     expect(randomPicks(server)).toBe(1);
   });
 
-  it("picks at the end of history, and Previous and Next move through history without picking", async () => {
+  it("picks at the end of the queue, and Previous and Next move through the queue without picking", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     await mount(server);
 
@@ -635,7 +641,7 @@ describe("transport", () => {
     expect(video().src).toBe(SECOND_VIDEO_URL);
     await playIntoEndWindow(SECOND_VIDEO.durationSeconds);
 
-    // A history step starts a fresh session, after the pick's own, and its one play counts once its video plays into
+    // A queue step starts a fresh session, after the pick's own, and its one play counts once its video plays into
     // its end window.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
@@ -662,7 +668,7 @@ describe("transport", () => {
 describe("a file that can't play", () => {
   const MKV_ITEM = { ...SECOND_VIDEO, id: "C:\\media\\Holiday.MKV", itemId: "item-mkv", fileName: "Holiday.MKV" };
 
-  it("is skipped when Previous reaches it in the history, with a Skipped files popup naming it", async () => {
+  it("is skipped when Previous reaches it in the queue, with a Skipped files popup naming it", async () => {
     const server = serverPicking(VIDEO_ITEM, MKV_ITEM, SECOND_VIDEO);
     server.on("GET", "/api/media/item-mkv", () => new Response("x", { status: 206 }));
     await mountAndPlay(server);
@@ -2667,7 +2673,7 @@ describe("the scrub bar's loop markers", () => {
 });
 
 describe("Random", () => {
-  it("with Play behavior on Jump, from the middle of history picks a new item and adds it at the end, keeping the plays ahead", async () => {
+  it("with Play behavior on Jump, from the middle of the queue picks a new item and adds it at the end, keeping the plays ahead", async () => {
     keepSetting("playback.playBehavior", "jump");
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
@@ -2683,13 +2689,13 @@ describe("Random", () => {
     await click(button("Random"));
     await waitFor(() => expect(photo().src).toBe(PHOTO_URL));
     expect(randomPicks(server)).toBe(3);
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["item-video", "item-video-2", "item-photo"]);
-    expect(store.historyIndex.value).toBe(2);
+    expect(queuedIds(store)).toEqual(["item-video", "item-video-2", "item-photo"]);
+    expect(store.queueIndex.value).toBe(2);
     await click(button("Previous"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
   });
 
-  it("with Play behavior on Insert, its default, from the middle of history puts the pick right after the playing item, keeping the plays ahead after it, while Next at the end still adds at the end", async () => {
+  it("with Play behavior on Insert, its default, from the middle of the queue puts the pick right after the playing item, keeping the plays ahead after it, while Next at the end still adds at the end", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
 
@@ -2703,15 +2709,15 @@ describe("Random", () => {
     await click(button("Random"));
     await waitFor(() => expect(photo().src).toBe(PHOTO_URL));
     expect(randomPicks(server)).toBe(3);
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["item-video", "item-photo", "item-video-2"]);
-    expect(store.historyIndex.value).toBe(1);
+    expect(queuedIds(store)).toEqual(["item-video", "item-photo", "item-video-2"]);
+    expect(store.queueIndex.value).toBe(1);
     await click(button("Next"));
     await waitFor(() => expect(video().src).toBe(SECOND_VIDEO_URL));
     expect(randomPicks(server)).toBe(3);
 
     await click(button("Next"));
     await waitFor(() => expect(randomPicks(server)).toBe(4));
-    expect(store.history.value.map((entry) => entry.itemId)).toEqual(["item-video", "item-photo", "item-video-2", "item-photo"]);
+    expect(queuedIds(store)).toEqual(["item-video", "item-photo", "item-video-2", "item-photo"]);
   });
 
   it("with nothing playing, picks as Play does", async () => {
@@ -2980,7 +2986,7 @@ describe("Hide player controls", () => {
     await swipe(video(), { x: 300, y: 100 }, { x: 200, y: 110 });
     expect([video().src, controlsShown()]).toEqual([VIDEO_URL, false]);
 
-    // A swipe right steps back through history, and autoplay steps forward through it.
+    // A swipe right steps back through the queue, and autoplay steps forward through it.
     await swipe(video(), { x: 100, y: 100 }, { x: 250, y: 90 });
     expect([video().src, controlsShown()]).toEqual([SECOND_VIDEO_URL, false]);
     fireEvent.ended(video());
@@ -3306,7 +3312,7 @@ describe("fullscreen", () => {
 });
 
 describe("other screens", () => {
-  it("a library tile plays, recording its one play once its video reaches its end window, closes the overlay, and joins history", async () => {
+  it("a library tile plays, recording its one play once its video reaches its end window, closes the overlay, and joins the queue", async () => {
     setViewport({ width: 600, height: 800 });
     stubLayoutSize();
     const server = serverPicking(SECOND_VIDEO);
@@ -3359,7 +3365,7 @@ describe("other screens", () => {
     expect(video().src).toBe(SECOND_VIDEO_URL);
     await playIntoEndWindow();
     expect(playRecords(server)).toBe(2);
-    // Previous is a history step, whose play counts once its video reaches its end window, as the pick's did.
+    // Previous is a queue step, whose play counts once its video reaches its end window, as the pick's did.
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
     expect(server.sessionStarts("item-video")).toHaveLength(2);
@@ -3418,7 +3424,7 @@ describe("other screens", () => {
     expect(video().src).toBe(VIDEO_URL);
   });
 
-  it("a library tile played after Previous goes at the end of the history with Play behavior's Jump, keeping every entry", async () => {
+  it("a library tile played after Previous goes at the end of the queue with Play behavior's Jump, keeping every entry", async () => {
     keepSetting("playback.playBehavior", "jump");
     const server = await playTileAfterPrevious();
 
@@ -3441,7 +3447,7 @@ describe("Don't record plays in this profile", () => {
   }
 
   for (const on of [false, true]) {
-    it(`${on ? "records nothing" : "records each play"} for a random pick and a history step while it is ${on ? "on" : "off"}`, async () => {
+    it(`${on ? "records nothing" : "records each play"} for a random pick and a queue step while it is ${on ? "on" : "off"}`, async () => {
       keepDontRecordPlays(on);
       const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
       await mount(server);
@@ -3453,7 +3459,7 @@ describe("Don't record plays in this profile", () => {
       await playIntoEndWindow();
       expect(playRecords(server)).toBe(on ? 0 : 2);
 
-      // A history step starts a fresh session, after the pick's own, and its play counts as the setting says once its
+      // A queue step starts a fresh session, after the pick's own, and its play counts as the setting says once its
       // video reaches its end window.
       await click(button("Previous"));
       expect(video().src).toBe(VIDEO_URL);
@@ -3522,7 +3528,7 @@ describe("Don't record plays in this profile", () => {
     await click(within(panel()).getByRole("checkbox", { name: "Don't record plays in this profile", hidden: true }));
     await closePanel();
 
-    // The random pick that started before it was turned on, and a history step after, then record nothing, though
+    // The random pick that started before it was turned on, and a queue step after, then record nothing, though
     // their videos reach their end windows.
     await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
@@ -4266,7 +4272,7 @@ describe("the player's rating", () => {
     expect(server.logLines().some((line) => line.includes("Rated 1 item"))).toBe(false);
   });
 
-  it("shows the rating a history step's session start gives, so a change made while the item wasn't playing shows after a resync", async () => {
+  it("shows the rating a queue step's session start gives, so a change made while the item wasn't playing shows after a resync", async () => {
     const { page, server } = await playRated(rated(VIDEO_ITEM, 2), SECOND_VIDEO);
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
@@ -4934,19 +4940,19 @@ describe("the player's menu", () => {
   });
 });
 
-describe("Stop", () => {
-  /** Picks Stop in the player's menu, opened with a right-click on the picture. */
-  async function stopFromMenu(target: Element = video()): Promise<void> {
-    rightClick(target, 120, 140);
-    await flush();
-    await click(menuItemIn(contextMenuShown()!, "Stop"));
-  }
+/** Picks Stop in the player's menu, opened with a right-click on the picture. */
+async function stopFromMenu(target: Element = video()): Promise<void> {
+  rightClick(target, 120, 140);
+  await flush();
+  await click(menuItemIn(contextMenuShown()!, "Stop"));
+}
 
+describe("Stop", () => {
   function loopMarkers(): string[] {
     return screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => marker.title);
   }
 
-  it("puts the player back to Tap to play…, with no item, history, loop markers, or Loading…, counting no play, and Next then picks", async () => {
+  it("puts the player back to Tap to play…, with no item, loop markers, or Loading…, keeping the queue, counting no play, and Next then picks at its end", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
@@ -4967,18 +4973,38 @@ describe("Stop", () => {
 
     expect(emptyState().style.display).not.toBe("none");
     expect([video().style.display, video().paused]).toEqual(["none", true]);
-    expect([store.current.value, store.history.value, store.historyIndex.value]).toEqual([null, [], -1]);
+    expect([store.current.value, queuedIds(store), store.queueIndex.value]).toEqual([null, [VIDEO_ITEM.itemId, SECOND_VIDEO.itemId], 1]);
     expect([loopMarkers(), timeDisplay(), iconOf("Play/Pause"), indicatorState()]).toEqual([[], "0:00 / 0:00", "play_arrow", null]);
     expect(playRecords(server)).toBe(counted);
     expect(server.logLines()).toContain("playback=stop attempt=2 hasCurrent=true");
 
-    // Nothing is left to step back to, and Next picks, as on a fresh page.
-    await click(button("Previous"));
-    expect([randomPicks(server), emptyState().style.display]).toEqual([2, ""]);
+    // The entry last played is the queue's last, so Next picks, and the pick joins the queue.
     await click(button("Next"));
     expect(randomPicks(server)).toBe(3);
     expect(photo().src).toBe(PHOTO_URL);
-    expect(store.history.value.map((item) => item.itemId)).toEqual([PHOTO_ITEM.itemId]);
+    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId, PHOTO_ITEM.itemId]);
+  });
+
+  it("goes on from the entry last played: a tap and Play play the entry after it, or pick at the queue's end, and Previous plays it again", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
+    const { store } = await mountWithServices(server);
+    await click(emptyState());
+    await click(button("Next"));
+    await click(button("Previous"));
+    expect([video().src, store.queueIndex.value]).toEqual([VIDEO_URL, 0]);
+
+    await stopFromMenu();
+    await click(emptyState());
+    expect([video().src, store.queueIndex.value, randomPicks(server)]).toEqual([SECOND_VIDEO_URL, 1, 2]);
+
+    await stopFromMenu();
+    await click(button("Previous"));
+    expect([video().src, store.queueIndex.value, randomPicks(server)]).toEqual([SECOND_VIDEO_URL, 1, 2]);
+
+    await stopFromMenu();
+    await click(button("Play/Pause"));
+    expect([photo().src, store.queueIndex.value, randomPicks(server)]).toEqual([PHOTO_URL, 2, 3]);
+    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId, PHOTO_ITEM.itemId]);
   });
 
   it("ends a photo's timer, so Autoplay moves on to nothing", async () => {
@@ -5036,7 +5062,7 @@ describe("Stop", () => {
     expect([video().src, video().style.display]).toEqual([SECOND_VIDEO_URL, "block"]);
   });
 
-  it("plays nothing for a history step answered after it", async () => {
+  it("plays nothing for a queue step answered after it", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     const { store } = await mountWithServices(server);
     await click(emptyState());
@@ -5051,6 +5077,11 @@ describe("Stop", () => {
     await flush();
 
     expect([store.current.value, video().src === VIDEO_URL, video().style.display, emptyState().style.display]).toEqual([null, false, "none", ""]);
+    // The entry it stepped back to never showed, so the index goes before it, and Play plays it.
+    expect(store.queueIndex.value).toBe(-1);
+    server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM));
+    await click(button("Play/Pause"));
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
   });
 });
 
@@ -5077,7 +5108,7 @@ describe("a reload", () => {
     fireEvent.loadedMetadata(video());
   }
 
-  it("reopens a playing video whose play has counted at its place, playing, recording no play even in its end window, and starts the history with it", async () => {
+  it("reopens a playing video whose play has counted at its place, playing, recording no play even in its end window, in its place in the queue", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     const page = await mountAndPlay(server);
     loadLength(125);
@@ -5099,11 +5130,53 @@ describe("a reload", () => {
     expect(server.logLines()).toContain("playback=reopen attempt=0 hasCurrent=false mediaType=video");
     await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
-    // The reopened video is where the history starts: Next picks, and Previous goes back to it.
+    // The reopened video is the queue's only entry: Next picks, and Previous goes back to it.
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
     await click(button("Previous"));
     expect(video().src).toBe(VIDEO_URL);
+  });
+
+  it("restores the queue, reopening the playing entry in its place, so Next plays the entry after it", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
+    const page = await mountAndPlay(server);
+    await click(button("Next"));
+    await click(button("Previous"));
+    expect(video().src).toBe(VIDEO_URL);
+    // The picks' thumbnails were read as they joined; the restore reads the queue's items after them.
+    const read = server.requests("POST", "/api/library/items").length;
+
+    await reload(page, server);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    expect(server.requests("POST", "/api/library/items").slice(read).map((call) => call.body)).toEqual([{ itemIds: [VIDEO_ITEM.itemId, SECOND_VIDEO.itemId] }]);
+
+    // The entry after it plays, with no pick, and Previous goes back to it.
+    await click(button("Next"));
+    expect([video().src, randomPicks(server)]).toEqual([SECOND_VIDEO_URL, 2]);
+    await click(button("Previous"));
+    expect(video().src).toBe(VIDEO_URL);
+  });
+
+  it("restores the queue with nothing playing after a reload while stopped, leaving out an item that left the library", async () => {
+    const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
+    const page = await mountAndPlay(server);
+    await click(button("Next"));
+    await click(button("Next"));
+    await stopFromMenu(photo());
+    server.on("POST", "/api/library/items", () => json({ items: [VIDEO_ITEM, PHOTO_ITEM].map((item) => testItemResponse({ id: item.itemId, mediaType: item === PHOTO_ITEM ? 1 : 0 })) }));
+    // The picks' thumbnails were read as they joined; the restore reads the queue's items after them.
+    const read = server.requests("POST", "/api/library/items").length;
+
+    await reload(page, server);
+    await waitFor(() => expect(server.requests("POST", "/api/library/items").slice(read)).toHaveLength(1));
+    await flush();
+    expect([emptyState().style.display, video().style.display, photo().style.display]).toEqual(["", "none", "none"]);
+
+    // Previous plays the entry last played, and then the one before it, the item that left gone from between them.
+    await click(button("Previous"));
+    expect(photo().src).toBe(PHOTO_URL);
+    await click(button("Previous"));
+    expect([video().src, randomPicks(server)]).toEqual([VIDEO_URL, 3]);
   });
 
   it("reopens a playing video whose play hasn't counted, recording its one play once it reaches its end window", async () => {

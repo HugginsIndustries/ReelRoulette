@@ -6,6 +6,7 @@ import {
   CLIENT_LIST_COPY,
   CONVERSION_TEXT,
   encodeLimitProblem,
+  queueLimitProblem,
   MODE_TEXT,
   PLAYBACK_SESSION_LIST_COPY,
   playbackCounts,
@@ -46,6 +47,7 @@ import {
   nextFrame,
   openNotices,
   pageReady,
+  PLAYBACK_SETTINGS,
   popupsShown,
   randomAnswer,
   resetPage,
@@ -113,7 +115,6 @@ function controlStatus(overrides: Record<string, unknown> = {}) {
 const WEB_SETTINGS = { port: 45123, bindOnLan: true, mdnsEnabled: true, lanHostname: "reel", authMode: "Off", sharedToken: "b7e1-29fa" };
 const CONTROL_SETTINGS = { adminAuthMode: "TokenRequired", adminSharedToken: "5c2f-81aa-9e04", devChannelEnabled: false };
 const BACKUP_SETTINGS = { enabled: true, minimumBackupGapMinutes: 360, numberOfBackups: 8, dailyBackupDays: 0 };
-const PLAYBACK_SETTINGS = { maxConcurrentVideoEncodes: 2 };
 /** Two sessions, the newest from the connected Windows page, the other from a page no longer connected. */
 const PLAYBACK_DIAGNOSTICS = {
   maxConcurrentVideoEncodes: 2,
@@ -161,6 +162,7 @@ function sourceStats(overrides: Record<string, unknown>) {
 
 /** Answers admin's control routes as the server machine's server does, each replaceable with `routes`. */
 function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): FakeServer {
+  let playback = PLAYBACK_SETTINGS;
   const defaults: Record<string, Reply> = {
     "GET /control/access": () => status(204),
     "GET /control/status": () => json(controlStatus()),
@@ -191,8 +193,9 @@ function serveAdmin(server: FakeServer, routes: Record<string, Reply> = {}): Fak
     "GET /api/resume/settings": () => json(RESUME_SETTINGS),
     // The route keeps each setting a save leaves out.
     "POST /api/resume/settings": (call) => json({ ...RESUME_SETTINGS, ...call.body }),
-    "GET /api/playback/settings": () => json(PLAYBACK_SETTINGS),
-    "POST /api/playback/settings": (call) => json({ ...PLAYBACK_SETTINGS, ...call.body }),
+    "GET /api/playback/settings": () => json(playback),
+    // The route keeps each setting a save leaves out.
+    "POST /api/playback/settings": (call) => json((playback = { ...playback, ...call.body })),
     "GET /control/playback/diagnostics": () => json(PLAYBACK_DIAGNOSTICS),
     "POST /api/library/import/upload": () => json({ sources: [] }),
     "POST /api/library/import": () => status(204),
@@ -947,28 +950,33 @@ describe("admin Resume", () => {
 });
 
 describe("admin Playback", () => {
-  it("loads the encode limit and saves it only when changed, showing the limit the server kept", async () => {
+  it("loads the encode limit and the max queue size, and saves each only when changed, showing what the server kept", async () => {
     const server = await mountAdmin();
     await openAdmin();
     const field = byId<HTMLInputElement>("admin-playback-encodes");
+    const queueSize = byId<HTMLInputElement>("admin-playback-queue-size");
     const saves = () => server.requests("POST", "/api/playback/settings").map((call) => call.body);
 
-    expect(field.value).toBe("2");
+    expect([field.value, queueSize.value]).toEqual(["2", String(PLAYBACK_SETTINGS.maxQueueSize)]);
     await click(byId("admin-playback-save"));
     await waitFor(() => expect(saves()).toHaveLength(1));
     await type(field, "4");
     await click(byId("admin-playback-save"));
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    await type(queueSize, "2500");
+    await click(byId("admin-playback-save"));
 
-    await waitFor(() => expect(saves()).toEqual([{}, { maxConcurrentVideoEncodes: 4 }]));
-    expect(field.value).toBe("4");
+    await waitFor(() => expect(saves()).toEqual([{}, { maxConcurrentVideoEncodes: 4 }, { maxQueueSize: 2500 }]));
+    expect([field.value, queueSize.value]).toEqual(["4", "2500"]);
   });
 
-  it("flags an encode limit outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
+  it("flags an encode limit or a max queue size outside the range the server accepts as it is typed, and holds Save until it is corrected", async () => {
     const server = await mountAdmin();
     await openAdmin();
 
     await expectRangeFields(server, "admin-playback-save", "/api/playback/settings", [
-      ["admin-playback-encodes", ["1", "16"], ["0", "17", "1.5", "x"], encodeLimitProblem("17")!.message, PLAYBACK_FIELD_NAMES.encodeLimit]
+      ["admin-playback-encodes", ["1", "16"], ["0", "17", "1.5", "x"], encodeLimitProblem("17")!.message, PLAYBACK_FIELD_NAMES.encodeLimit],
+      ["admin-playback-queue-size", ["100", "9999"], ["99", "10000", "1.5", "x"], queueLimitProblem("99")!.message, PLAYBACK_FIELD_NAMES.queueLimit]
     ]);
 
     // An emptied field disables Save without a flag.

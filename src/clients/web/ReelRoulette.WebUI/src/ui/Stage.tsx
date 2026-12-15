@@ -11,6 +11,7 @@ import { NotificationList, Popups } from "./Notifications";
 import { Panels } from "./Panel";
 import { Player } from "./Player";
 import { ProfileDialogHost } from "./ProfileDialog";
+import { QueueFullDialog } from "./QueueFullDialog";
 import { ScreenBoundary } from "./ScreenBoundary";
 import { blockWheelPageZoom } from "./wheel";
 
@@ -87,6 +88,7 @@ export function Stage() {
         <ProfileDialogHost />
       </ScreenBoundary>
       <ScreenBoundary screen="dialogs" relay={api.relayLog}>
+        <QueueFullDialog />
         <DialogHost />
       </ScreenBoundary>
       <ScreenBoundary screen="measurements" relay={api.relayLog}>

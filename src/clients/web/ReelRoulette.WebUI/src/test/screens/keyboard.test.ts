@@ -394,7 +394,7 @@ describe("keyboard shortcuts", () => {
     expect(seekIndicator()).toEqual({ back: "− 5", forward: null });
   });
 
-  it("← and → play the previous and next item, and R, with Play behavior on Jump, picks a new one from the middle of the history", async () => {
+  it("← and → play the previous and next item, and R, with Play behavior on Jump, picks a new one from the middle of the queue", async () => {
     keepSetting("playback.playBehavior", "jump");
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, THIRD_VIDEO);
     await mount(server);
@@ -411,7 +411,7 @@ describe("keyboard shortcuts", () => {
     await press("r");
     expect(randomPicks(server)).toBe(3);
     expect(video().src).toContain("item-video-3");
-    // Jump adds the pick at the end of the history.
+    // Jump adds the pick at the end of the queue.
     await press("ArrowLeft");
     expect(video().src).toContain("item-video-2");
   });

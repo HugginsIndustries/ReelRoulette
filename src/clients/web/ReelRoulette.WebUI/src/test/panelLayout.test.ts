@@ -62,7 +62,7 @@ describe("panel layout", () => {
     it("puts every tab on the right in today's order, closed on Library, with nothing on the left", () => {
       expect(sides(firstLayout())).toEqual({
         left: { tabs: [], open: false, shown: null },
-        right: { tabs: ["library", "tags", "info", "filter", "randomization", "settings"], open: false, shown: "library" },
+        right: { tabs: ["library", "queue", "tags", "info", "filter", "randomization", "settings"], open: false, shown: "library" },
         front: "right"
       });
       expect([firstLayout().left.width, firstLayout().right.width, firstLayout().merged]).toEqual([420, 420, { side: "right", width: 420 }]);
@@ -75,15 +75,27 @@ describe("panel layout", () => {
       expect(readLayout(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
     });
 
-    it("adds a tab it doesn't list to the end of the right side", () => {
+    it("adds a tab it doesn't list to the side holding the Library tab, right after the nearest tab before it in the first order there, on either side", () => {
       const read = readLayout({ left: { tabs: ["tags"], open: true, shown: "tags" }, right: { tabs: ["settings", "library"], shown: "library" } });
       expect(read.left.tabs).toEqual(["tags"]);
-      expect(read.right.tabs).toEqual(["settings", "library", "info", "filter", "randomization"]);
+      expect(read.right.tabs).toEqual(["settings", "library", "queue", "info", "filter", "randomization"]);
+      // A layout kept before the Queue tab, its tabs moved around, with the Library tab on the left.
+      const kept = readLayout({
+        left: { tabs: ["info", "library", "tags"], open: true, shown: "library" },
+        right: { tabs: ["settings", "filter", "randomization"], open: true, shown: "settings" }
+      });
+      expect([kept.left.tabs, kept.right.tabs]).toEqual([["info", "library", "queue", "tags"], ["settings", "filter", "randomization"]]);
+      expect(buttonSides(kept, "split")).toEqual(["left", "right"]);
+    });
+
+    it("adds a tab it doesn't list first on its side when the side holds no tab before it in the first order", () => {
+      const read = readLayout({ left: { tabs: ["tags", "info"], open: true, shown: "tags" }, right: { tabs: ["randomization", "filter", "settings"] } });
+      expect([read.left.tabs, read.right.tabs]).toEqual([["tags", "info"], ["library", "queue", "randomization", "filter", "settings"]]);
     });
 
     it("keeps a tab listed twice where it's listed first, and drops what isn't a tab", () => {
       const read = readLayout({ left: { tabs: ["tags", "tags", "stats", 3] }, right: { tabs: ["tags", "library"] } });
-      expect([read.left.tabs, read.right.tabs]).toEqual([["tags"], ["library", "info", "filter", "randomization", "settings"]]);
+      expect([read.left.tabs, read.right.tabs]).toEqual([["tags"], ["library", "queue", "info", "filter", "randomization", "settings"]]);
     });
 
     it("takes the first layout's value for each field it can't read, keeping the rest", () => {
@@ -96,8 +108,8 @@ describe("panel layout", () => {
     it("shows a side's first tab when its shown tab isn't on it, closes a side without tabs, and fronts a side with tabs", () => {
       const read = readLayout({ left: { tabs: [], open: true, shown: "info" }, right: { tabs: ["info", "tags"], open: true }, front: "left" });
       expect(sides(read).left).toEqual({ tabs: [], open: false, shown: null });
-      expect([read.right.shown, read.front]).toEqual(["info", "right"]);
-      expect(readLayout({ left: { tabs: ["library"] }, right: { shown: "library" } }).right.shown).toBe("tags");
+      expect([read.right.tabs[0], read.right.shown, read.front]).toEqual(["library", "library", "right"]);
+      expect(readLayout({ left: { tabs: ["library"] }, right: { tabs: ["tags", "info"], shown: "library" } }).right.shown).toBe("tags");
     });
 
     it("starts from the first layout when nothing was kept", () => {
@@ -109,7 +121,7 @@ describe("panel layout", () => {
   describe("showing tabs", () => {
     it("shows a tab in the panel that holds it, opening it, and leaves the other panel as it is", () => {
       const layout = showTab(twoSided(["library", "info"]), "tags");
-      expect(sides(layout)).toEqual({ left: { tabs: ["library", "info"], open: false, shown: "library" }, right: { tabs: ["tags", "filter", "randomization", "settings"], open: true, shown: "tags" }, front: "right" });
+      expect(sides(layout)).toEqual({ left: { tabs: ["library", "info"], open: false, shown: "library" }, right: { tabs: ["queue", "tags", "filter", "randomization", "settings"], open: true, shown: "tags" }, front: "right" });
       const both = showTab(layout, "info");
       expect([both.left.open, both.left.shown, both.right.open, both.right.shown, both.front]).toEqual([true, "info", true, "tags", "left"]);
     });
@@ -137,7 +149,7 @@ describe("panel layout", () => {
       const rightClosed = togglePanel(both, "right", "split");
       expect([rightClosed.left.open, rightClosed.right.open]).toEqual([true, false]);
       const reopened = togglePanel(rightClosed, "right", "split");
-      expect([reopened.right.open, reopened.right.shown, reopened.front]).toEqual([true, "tags", "right"]);
+      expect([reopened.right.open, reopened.right.shown, reopened.front]).toEqual([true, "queue", "right"]);
     });
 
     it("closes every side with the merged panel's button or Close, and opens only the front side", () => {
@@ -179,13 +191,13 @@ describe("panel layout", () => {
 
   describe("rearranging", () => {
     it("reorders a side's tabs", () => {
-      expect(reorderTab(firstLayout(), "right", 0, 2).right.tabs).toEqual(["tags", "info", "library", "filter", "randomization", "settings"]);
-      expect(reorderTab(firstLayout(), "right", 5, 0).right.tabs).toEqual(["settings", "library", "tags", "info", "filter", "randomization"]);
+      expect(reorderTab(firstLayout(), "right", 0, 2).right.tabs).toEqual(["queue", "tags", "library", "info", "filter", "randomization", "settings"]);
+      expect(reorderTab(firstLayout(), "right", 6, 0).right.tabs).toEqual(["settings", "library", "queue", "tags", "info", "filter", "randomization"]);
     });
 
     it("moves a tab to the other side, where it shows in its open panel, and the side it left shows its neighbour", () => {
       const layout = moveTab(showTab(firstLayout(), "info"), "info", 0);
-      expect(sides(layout)).toEqual({ left: { tabs: ["info"], open: true, shown: "info" }, right: { tabs: ["library", "tags", "filter", "randomization", "settings"], open: true, shown: "filter" }, front: "left" });
+      expect(sides(layout)).toEqual({ left: { tabs: ["info"], open: true, shown: "info" }, right: { tabs: ["library", "queue", "tags", "filter", "randomization", "settings"], open: true, shown: "filter" }, front: "left" });
       expect(moveTab(layout, "settings", 1).left.tabs).toEqual(["info", "settings"]);
     });
 
@@ -199,7 +211,7 @@ describe("panel layout", () => {
     it("swaps the panels' sides, each keeping its tabs, state, and width", () => {
       const layout = withWidths(twoSided(["library"], (each) => showTab(each, "library")), "split", { left: 500 });
       const swapped = swapSides(layout);
-      expect([swapped.right.tabs, swapped.right.open, swapped.right.width, swapped.left.tabs.length, swapped.front]).toEqual([["library"], true, 500, 5, "right"]);
+      expect([swapped.right.tabs, swapped.right.open, swapped.right.width, swapped.left.tabs.length, swapped.front]).toEqual([["library"], true, 500, 6, "right"]);
       expect(swapSides(swapped)).toEqual(layout);
     });
 
@@ -210,11 +222,11 @@ describe("panel layout", () => {
       // Emptying the group on the panel's side puts the other group there, at the panel's width.
       const both = { ...twoSided(["library"]), merged: { side: "left" as const, width: 500 } };
       const emptied = moveTabMerged(both, "library", 0);
-      expect([emptied.swapped, emptied.layout.left.tabs.length, emptied.layout.right.tabs, emptied.layout.merged, emptied.layout.left.width]).toEqual([true, 6, [], { side: "left", width: 500 }, 500]);
+      expect([emptied.swapped, emptied.layout.left.tabs.length, emptied.layout.right.tabs, emptied.layout.merged, emptied.layout.left.width]).toEqual([true, 7, [], { side: "left", width: 500 }, 500]);
       // Emptying the other group leaves the sides, the group with every tab keeping the panel's width.
       const right = { ...twoSided(["library"]), merged: { side: "right" as const, width: 500 } };
       const filled = moveTabMerged(right, "library", 0);
-      expect([filled.swapped, filled.layout.right.tabs.length, filled.layout.merged, filled.layout.right.width]).toEqual([false, 6, { side: "right", width: 500 }, 500]);
+      expect([filled.swapped, filled.layout.right.tabs.length, filled.layout.merged, filled.layout.right.width]).toEqual([false, 7, { side: "right", width: 500 }, 500]);
     });
 
     it("moves the merged panel without changing the two panels", () => {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Filtering;
@@ -106,7 +107,7 @@ public sealed class LibraryCatalogSession
             }
         }
 
-        AttachTags(connection, items);
+        AttachTags(connection, transaction, items);
         transaction.Commit();
         return new LibraryListResult
         {
@@ -144,6 +145,47 @@ public sealed class LibraryCatalogSession
 
         transaction.Commit();
         return ids;
+    }
+
+    /// <summary>
+    /// The named items the browse query lists, each once, from one read: those in enabled sources, with no profile or
+    /// filter, in <paramref name="sort"/> and its direction with the browse query's ties, or without a sort, in the order
+    /// each was first named. Ids match exactly, and ids no item has are left out.
+    /// </summary>
+    public List<LibraryCatalogItem> ReadListedItems(IEnumerable<string>? identifiers, LibraryListSort? sort, bool sortDescending)
+    {
+        var ids = DistinctIds(identifiers);
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var orderBy = sort is { } order
+            ? LibraryCatalogListSql.BuildOrderBy(new LibraryListRequest { Sort = order, SortDescending = sortDescending })
+            : "ORDER BY named.key";
+        var items = new List<LibraryCatalogItem>();
+        using (var command = connection.CreateCommand())
+        {
+            // The ids go as one JSON array, so any number of them is one statement, whose sort spans them all.
+            command.CommandText = $"""
+                SELECT {ListedItemColumnsSql}
+                {LibraryCatalogListSql.FromClause}
+                INNER JOIN json_each($ids) AS named ON named.value = items.id
+                {orderBy};
+                """;
+            command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                items.Add(ReadListedItem(reader));
+            }
+        }
+
+        AttachTags(connection, transaction, items);
+        transaction.Commit();
+        return items;
     }
 
     /// <summary>
@@ -339,7 +381,7 @@ public sealed class LibraryCatalogSession
             return null;
         }
 
-        AttachTags(connection, [item]);
+        AttachTags(connection, null, [item]);
         return item;
     }
 
@@ -4052,24 +4094,27 @@ public sealed class LibraryCatalogSession
         };
     }
 
-    private static void AttachTags(SqliteConnection connection, IReadOnlyList<LibraryCatalogItem> items)
+    private static void AttachTags(SqliteConnection connection, SqliteTransaction? transaction, IReadOnlyList<LibraryCatalogItem> items)
     {
         if (items.Count == 0)
         {
             return;
         }
 
-        var args = new LibraryCatalogListSql.SqlArgs();
-        var names = new string[items.Count];
-        for (var i = 0; i < items.Count; i++)
-        {
-            names[i] = args.Add(items[i].Id);
-        }
-
-        using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT item_id, tag_id FROM item_tags WHERE item_id IN ({string.Join(", ", names)}) ORDER BY item_id, position;";
-        args.Bind(command);
-        var tagsByItem = LibraryCatalogStore.ReadGroups(command);
+        // In chunks, since the items read can name more items than a statement takes parameters.
+        var tagsByItem = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        ForEachIdChunk(
+            connection,
+            transaction,
+            items.Select(item => item.Id).ToList(),
+            "SELECT item_id, tag_id FROM item_tags WHERE item_id IN ({0}) ORDER BY item_id, position;",
+            command =>
+            {
+                foreach (var (itemId, tagIds) in LibraryCatalogStore.ReadGroups(command))
+                {
+                    tagsByItem[itemId] = tagIds;
+                }
+            });
         foreach (var item in items)
         {
             if (tagsByItem.TryGetValue(item.Id, out var tagIds))

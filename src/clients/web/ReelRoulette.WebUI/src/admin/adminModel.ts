@@ -334,13 +334,14 @@ export function resumeSettingsChanges(loaded: ResumeSettingsSnapshot, values: Re
 
 // ---- Playback ----
 
-/** The playback settings as the Playback card's field holds them, the number as typed. */
+/** The playback settings as the Playback card's fields hold them, the numbers as typed. */
 export interface PlaybackValues {
   encodeLimit: string;
+  queueLimit: string;
 }
 
 export function playbackValues(settings: PlaybackSettingsSnapshot): PlaybackValues {
-  return { encodeLimit: String(settings.maxConcurrentVideoEncodes) };
+  return { encodeLimit: String(settings.maxConcurrentVideoEncodes), queueLimit: String(settings.maxQueueSize) };
 }
 
 /** How many videos the server encodes at once, within the range the server clamps it to. */
@@ -348,11 +349,18 @@ export function encodeLimitProblem(value: string): FieldProblem | null {
   return wholeNumberProblem(value, 1, 16);
 }
 
+/** The most files a device's queue holds, within the range the server clamps it to. */
+export function queueLimitProblem(value: string): FieldProblem | null {
+  return wholeNumberProblem(value, 100, 9999);
+}
+
 /** The playback settings save for `values`: only the fields whose value differs from the settings as loaded. */
 export function playbackSettingsChanges(loaded: PlaybackSettingsSnapshot, values: PlaybackValues): PlaybackSettingsUpdateRequest {
   const changes: PlaybackSettingsUpdateRequest = {};
   const encodeLimit = Number(values.encodeLimit.trim());
+  const queueLimit = Number(values.queueLimit.trim());
   if (encodeLimit !== loaded.maxConcurrentVideoEncodes) changes.maxConcurrentVideoEncodes = encodeLimit;
+  if (queueLimit !== loaded.maxQueueSize) changes.maxQueueSize = queueLimit;
   return changes;
 }
 

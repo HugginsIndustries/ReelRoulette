@@ -400,11 +400,34 @@ public sealed class PlaybackSessionRouteTests : IDisposable
 
         var saved = PlaybackSettings(ServerHostComposition.UpdatePlaybackSettings(
             new PlaybackSettingsUpdateRequest { MaxConcurrentVideoEncodes = 40 },
-            _settings));
+            _settings,
+            new ServerStateService()));
 
         Assert.Equal(16, saved.MaxConcurrentVideoEncodes);
         Assert.Equal(16, PlaybackSettings(ServerHostComposition.GetPlaybackSettings(_settings)).MaxConcurrentVideoEncodes);
         Assert.Equal(16, Diagnostics().MaxConcurrentVideoEncodes);
+    }
+
+    // Every device keeps its queue within the queue size, so a save that changes the settings tells every device, and
+    // one that changes nothing tells none.
+    [Fact]
+    public void PlaybackSettings_ASaveThatChangesThem_PublishesTheSettings_AsTheContractHasThem()
+    {
+        var state = new ServerStateService();
+
+        ServerHostComposition.UpdatePlaybackSettings(new PlaybackSettingsUpdateRequest { MaxQueueSize = 2500 }, _settings, state);
+        ServerHostComposition.UpdatePlaybackSettings(new PlaybackSettingsUpdateRequest { MaxQueueSize = 2500 }, _settings, state);
+        ServerHostComposition.UpdatePlaybackSettings(new PlaybackSettingsUpdateRequest { MaxConcurrentVideoEncodes = 3 }, _settings, state);
+
+        var events = state.GetReplayAfter(0).Events;
+        Assert.Equal(
+            [(PlaybackSettingsChangedPayload.EventType, 2, 2500), (PlaybackSettingsChangedPayload.EventType, 3, 2500)],
+            events.Select(envelope =>
+            {
+                var payload = Assert.IsType<PlaybackSettingsChangedPayload>(envelope.Payload);
+                return (envelope.EventType, payload.Settings.MaxConcurrentVideoEncodes, payload.Settings.MaxQueueSize);
+            }));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(events[0].Payload), "PlaybackSettingsChangedPayload");
     }
 
     // A session's start is the one way to an item's stream, so a pick, which the WebUI follows with a start, issues
@@ -439,7 +462,7 @@ public sealed class PlaybackSessionRouteTests : IDisposable
     }
 
     // A play counts once enough of it has been watched, which the WebUI records through record-playback, so a start, for a
-    // library play, a history step, or a reload's reopen alike, records nothing. The route has no event stream to publish to.
+    // library play, a queue step, or a reload's reopen alike, records nothing. The route has no event stream to publish to.
     [Fact]
     public async Task Start_AnswersTheItem_WithoutCountingAPlay()
     {

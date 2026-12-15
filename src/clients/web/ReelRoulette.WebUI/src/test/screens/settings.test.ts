@@ -18,6 +18,7 @@ import {
   IPHONE_USER_AGENT,
   json,
   keepSetting,
+  PLAYBACK_SETTINGS,
   chooseProfile,
   KIDS_PROFILE,
   MAIN_PROFILE,
@@ -51,7 +52,9 @@ import { COMPRESSION_GLIDE_SECONDS } from "../../playback/audioStage";
 import { COMPRESSION_PRESETS, compressionGainDb, readCompressionSettings, webAudioMakeupDb } from "../../playback/compression";
 import { readNormalizationSettings } from "../../playback/loudnessNormalization";
 import { THEME_META } from "../../settings/theme";
+import { STARTING_QUEUE_LIMIT } from "../../state/playQueue";
 import { FADE_MS } from "../../ui/FieldValidation";
+import { dropOldestHint, PLAY_BEHAVIOR_CHOICES } from "../../ui/SettingsTab";
 
 const VIDEO_ITEM = {
   id: "C:\\media\\clip 1.mp4",
@@ -803,8 +806,9 @@ describe("Play behavior", () => {
     const names = within(group).getAllByRole("radio", { hidden: true }).map((choice) => document.getElementById(choice.getAttribute("aria-labelledby")!)!.textContent);
     expect(new Set(names)).toEqual(new Set(["Insert", "Jump"]));
     expect([radioOf("Play behavior", "Insert").checked, radioOf("Play behavior", "Jump").checked]).toEqual([true, false]);
-    expect(hintOf(radioOf("Play behavior", "Insert"))).toBe("Puts the item right after the current one, keeping the plays ahead after it.");
-    expect(hintOf(radioOf("Play behavior", "Jump"))).toBe("Adds the item at the end of the history.");
+    const line = (value: string) => PLAY_BEHAVIOR_CHOICES.find((choice) => choice.value === value)!.description;
+    expect(hintOf(radioOf("Play behavior", "Insert"))).toBe(line("insert"));
+    expect(hintOf(radioOf("Play behavior", "Jump"))).toBe(line("jump"));
     expect(hintOf(group)).toBe("For the player's Random button, R, and files played from the library.");
 
     await click(radioOf("Play behavior", "Jump"));
@@ -815,6 +819,36 @@ describe("Play behavior", () => {
     await mount();
     await openSettings();
     expect(radioOf("Play behavior", "Jump").checked).toBe(true);
+  });
+});
+
+describe("Drop oldest files automatically", () => {
+  it("names in its hint the queue's limit, Admin's Max queue size, following a change from any device", async () => {
+    const server = new FakeServer();
+    server.on("GET", "/api/playback/settings", () => json({ ...PLAYBACK_SETTINGS, maxQueueSize: 2500 }));
+    const page = await mount(server);
+    await openSettings();
+    const dropOldest = () => checkbox("Drop oldest files automatically");
+    await waitFor(() => expect(hintOf(dropOldest())).toBe(dropOldestHint(2500)));
+
+    page.stream().emit("playbackSettingsChanged", 1, { settings: { ...PLAYBACK_SETTINGS, maxQueueSize: 300 } });
+    await waitFor(() => expect(hintOf(dropOldest())).toBe(dropOldestHint(300)));
+  });
+
+  it("is off until set, with its hint, and is kept after a page refresh", async () => {
+    const page = await mount();
+    await openSettings();
+    const dropOldest = () => checkbox("Drop oldest files automatically");
+    expect([dropOldest().checked, hintOf(dropOldest())]).toEqual([false, dropOldestHint(STARTING_QUEUE_LIMIT)]);
+
+    await click(dropOldest());
+    await apply();
+    expect(keptSetting("playback.dropOldest")).toBe(true);
+    page.unmount();
+
+    await mount();
+    await openSettings();
+    expect(dropOldest().checked).toBe(true);
   });
 });
 

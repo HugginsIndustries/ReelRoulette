@@ -12,13 +12,21 @@ export interface MenuItem {
   danger?: boolean;
   /** Why the action can't act now, which disables it and is its tooltip, or null while it is enabled. */
   disabledReason?: string | null;
+  /** For an option the item turns on and off: whether it's on, which a check at the item's right shows. */
+  checked?: boolean;
 }
+
+/** The class on a menu item whose option is on. */
+export const MENU_CHECKED_CLASS = "is-checked";
 
 /** A menu's items in groups, with a rule between each group and the next. An empty group shows nothing. */
 export type MenuGroups = readonly (readonly MenuItem[])[];
 
 /** The class on the element a context menu acts on while it is open. */
 export const MENU_TARGET_CLASS = "is-menu-target";
+
+/** The ring on what a menu acts on alone, in a list that can select, rather than on the selection. */
+export const MENU_RING_CLASS = "menu-ring";
 
 /** A context menu: its items, the point it opens at, and what to do once it closes. */
 export interface ContextMenuView {

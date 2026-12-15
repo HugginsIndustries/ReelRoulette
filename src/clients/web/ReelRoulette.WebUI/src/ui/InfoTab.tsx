@@ -2,7 +2,7 @@ import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 import type { InfoFileView, InfoLibraryView, InfoRow, InfoSeveralView } from "../info/infoModel";
 import type { EditedSection, MetadataEditorView } from "../info/metadataEditor";
-import { CLEAR_SELECTION, NOTHING_SELECTED_REASON } from "../library/librarySelection";
+import { CLEAR_SELECTION, NOTHING_SELECTED_REASON } from "../selection/selection";
 import { NOTHING_PLAYING_REASON, STOP } from "../playback/playingItemMenus";
 import type { CatalogTagSnapshot, CategoryGroup } from "../tags/tagCatalog";
 import { countText } from "../text/countText";

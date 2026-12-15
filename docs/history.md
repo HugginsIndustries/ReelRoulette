@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-14
 
+### M15i - Queue
+
+- The Next and Previous history became a queue that a new Queue tab shows and edits, that the Library's Play next and Add to queue add to without playing, and that Stop and reloads keep, so a run of picks can be seen, stepped back through, and reordered.
+- The developer's first test ("overall looks decent") brought whole thumbnails rather than cropped ones ("can the thumbnails show their full image instead of cropped? like with a min/max height maybe?"), the tab second in the starting order with the `playlist_play` icon, and the `remove_from_queue` icon, since "it matches the menu icons and what the tooltip says"; it also found the panels' tab icons always shrunk, which this fixes.
+- Each row's menu, Select, and dragging a selection as one block are the developer's design ("tapping/clicking on any row while selecting would toggle selection instead of playing that item"), with the Library's selection code made shared; the selection bar always shows, without Select all ("keep it there all the time since we'll need the bar for the buttons anyway").
+- A queue limit was the developer's idea ("would it be easier if the queue (and playlists) were limited to 999 items?"), made an Admin playback setting from 100 to 9,999, default 999, at their request ("could we make "Max queue/playlist size" an admin setting here?"), which every device follows live through a new server event; the hint's ending is their wording ("…unless the "Drop oldest files automatically" setting makes room").
+- A full queue follows the developer's design: Drop oldest files automatically, off by default, "would allow continuous play"; with it off, a full queue opens a dialog with Clear queue, Close, and a link to the setting, leaving room for Repeat all, while Next at the queue's end and Random are disabled with "Queue is full" ("everything else gets the dialog").
+- Auto scroll, the developer's idea, keeps the playing row centered, and is on by default, their choice over the recommended off: "auto scroll gives a better default experience so you can always see whats playing, what just played, and whats about to play."
+- Five review rounds fixed, among others, Stop after a step back replaying the wrong file, a drag cancelled when Drop oldest removed played rows, and Previous after Stop scrolling the list.
+- A later test found a random pick's row left half out of view once its thumbnail's size arrived, now centered again as the row grows, and the developer's last test passed: "Looks good, land it"; the branch servers' logs held only info lines, but for one warning from an audio load while the server restarted.
+
 ### Docs: Settle Repeat and the marker loop
 
 - `docs/design.md` gains Repeat and loop, the developer's idea from testing the queue, which splits Loop into a Repeat button and a marker loop ("change the loop toggle to be able to switch between repeat and repeat one. perhaps separating it from the loop (with markers)?").

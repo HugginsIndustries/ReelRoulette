@@ -2,9 +2,8 @@ import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { FILTER_SUMMARY_LABEL, FILTER_SUMMARY_SEPARATOR } from "../filter/filterSummaryModel";
 import { CHOOSE_RATING_REASON, type RateDialogView } from "../library/bulkActions";
 import { ALL_SELECTED_REASON } from "../library/library";
-import { formatSelectionCount, getSortLabel, LIBRARY_SORT_MODES } from "../library/libraryBrowseModel";
-import { CLEAR_SELECTION } from "../library/librarySelection";
-import { TILE_CHECK_CLASS } from "../library/libraryGridTile";
+import { getSortLabel, LIBRARY_SORT_MODES } from "../library/libraryBrowseModel";
+import { CLEAR_SELECTION, formatSelectionCount, SELECT_CHECK_CLASS } from "../selection/selection";
 import type { LibraryOverlayMessage } from "../library/libraryOverlayModel";
 import { RANDOM_LINE_LABEL } from "../random/randomOptions";
 import { ratingText } from "../rating/rating";
@@ -12,9 +11,8 @@ import { countText } from "../text/countText";
 import { useApp } from "./appContext";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
-import { useLightDismiss } from "./LightDismiss";
-import { Menu } from "./Menu";
 import { RatingStars } from "./RatingStars";
+import { SelectionActions } from "./SelectionActions";
 
 /** The item id of the tile an event landed on, if any. */
 function tileItemId(target: EventTarget | null): string | null {
@@ -27,7 +25,7 @@ function tileItemId(target: EventTarget | null): string | null {
 
 /** Whether an event landed on a tile's check icon. */
 function onTileCheck(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest(`.${TILE_CHECK_CLASS}`);
+  return target instanceof Element && !!target.closest(`.${SELECT_CHECK_CLASS}`);
 }
 
 /**
@@ -109,18 +107,12 @@ export function LibraryOverlay() {
 function SelectionBar() {
   const { library } = useApp();
   const { selection } = library;
-  const actions = useRef<HTMLDivElement>(null);
-  useLightDismiss({
-    open: selection.menuOpen,
-    keepsOpen: (target) => !!target && !!actions.current?.contains(target),
-    onPressOutside: selection.closeMenu
-  });
   if (!selection.active.value) {
     return null;
   }
   const allSelected = library.allSelected.value;
   return (
-    <div id="library-selection-bar" class="library-selection-bar">
+    <div id="library-selection-bar" class="selection-bar">
       <button
         id="library-select-all"
         class="icon-btn"
@@ -142,26 +134,16 @@ function SelectionBar() {
       >
         <Icon name={CLEAR_SELECTION.icon} />
       </button>
-      <span id="library-selection-count" class="library-selection-count">{formatSelectionCount(selection.count.value, library.matchCount.value)}</span>
-      <div class="library-selection-actions" ref={actions}>
-        <button
-          id="library-selection-actions"
-          class="icon-btn"
-          type="button"
-          aria-label="Selection actions"
-          title="Selection actions"
-          onClick={() => void library.toggleSelectionMenu()}
-        >
-          <Icon name="more_vert" />
-        </button>
-        <Menu
-          id="library-selection-menu"
-          class="library-selection-menu"
-          hidden={!selection.menuOpen.value}
-          groups={library.selectionMenuGroups.value}
-          onClose={selection.closeMenu}
-        />
-      </div>
+      <span id="library-selection-count" class="selection-count">{formatSelectionCount(selection.count.value, library.matchCount.value)}</span>
+      <SelectionActions
+        id="library-selection-actions"
+        menuId="library-selection-menu"
+        label="Selection actions"
+        open={selection.menuOpen}
+        groups={library.selectionMenuGroups.value}
+        onToggle={() => void library.toggleSelectionMenu()}
+        onClose={selection.closeMenu}
+      />
     </div>
   );
 }
