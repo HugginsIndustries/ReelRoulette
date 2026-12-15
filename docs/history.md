@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-15
 
+### Bugfix: Stop a photo's play count once the player goes, so screen tests no longer see an earlier test's play
+
+- A photo's play count kept running after the player left the page, though its Advance after timer stopped, so a screen test that ended with a photo still counting recorded that play 10 seconds later into whichever test was running then, failing most `npm run verify` runs on the Playlists branch; the player now stops it with its other timers.
+- In real use the player leaves the page only if its screen fails to render, so users notice no change, and the fix landed on the advisor's check.
+- Measured on 2026-12-15 on the Linux desktop, in alternating runs of the four test files that reproduced it: the stray play reached a later test in 10 of 10 runs without the fix and none of 10 with it, on main and on the Playlists branch alike; with the whole suite running alongside, 1 of 8 runs failed without the fix and none with it.
+
 ### Docs: Plan dragging Library tiles into the queue
 
 - v0.17.0 gains M15k - Drag Library Tiles into the Queue, planned from a report, between Playlists and Repeat and Loop: Library tiles drag into the Queue tab's list, or onto its icon, which shows the tab after half a second, the developer's idea from testing the queue.

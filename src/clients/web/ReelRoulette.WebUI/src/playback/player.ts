@@ -248,7 +248,7 @@ export interface Player {
   readonly loopMarks: ReadonlySignal<LoopMarks>;
 
   attach(elements: PlayerElements): void;
-  /** Stops the photo timer and lets go of the elements. */
+  /** Stops its timers, a photo's count included, so nothing counts a play once it has gone, and lets go of the elements. */
   detach(): void;
   /**
    * A new `<video>` element takes over the video, as one must once Enhanced audio is off, since an element that has
@@ -2053,6 +2053,7 @@ export function createPlayer(options: PlayerOptions): Player {
       frameClock.follow(null);
       seekIndicator.clear();
       photoTimer.clear();
+      photoCount.clear();
       videoTimer.clear();
       stopMovingBar();
       armed = null;

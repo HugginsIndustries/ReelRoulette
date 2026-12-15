@@ -4067,6 +4067,18 @@ describe("counting a play", () => {
     expect(await recorded(page)).toEqual([]);
   });
 
+  it("records no play for a photo still showing once the player detaches", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(14_999);
+    page.player.detach();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(await recorded(page)).toEqual([]);
+  });
+
   it.each(ORIGINS)("for %s, records one play for a photo once it has shown for Advance after, with autoplay off", async (origin) => {
     vi.useFakeTimers();
     const page = setup();
