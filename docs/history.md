@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-14
 
+### Docs: Settle Repeat and the marker loop
+
+- `docs/design.md` gains Repeat and loop, the developer's idea from testing the queue, which splits Loop into a Repeat button and a marker loop ("change the loop toggle to be able to switch between repeat and repeat one. perhaps separating it from the loop (with markers)?").
+- Repeat steps through off, Repeat, and Repeat one, as the developer laid out ("normal repeat icon -> repeat orange -> repeat one orange -> back to normal repeat icon for disabled"); Repeat repeats the queue, and Repeat one keeps everything Loop does today.
+- The marker loop turns on from the player's menu with its markers at the video's ends, or by setting a marker as today, and holds the video on its stretch whatever Repeat and Autoplay say, so, as the developer noted, its ending when another file plays matters little: "the video wouldn't move on with the markers set".
+- A full queue's dialog will offer Repeat all, the developer's ("which would turn on repeat all and go back to the first item in the queue").
+- Repeat, and dragging Library tiles into the queue, the developer's other idea from that test, each get a milestone of their own in v0.17.0 after Playlists, planned once a report on each is done.
+
 ### Docs: Plan the queue and playlists
 
 - v0.17.0 gains M15i - Queue and M15j - Playlists, the developer's addition to the release, so a queue built by playing files and stepping back can be seen and edited, and saved.
