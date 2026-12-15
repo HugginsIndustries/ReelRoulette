@@ -2,6 +2,17 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-15
+
+### Docs: Plan Repeat and the loop
+
+- v0.17.0 gains M15l - Repeat and Loop, planned from a report, which splits Loop into a three-state Repeat button and a marker loop in three slices, leaving M15k for dragging Library tiles into the queue, planned next.
+- Previous at the queue's first entry with Repeat all on goes to its last entry, the developer's choice ("2 - b") over the report's recommendation to leave Previous there as it is.
+- The report's other recommendations were taken: the button's tooltip names its state, Loop in the player's menu shows a check and turns the loop off, as Turn off loop and X do, every path that would pick at random at the queue's end goes back to its first entry, and the full queue's Repeat all works from any Repeat state.
+- Loop stops autoplay becomes Repeat one stops autoplay, its stored key renamed in profiles and Settings presets by v0.17.0's 14 to 15 catalog upgrade step, which this milestone extends.
+- The design names the middle state Repeat all throughout, matching the tooltip and the dialog's button.
+- Measured on a copy of the live data on 2026-12-15, on the Linux desktop: the setting is stored in 3 of the 8 profiles and in the one Settings preset, all at its default, on.
+
 ## 2026-12-14
 
 ### M15i - Queue
