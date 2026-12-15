@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-15
 
+### Docs: Plan dragging Library tiles into the queue
+
+- v0.17.0 gains M15k - Drag Library Tiles into the Queue, planned from a report, between Playlists and Repeat and Loop: Library tiles drag into the Queue tab's list, or onto its icon, which shows the tab after half a second, the developer's idea from testing the queue.
+- A finger lifts a tile by moving on after the long press opens its menu. The touch slice tries this on the phone and the iPad first, and if neither can do it, tiles drag by mouse only, the developer's choice over the report's drag handle: "1 - a with d as the fallback. i'd probably use it mostly on desktop, but if it can work on touch too that's good"; if only one can, the slice asks the developer.
+- The report's other recommendations were taken: drops land between any two rows, a selected tile carries the selection in the Library's order, a full queue refuses the drag quietly with its reason, a drop on the Queue icon adds at the queue's end with Add to queue's popup, and the Queue tab stays shown after a drop.
+- The drag builds on the app's own pointer drags rather than the browser's drag and drop, in the WebUI alone, with no contract or catalog change.
+
 ### Docs: Plan Repeat and the loop
 
 - v0.17.0 gains M15l - Repeat and Loop, planned from a report, which splits Loop into a three-state Repeat button and a marker loop in three slices, leaving M15k for dragging Library tiles into the queue, planned next.

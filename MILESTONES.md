@@ -201,6 +201,151 @@ Let the server choose how each video plays per session, count a play once enough
 - Adding to a playlist from the Library, since a playlist is edited through the queue.
 - Each account's own playlists, which is Per-Account Library Data.
 
+### M15k - Drag Library Tiles into the Queue
+
+- **Status**: ⏳ Planned
+- **Goal**: Library tiles drag into the Queue tab's list and land between the rows they're dropped between, straight from the other panel or after the Queue tab opens under a held tile, by mouse and, where the phone and the iPad allow it, by finger.
+- **Depends on**: Playlists, whose Queue subtab the Queue tab opens on under a held tile.
+- **Design**: Library tiles drag into the queue, The Queue tab opens under a held tile, Items join the queue from the Library, A full queue says so, and Dragging a tab moves it.
+
+#### Decisions
+
+- The tile drag is a new drag on `trackDrag` (`ui/drag.ts`), in its own file beside `ui/panelDrag.ts`, started by a press on a tile in `LibraryGrid` (`ui/LibraryOverlay.tsx`).
+- On each move it finds what's under the pointer: the Queue list, which `ui/QueueTab.tsx` registers as a drop target, as a menu surface is registered (`contextMenu.addSurface` in `ui/menuModel.ts`); the Queue tab's icon; or nothing.
+- A drop's place is kept as the key of the entry after the gap, or the queue's end, never as an index, so the queue changing under it, as an autoplay pick joining or the oldest entries dropping does, can't misplace it.
+- A place whose entry has left the queue by the time the items join lands at the queue's front, where entries leave as room is made.
+- `store.playNext` and `store.addToQueue` (`state/appStore.ts`) fold into one call that takes the place: next, end, or before an entry's key, making room as they do. The Library's menus, the Queue's menus, and the drop all use it, and their names follow.
+- `queue` in `library/bulkActions.ts` takes that place in place of next or end, so a dropped selection is read in the Library's sort and checked for room again, as the menus' is, and a single tile joins from the item its tile loaded.
+- The drag counts what it carries as the menus do, from the selection's ids or the one tile (`targetIds`), against `store.queueRoom`, and words a refusal with `roomReason` (`queue/queueFull.ts`).
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Drag by mouse | ⏳ Planned | A mouse drags a tile, or a selection, into a Queue list that shows, between any two rows, with its copy, the room rule, and the store's one join call. |
+| Queue tab opens | ⏳ Planned | A tile held over the Queue tab's icon shows the Queue tab on its Queue subtab, and a drop on the icon adds the tiles at the queue's end. |
+| Drag by touch | ⏳ Planned | A finger or a pen drags a tile by moving on after the long press, tried on the phone and the iPad first, or touch is left out. |
+
+#### Drag by mouse slice
+
+**Scope**
+
+- A mouse press on a tile lifts it once the pointer moves `DRAG_START_DISTANCE` with the button held, as a tab icon lifts, and a click still plays or selects.
+- A selected tile carries the whole selection, which joins in the Library's order, and an unselected tile carries itself, the selection staying as it is.
+- The copy that follows the pointer is the tile's picture at a queue thumbnail's width (`QUEUE_THUMBNAIL_WIDTH`), with the count for a selection, appended to `.fullscreen-stage` above both panels. Its lifted shadow is one shared class with the tab icon's copy (`.panel-tab-ghost.is-lifted` in `styles.css`). The tile stays as it is.
+- `useReorder` (`ui/Reorder.tsx`) takes a drag in from outside its list:
+  - Entering opens a gap at the pointer, as tall as the row the tile's item would have (`queueThumbnailHeight` and the row's padding), and the rows after it slide by it (`insertIndex`, `insertShifts`).
+  - The gap follows the pointer, the list scrolls near its edges (`autoScrollStep`), and rows that render or change mid-drag take their place.
+  - Leaving closes the gap, and the drop answers the gap's place.
+- `ui/QueueTab.tsx` registers its list as the drop target, and Auto scroll waits for a drag in from outside as it waits for a row's (`follow`), as Auto scroll follows the playing file says.
+- A drop in the list adds the tiles at its place, without playing them and with no popup, and a drop anywhere else changes nothing, as Library tiles drag into the queue says.
+- With more files than the queue has room for, no gap opens, the copy shows `roomReason`'s words, and a drop changes nothing, as A full queue says so says.
+- The store's one join call replaces `playNext` and `addToQueue` through their callers (`library/bulkActions.ts`, `queue/queueTab.ts`) and their tests.
+- `reorder/reorder.ts`'s opening comment names all its users: the tag editor's categories, the Filter, Randomization, and Settings tabs' presets, the Queue tab's rows, the panels' tabs, and Edit Layout's cards.
+- `CONTEXT.md`, `README.md`, `docs/architecture.md`'s drags, and `docs/domain-inventory.md` describe the drag, and `CHANGELOG.md`'s `[Unreleased]` has a line for it.
+
+**Traps**
+
+- The grid draws its tiles itself (`library/libraryGridTile.ts`) and has no `pointerdown` handler, so a mouse press that moves does nothing today.
+- Tile images are `draggable="false"` with `-webkit-user-drag: none`, and text in `.fullscreen-stage` can't be selected, so neither the browser's image drag nor a text selection starts from a tile.
+- A click that slides 5 px or more before its release drags rather than plays, as a tab icon's does (inferred).
+- `trackDrag` follows one pointer, captures it so nothing it crosses hears it, and uses up the click a drop sends, so a drop never also plays a tile.
+- `insertIndex` and `insertShifts` were written for tab rows, and `ui/panelDrag.ts` is their only user.
+- `insertIndex` searches the list in order, while `dropIndex` searches it by halves.
+- `useReorder`'s `measure` places the rows from the dragged row's own top, which a drag in from outside doesn't have in the list, so it places them from the rows' container instead (inferred).
+- `useReorder` ends a row drag whose rows change other than at their end or front (`leftFront`, `keptKeys`), while a drag in from outside can work out its gap from the rows as they are on each move (inferred).
+- `follow` in `ui/QueueTab.tsx` holds Auto scroll's centering only while `reorder.dragging` is set.
+- Making room drops the oldest played entries first (`makingRoom` in `state/appStore.ts`), which can take out the entry a place names.
+- `queue` in `library/bulkActions.ts` reads a selection's items from the server (`readLibraryItems`) before they join.
+- It then checks the room again with `queueFull.blocks`, which opens the Queue is full dialog if the room shrank during the read.
+- A selection can hold the whole library, through Select all (`POST /api/library/query-ids`), so the drag counts its ids, as the menus do.
+- Screen tests lay the panels and rows out by hand, since happy-dom doesn't: `screens/panel.test.ts`'s dragging block and `screens/queue.test.ts`'s row drags are the models.
+- Playlists wraps the Queue tab's list in its Queue subtab, under a heading, so this slice builds on its landed code.
+- The tab drag measures 263 lines in `ui/panelDrag.ts`, with about 270 lines of tests, a guide to this slice's size (measured, with `wc -l`).
+
+**Acceptance**
+
+- A mouse drag of a tile into the Queue list in the other panel adds it where it was dropped, above the playing row, just below it, and after the last row, without playing it and with no popup, in queue screen tests.
+- A selected tile's drag adds the selection in the Library's order, and an unselected tile's adds it alone and leaves the selection, in queue screen tests.
+- The list opens a gap where the tile would land, closes it when the tile leaves, and scrolls under a pointer near its edges, in queue screen tests.
+- A drop outside the list changes nothing, and a click on a tile still plays it, in library screen tests.
+- With more files than the queue has room for, no gap opens, the copy shows the reason, and a drop changes nothing, in queue screen tests.
+- A drop lands at its place though an autoplay pick joins the end or the oldest entries drop mid-drag or during a selection's read, in queue screen tests and store tests.
+- The one join call puts items next, at the end, and before an entry's key, making room as before, in `test/appStore.test.ts` and `test/playQueue.test.ts`.
+- Auto scroll waits for the drop before centering the playing row, in queue screen tests.
+- Row drags, tab drags, and Edit Layout work as before, in their existing tests.
+- `npm run verify` passes.
+
+#### Queue tab opens slice
+
+**Scope**
+
+- While a tile drags, the Queue tab's icon, on any tab row on screen, shows it's the target while the copy is over it, and after `LONG_PRESS_MS` shows the Queue tab on its Queue subtab, in the panel that holds it, through `panel.showTab`, as The Queue tab opens under a held tile says.
+- The tile drag finds the tab rows as `measureRows` does, shared out of `ui/panelDrag.ts`.
+- No other tab icon opens under a held tile.
+- A drop on the Queue tab's icon adds the tiles at the queue's end, with Add to queue's popup, and with more files than fit it changes nothing.
+- The Queue tab stays shown after a drop in its list, on its icon, or anywhere else.
+- `CONTEXT.md` and `README.md` describe it.
+
+**Traps**
+
+- Panel pages stay mounted and hide by `hidden` (`panel/panelHost.ts`), so the Library and the dragged tile stay in the page while the Queue tab shows.
+- The phone always has the overlay, and the iPad in portrait the merged panel (`panelModeFor` in `panel/panelLayout.ts`), so this is their only way to the list.
+- A device starts with every tab in the right panel (`firstLayout`), so the Library and the Queue tab share a panel until the user moves one.
+- A tab icon's own drag starts on its `pointerdown` (`dragTab`), which a tile drag's pointer never sends, since it went down on the tile (inferred).
+- How the Queue tab chooses its subtab is in Playlists' landed code (`ui/TextTabs.tsx`).
+
+**Acceptance**
+
+- A tile held over the Queue tab's icon shows the Queue tab on its Queue subtab after `LONG_PRESS_MS` and not before, in the merged panel and the overlay, in panel screen tests.
+- A drop in the list after the Queue tab opened adds the tile where it was dropped, in panel screen tests.
+- A drop on the icon adds the tiles at the queue's end with Add to queue's popup, and nothing with more files than fit, in panel screen tests.
+- Other tab icons don't open under a held tile, in panel screen tests.
+- The Queue tab stays shown after a drop, in panel screen tests.
+- `npm run verify` passes.
+
+#### Drag by touch slice
+
+**Scope**
+
+- The slice starts with a dev build that the developer tries on the phone and the iPad: hold a Library tile until its menu opens, then move the finger. The rest of the slice waits on what they find.
+  - It works on both: the slice goes on.
+  - It works on neither: touch is left out, so tiles drag by mouse only, the developer's fallback ("1 - a with d as the fallback. i'd probably use it mostly on desktop, but if it can work on touch too that's good"). The slice takes the finger and the pen out of Library tiles drag into the queue and records why in its Evidence.
+  - It works on only one: the slice stops and asks the developer, through the advisor, with what was found.
+- A finger's or a pen's press on a tile arms the drag when the long press opens the tile's menu (`listenForLongPress` in `ui/longPress.ts`), so one timer decides both, and its next move lifts the tile, closing the menu or dropping its read still under way (`dropMenuRead` in `library/library.ts`).
+- `trackDrag` gains that start: a hold, then a move.
+- Before the long press, a move is a swipe, which scrolls, and a tap plays or selects, as now.
+- The grid's `onTouchMove` (`library/libraryGridController.ts`) cancels the scroll while a tile is armed or dragging, as it does for a pinch.
+- `CONTEXT.md` and `README.md` describe the drag by touch.
+
+**Traps**
+
+- Whether Chrome on Android and Safari on iPadOS keep sending a held finger's pointer events once the page cancels its `touchmove`, rather than cancelling the pointer as a scroll, is untried (inferred).
+- Edit Layout's cards are the app's one touch drag over a scrolling page: a finger lifts a card after a 300 ms hold (`HOLD_TO_LIFT_MS`), and a non-passive `touchmove` listener cancels the scroll while it moves (`ui/Admin.tsx`).
+- `docs/history.md` records Edit Layout's spot check without naming a device, so the cards' touch drag isn't known to have been tried on the phone or the iPad.
+- Chrome on Android sends a `contextmenu` event on a long press, which the app cancels (`ui/menuOpener.ts`).
+- A finger's touch events keep going to the element it went down on, and the tile stays in the page while the Queue tab shows, since pages hide rather than unmount, so the grid's listener still hears them (inferred).
+- The tile's menu opens after a server read (`menuGroupsFor` in `library/library.ts`), so it can answer after the drag began.
+- An open menu closes on a scroll outside it (`ui/Menu.tsx`), so today a finger that moves after the long press scrolls the grid and closes the menu (inferred).
+- The long press uses up the click its press ends with (`takeClick`), and `trackDrag` uses up a drop's.
+- Only the first finger down starts a long press, so the grid's two-finger pinch starts no drag.
+- `trackDrag` has no tests of its own: the screens' drags test it.
+
+**Acceptance**
+
+- The developer's try on the phone and the iPad, and what the slice did with it, are in its Evidence.
+- A long press arms the drag, a move after it closes the menu and lifts the tile, and a move before it scrolls, in long press tests and library screen tests with a touch pointer.
+- A drag that starts before the menu's read answers keeps the menu from opening, in library screen tests.
+- The grid's scroll is cancelled while a tile is armed or dragging and not otherwise, in grid controller tests.
+- `trackDrag`'s new start lifts only on a move after the hold, and gives up on a move before it, in new `trackDrag` tests.
+- `npm run verify` passes, and a spot check: on the phone, unless touch was left out, hold a Library tile, drag it onto the Queue tab's icon, wait for the queue to open, and drop the tile between two rows; on the desktop, with the Library and the Queue tab in different panels, drag a selection straight into the queue.
+
+#### Not included
+
+- Dropping a tile on a playlist, since a playlist is edited through the queue.
+- Opening a closed panel under a held tile.
+- A drag handle on tiles.
+
 ### M15l - Repeat and Loop
 
 - **Status**: ⏳ Planned
