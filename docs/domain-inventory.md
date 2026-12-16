@@ -964,6 +964,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - It plays each stream through `videoSource.ts`, which loads hls.js before a stream that needs it plays, and fails the video when hls.js gives up, as its element's error does.
   - A video playing its file directly fails once its metadata hasn't loaded within 10 s, as its element's error does, and a stream that copies the video once it hasn't started at its place within 10 s, its resume seek done, or, held paused, its seek ended with the picture there.
   - A copied stream starting partway where the browser plays HLS itself, as a resume, a reload's reopen, or a new element's takeover does, plays hidden and silent from its start and jumps to its place once it plays, or at once when it's paused first. The time, the bar, a skip, the loop markers, and the place saved go by where it jumps to (`videoPosition`).
+  - A video that has played and hasn't moved for 10 s while it plays, again after a longer wait, up to 60 s, while it stays stalled, or that plays after 3 minutes still, has its stream asked about through `playbackRecovery.ts`, and fails as its element's error does when the server no longer has it or refuses it, since Safari stalls on a lost stream without an error.
   - When an item's media fails, it holds the item's timers and Loading…, lets `playbackRecovery.ts` decide what follows, and plays the fresh session's stream from where the video was, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a pick or queue step waits for its session, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or started a fresh session.
@@ -981,9 +982,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackRecovery.ts`
   - what follows an item's failed media:
     - a video that had played, and hasn't failed within 10 s of where its last fresh session played on, starts a fresh session that counts no play, waiting for the connection when needed.
-    - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a stream not renewed since the media last played starts a fresh session first.
+    - anything else is asked about with `mediaFailure.ts`'s range request, whose `404` for a stream not renewed since it last loaded at its place or played starts a fresh session first.
     - a video the range request answers `200` or `206`, once, starts the retry: a fresh session saying playback failed, from where the video failed or was headed, after which every fresh session it gets says so too.
     - a stream the server can't make stops on its reason, or empties the player during a reload's reopen.
+  - whether a playing video's stream is lost or refused: a `404` to the same range request says it's lost, and a `503` with the server's reason that it's refused, asked only for a stream that has loaded at its place or played since it was renewed.
   - the failure's phase, which the player reads: recovering, waiting on the server's answer, or stopped on a message.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/endWindow.ts`
   - whether a video's place is in its end window, where its play counts, by the server's check in `ResumePositionService`, both locked to `shared/fixtures/resume-end-window.json`.

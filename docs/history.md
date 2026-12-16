@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### Bugfix: Reconnect a video whose stream was lost without an error, and set v0.17.0-dev.2
+
+- The release pass's check 2 failed on v0.17.0-dev.1: a video paused over an hour on the iPad froze 2.5 minutes after play ("i almost said it was good, but it just froze after about 2 and a half minutes after resuming."), since its stream had expired after this release's hour unused and Safari played out its buffer and stalled with no error, so the player's recovery never started.
+- The developer chose to fix it before shipping, with both a check while the video stalls and a check as it plays again ("1a 2c").
+- Review found the stall check asking every 10 s for as long as a slow stream stalled; it now waits longer between asks while the server keeps the stream, but not while the server can't be reached, so a restart's lost stream reconnects soon after the server is back.
+- Review also found a stream renewed while paused never counted as loaded, so it went unasked on play and a later failure read as a missing file.
+- The changelog gets no line: the hour's expiry is new in this release, and a server restart during direct play on Safari may have frozen v0.16.0 the same way, but the developer hadn't met it: "i didn't notice it if it did."
+- The version is now v0.17.0-dev.2, for a new dev build to re-run check 2 with.
+- The developer's test on the iPad, restarting the branch server while a video was paused, passed: "looks good, seems like it reconnected automatically right when i pressed play. paused for 1-2 seconds then resumed fine and played for a few minutes without stopping."
+
 ### Chore: Prepare the v0.17.0 release, Play On, for its testing pass
 
 - v0.17.0 is named Play On ("1 - a"), its changelog condensed from about 2,000 words to about 1,100 at the developer's note ("some bullets that don't belong in the changelog and some with way too much detail"), and its release notes drafted; the developer's review reworded the Enhanced audio and queue limit lines ("the rest looks fine.").

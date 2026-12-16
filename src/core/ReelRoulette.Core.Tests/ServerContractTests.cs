@@ -12,10 +12,10 @@ public sealed class ServerContractTests
     [Fact]
     public void VersionResponse_HasTheAppAndAssetsVersions()
     {
-        var response = ApiContractMapper.MapVersion(assetsVersion: "0.17.0-dev.1");
+        var response = ApiContractMapper.MapVersion(assetsVersion: "0.17.0-dev.2");
 
         Assert.False(string.IsNullOrWhiteSpace(response.AppVersion));
-        Assert.Equal("0.17.0-dev.1", response.AssetsVersion);
+        Assert.Equal("0.17.0-dev.2", response.AssetsVersion);
     }
 
     [Fact]

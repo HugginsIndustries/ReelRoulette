@@ -39,7 +39,7 @@ import { mediaFailureMessage, SKIP_LIMIT, skipText, type MediaFailure } from "./
 import { formatPlaybackPosition, playingFileName } from "./nowPlaying";
 import { createPhotoTimer } from "./photoTimer";
 import { readPlaybackHints, type CanPlayType, type PlaybackHints } from "./playbackHints";
-import { createPlaybackRecovery } from "./playbackRecovery";
+import { createPlaybackRecovery, type StreamCheck } from "./playbackRecovery";
 import {
   SESSION_START_TIMEOUT_MS,
   sessionStream,
@@ -203,9 +203,11 @@ export interface PlayOptions {
  * Every play starts a fresh playback session, which gives it its stream, and never reuses one: a random pick, a queue
  * step or entry, a library choice, a reload's reopen, and each renewal after a failure. Failure recovery (`playbackRecovery.ts`)
  * decides what follows a failure: a video that had played gets a fresh session and plays on from where it was, unless
- * it failed again at the place it last recovered from, and anything else asks the server about the file. A file this browser can't play, or a missing one, reached by autoplay,
- * Next, Previous, or a random pick is skipped with a Skipped files popup, up to ten in a row, and any other failure
- * stops on its message.
+ * it failed again at the place it last recovered from, and anything else asks the server about the file. A stream the
+ * server lost fails its video the same way though the browser reports no error, once the video has stalled for
+ * {@link STALL_CHECK_MS} or plays after {@link LONG_PAUSE_MS} still and the server answers that the stream is gone. A
+ * file this browser can't play, or a missing one, reached by autoplay, Next, Previous, or a random pick is skipped with a
+ * Skipped files popup, up to ten in a row, and any other failure stops on its message.
  */
 export interface Player {
   readonly playButton: ReadonlySignal<PlayButtonView>;
@@ -501,6 +503,26 @@ const NO_TIME = "0:00 / 0:00";
  */
 export const VIDEO_START_LIMIT_MS = 10_000;
 
+/**
+ * How long a video that has played may go without moving while it plays before the player asks about its stream, since
+ * a browser can stall for good on a stream the server no longer has without an error, as Safari did once a paused
+ * video's media token had expired. Each answer that keeps it waiting where it was doubles the wait before the next ask,
+ * counted from the answer, up to {@link STALL_CHECK_MAX_MS}, so a stall that lasts, as on a share that hangs, doesn't
+ * ask every few seconds without end. A request that couldn't reach the server leaves the wait as it was, so a stream a
+ * restart lost reconnects soon after the server is back, and a move or a play starts it over.
+ */
+export const STALL_CHECK_MS = 10_000;
+
+/** The longest wait between asks about a stalled video's stream, as {@link STALL_CHECK_MS} says. */
+export const STALL_CHECK_MAX_MS = 60_000;
+
+/**
+ * How long a video may go without playing, paused or loaded without playing, before its next play asks at once whether
+ * its stream is still there, so a stream lost meanwhile, to its hour unused or a server restart, reconnects as play is
+ * pressed rather than once the browser's buffer runs out.
+ */
+export const LONG_PAUSE_MS = 3 * 60_000;
+
 /** A video's `readyState` once it knows its length, so a seek can place it. */
 const HAVE_METADATA = 1;
 
@@ -598,6 +620,21 @@ export function createPlayer(options: PlayerOptions): Player {
    * play's metadata, or a copied stream's play at its place.
    */
   let startLimit: { timer: ReturnType<typeof setTimeout>; until: "metadata" | "place" } | null = null;
+  /**
+   * The stall watch: where the video was when it started, so only a move starts it again, and the timer that asks whether
+   * the video's stream is still there once the video has gone `stallWait` without moving, null once it has asked, until
+   * the answer starts the watch again.
+   */
+  let stallWatch: { timer: ReturnType<typeof setTimeout> | null; at: number } | null = null;
+  /** How long the stall watch waits, {@link STALL_CHECK_MS} until an answer keeps a stalled video waiting. */
+  let stallWait = STALL_CHECK_MS;
+  /**
+   * When the video last stopped playing, or got its stream without playing yet, so a play {@link LONG_PAUSE_MS} or more
+   * later asks about its stream first. Null while it plays.
+   */
+  let stillSince: number | null = null;
+  /** The attempt whose stream is being asked about, so a second ask waits for the first one's answer. */
+  let streamCheckFor: ArmedAttempt | null = null;
   /**
    * Auto-Pause holds playback, from its pause until its resume or the user's own play, pause, or start, so an item that
    * starts meanwhile starts paused: its video loads without playing, or its photo's timer holds, for Auto-Resume to play.
@@ -1359,6 +1396,9 @@ export function createPlayer(options: PlayerOptions): Player {
     video.pause();
     videoSource.release(video);
     stopStartLimit();
+    stopStallWatch();
+    stallWait = STALL_CHECK_MS;
+    stillSince = null;
     endJump();
     video.src = "";
     photo.src = "";
@@ -1370,6 +1410,8 @@ export function createPlayer(options: PlayerOptions): Player {
   /** Plays `stream` in `video` from `resumeAt`, or its start, as the stream a new element takes over. */
   function playStream(video: VideoElement, stream: PlaybackStream): void {
     videoStream = stream;
+    // The stream is asked for now, so its time unused starts over, until the video plays.
+    stillSince = Date.now();
     videoSource.attach(video, stream, api.url(stream.streamUrl), { startAt: resumeAt ?? 0, failed: hlsFailed });
     endJump();
     if (resumeAt !== null && resumeAt > 0 && !stream.encodesVideo && videoSource.playsItself(stream)) {
@@ -1416,7 +1458,7 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /** The attempt's video plays at its place, as its `playing` event says, or a jump's seek that ended with the data to play on. */
   function playedAtPlace(): void {
-    startedAtPlace(true);
+    loadedAtPlace(true);
     heldFrame!.release();
     // A repeat from the video's end only plays on, so it relays nothing.
     const repeat = restartingFromEnd;
@@ -1433,8 +1475,12 @@ export function createPlayer(options: PlayerOptions): Player {
     reopening = false;
     videoStarted = true;
     // Once it plays again after a recovery, a later failure, such as another server restart, recovers too.
-    recovery.videoPlayed();
+    recovery.streamLoaded();
     syncVideo();
+    // A `playing` without a move, as a browser stuck on a lost stream may fire again and again, keeps the watch running.
+    if (elements!.video.currentTime !== stallWatch?.at) {
+      videoMoved();
+    }
   }
 
   /** Stops the video's start limit, once it has started, its source failed, or it was let go of. */
@@ -1445,18 +1491,102 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * A copied stream started once it can play at its place: with its resume seek made and done, and the data to play on,
-   * whether it plays or Auto-Pause or the user holds it. `hasData` is whether the event says so, as `playing` and
-   * `canplay` do. A video held paused, which iOS's Safari may never buffer ahead for, started once its seek ends with the
-   * picture at its place.
+   * The video should be moving: it has played, plays now, and nothing has failed. Before it first plays, its start limit
+   * decides when it has hung, and so it does while it jumps to its place, from before the stall watch starts until the
+   * jump ends. A video at its end is paused.
    */
-  function startedAtPlace(hasData: boolean): void {
-    if (startLimit?.until !== "place" || !elements) return;
+  function videoMeantToMove(): boolean {
+    if (!elements || !armedFor("video") || !videoShown() || !videoStarted) return false;
+    return recovery.phase === "none" && !videoPaused();
+  }
+
+  /**
+   * Starts the stall watch again, from where the video is now, while the video should be moving, and stops it otherwise.
+   * Once it has gone `stallWait` without the video moving, the player asks about the video's stream.
+   */
+  function watchForStall(): void {
+    stopStallWatch();
+    if (!videoMeantToMove()) return;
+    const watch: NonNullable<typeof stallWatch> = { timer: null, at: elements!.video.currentTime };
+    watch.timer = setTimeout(() => {
+      watch.timer = null;
+      // A page the browser held back, as in the background, may have missed the time updates of a move.
+      if (elements !== null && elements.video.currentTime !== watch.at) {
+        videoMoved();
+      } else if (videoMeantToMove()) {
+        checkStream("stall");
+      } else {
+        stopStallWatch();
+      }
+    }, stallWait);
+    stallWatch = watch;
+  }
+
+  /** The video moved, or plays with the data to move, so the stall watch starts over at {@link STALL_CHECK_MS}. */
+  function videoMoved(): void {
+    stallWait = STALL_CHECK_MS;
+    watchForStall();
+  }
+
+  function stopStallWatch(): void {
+    if (stallWatch === null) return;
+    if (stallWatch.timer !== null) clearTimeout(stallWatch.timer);
+    stallWatch = null;
+  }
+
+  /**
+   * Asks about the stream of the video playing now, as `PlaybackRecovery.streamState` says, after it stalled or as it
+   * plays after a long pause, once at a time. A stream the server no longer has fails the video as its element's error
+   * would, which plays it on from a fresh session, its picture held, and one the server refused fails it as hls.js's
+   * `503` does, which stops on the server's reason. Otherwise the stall watch starts again, waiting twice as long, up to
+   * {@link STALL_CHECK_MAX_MS}, after a stall's check the server answered, or didn't in time, while the watch that asked
+   * still runs, the video where it found it: not when the video moved, paused, or played meanwhile, nor after a check that
+   * asked nothing or couldn't reach the server.
+   */
+  function checkStream(check: StreamCheck): void {
+    const attempt = armedFor("video");
+    if (!attempt || streamCheckFor === attempt) return;
+    streamCheckFor = attempt;
+    const watch = check === "stall" ? stallWatch : null;
+    void recovery.streamState(attempt, check).then((state) => {
+      if (streamCheckFor === attempt) streamCheckFor = null;
+      if (state === "lost") {
+        videoSourceFailed("stream-lost");
+      } else if (state === "refused") {
+        videoSourceFailed("stream-refused", undefined, true);
+      } else if (armed === attempt) {
+        if (state === "kept" && watch !== null && stallWatch === watch && elements?.video.currentTime === watch.at) {
+          stallWait = Math.min(stallWait * 2, STALL_CHECK_MAX_MS);
+        }
+        watchForStall();
+      }
+    });
+  }
+
+  /**
+   * The video plays, after being still since `stillSince`: a play after {@link LONG_PAUSE_MS} or more asks about its
+   * stream at once, since it may have been lost meanwhile, while the play goes on from what the browser has buffered.
+   */
+  function playedAfterStill(): void {
+    const still = stillSince === null ? 0 : Date.now() - stillSince;
+    stillSince = null;
+    if (still >= LONG_PAUSE_MS) checkStream("play");
+  }
+
+  /**
+   * The video's stream has loaded at its place once it can play there: with its resume seek made and done, and the data
+   * to play on, whether it plays or Auto-Pause or the user holds it. `hasData` is whether the event says so, as `playing`
+   * and `canplay` do. A video held paused, which iOS's Safari may never buffer ahead for, has once its seek ends with the
+   * picture at its place. That meets a copied stream's start limit, and makes a fresh session's stream one a later
+   * failure or check treats as one that has played.
+   */
+  function loadedAtPlace(hasData: boolean): void {
+    if (!elements || !armedFor("video")) return;
     const { video } = elements;
     const ready = video.paused ? HAVE_CURRENT_DATA : HAVE_FUTURE_DATA;
-    if (resumeAt === null && !video.seeking && (hasData || video.readyState >= ready)) {
-      stopStartLimit();
-    }
+    if (resumeAt !== null || video.seeking || !(hasData || video.readyState >= ready)) return;
+    if (startLimit?.until === "place") stopStartLimit();
+    recovery.streamLoaded();
   }
 
   /**
@@ -1787,6 +1917,8 @@ export function createPlayer(options: PlayerOptions): Player {
    * follows.
    */
   function mediaFailedNow(attempt: ArmedAttempt, refused = false): void {
+    // Nothing more is asked about a stream that has failed.
+    stopStallWatch();
     // A library choice's session start may have ended this stream, so its failure waits for the start's answer.
     if (choiceStarting) {
       heldFailure = attempt;
@@ -2092,6 +2224,7 @@ export function createPlayer(options: PlayerOptions): Player {
         videoSource.release(elements.video);
       }
       stopStartLimit();
+      stopStallWatch();
       endJump();
       frameClock.follow(null);
       seekIndicator.clear();
@@ -2483,9 +2616,15 @@ export function createPlayer(options: PlayerOptions): Player {
       // A pause, the user's or Auto-Pause's, settles the video's place.
       if (elements?.video.paused) {
         savePlace(true);
+        stillSince ??= Date.now();
+      } else if (armedFor("video")) {
+        // A play, the user's or Auto-Resume's, starts the stall watch's wait over, however long a stall before made it.
+        stallWait = STALL_CHECK_MS;
+        playedAfterStill();
       }
       showPlayState();
       syncVideo();
+      watchForStall();
     },
 
     videoPlaying() {
@@ -2510,8 +2649,11 @@ export function createPlayer(options: PlayerOptions): Player {
     },
 
     videoMetadataLoaded() {
+      // A direct play's file has answered, which meets its start limit and makes a fresh session's stream one a later
+      // failure or check treats as one that has played.
       if (startLimit?.until === "metadata") {
         stopStartLimit();
+        recovery.streamLoaded();
       }
       if (!armedFor("video") || !elements) return;
       // A video that jumps to its place waits until it plays, unless it's held paused, which plays nothing until then.
@@ -2531,7 +2673,7 @@ export function createPlayer(options: PlayerOptions): Player {
     videoLoadingEvent(event) {
       traceLoading(event.type as TracedVideoEvent);
       if (event.type === "canplay" && armedFor("video")) {
-        startedAtPlace(true);
+        loadedAtPlace(true);
       }
     },
 
@@ -2549,7 +2691,7 @@ export function createPlayer(options: PlayerOptions): Player {
           return;
         }
       }
-      startedAtPlace(false);
+      loadedAtPlace(false);
     },
 
     videoTimeUpdated() {
@@ -2560,6 +2702,9 @@ export function createPlayer(options: PlayerOptions): Player {
       showTime();
       savePlace(false);
       countVideoAt(videoPosition());
+      if (elements.video.currentTime !== stallWatch?.at) {
+        videoMoved();
+      }
     },
 
     videoEnded() {

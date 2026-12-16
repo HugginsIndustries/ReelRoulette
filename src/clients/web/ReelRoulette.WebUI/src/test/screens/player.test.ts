@@ -477,6 +477,7 @@ describe("random pick", () => {
     server.onSession("item-photo", () =>
       photoStarts++ === 0 ? sessionAnswer(PHOTO_ITEM) : json({ error: "Media not found", code: "play_media_missing" }, 404)
     );
+    server.on("GET", "/api/media/item-photo", () => json({ error: "Media not found" }, 404));
     await mountAndPlay(server);
 
     expect(photo().src).toBe(PHOTO_URL);

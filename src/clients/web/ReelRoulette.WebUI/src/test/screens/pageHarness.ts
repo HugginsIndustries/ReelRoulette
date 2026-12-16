@@ -212,9 +212,10 @@ function libraryItemOf(item: { itemId: string } & Partial<PlaybackItem>): compon
 }
 
 /**
- * Answers the page's requests by method and path. Unknown routes answer 404. `POST /api/playback/sessions` answers by
- * its item: with what `onSession` says for it, or with a direct session for an item a random pick answered with or
- * `startsSessionsFor` names, and 404 for any other.
+ * Answers the page's requests by method and path. Unknown routes answer 404, except a request on the stream of a session
+ * the server started, which answers 206. `POST /api/playback/sessions` answers by its item: with what `onSession` says
+ * for it, or with a direct session for an item a random pick answered with or `startsSessionsFor` names, and 404 for any
+ * other.
  */
 export class FakeServer {
   readonly calls: FetchCall[] = [];
@@ -223,6 +224,8 @@ export class FakeServer {
   private readonly held = new Map<string, Promise<void>>();
   private readonly sessionItems = new Map<string, { itemId: string }>();
   private readonly sessionReplies = new Map<string, Reply>();
+  /** The stream URLs of the sessions the server has started, as their answers gave them. */
+  private readonly issuedStreams = new Set<string>();
 
   constructor() {
     this.on("GET", "/api/version", () => json(VERSION_ANSWER));
@@ -237,14 +240,25 @@ export class FakeServer {
     this.on("POST", "/api/random/reset", () => status(204));
     this.on("GET", "/api/resume/settings", () => json(RESUME_SETTINGS));
     this.on("GET", "/api/playback/settings", () => json(PLAYBACK_SETTINGS));
-    this.on("POST", "/api/playback/sessions", (call) => {
+    this.on("POST", "/api/playback/sessions", async (call) => {
       const itemId = String(call.body?.itemId ?? "");
       const reply = this.sessionReplies.get(itemId);
-      if (reply) {
-        return reply(call);
-      }
       const item = this.sessionItems.get(itemId);
-      return item ? sessionAnswer(item) : json({ error: "Item not found", code: "play_item_not_found" }, 404);
+      const answer = reply
+        ? await reply(call)
+        : item
+          ? sessionAnswer(item)
+          : json({ error: "Item not found", code: "play_item_not_found" }, 404);
+      // A test may answer with a body that isn't a session's, as an unexpected answer is.
+      const started = answer.ok ? ((await answer.clone().json().catch(() => null)) as { session?: { streamUrl?: string } } | null) : null;
+      if (started?.session?.streamUrl) this.issuedStreams.add(started.session.streamUrl);
+      return answer;
+    });
+    // A session's stream answers the player's range request about it as the server does while it has the stream, as
+    // the player asks about a video that stalls. Every other media URL answers 404, as one the server never issued.
+    this.fallback((call) => {
+      const url = new URL(call.url);
+      return call.method === "GET" && this.issuedStreams.has(url.pathname + url.search) ? status(206) : null;
     });
     // The items read answers the items the server can start a session for, once each, in the order first named.
     this.on("POST", "/api/library/items", (call) => {

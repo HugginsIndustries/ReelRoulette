@@ -27,12 +27,14 @@ const NO_ENCODER = "The server's FFmpeg has no H.264 encoder (libx264), so it ca
 
 /**
  * Failure recovery for VIDEO, which has played, with a server whose range requests answer `server.probeStatus`, 206 at
- * first, with `server.probeCode` in the body, and which starts a fresh session with a fresh stream. Each fresh session
- * is noted as `fresh`, or as `playbackFailed` where it says the browser failed to play the last.
+ * first, with `server.probeCode` in the body, or fail without an answer while `server.unreachable`, and which starts a
+ * fresh session with a fresh stream. Each fresh session is noted as `fresh`, or as `playbackFailed` where it says the
+ * browser failed to play the last. The attempt is stale once `attempt.stale` says so.
  */
 function setup() {
   const video = { position: 0, started: true };
-  const server: { probeStatus: number; probeCode?: string } = { probeStatus: 206 };
+  const attempt = { stale: false };
+  const server: { probeStatus: number; probeCode?: string; unreachable?: boolean } = { probeStatus: 206 };
   const renewals: Array<"fresh" | "playbackFailed"> = [];
   const playedOn: number[] = [];
   const failures: MediaFailure[] = [];
@@ -45,6 +47,9 @@ function setup() {
       url: (path) => `http://server${path}`,
       request: (async (input: RequestInfo | URL) => {
         probes.push(String(input));
+        if (server.unreachable) {
+          throw new TypeError("Failed to fetch");
+        }
         if (server.probeCode) {
           return new Response(JSON.stringify({ error: NO_ENCODER, code: server.probeCode }), {
             status: server.probeStatus,
@@ -61,7 +66,7 @@ function setup() {
       return { kind: "started", start: startedBody(VIDEO, `/api/media/item-video?token=fresh${fresh}`) };
     },
     player: {
-      isStale: () => false,
+      isStale: () => attempt.stale,
       video: () => ({ ...video }),
       playOn: (_attempt, _answered, position) => playedOn.push(position),
       requestFailed: () => {},
@@ -75,11 +80,11 @@ function setup() {
     video.position = position;
     recovery.handleFailure(ATTEMPT);
   }
-  /** The fresh source plays, as its `playing` event says. */
+  /** The fresh source loads at its place, or plays, as its `seeked` or `playing` event says. */
   function plays() {
-    recovery.videoPlayed();
+    recovery.streamLoaded();
   }
-  return { recovery, video, server, renewals, playedOn, failures, stoppedOn, probes, failAt, plays };
+  return { recovery, video, attempt, server, renewals, playedOn, failures, stoppedOn, probes, failAt, plays };
 }
 
 describe("failure recovery", () => {
@@ -224,5 +229,59 @@ describe("failure recovery", () => {
 
     await vi.waitFor(() => expect(page.playedOn).toEqual([120, 121, 0, 0]));
     expect(page.renewals).toEqual(["fresh", "fresh", "playbackFailed", "playbackFailed"]);
+  });
+});
+
+describe("asking about a playing video's stream", () => {
+  it.each([
+    ["404", { probeStatus: 404 }, "lost"],
+    ["the server's refusal of a stream it can't make", { probeStatus: 503, probeCode: "playback_stream_failed" }, "refused"],
+    ["206", { probeStatus: 206 }, "kept"],
+    ["a playlist's 200", { probeStatus: 200 }, "kept"],
+    ["503", { probeStatus: 503 }, "kept"],
+    ["a request that couldn't reach the server", { unreachable: true }, "unreachable"]
+  ])("reads the stream's state from its range request's answer, here %s, and changes nothing itself", async (_answer, server, state) => {
+    const page = setup();
+    Object.assign(page.server, server);
+
+    await expect(page.recovery.streamState(ATTEMPT, "stall")).resolves.toBe(state);
+
+    expect(page.probes).toEqual(["http://server/api/media/item-video?token=t"]);
+    // What follows a lost or refused stream is the player's: it fails the video, whose failure goes on from there.
+    expect([page.renewals, page.failures, page.stoppedOn, page.recovery.phase]).toEqual([[], [], [], "none"]);
+  });
+
+  it("doesn't ask about a fresh session's stream until it has loaded at its place or played", async () => {
+    const page = setup();
+    page.failAt(120);
+    await vi.waitFor(() => expect(page.playedOn).toEqual([120]));
+    page.server.probeStatus = 404;
+
+    await expect(page.recovery.streamState(ATTEMPT, "stall")).resolves.toBe("unasked");
+    expect(page.probes).toEqual([]);
+
+    page.plays();
+    await expect(page.recovery.streamState(ATTEMPT, "stall")).resolves.toBe("lost");
+    expect(page.probes).toHaveLength(1);
+  });
+
+  it("counts an answer as none once another play has started by it", async () => {
+    const page = setup();
+    page.server.probeStatus = 404;
+    const asked = page.recovery.streamState(ATTEMPT, "play");
+    page.attempt.stale = true;
+
+    await expect(asked).resolves.toBe("unasked");
+  });
+
+  it("leaves a failure the browser reports while it asks to that failure's recovery", async () => {
+    const page = setup();
+    page.server.probeStatus = 404;
+    const asked = page.recovery.streamState(ATTEMPT, "stall");
+    page.failAt(120);
+
+    await expect(asked).resolves.toBe("unasked");
+    await vi.waitFor(() => expect(page.playedOn).toEqual([120]));
+    expect(page.renewals).toEqual(["fresh"]);
   });
 });
