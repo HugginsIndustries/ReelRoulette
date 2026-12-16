@@ -413,7 +413,7 @@ GitHub / B2 release flow:
 3. Commit and push.
 4. Create and publish the GitHub release for the **`v*`** tag matching `.version`, on that commit, with its release notes. Publishing it creates the tag, and **`release.yml`** then builds all matrix legs and publishes to B2 (stable also uploads to GitHub).
 
-Reset testing checklist state, including `Failed:`, `Skipped:`, and `Pending:` notes, for a fresh run. Release version is filled from `.version` without its `-dev.N` suffix:
+Reset testing checklist state, including `Failed:`, `Skipped:`, `Pending:`, and `Covered:` notes, for a fresh run. Release version is filled from `.version` without its `-dev.N` suffix:
 
 - `pwsh ~/.claude/skills/tracker/scripts/reset-checklist.ps1`
 - `pwsh ~/.claude/skills/tracker/scripts/reset-checklist.ps1 -KeepMetadata`
