@@ -4561,7 +4561,7 @@ describe("where a video was left", () => {
     expect(page.elements.video.currentTime).toBe(1800);
   });
 
-  it.each(["a library play", "a reload's reopen"] as const)(
+  it.each(["a library play", "a random pick", "a reload's reopen"] as const)(
     "starts Timer mode's stretch where %s resumes, so the video plays on from there",
     async (origin) => {
       const page = setup();
@@ -4572,6 +4572,11 @@ describe("where a video was left", () => {
       page.store.setRepeat("one");
       if (origin === "a library play") {
         page.play({ ...VIDEO, resumePosition: LEFT }, "library");
+      } else if (origin === "a random pick") {
+        page.sessions.set("item-video", () => sessionAnswer({ ...VIDEO, resumePosition: LEFT }));
+        page.answerRandom(VIDEO);
+        await page.player.pickRandom();
+        await untilLoaded(page, 1);
       } else {
         page.sessions.set("item-video", () => sessionAnswer(VIDEO));
         await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false, counted: true }, () => false);
@@ -4600,12 +4605,26 @@ describe("where a video was left", () => {
     expect(page.elements.video.currentTime).toBe(1800);
   });
 
-  it("starts any other play from the beginning, as a random pick does", () => {
-    const page = setup();
-    page.play({ ...VIDEO, resumePosition: LEFT });
+  it.each([
+    ["Random, with Insert", "insert", (page: ReturnType<typeof setup>): void => void page.player.pickRandom()],
+    ["Random, with Jump", "jump", (page: ReturnType<typeof setup>): void => void page.player.pickRandom()],
+    ["autoplay at the queue's end", "insert", (page: ReturnType<typeof setup>): void => {
+      page.player.toggleAutoplay();
+      page.player.videoEnded();
+    }],
+    ["Next at the queue's end", "jump", (page: ReturnType<typeof setup>): void => page.player.next()]
+  ] as const)("starts a random pick by %s where its session start's answer says the video was left", async (_way, playBehavior, press) => {
+    const page = setup({ "playback.playBehavior": playBehavior });
+    page.playVideo(SECOND_VIDEO, 65);
+    // The pick's own answer has no place, as the server's has none, and the session its play starts carries it.
+    page.answerRandom(VIDEO);
+    page.sessions.set("item-video", () => sessionAnswer({ ...VIDEO, resumePosition: LEFT }));
+
+    press(page);
+    await untilLoaded(page, 2);
     metadata(page, 3600);
 
-    expect(page.elements.video.currentTime).toBe(0);
+    expect([page.store.current.value?.itemId, page.elements.video.currentTime]).toEqual(["item-video", 1800]);
   });
 
   it("reopens a reload at its own place, not the one the server keeps", async () => {
@@ -5290,7 +5309,7 @@ describe("retrying a video the browser can't play", () => {
     return page.requests("/api/record-playback").map((request) => request.body.itemId);
   }
 
-  it.each(["a library play where the video was left", "a reload's reopen"] as const)(
+  it.each(["a library play where the video was left", "a random pick where the video was left", "a reload's reopen"] as const)(
     "retries %s that fails before its metadata loads through a session that says playback failed, from where it was headed",
     async (origin) => {
       const page = setup();
@@ -5300,6 +5319,13 @@ describe("retrying a video the browser can't play", () => {
           retryBodies(page).length > 0 ? sessionAnswer(VIDEO, RETRY_URL) : sessionAnswer(VIDEO)
         );
         await page.player.reopen({ itemId: "item-video", position: 1800, playing: true, autoPaused: false, counted: true }, () => false);
+      } else if (origin === "a random pick where the video was left") {
+        page.sessions.set("item-video", () =>
+          retryBodies(page).length > 0 ? sessionAnswer(VIDEO, RETRY_URL) : sessionAnswer({ ...VIDEO, resumePosition: LEFT })
+        );
+        page.answerRandom(VIDEO);
+        await page.player.pickRandom();
+        await untilLoaded(page, 1);
       } else {
         page.sessions.set("item-video", () => sessionAnswer(VIDEO, RETRY_URL));
         page.play({ ...VIDEO, resumePosition: LEFT }, "library");

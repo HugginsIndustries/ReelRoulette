@@ -60,7 +60,7 @@ ReelRoulette is a thin-client, API-first system:
   - A place saved longer ago than the retention isn't read, and each save that writes removes it.
   - While resume is off, a save changes nothing and no place is read, and the saved places stay for when it's back on.
   - Removing an item, or its source, removes its place.
-  - `POST /api/resume/save` saves a place, and the Library's items and a session start's answer carry it, while a random pick's answer has none, since it starts from the beginning. `docs/api.md` describes the routes.
+  - `POST /api/resume/save` saves a place, and the Library's items and a session start's answer carry it, while a random pick's answer has none, since the session its play starts carries it. `docs/api.md` describes the routes.
   - A settling save that saved a place, as when a video is paused or left, and any save that cleared one publish `resumePositionChanged`, so every device's Library tiles can follow, while the throttled saves as a video plays publish nothing.
   - The resume settings have their own route pair, `/api/resume/settings`, open without a library as the other settings' are, and a change publishes nothing.
   - `POST /api/resume/clear` clears the named videos' places, apart from their playback stats, which clear-stats clears without touching places, and publishes `resumePositionsCleared`, or `resyncRequired` past 1,000 items.
@@ -73,7 +73,7 @@ ReelRoulette is a thin-client, API-first system:
   - Plays counted before the history was kept have no rows, so an item's play count can be higher than its rows.
   - No route reads the history.
 - The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
-  - A library play and a queue step of a video start at the place their session start's answer carries, once its metadata loads; a random pick, an Insert pick, and any other play start from the beginning, and a reload's reopen at its own place.
+  - Every play of a video, from the library, a queue step, or a random pick under either play behavior, starts at the place its session start's answer carries, once its metadata loads; a reload's reopen starts at its own place.
   - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, with a `playback=resume-jump` line. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.
   - Once a video has played, the player saves its place every 10 s of its time, either way, so a seek saves at once, without settling, one save at a time, each video's latest place waiting its turn and a save unanswered after 10 s giving way, and saves it settling as it pauses, by the user or Auto-Pause, as it is left for another play or Stop, as it ends, at its end, and as the page goes or its tab hides, sent with `keepalive`.
   - A looping video saves by the same rules: a save in its end window clears its place as a finish does, and after a loop its saves record where it is again.

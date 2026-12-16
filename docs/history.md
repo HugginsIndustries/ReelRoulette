@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### Improvement: Resume a random pick where the video was left, as every play does
+
+- Every play of a video now resumes where it was left, random picks included, from the developer's reading of v0.17.0's changelog before its release pass: "if a random pick lands on something you haven't finished watching your progress is cleared. i would just make every way to play a video resume if it has progress."
+- This reverses Resume Position and Play Recording's rule that a random pick starts from the beginning, kept since "a pick that lands mid-video would be odd": a pick at the start overwrote the saved place once watched past the start window, and only videos over the minimum length left between the two windows keep a place at all.
+- The server already sent each video's place on every session start, so only the WebUI's player changed, dropping its flag for plays that don't resume; the contract's description of `resumePosition` was reworded, with no field or route change.
+- The developer's test passed ("Looks good"), with the branch server's log holding only info lines.
+
 ### M15l - Repeat and Loop
 
 - The player's Loop button becomes Repeat, stepping through off, Repeat all, and Repeat one, kept per device, and the marker loop turns on and off on its own from the player's menu, the scrub bar's menu, I, O, and X, holding autoplay and Timer mode while it's on.

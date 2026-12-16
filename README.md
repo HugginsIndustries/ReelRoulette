@@ -202,7 +202,7 @@ reel.example.com {
   - On a touch screen, swipe right for previous and left for next.
 - **Play/Pause** pauses a video, or a photo's timer.
 - **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, keeping your queue but not your place in it, as most media players do: Play, a tap on the player, or Next starts the queue from its first file, and a tap on a file in the queue plays that file. To keep your place, pause instead.
-- **Resuming:** ReelRoulette remembers where you left each video, on every device. Playing it again from the library, or stepping back to it with Previous or Next, picks up there, on any device. A random pick starts from the beginning.
+- **Resuming:** ReelRoulette remembers where you left each video, on every device. Playing it again picks up there, on any device, however it plays: from the library, by stepping to it with Previous or Next, or when a random pick lands on it.
   - A video you watch to its last part counts as finished and starts from the beginning next time. A place in a video's first part isn't kept, and short videos keep none. The admin section's **Resume** card sets these, or turns resuming off.
   - A Library tile shows how far into a video you got with a thin bar along its bottom, filled orange up to where you left it over a dark gray track, as the time bar is.
   - **Clear resume points…** in the Library's menus makes videos start from the beginning again.

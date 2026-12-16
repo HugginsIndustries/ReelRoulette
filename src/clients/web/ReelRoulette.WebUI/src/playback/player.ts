@@ -1399,8 +1399,9 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Moves the video to `resumeAt`: a play that resumes, or a reload's reopen, starts there, with Timer mode's stretch
-   * from there, as a seek does; a fresh source for a video already playing goes on from where it was, in its stretch.
+   * Moves the video to `resumeAt`: a play of a video with a saved place, or a reload's reopen, starts there, with Timer
+   * mode's stretch from there, as a seek does; a fresh source for a video already playing goes on from where it was, in
+   * its stretch.
    */
   function seekToResume(): void {
     const position = resumeAt!;
@@ -1534,25 +1535,25 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Plays the current item from where `origin` says it came from: with the stream its session's start gave it, as a
-   * library choice's did, or, as for a random pick, once a fresh session starts.
+   * library choice's did, or, as for a random pick, once a fresh session starts. Either way a video resumes where it was
+   * left, on any device.
    */
   function play(origin: AttemptOrigin): void {
     const item = store.current.peek();
     if (!item || !elements) return;
     const attemptId = beginAttempt(item, origin);
     if (!item.stream) {
-      // A random pick starts from the beginning.
-      playWithSession(item, attemptId, { resumes: false });
+      playWithSession(item, attemptId);
       return;
     }
-    // A library play resumes where the video was left, on any device.
-    if (origin === "library") {
-      resumeFrom(item);
-    }
+    resumeFrom(item);
     loadMedia(item, item.stream, attemptId);
   }
 
-  /** The video starts at the place the server keeps for it, from its session's answer, once its metadata loads. */
+  /**
+   * The video starts at the place the server keeps for it, from its session's answer, once its metadata loads, as every
+   * play's does but a reload's reopen, which keeps its own place.
+   */
   function resumeFrom(answered: PlaybackItem): void {
     if (answered.mediaType === "video" && answered.resumePosition) {
       resumeAt = answered.resumePosition.positionSeconds;
@@ -1585,7 +1586,7 @@ export function createPlayer(options: PlayerOptions): Player {
   function playEntered(origin: AttemptOrigin): void {
     if (!elements) return;
     const item = store.current.peek()!;
-    playWithSession(item, beginAttempt(item, origin), { resumes: true });
+    playWithSession(item, beginAttempt(item, origin));
   }
 
   /** While the server runs without a library, nothing can play: a play shows the notice saying so, and does nothing else. */
@@ -1702,15 +1703,15 @@ export function createPlayer(options: PlayerOptions): Player {
   /**
    * Plays an attempt that has no stream yet, a random pick or a queue step, once a fresh session starts. It waits for
    * the profile's values, so its play counts as `recordsPlays` says once enough of it has been watched. The session's
-   * item becomes the playing item and its entry's, so a change made while the entry wasn't playing shows, and with
-   * `resumes`, as for a queue step, a video resumes where it was left, as a library play does.
+   * item becomes the playing item and its entry's, so a change made while the entry wasn't playing shows, and a video
+   * resumes where its answer says it was left.
    */
-  function playWithSession(item: PlayingItem, attemptId: number, { resumes }: { resumes: boolean }): void {
+  function playWithSession(item: PlayingItem, attemptId: number): void {
     sessionWaiting = true;
-    void startAndLoad(item, attemptId, resumes);
+    void startAndLoad(item, attemptId);
   }
 
-  async function startAndLoad(item: PlayingItem, attemptId: number, resumes: boolean): Promise<void> {
+  async function startAndLoad(item: PlayingItem, attemptId: number): Promise<void> {
     const attempt: ArmedAttempt = { mediaType: item.mediaType, itemId: item.itemId, attemptId };
     const stale = () => {
       if (elements && !isStale(attempt)) {
@@ -1744,9 +1745,7 @@ export function createPlayer(options: PlayerOptions): Player {
     const answered: PlayingItem = { ...answer.start.item, stream: null };
     store.takePlaying(answered);
     takeItemRead(item.itemId, answerRead(answer.start.item));
-    if (resumes) {
-      resumeFrom(answer.start.item);
-    }
+    resumeFrom(answer.start.item);
     loadMedia(answered, sessionStream(answer.start), attemptId);
   }
 

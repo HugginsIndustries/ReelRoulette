@@ -3053,7 +3053,7 @@ export interface components {
              * @description The rating in stars, from 0.5 to 5 in half-star steps, or null for none.
              */
             rating: number | null;
-            /** @description Where the video was left, for a play to resume from. Null for a photo, a video without a saved place, and a random pick, which starts from the beginning. */
+            /** @description Where the video was left, for a play to resume from. Null for a photo, a video without a saved place, and a random pick, since the session its play starts carries the place. */
             resumePosition: components["schemas"]["ResumePosition"] | null;
         };
         /** @description Where a video was left, and the player's duration the place was saved against. */

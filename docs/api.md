@@ -676,7 +676,7 @@ Reconnect/resync behavior:
   - An id no item has is skipped, and no item ids is **400**.
   - It publishes `resumePositionsCleared` for the items whose place it cleared, when there are any, or `resyncRequired` in its place for more than 1,000.
   - `POST /api/playback/clear-stats` leaves places alone.
-- A session's `item` carries `resumePosition`, where the video was left, or null for a photo or a video without a saved place, and a random pick's item always has null, since it starts from the beginning.
+- A session's `item` carries `resumePosition`, where the video was left, or null for a photo or a video without a saved place, and a random pick's item always has null, since the session its play starts carries the place.
 - A place saved longer ago than the retention isn't read, and each save that writes removes it; removing an item or its source removes its place.
 
 ### Resume settings

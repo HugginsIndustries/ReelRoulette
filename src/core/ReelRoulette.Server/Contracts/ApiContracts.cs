@@ -362,7 +362,7 @@ public sealed class PlaybackItemResponse
 
     /// <summary>
     /// Where the video was left, for a play to resume from. Null for a photo, a video without a saved place, and a random
-    /// pick, which starts from the beginning.
+    /// pick, since the session its play starts carries the place.
     /// </summary>
     public ResumePosition? ResumePosition { get; set; }
 }
