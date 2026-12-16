@@ -7,14 +7,14 @@ import { COMPRESSION_PRESETS } from "../playback/compression";
 import { LOADING_GRACE_MS } from "../playback/loadingHolds";
 import { mediaFailureMessage } from "../playback/mediaFailure";
 import type { CanPlayType } from "../playback/playbackHints";
-import { createPlayer, VIDEO_START_LIMIT_MS, type PlayerElements, type PlayOrigin } from "../playback/player";
+import { createPlayer, LOOP_FAILED_REASON, LOOP_LENGTH_UNKNOWN_REASON, LOOP_LOADING_REASON, VIDEO_START_LIMIT_MS, type PlayerElements, type PlayOrigin } from "../playback/player";
 import { SEEK_INDICATOR_MS } from "../playback/seekIndicator";
-import { createQueueFull } from "../queue/queueFull";
+import { createQueueFull, QUEUE_FULL } from "../queue/queueFull";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
-import { playbackItemOf, type QueuedItem } from "../state/playQueue";
+import { playbackItemOf, STARTING_QUEUE_LIMIT, type QueuedItem } from "../state/playQueue";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE } from "../state/lastingStates";
@@ -811,7 +811,7 @@ describe("createPlayer", () => {
     expect(page.requests("/api/random")).toHaveLength(1);
   });
 
-  it("with Autoplay, moves a photo on after Advance after, and with Loop repeats it, keeping it on screen without loading or recording it again", async () => {
+  it("with Autoplay, moves a photo on after Advance after, and with Repeat one repeats it, keeping it on screen without loading or recording it again", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.answerRandom(SECOND_VIDEO);
@@ -826,7 +826,7 @@ describe("createPlayer", () => {
     expect(page.elements.video.src).toContain("item-other");
 
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.play(PHOTO);
     page.player.photoLoaded();
     const attempt = page.store.playAttemptId.value;
@@ -843,7 +843,7 @@ describe("createPlayer", () => {
     expect(page.store.loading.shown.value).toBe(false);
     expect(starts()).toBe(startsBefore);
 
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(page.store.playAttemptId.value).toBe(attempt);
     expect(page.requests("/api/random")).toHaveLength(1);
@@ -892,9 +892,9 @@ describe("createPlayer", () => {
     expect(page.store.playAttemptId.value).toBe(lastAttempt);
   });
 
-  it("Loop sets the video to loop once a source was set, and Autoplay plays the next item when a video ends", () => {
+  it("Repeat one sets the video to loop once a source was set, and Autoplay plays the next item when a video ends", () => {
     const page = setup();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     expect(page.elements.video.loop).toBe(false);
     page.play(VIDEO);
     expect(page.elements.video.loop).toBe(true);
@@ -902,10 +902,62 @@ describe("createPlayer", () => {
     page.player.toggleAutoplay();
     page.player.videoEnded();
     expect(page.requests("/api/random")).toHaveLength(0);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.elements.video.loop).toBe(false);
     page.player.videoEnded();
     expect(page.requests("/api/random")).toHaveLength(1);
+  });
+
+  it("steps Repeat from off to Repeat all, to Repeat one, and back to off with two files queued, Repeat all repeating no single file", async () => {
+    vi.useFakeTimers();
+    const page = setup();
+    page.playVideo(VIDEO, 65);
+    page.store.addToQueue([queuedItem(SECOND_VIDEO)], "end");
+    const steps: string[] = [];
+    for (let press = 0; press < 3; press++) {
+      page.player.cycleRepeat();
+      steps.push(`${page.store.repeat.value} loop=${page.elements.video.loop}`);
+    }
+    expect(steps).toEqual(["all loop=false", "one loop=true", "off loop=false"]);
+
+    // With Autoplay off, Repeat all leaves a video at its end and a photo's timer stopped, as Repeat off does.
+    page.store.setRepeat("all");
+    const { video } = page.elements;
+    video.currentTime = 65;
+    video.paused = true;
+    video.ended = true;
+    page.player.videoPlayStateChanged();
+    page.player.videoEnded();
+    expect([video.currentTime, page.player.paused.value]).toEqual([65, true]);
+    page.play(PHOTO);
+    page.player.photoLoaded();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([page.player.playButton.value.disabled, page.player.timeText.value, page.store.playAttemptId.value]).toEqual([true, "0:00 / 0:00", 2]);
+    expect(page.requests("/api/random")).toHaveLength(0);
+  });
+
+  it("with one file queued, acts on Repeat all as Repeat one, the browser looping the file itself with no new session or play at its end, steps between off and Repeat one, and has Repeat all back once a file joins", async () => {
+    const page = setup();
+    page.player.toggleAutoplay();
+    page.store.setRepeat("all");
+    page.playVideo(VIDEO, 65);
+    const attempt = page.store.playAttemptId.value;
+    const sessions = page.requests("/api/playback/sessions").length;
+    page.player.videoEnded();
+    await answersArrive();
+    expect([page.store.playAttemptId.value, page.requests("/api/playback/sessions").length, page.requests("/api/random").length]).toEqual([attempt, sessions, 0]);
+    expect([page.elements.video.loop, page.store.repeat.value, page.store.repeatInEffect.value]).toEqual([true, "all", "one"]);
+
+    const steps: string[] = [];
+    for (let press = 0; press < 3; press++) {
+      page.player.cycleRepeat();
+      steps.push(`${page.store.repeat.value} loop=${page.elements.video.loop}`);
+    }
+    expect(steps).toEqual(["off loop=false", "one loop=true", "off loop=false"]);
+
+    page.store.setRepeat("all");
+    page.store.addToQueue([queuedItem(SECOND_VIDEO)], "end");
+    expect([page.store.repeatInEffect.value, page.elements.video.loop]).toEqual(["all", false]);
   });
 
   it("waits for the user before anything plays, once paused, and at a video's end nothing plays on from, but not while it plays, on a photo without a timer, or as a video moves on from its end", () => {
@@ -1030,7 +1082,7 @@ describe("createPlayer", () => {
     vi.useFakeTimers();
     const page = setup();
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.play(PHOTO);
     await vi.advanceTimersByTimeAsync(12_000);
 
@@ -1038,13 +1090,13 @@ describe("createPlayer", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     page.player.autoResume();
     await vi.advanceTimersByTimeAsync(2_999);
-    // With Loop off, the bar shows the time it kept.
-    page.player.toggleLoop();
+    // With Repeat one off, the bar shows the time it kept.
+    page.store.setRepeat("off");
     expect(page.player.timeText.value).toBe("0:14 / 0:15");
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(1);
     // It started over, rather than showing the photo again.
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.player.timeText.value).toBe("0:00 / 0:15");
     expect(page.store.playAttemptId.value).toBe(1);
     expect(page.requests("/api/random")).toHaveLength(0);
@@ -1206,7 +1258,7 @@ describe("createPlayer", () => {
     expect(page.player.timeText.value).toBe("0:00 / 0:00");
   });
 
-  it("shows a photo's timer on the scrub bar with Autoplay on and Loop off, filling as it runs", async () => {
+  it("shows a photo's timer on the scrub bar with Autoplay on and Repeat one off, filling as it runs", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.player.toggleAutoplay();
@@ -1364,7 +1416,7 @@ describe("createPlayer", () => {
     expect(shown()).toEqual({ play: { disabled: false, showsPause: true }, bar: { disabled: false, label: "Seek" }, time: "0:00 / 0:00" });
   });
 
-  it("disables Play and the bar on a photo with Autoplay off or Loop on, and Autoplay starts and clears its timer without showing it again", async () => {
+  it("disables Play and the bar on a photo with Autoplay off or Repeat one on, and Autoplay starts and clears its timer without showing it again", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.play(PHOTO);
@@ -1382,12 +1434,12 @@ describe("createPlayer", () => {
     expect(shown()).toEqual({ play: { disabled: false, showsPause: true }, bar: { disabled: false, label: "Photo timer" }, time: "0:00 / 0:15" });
     await vi.advanceTimersByTimeAsync(5_000);
 
-    // Loop keeps the photo's time.
-    page.player.toggleLoop();
+    // Repeat one keeps the photo's time.
+    page.store.setRepeat("one");
     expect(shown()).toEqual(disabled);
     expect(page.elements.seekSlider.value).toBe("0");
     await vi.advanceTimersByTimeAsync(2_000);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.player.timeText.value).toBe("0:07 / 0:15");
 
     page.player.toggleAutoplay();
@@ -1640,8 +1692,8 @@ describe("createPlayer", () => {
     page.playVideo(VIDEO, 65);
     const previous = page.elements.video;
     previous.currentTime = 20;
-    // With Autoplay off, Loop has the browser repeat the video, the new element too.
-    page.player.toggleLoop();
+    // With Autoplay off, Repeat one has the browser repeat the video, the new element too.
+    page.store.setRepeat("one");
 
     page.player.renewVideo();
     expect(page.player.videoKey.value).toBe(1);
@@ -1904,7 +1956,7 @@ describe("createPlayer", () => {
   });
 });
 
-describe("autoplay modes and Loop stops autoplay", () => {
+describe("autoplay modes and Repeat one stops autoplay", () => {
   /** Lets a random pick the timer or the video's end started answer. */
   const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -1956,7 +2008,7 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.requests("/api/random")).toHaveLength(1);
   });
 
-  it("in Normal mode, plays a video to its end, and in Timer mode a video shorter than Advance after advances at its end, with Loop off", async () => {
+  it("in Normal mode, plays a video to its end, and in Timer mode a video shorter than Advance after advances at its end, with Repeat one off", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(4);
@@ -1976,12 +2028,12 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.requests("/api/random")).toHaveLength(2);
   });
 
-  it("with Loop stops autoplay on, advances nothing with Autoplay and Loop on: a video repeats whole in Normal mode, and a photo stays in either mode, only its timer starting over", async () => {
+  it("with Repeat one stops autoplay on, advances nothing with Autoplay and Repeat one on: a video repeats whole in Normal mode, and a photo stays in either mode, only its timer starting over", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(4);
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 65);
     expect(page.elements.video.loop).toBe(true);
     expect(page.stretch().hidden).toBe(true);
@@ -2004,13 +2056,13 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect([page.player.playButton.value.disabled, page.player.seekBar.value.disabled, page.player.timeText.value]).toEqual([true, true, "0:00 / 0:00"]);
   });
 
-  it("in Timer mode, with Loop stops autoplay on, repeats a stretch of Advance after seconds from the video's start, where a seek lands, or where it is when Loop turns on, and shows it on the scrub bar", async () => {
+  it("in Timer mode, with Repeat one stops autoplay on, repeats a stretch of Advance after seconds from the video's start, where a seek lands, or where it is when Repeat one turns on, and shows it on the scrub bar", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(10);
     page.store.setAutoplayMode("timer");
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
     const source = video.src;
@@ -2041,10 +2093,10 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.requests("/api/random")).toHaveLength(0);
     expect(page.requests("/api/record-playback")).toHaveLength(1);
 
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.stretch().hidden).toBe(true);
     video.currentTime = 30;
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     expect(page.stretch()).toEqual({ hidden: false, from: "0.25", to: String(40 / 120) });
 
     // Normal mode repeats the whole video, and shows no stretch.
@@ -2052,13 +2104,13 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect([page.stretch().hidden, video.loop]).toEqual([true, true]);
   });
 
-  it("in Timer mode, with Loop stops autoplay on, starts the stretch where J, L, or a frame step lands, as a seek by the bar does", async () => {
+  it("in Timer mode, with Repeat one stops autoplay on, starts the stretch where J, L, or a frame step lands, as a seek by the bar does", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(10);
     page.store.setAutoplayMode("timer");
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
 
@@ -2082,7 +2134,7 @@ describe("autoplay modes and Loop stops autoplay", () => {
     page.store.setAdvanceAfter(10);
     page.store.setAutoplayMode("timer");
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
 
@@ -2109,38 +2161,38 @@ describe("autoplay modes and Loop stops autoplay", () => {
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
 
-    // With Autoplay and Loop off, the video plays to its end and stays there.
+    // With Autoplay and Repeat one off, the video plays to its end and stays there.
     video.currentTime = 120;
     video.pause();
     page.player.videoPlayStateChanged();
     page.player.videoEnded();
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     expect([video.currentTime, video.loop]).toEqual([110, false]);
     expect(page.stretch()).toEqual({ hidden: false, from: String(110 / 120), to: "1" });
 
     // A video no longer than Advance after starts its stretch at 0, which is the whole video, so the browser repeats it.
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     page.player.toggleAutoplay();
     page.playVideo(VIDEO, 3);
     video.currentTime = 3;
     video.pause();
     page.player.videoPlayStateChanged();
     page.player.videoEnded();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.player.toggleAutoplay();
     expect([video.currentTime, video.loop]).toEqual([0, true]);
     expect(page.stretch()).toEqual({ hidden: false, from: "0", to: "1" });
     expect(page.requests("/api/random")).toHaveLength(0);
   });
 
-  it("with Loop stops autoplay off, goes on with Loop on: a photo advances with its timer on the bar, a video shorter than Advance after repeats until it has run, and a longer one advances at the timer in Timer mode and at its end in Normal mode", async () => {
+  it("with Repeat one stops autoplay off, goes on with Repeat one on: a photo advances with its timer on the bar, a video shorter than Advance after repeats until it has run, and a longer one advances at the timer in Timer mode and at its end in Normal mode", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(4);
-    page.store.setLoopStopsAutoplay(false);
+    page.store.setRepeatOneStopsAutoplay(false);
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.answerRandom(SECOND_VIDEO, SECOND_VIDEO, SECOND_VIDEO, SECOND_VIDEO, SECOND_VIDEO);
     const picks = () => page.requests("/api/random").length;
 
@@ -2181,11 +2233,11 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.stretch().hidden).toBe(true);
   });
 
-  it("with Autoplay off, repeats a video whole and a photo with Loop on in either mode", async () => {
+  it("with Autoplay off, repeats a video whole and a photo with Repeat one on in either mode", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.store.setAdvanceAfter(4);
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     for (const mode of ["normal", "timer"] as const) {
       page.store.setAutoplayMode(mode);
       page.playVideo(VIDEO, 65);
@@ -2199,7 +2251,7 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.requests("/api/random")).toHaveLength(0);
   });
 
-  it("keeps a photo on screen and its time as Loop turns on and off, running on a timer the user paused once Loop hides the bar, and leaving one Auto-Pause holds", async () => {
+  it("keeps a photo on screen and its time as Repeat one turns on and off, running on a timer the user paused once Repeat one hides the bar, and leaving one Auto-Pause holds", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.player.toggleAutoplay();
@@ -2207,32 +2259,32 @@ describe("autoplay modes and Loop stops autoplay", () => {
     page.player.photoLoaded();
     await vi.advanceTimersByTimeAsync(5_000);
 
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(2_000);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.player.timeText.value).toBe("0:07 / 0:15");
 
     page.player.playOrPause();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(3_000);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect([page.player.timeText.value, page.player.playButton.value.showsPause]).toEqual(["0:10 / 0:15", true]);
 
     page.player.autoPause();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(60_000);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect([page.player.timeText.value, page.player.playButton.value.showsPause]).toEqual(["0:10 / 0:15", false]);
     page.player.autoResume();
     expect(page.player.playButton.value.showsPause).toBe(true);
 
-    // The same holds for Loop stops autoplay, which hides the bar too.
-    page.player.toggleLoop();
-    page.store.setLoopStopsAutoplay(false);
+    // The same holds for Repeat one stops autoplay, which hides the bar too.
+    page.store.setRepeat("one");
+    page.store.setRepeatOneStopsAutoplay(false);
     page.player.playOrPause();
-    page.store.setLoopStopsAutoplay(true);
+    page.store.setRepeatOneStopsAutoplay(true);
     await vi.advanceTimersByTimeAsync(1_000);
-    page.store.setLoopStopsAutoplay(false);
+    page.store.setRepeatOneStopsAutoplay(false);
     expect([page.player.timeText.value, page.player.playButton.value.showsPause]).toEqual(["0:11 / 0:15", true]);
 
     expect(page.store.playAttemptId.value).toBe(1);
@@ -2241,7 +2293,7 @@ describe("autoplay modes and Loop stops autoplay", () => {
     expect(page.requests("/api/record-playback")).toHaveLength(0);
   });
 
-  it("starts a photo's ended timer over when Loop makes it repeat, but not while autoplay still goes on, and stops it with Autoplay and Loop off", async () => {
+  it("starts a photo's ended timer over when Repeat one makes it repeat, but not while autoplay still goes on, and stops it with Autoplay and Repeat one off", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.player.toggleAutoplay();
@@ -2250,67 +2302,70 @@ describe("autoplay modes and Loop stops autoplay", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(page.requests("/api/random")).toHaveLength(1);
 
-    page.store.setLoopStopsAutoplay(false);
-    page.player.toggleLoop();
+    page.store.setRepeatOneStopsAutoplay(false);
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(page.requests("/api/random")).toHaveLength(1);
     expect(page.player.playButton.value.disabled).toBe(true);
 
-    page.player.toggleLoop();
-    page.store.setLoopStopsAutoplay(true);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
+    page.store.setRepeatOneStopsAutoplay(true);
+    page.store.setRepeat("one");
     await vi.advanceTimersByTimeAsync(2_000);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.player.timeText.value).toBe("0:02 / 0:15");
 
     page.player.toggleAutoplay();
     expect(page.player.timeText.value).toBe("0:00 / 0:00");
-    page.player.toggleLoop();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
+    page.store.setRepeat("off");
     page.player.toggleAutoplay();
     expect(page.player.timeText.value).toBe("0:00 / 0:15");
     expect(page.store.playAttemptId.value).toBe(1);
   });
 });
 
-describe("loop markers", () => {
-  /** Lets a random pick the timer or the end marker started answer. */
-  const settle = () => vi.advanceTimersByTimeAsync(0);
-  /** The classes the player set on the stretch behind the scrub bar for a marker at each of its ends. */
-  const stretchEnds = (page: ReturnType<typeof setup>) => [...page.elements.seekStretch.classes].sort();
+describe("the loop", () => {
+  /** The classes the player set on the stretch behind the scrub bar. */
+  const stretchClasses = (page: ReturnType<typeof setup>) => [...page.elements.seekStretch.classes].sort();
 
-  it("repeat the stretch between them with Autoplay off, and in Normal and Timer mode while Loop holds autoplay, as the video plays up to the end marker, only moving its position", async () => {
-    vi.useFakeTimers();
-    for (const mode of ["off", "normal", "timer"] as const) {
-      const page = setup();
-      page.store.setAdvanceAfter(10);
-      if (mode !== "off") {
-        page.store.setAutoplayMode(mode);
-        page.player.toggleAutoplay();
+  it.each(["off", "normal", "timer"] as const)(
+    "with Autoplay %s, holds the video on the stretch between its markers whatever Repeat says, with Repeat one stops autoplay off, as the video plays up to the end marker, only moving its position and leaving Repeat as it was",
+    async (mode) => {
+      vi.useFakeTimers();
+      for (const repeat of ["off", "all", "one"] as const) {
+        const page = setup();
+        page.store.setAdvanceAfter(10);
+        page.store.setRepeatOneStopsAutoplay(false);
+        page.store.setRepeat(repeat);
+        if (mode !== "off") {
+          page.store.setAutoplayMode(mode);
+          page.player.toggleAutoplay();
+        }
+        page.answerRandom(SECOND_VIDEO);
+        page.playVideo(VIDEO, 120);
+        const { video } = page.elements;
+        const source = video.src;
+        video.currentTime = 30;
+        page.player.setLoopMark("start", 20);
+        page.player.setLoopMark("end", 50);
+        expect([repeat, page.store.repeat.value, video.loop, video.currentTime]).toEqual([repeat, repeat, false, 30]);
+        expect([repeat, page.stretch(), stretchClasses(page)]).toEqual([repeat, { hidden: false, from: String(20 / 120), to: String(50 / 120) }, ["marked"]]);
+        expect(page.player.loopMarks.value).toEqual({ start: 20 / 120, end: 50 / 120 });
+        video.currentTime = 50.1;
+        page.player.videoTimeUpdated();
+        expect([repeat, video.currentTime]).toEqual([repeat, 20]);
+        video.currentTime = 50.02;
+        page.frames.run();
+        expect([repeat, video.currentTime]).toEqual([repeat, 20]);
+        await vi.advanceTimersByTimeAsync(120_000);
+        // The stretch ends before the video's end window, so its play never counts.
+        expect([repeat, page.requests("/api/random").length, page.store.playAttemptId.value, video.src, page.requests("/api/record-playback").length]).toEqual([repeat, 0, 1, source, 0]);
       }
-      page.playVideo(VIDEO, 120);
-      const { video } = page.elements;
-      const source = video.src;
-      video.currentTime = 30;
-      page.player.setLoopMark("start", 20);
-      page.player.setLoopMark("end", 50);
-      expect([mode, page.store.loop.value, video.loop, video.currentTime]).toEqual([mode, true, false, 30]);
-      expect([mode, page.stretch(), stretchEnds(page)]).toEqual([mode, { hidden: false, from: String(20 / 120), to: String(50 / 120) }, ["from-mark", "to-mark"]]);
-      expect(page.player.loopMarks.value).toEqual({ start: 20 / 120, end: 50 / 120 });
-
-      video.currentTime = 50.1;
-      page.player.videoTimeUpdated();
-      expect([mode, video.currentTime]).toEqual([mode, 20]);
-      video.currentTime = 50.02;
-      page.frames.run();
-      expect([mode, video.currentTime]).toEqual([mode, 20]);
-      await vi.advanceTimersByTimeAsync(120_000);
-      // The stretch ends before the video's end window, so its play never counts.
-      expect([mode, page.requests("/api/random").length, page.store.playAttemptId.value, video.src, page.requests("/api/record-playback").length]).toEqual([mode, 0, 1, source, 0]);
     }
-  });
+  );
 
-  it("let a seek past the end marker play on to the video's end, which goes back to the start marker without loading again, relaying, or recording another play, and a seek before the start marker play into the stretch", async () => {
+  it("lets a seek past the end marker play on to the video's end, which goes back to the start marker without loading again, relaying, or recording another play, and a seek before the start marker play into the stretch", async () => {
     const page = setup();
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
@@ -2348,32 +2403,74 @@ describe("loop markers", () => {
     expect(video.currentTime).toBe(20);
   });
 
-  it("with only a start, repeat it to the video's end, and with only an end, from the video's start", () => {
+  it("turns on with a start marker set alone, the end marker at the video's end, or an end marker set alone, the start marker at its start", () => {
     const page = setup();
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
 
     page.player.setLoopMark("start", 100);
     expect(video.currentTime).toBe(100);
-    expect([page.stretch(), stretchEnds(page)]).toEqual([{ hidden: false, from: String(100 / 120), to: "1" }, ["from-mark"]]);
-    expect(page.player.loopMarks.value).toEqual({ start: 100 / 120, end: null });
+    expect([page.stretch(), stretchClasses(page)]).toEqual([{ hidden: false, from: String(100 / 120), to: "1" }, ["marked"]]);
+    expect([page.player.loopMarks.value, video.loop]).toEqual([{ start: 100 / 120, end: 1 }, false]);
     video.currentTime = 120;
     page.player.videoTimeUpdated();
     expect(video.currentTime).toBe(120);
     page.player.videoEnded();
     expect(video.currentTime).toBe(100);
 
-    page.player.clearLoopMarks();
+    page.player.setLoop(false);
     page.player.setLoopMark("end", 30);
     expect(video.currentTime).toBe(0);
-    expect([page.stretch(), stretchEnds(page)]).toEqual([{ hidden: false, from: "0", to: "0.25" }, ["to-mark"]]);
-    expect(page.player.loopMarks.value).toEqual({ start: null, end: 0.25 });
+    expect([page.stretch(), stretchClasses(page)]).toEqual([{ hidden: false, from: "0", to: "0.25" }, ["marked"]]);
+    expect([page.player.loopMarks.value, video.loop]).toEqual([{ start: 0, end: 0.25 }, false]);
     video.currentTime = 30.1;
     page.player.videoTimeUpdated();
     expect(video.currentTime).toBe(0);
   });
 
-  it("send a video outside the stretch, before it or at or after its end, to the start marker when they change, by a set or the end of a drag, and leave one inside it, which a drag itself never moves", () => {
+  it("turns on from Loop with its markers at the video's start and end, leaving the video where it is, and the browser repeats the video itself while they're there", () => {
+    const page = setup();
+    page.player.toggleAutoplay();
+    page.playVideo(VIDEO, 120);
+    const { video } = page.elements;
+    video.currentTime = 30;
+    expect(page.player.loopReason()).toBeNull();
+
+    page.player.setLoop(true);
+    expect([page.player.loopMarks.value, video.loop, video.currentTime]).toEqual([{ start: 0, end: 1 }, true, 30]);
+    expect([page.stretch(), stretchClasses(page)]).toEqual([{ hidden: false, from: "0", to: "1" }, ["marked"]]);
+
+    // A drag away from the video's end hands the repeat back to the player, and back again.
+    page.player.dragLoopMark("end", 100);
+    page.player.endLoopMarkDrag();
+    expect([page.player.loopMarks.value, video.loop, video.currentTime]).toEqual([{ start: 0, end: 100 / 120 }, false, 30]);
+    page.player.dragLoopMark("end", 120);
+    page.player.endLoopMarkDrag();
+    expect(video.loop).toBe(true);
+
+    page.player.setLoop(false);
+    expect([page.player.loopMarks.value, video.loop, page.stretch().hidden, stretchClasses(page)]).toEqual([null, false, true, []]);
+    page.player.setLoopMark("end", 130);
+    expect([page.player.loopMarks.value, video.loop]).toEqual([{ start: 0, end: 1 }, true]);
+    expect(page.requests("/api/random")).toHaveLength(0);
+  });
+
+  it("stays as it is while Repeat changes, and Repeat one repeats the whole video again once the loop turns off", () => {
+    const page = setup();
+    page.playVideo(VIDEO, 120);
+    const { video } = page.elements;
+    page.player.setLoopMark("start", 20);
+    page.player.setLoopMark("end", 50);
+    for (const repeat of ["all", "one", "off", "one"] as const) {
+      page.store.setRepeat(repeat);
+      expect([repeat, page.player.loopMarks.value, video.loop]).toEqual([repeat, { start: 20 / 120, end: 50 / 120 }, false]);
+    }
+
+    page.player.setLoop(false);
+    expect([page.store.repeat.value, page.player.loopMarks.value, video.loop]).toEqual(["one", null, true]);
+  });
+
+  it("sends a video outside the stretch, before it or at or after its end, to the start marker when the markers change, by a set or the end of a drag, and leaves one inside it, which a drag itself never moves", () => {
     const page = setup();
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
@@ -2407,7 +2504,7 @@ describe("loop markers", () => {
     expect(video.currentTime).toBe(100);
   });
 
-  it("are set on no video that failed, by a set or where the video is", async () => {
+  it("turns on on no video that failed, by a marker or Loop, which says why", async () => {
     const page = setup();
     answerProbe(page, VIDEO, () => json({ error: "Media can't be read" }, 503));
     // Its length is known, but it never played, so it fails at once rather than first starting a fresh session.
@@ -2419,18 +2516,19 @@ describe("loop markers", () => {
 
     page.player.setLoopMark("start", 20);
     page.player.setLoopMarkHere("end");
-    expect([page.player.loopMarks.value, page.store.loop.value]).toEqual([{ start: null, end: null }, false]);
+    page.player.setLoop(true);
+    expect([page.player.loopMarks.value, page.player.loopReason()]).toEqual([null, LOOP_FAILED_REASON]);
   });
 
-  it("take the place of Timer mode's stretch while set, which starts where the video is once they clear", () => {
+  it("takes the place of Timer mode's stretch while on, which starts where the video is once it's off, Repeat one staying on", () => {
     const page = setup();
     page.store.setAdvanceAfter(10);
     page.store.setAutoplayMode("timer");
     page.player.toggleAutoplay();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
-    expect(page.stretch()).toEqual({ hidden: false, from: "0", to: String(10 / 120) });
+    expect([page.stretch(), stretchClasses(page)]).toEqual([{ hidden: false, from: "0", to: String(10 / 120) }, []]);
 
     video.currentTime = 5;
     page.player.setLoopMark("start", 30);
@@ -2440,86 +2538,41 @@ describe("loop markers", () => {
     page.player.videoTimeUpdated();
     expect(video.currentTime).toBe(45);
 
-    page.player.clearLoopMarks();
-    expect([video.currentTime, page.stretch(), stretchEnds(page)]).toEqual([45, { hidden: false, from: String(45 / 120), to: String(55 / 120) }, []]);
-    expect(page.player.loopMarks.value).toEqual({ start: null, end: null });
+    page.player.setLoop(false);
+    expect([video.currentTime, page.stretch(), stretchClasses(page)]).toEqual([45, { hidden: false, from: String(45 / 120), to: String(55 / 120) }, []]);
+    expect([page.player.loopMarks.value, page.store.repeat.value]).toEqual([null, "one"]);
   });
 
-  it("with Loop stops autoplay off, repeat a stretch shorter than Advance after until its timer has run, and let a longer one advance at its end marker", async () => {
-    vi.useFakeTimers();
-    const page = setup();
-    page.store.setAdvanceAfter(10);
-    page.store.setLoopStopsAutoplay(false);
-    page.player.toggleAutoplay();
-    page.answerRandom(SECOND_VIDEO, SECOND_VIDEO, SECOND_VIDEO);
-    const picks = () => page.requests("/api/random").length;
-    const { video } = page.elements;
-
-    // Normal mode: the repeat in progress finishes once the timer has run, then autoplay goes on.
-    page.playVideo(VIDEO, 120);
-    page.player.setLoopMark("start", 20);
-    page.player.setLoopMark("end", 25);
-    video.currentTime = 25.1;
-    page.player.videoTimeUpdated();
-    expect(video.currentTime).toBe(20);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(picks()).toBe(0);
-    video.currentTime = 25.1;
-    page.player.videoTimeUpdated();
-    expect(picks()).toBe(1);
-    await settle();
-
-    // Timer mode: the timer advances it mid-repeat.
-    page.store.setAutoplayMode("timer");
-    page.playVideo(VIDEO, 120);
-    page.player.setLoopMark("start", 20);
-    page.player.setLoopMark("end", 25);
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(picks()).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(picks()).toBe(2);
-    await settle();
-
-    // Normal mode: a longer stretch plays once to its end marker.
-    page.store.setAutoplayMode("normal");
-    page.playVideo(VIDEO, 120);
-    page.player.setLoopMark("start", 20);
-    page.player.setLoopMark("end", 50);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(picks()).toBe(2);
-    video.currentTime = 50.1;
-    page.player.videoTimeUpdated();
-    expect(picks()).toBe(3);
-  });
-
-  it("clear as Loop turns off, and a new item, the same item played again, a photo, and a video before its length is known start without them", () => {
+  it("belongs to the video it was set on: a new item, the same item played again, a photo, and a video before its length is known start without it", () => {
     const page = setup();
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
-    page.player.setLoopMark("end", 30);
-    page.player.toggleLoop();
-    expect([page.store.loop.value, page.player.loopMarks.value, page.stretch().hidden, video.loop]).toEqual([false, { start: null, end: null }, true, false]);
-    video.currentTime = 30.1;
-    page.player.videoTimeUpdated();
-    expect(video.currentTime).toBe(30.1);
-
-    page.player.setLoopMarkHere("start");
-    expect([page.store.loop.value, page.player.loopMarks.value]).toEqual([true, { start: 30.1 / 120, end: null }]);
+    page.player.setLoopMark("start", 30);
     page.playVideo(VIDEO, 120);
-    expect([page.player.loopMarks.value, page.stretch().hidden, video.loop]).toEqual([{ start: null, end: null }, true, true]);
+    expect([page.player.loopMarks.value, page.stretch().hidden, video.loop]).toEqual([null, true, false]);
     page.player.setLoopMark("start", 10);
     page.playVideo(SECOND_VIDEO, 60);
-    expect(page.player.loopMarks.value).toEqual({ start: null, end: null });
+    expect(page.player.loopMarks.value).toBeNull();
 
-    page.player.toggleLoop();
     page.play(PHOTO);
     page.player.setLoopMark("start", 5);
     page.player.setLoopMarkHere("end");
+    page.player.setLoop(true);
+    expect([page.player.loopMarks.value, page.player.loopReason()]).toEqual([null, null]);
     // A new source's length isn't known until its metadata loads.
     video.duration = Number.NaN;
     page.play(VIDEO);
     page.player.setLoopMark("start", 5);
-    expect([page.store.loop.value, page.player.loopMarks.value]).toEqual([false, { start: null, end: null }]);
+    page.player.setLoop(true);
+    expect([page.player.loopMarks.value, page.player.loopReason()]).toEqual([null, LOOP_LOADING_REASON]);
+  });
+
+  it("turns on on no video whose length the browser can't know, which says so in place of still loading", () => {
+    const page = setup();
+    page.playVideo(VIDEO, Number.POSITIVE_INFINITY);
+    page.player.setLoop(true);
+    page.player.setLoopMarkHere("start");
+    expect([page.player.loopMarks.value, page.player.loopReason()]).toEqual([null, LOOP_LENGTH_UNKNOWN_REASON]);
   });
 });
 
@@ -2710,7 +2763,7 @@ describe("Loading… on the player's indicator", () => {
     expect(page.store.loading.shown.value).toBe(false);
   });
 
-  it("holds for a queue step, but not for Loop, Autoplay, a photo's repeat, or an Advance after change", async () => {
+  it("holds for a queue step, but not for Repeat one, Autoplay, a photo's repeat, or an Advance after change", async () => {
     vi.useFakeTimers();
     const page = setup();
     page.play(VIDEO);
@@ -2727,7 +2780,7 @@ describe("Loading… on the player's indicator", () => {
     // None of them shows the photo again, so nothing waits.
     page.play(PHOTO);
     page.player.photoLoaded();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.player.toggleAutoplay();
     await vi.advanceTimersByTimeAsync(500);
     expect(page.store.loading.shown.value).toBe(false);
@@ -3799,6 +3852,138 @@ describe("the queue", () => {
     expect(page.requests("/api/random")).toHaveLength(1);
   });
 
+  it("with Repeat all on, goes back to its first entry where it would pick, by Next, autoplay, and a skip on from a file that fails, while Random still picks", async () => {
+    const page = setup();
+    page.store.setRepeat("all");
+    seedQueue(page, [VIDEO, SECOND_VIDEO], 1);
+    page.answerRandom(PHOTO);
+
+    page.player.next();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    expect(page.store.queueIndex.value).toBe(0);
+
+    page.player.next();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    page.player.toggleAutoplay();
+    page.player.videoEnded();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    expect(page.store.queueIndex.value).toBe(0);
+
+    const failing = setup();
+    failing.store.setRepeat("all");
+    seedQueue(failing, [VIDEO, MKV], 0);
+    answerMissing(failing, MKV);
+    failing.player.next();
+    await vi.waitFor(() => expect(failing.elements.video.src).toContain("item-mkv"));
+    failing.player.videoFailed();
+    await vi.waitFor(() => expect(failing.elements.video.src).toContain("item-video"));
+    expect([failing.store.queueIndex.value, failing.notified.map((entry) => entry.detail)]).toEqual([0, ["Holiday.MKV"]]);
+    expect([page.requests("/api/random"), failing.requests("/api/random")]).toEqual([[], []]);
+
+    await page.player.pickRandom();
+    await vi.waitFor(() => expect(page.elements.photo.src).toContain("item-photo"));
+    expect(page.requests("/api/random")).toHaveLength(1);
+  });
+
+  it("with Repeat all on, plays its last entry by Previous at its first, and skips a file that fails there back on from its last, while a queue not started has nothing before its first entry", async () => {
+    const page = setup();
+    page.store.setRepeat("all");
+    seedQueue(page, [VIDEO, SECOND_VIDEO], 0);
+    page.player.previous();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    expect(page.store.queueIndex.value).toBe(1);
+
+    const failing = setup();
+    failing.store.setRepeat("all");
+    seedQueue(failing, [MKV, VIDEO, SECOND_VIDEO], 1);
+    answerMissing(failing, MKV);
+    failing.player.previous();
+    await vi.waitFor(() => expect(failing.elements.video.src).toContain("item-mkv"));
+    failing.player.videoFailed();
+    await vi.waitFor(() => expect(failing.elements.video.src).toContain("item-other"));
+    expect([failing.store.queueIndex.value, failing.notices]).toEqual([2, []]);
+
+    // Stop leaves the queue not started, so Previous plays nothing, as with Repeat off.
+    page.player.stop();
+    const starts = page.requests("/api/playback/sessions").length;
+    page.player.previous();
+    await Promise.resolve();
+    expect([page.store.current.value, page.requests("/api/playback/sessions").length]).toEqual([null, starts]);
+  });
+
+  it("keeps Next enabled at a full queue's end with Repeat all on, where it plays the first entry in place of a pick, while Random stays disabled", async () => {
+    const page = setup();
+    seedQueue(page, Array.from({ length: STARTING_QUEUE_LIMIT }, () => VIDEO), STARTING_QUEUE_LIMIT - 1);
+    expect([page.player.nextReason.value, page.player.randomReason.value]).toEqual([QUEUE_FULL, QUEUE_FULL]);
+
+    page.store.setRepeat("all");
+    expect([page.player.nextReason.value, page.player.randomReason.value]).toEqual([null, QUEUE_FULL]);
+    page.player.next();
+    await vi.waitFor(() => expect(page.store.queueIndex.value).toBe(0));
+    expect(page.requests("/api/random")).toEqual([]);
+  });
+
+  it.each([
+    ["Next at an empty queue's end", "insert", (page: ReturnType<typeof setup>) => page.player.next()],
+    [
+      "Random with Jump, which put it after another entry",
+      "jump",
+      (page: ReturnType<typeof setup>) => {
+        seedQueue(page, [SECOND_VIDEO], 0);
+        void page.player.pickRandom();
+      }
+    ]
+  ])("with Repeat all on, picks again past a random pick whose file is missing, from %s, rather than wrapping", async (_from, playBehavior, start) => {
+    const page = setup({ "playback.playBehavior": playBehavior });
+    page.store.setRepeat("all");
+    page.answerRandom(MKV, VIDEO);
+    answerMissing(page, MKV);
+    start(page);
+    await untilLoaded(page, 1);
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.store.current.value?.itemId).toBe("item-video"));
+    expect([page.requests("/api/random").length, page.notified.length, page.notices]).toEqual([2, 1, []]);
+  });
+
+  it("with one file queued and Repeat all on, has a file that fails follow Repeat one, never skipping onto itself: a skip on picks at random, and one back stops on its message", async () => {
+    const page = setup();
+    page.store.setRepeat("all");
+    page.answerRandom(VIDEO);
+    page.store.restoreQueue([queuedItem(MKV)], -1);
+    answerMissing(page, MKV);
+    page.player.next();
+    await untilLoaded(page, 1);
+    page.player.videoFailed();
+    await vi.waitFor(() => expect(page.store.current.value?.itemId).toBe("item-video"));
+    expect([page.requests("/api/random").length, page.notified.length]).toEqual([1, 1]);
+
+    const back = setup();
+    back.store.setRepeat("all");
+    back.store.restoreQueue([queuedItem(MKV)], 0);
+    answerMissing(back, MKV);
+    back.player.previous();
+    await untilLoaded(back, 1);
+    back.player.videoFailed();
+    await vi.waitFor(() => expect(back.notices).toEqual(["Video file not found."]));
+    expect([back.notified, back.store.playAttemptId.value]).toEqual([[], 1]);
+  });
+
+  it("with Repeat all on, stops after ten skips in a row in a queue whose every file fails", async () => {
+    const page = setup();
+    page.store.setRepeat("all");
+    answerMissing(page, MKV);
+    seedQueue(page, [MKV, MKV], 1);
+    page.player.next();
+    for (let attempt = 1; attempt <= 11; attempt++) {
+      await untilLoaded(page, attempt);
+      page.player.videoFailed();
+    }
+
+    await vi.waitFor(() => expect(page.notices).toEqual(["Video file not found."]));
+    expect([page.notified.length, page.requests("/api/random").length]).toEqual([10, 0]);
+  });
+
   it("plays a tapped entry as a step through Next does, the user's play, which a pick still waiting gives way to", async () => {
     vi.useFakeTimers();
     const page = setup();
@@ -4219,7 +4404,7 @@ describe("counting a play", () => {
 
   it.each(ORIGINS)("for %s, records no second play as a looping video plays again", async (origin) => {
     const page = setup();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     await playFrom(page, origin, VIDEO);
     page.player.videoPlaying();
     await watchToEndWindow(page);
@@ -4236,9 +4421,23 @@ describe("counting a play", () => {
   it("counts a video the browser repeats itself once it goes back from its end, which fires no `ended`, by a 0% end window", async () => {
     const page = setup();
     endWindowOf(page, 0);
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 100);
     await answersArrive();
+    expect(page.elements.video.loop).toBe(true);
+    playTo(page, 99.8);
+    expect(await recorded(page)).toEqual([]);
+
+    playTo(page, 0.1);
+    expect(await recorded(page)).toEqual(["item-video"]);
+  });
+
+  it("counts a video the loop has the browser repeat, its markers at its start and end, once it goes back from its end", async () => {
+    const page = setup();
+    endWindowOf(page, 0);
+    page.playVideo(VIDEO, 100);
+    await answersArrive();
+    page.player.setLoop(true);
     expect(page.elements.video.loop).toBe(true);
     playTo(page, 99.8);
     expect(await recorded(page)).toEqual([]);
@@ -4250,7 +4449,7 @@ describe("counting a play", () => {
   it("counts no play for a looping video the user seeks back from near its end", async () => {
     const page = setup();
     endWindowOf(page, 0);
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 100);
     await answersArrive();
     playTo(page, 99.8);
@@ -4267,7 +4466,7 @@ describe("counting a play", () => {
     const { video } = page.elements;
     page.player.setLoopMark("start", 92);
     page.player.setLoopMark("end", 98);
-    expect([page.store.loop.value, video.currentTime]).toEqual([true, 92]);
+    expect([page.player.loopMarks.value, video.currentTime]).toEqual([{ start: 92 / 100, end: 98 / 100 }, 92]);
     page.player.videoTimeUpdated();
     expect(await recorded(page)).toEqual(["item-video"]);
 
@@ -4368,9 +4567,9 @@ describe("where a video was left", () => {
       const page = setup();
       page.store.setAdvanceAfter(10);
       page.store.setAutoplayMode("timer");
-      page.store.setLoopStopsAutoplay(true);
+      page.store.setRepeatOneStopsAutoplay(true);
       page.player.toggleAutoplay();
-      page.player.toggleLoop();
+      page.store.setRepeat("one");
       if (origin === "a library play") {
         page.play({ ...VIDEO, resumePosition: LEFT }, "library");
       } else {
@@ -4497,7 +4696,7 @@ describe("where a video was left", () => {
 
   it("saves a looping video by the same rules, its saves after a loop recording its new place", async () => {
     const page = setup();
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     page.playVideo(VIDEO, 3600);
     expect(page.elements.video.loop).toBe(true);
     playTo(page, 0);
@@ -5065,12 +5264,12 @@ describe("HLS playback", () => {
     expect(hls.plays).toEqual([]);
   });
 
-  it("has the browser repeat a converted video with Loop on, as it does a file", async () => {
+  it("has the browser repeat a converted video with Repeat one on, as it does a file", async () => {
     const { page } = await playingThroughHls();
 
-    page.player.toggleLoop();
+    page.store.setRepeat("one");
     expect(page.elements.video.loop).toBe(true);
-    page.player.toggleLoop();
+    page.store.setRepeat("off");
     expect(page.elements.video.loop).toBe(false);
   });
 });
@@ -5358,7 +5557,7 @@ describe("resuming a copied stream the browser plays itself", () => {
     page.player.setLoopMarkHere("start");
 
     expect([video.currentTime, page.elements.seekSlider.value, page.player.timeText.value]).toEqual([0, "1810", "0:30:10 / 1:00:00"]);
-    expect(page.player.loopMarks.value).toEqual({ start: 1810 / 3600, end: null });
+    expect(page.player.loopMarks.value).toEqual({ start: 1810 / 3600, end: 1 });
 
     // A start marker before it leaves it there, and one past it moves where it jumps to, not the play that readies the
     // stream.

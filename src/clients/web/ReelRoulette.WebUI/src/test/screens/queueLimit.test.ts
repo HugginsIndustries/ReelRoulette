@@ -171,6 +171,22 @@ describe("a full queue", () => {
 });
 
 describe("the Queue is full dialog", () => {
+  it("offers Repeat all, which turns Repeat all on from off and from Repeat one, plays the queue's first file, or leaves it playing when it's the one playing, and closes", async () => {
+    const { services, server } = await mountFull();
+    const repeat = () => document.getElementById("repeat-btn")!.title;
+    await press("r");
+    expect(repeat()).toBe("Repeat off");
+
+    await click(buttonIn(dialogWith(QUEUE_FULL), "Repeat all"));
+    await waitFor(() => expect(video().src).toBe(mediaUrl(1)));
+    expect([repeat(), findDialog(QUEUE_FULL), queued(services).length, randomPicks(server)]).toEqual(["Repeat all", null, STARTING_QUEUE_LIMIT, 0]);
+
+    services.store.setRepeat("one");
+    await press("r");
+    await click(buttonIn(dialogWith(QUEUE_FULL), "Repeat all"));
+    expect([repeat(), findDialog(QUEUE_FULL), video().src, server.sessionStarts("item-1").length]).toEqual(["Repeat all", null, mediaUrl(1), 1]);
+  });
+
   it("clears the queue but for the playing file, asking first while files that haven't played would go, and closes once it has", async () => {
     const { services } = await mountFull({ playing: STARTING_QUEUE_LIMIT - 3 });
     await press("r");

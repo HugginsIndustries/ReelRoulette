@@ -727,21 +727,21 @@ describe("Audio's defaults", () => {
   });
 });
 
-describe("Autoplay mode and Loop stops autoplay", () => {
-  it("are Normal until chosen, each mode with its line and the group with its hint, and Loop stops autoplay on until turned off, with its hint", async () => {
+describe("Autoplay mode and Repeat one stops autoplay", () => {
+  it("are Normal until chosen, each mode with its line and the group with its hint, and Repeat one stops autoplay on until turned off, with its hint", async () => {
     await mount();
     await openSettings();
     expect([radio("Normal").checked, radio("Timer").checked]).toEqual([true, false]);
     expect(hintOf(radio("Normal"))).toBe("Photos advance after the timer; videos play to the end.");
     expect(hintOf(radio("Timer"))).toBe("Every item advances after the timer. Pausing a video holds it.");
     expect(hintOf(within(settingsPage()).getByRole("radiogroup", { name: "Autoplay mode", hidden: true }))).toBe("The player's autoplay button turns it on and off.");
-    expect(checkbox("Loop stops autoplay").checked).toBe(true);
-    expect(hintOf(checkbox("Loop stops autoplay"))).toBe(
-      "With Autoplay and Loop on, the item repeats and nothing advances. Turned off, autoplay goes on, and a video shorter than Advance after repeats until it advances, as does a shorter stretch between loop markers."
+    expect(checkbox("Repeat one stops autoplay").checked).toBe(true);
+    expect(hintOf(checkbox("Repeat one stops autoplay"))).toBe(
+      "With Autoplay and Repeat one on, the item repeats and nothing advances. Turned off, autoplay goes on, and a video shorter than Advance after repeats until it advances."
     );
   });
 
-  it("apply at once: Timer advances a playing video after Advance after, and with Loop stops autoplay off a photo with Loop on advances", async () => {
+  it("apply at once: Timer advances a playing video after Advance after, and with Repeat one stops autoplay off a photo with Loop on advances", async () => {
     fakeTimers();
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
@@ -768,11 +768,13 @@ describe("Autoplay mode and Loop stops autoplay", () => {
     await flush();
     fireEvent.click(playerButton("Next"));
     await flush();
-    fireEvent.click(playerButton("Loop"));
+    // Off, Repeat all, then Repeat one.
+    fireEvent.click(playerButton("Repeat"));
+    fireEvent.click(playerButton("Repeat"));
     await flush();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(server.requests("POST", "/api/random")).toHaveLength(3);
-    fireEvent.click(checkbox("Loop stops autoplay"));
+    fireEvent.click(checkbox("Repeat one stops autoplay"));
     await flush();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(server.requests("POST", "/api/random")).toHaveLength(4);
@@ -2265,28 +2267,29 @@ describe("kept in the profile", () => {
     ]);
   });
 
-  it("keeps Advance after, the autoplay mode, Loop stops autoplay, Auto-Pause, and the player's Autoplay, Loop, and Mute after a page refresh", async () => {
+  it("keeps Advance after, the autoplay mode, Repeat one stops autoplay, Auto-Pause, and the player's Autoplay, Repeat, and Mute after a page refresh", async () => {
     const page = await mount();
     await openSettings();
     type(advanceAfter(), "42");
     fireEvent.keyDown(advanceAfter(), { key: "Enter" });
     await click(radio("Timer"));
-    await click(checkbox("Loop stops autoplay"));
+    await click(checkbox("Repeat one stops autoplay"));
     await click(radioOf("Auto-Pause", "Never"));
     await click(playerButton("Autoplay"));
-    await click(playerButton("Loop"));
+    await click(playerButton("Repeat"));
     await click(playerButton("Mute"));
     await apply();
     page.unmount();
 
     await mount();
-    for (const name of ["Autoplay", "Loop", "Mute"]) {
+    for (const name of ["Autoplay", "Repeat", "Mute"]) {
       expect([name, playerButton(name).classList.contains("active")]).toEqual([name, true]);
     }
+    expect(playerButton("Repeat").title).toBe("Repeat all");
     expect(playerButton("Mute").querySelector(".material-symbol-icon")!.textContent).toBe("volume_off");
     await openSettings();
     expect(advanceAfter().value).toBe("42");
-    expect([radio("Timer").checked, checkbox("Loop stops autoplay").checked]).toEqual([true, false]);
+    expect([radio("Timer").checked, checkbox("Repeat one stops autoplay").checked]).toEqual([true, false]);
     expect(radioOf("Auto-Pause", "Never").checked).toBe(true);
   });
 
@@ -2320,7 +2323,7 @@ describe("kept in the profile", () => {
     type(advanceAfter(), "20");
     fireEvent.keyDown(advanceAfter(), { key: "Enter" });
     await click(radio("Timer"));
-    await click(checkbox("Loop stops autoplay"));
+    await click(checkbox("Repeat one stops autoplay"));
     await click(radio("Always"));
     await click(themeRadio("Light"));
     await click(tileNamesBox());
@@ -2330,20 +2333,20 @@ describe("kept in the profile", () => {
     await click(checkbox("Show popups"));
     await click(checkbox("Show seconds"));
     await click(playerButton("Autoplay"));
-    await click(playerButton("Loop"));
+    await click(playerButton("Repeat"));
     await click(playerButton("Mute"));
     moveSlider(volumeSlider(), 40);
     await click(checkbox("Enhanced audio"));
     await click(radio("10%"));
     const ownKeys = () => storageKeys().filter((key) => !keysBefore.includes(key));
-    const deviceKeys = ["rr_device.player.autoplay", "rr_device.player.loop", "rr_device.player.muted", "rr_device.player.volume"];
+    const deviceKeys = ["rr_device.player.autoplay", "rr_device.player.muted", "rr_device.player.repeat", "rr_device.player.volume"];
     expect([page.server.calls.length - requestsBefore, keptState().settings.values, ownKeys()]).toEqual([0, {}, deviceKeys]);
 
     await apply();
     const changes = {
       "playback.advanceAfter": 20,
       "playback.autoplayMode": "timer",
-      "playback.loopStopsAutoplay": false,
+      "playback.repeatOneStopsAutoplay": false,
       "panel.autoPause": "always",
       "appearance.theme": "light",
       "appearance.tileNames": true,

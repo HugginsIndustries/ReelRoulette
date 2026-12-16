@@ -7,9 +7,10 @@ using ReelRoulette.Core.Tags;
 namespace ReelRoulette.Core.Library;
 
 /// <summary>
-/// The filters and randomization settings the catalog keeps as JSON, in filter and randomization presets and in each
-/// profile's default filter, current filter, and randomization settings, and the rewrites a tag or category write makes
-/// to them in its own transaction. A stored value that isn't a JSON object is left as it is.
+/// The filters, randomization settings, and settings the catalog keeps as JSON, in filter, randomization, and Settings
+/// presets and in each profile's default filter, current filter, randomization settings, and settings, and the rewrites
+/// a tag or category write or an upgrade step makes to them in its own transaction. A stored value that isn't a JSON
+/// object is left as it is.
 /// </summary>
 internal static class LibraryCatalogStoredValues
 {
@@ -29,15 +30,16 @@ internal static class LibraryCatalogStoredValues
     private static readonly JsonSerializerOptions StoredText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// Gives every stored filter <paramref name="reviseFilter"/> and every stored randomization setting
-    /// <paramref name="reviseRandomization"/>, each returning whether it changed the object, and writes each value that
-    /// changed. True when any did.
+    /// Gives every stored filter <paramref name="reviseFilter"/>, every stored randomization setting
+    /// <paramref name="reviseRandomization"/>, and every stored settings <paramref name="reviseSettings"/>, each returning
+    /// whether it changed the object, and writes each value that changed. True when any did.
     /// </summary>
     public static bool Revise(
         SqliteConnection connection,
         SqliteTransaction transaction,
         Func<JsonObject, bool>? reviseFilter,
-        Func<JsonObject, bool>? reviseRandomization)
+        Func<JsonObject, bool>? reviseRandomization,
+        Func<JsonObject, bool>? reviseSettings = null)
     {
         var presets = new List<(long Position, string Kind, string Content)>();
         using (var read = connection.CreateCommand())
@@ -58,6 +60,7 @@ internal static class LibraryCatalogStoredValues
             {
                 "filter" => reviseFilter,
                 "randomization" => reviseRandomization,
+                "settings" => reviseSettings,
                 _ => null
             };
             if (Revised(content, revise) is { } json)
@@ -72,11 +75,11 @@ internal static class LibraryCatalogStoredValues
             }
         }
 
-        var profiles = new List<(string Id, string? DefaultFilter, string? CurrentFilter, string Randomization)>();
+        var profiles = new List<(string Id, string? DefaultFilter, string? CurrentFilter, string Randomization, string Settings)>();
         using (var read = connection.CreateCommand())
         {
             read.Transaction = transaction;
-            read.CommandText = "SELECT id, default_filter, current_filter, randomization FROM profiles;";
+            read.CommandText = "SELECT id, default_filter, current_filter, randomization, settings FROM profiles;";
             using var reader = read.ExecuteReader();
             while (reader.Read())
             {
@@ -84,7 +87,8 @@ internal static class LibraryCatalogStoredValues
                     reader.GetString(0),
                     reader.IsDBNull(1) ? null : reader.GetString(1),
                     reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.GetString(3)));
+                    reader.GetString(3),
+                    reader.GetString(4)));
             }
         }
 
@@ -93,6 +97,7 @@ internal static class LibraryCatalogStoredValues
             changed |= WriteRevised(connection, transaction, profile.Id, "default_filter", profile.DefaultFilter, reviseFilter);
             changed |= WriteRevised(connection, transaction, profile.Id, "current_filter", profile.CurrentFilter, reviseFilter);
             changed |= WriteRevised(connection, transaction, profile.Id, "randomization", profile.Randomization, reviseRandomization);
+            changed |= WriteRevised(connection, transaction, profile.Id, "settings", profile.Settings, reviseSettings);
         }
 
         return changed;
@@ -136,6 +141,23 @@ internal static class LibraryCatalogStoredValues
     public static Func<JsonObject, bool> KeepingSpreadCategories(IReadOnlySet<string> categoryIds) =>
         values => values[SpreadCategoryIds] is JsonArray ids &&
             ids.RemoveAll(id => Text(id) is not { } text || !categoryIds.Contains(text.Trim())) > 0;
+
+    /// <summary>
+    /// A revision that moves the value under <paramref name="fromKey"/> to <paramref name="toKey"/>, keeping it as it was
+    /// stored, such as a JSON boolean, as the 14 to 15 step renames a setting.
+    /// </summary>
+    public static Func<JsonObject, bool> RenamingKey(string fromKey, string toKey) =>
+        values =>
+        {
+            if (!values.TryGetPropertyValue(fromKey, out var value))
+            {
+                return false;
+            }
+
+            values.Remove(fromKey);
+            values[toKey] = value;
+            return true;
+        };
 
     private static bool WriteRevised(
         SqliteConnection connection,

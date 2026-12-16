@@ -5,6 +5,7 @@ import { createMediaGestures } from "../playback/mediaGestures";
 import { formatPlaybackTime } from "../playback/nowPlaying";
 import type { Player as PlayerModel } from "../playback/player";
 import { ratingText } from "../rating/rating";
+import type { Repeat } from "../state/appStore";
 import type { PanelSide, PanelTab } from "../panel/panelLayout";
 import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
@@ -52,13 +53,18 @@ function stopPropagation(event: Event): void {
   event.stopPropagation();
 }
 
+/** Why the scrub bar's Turn off loop is disabled. */
+export const LOOP_OFF_REASON = "Loop is off";
+
+/** The Repeat button's tooltip in each state, naming it. */
+const REPEAT_TITLES: Record<Repeat, string> = { off: "Repeat off", all: "Repeat all", one: "Repeat one" };
+
 /**
- * The scrub bar's menu at `seconds`, the time under the pointer: Set loop start and Set loop end there, and Clear loop
- * markers, disabled while none is set.
+ * The scrub bar's menu at `seconds`, the time under the pointer: Set loop start and Set loop end there, each turning the
+ * loop on, and Turn off loop, disabled while it's off.
  */
 function scrubBarGroups(player: PlayerModel, seconds: number): MenuGroups {
   const time = formatPlaybackTime(seconds);
-  const marks = player.loopMarks.peek();
   return [
     [
       { label: `Set loop start at ${time}`, icon: "start", onPick: () => player.setLoopMark("start", seconds) },
@@ -66,10 +72,10 @@ function scrubBarGroups(player: PlayerModel, seconds: number): MenuGroups {
     ],
     [
       {
-        label: "Clear loop markers",
+        label: "Turn off loop",
         icon: "close",
-        onPick: () => player.clearLoopMarks(),
-        disabledReason: marks.start === null && marks.end === null ? "No loop markers to clear" : null
+        onPick: () => player.setLoop(false),
+        disabledReason: player.loopMarks.peek() === null ? LOOP_OFF_REASON : null
       }
     ]
   ];
@@ -286,6 +292,9 @@ export function Player() {
 
   const muted = audio.muted.value;
   const play = player.playButton.value;
+  const repeat = store.repeatInEffect.value;
+  // With one file queued, the button steps between off and Repeat one, each showing Repeat one's icon.
+  const repeatIcon = repeat === "one" || !store.repeatStates.value.includes("all") ? "repeat_one" : "repeat";
   const seekBar = player.seekBar.value;
   return (
     <div id="media-container" class={controls.shown.value ? "media-container menu-surface controls-visible" : "media-container menu-surface"} ref={container} onClick={onAreaClick}>
@@ -331,7 +340,7 @@ export function Player() {
           <button id="play-btn" class={`${OVERLAY_BUTTON} overlay-btn-play`} aria-label="Play/Pause" title="Play/Pause" disabled={play.disabled} onClick={press(player.playOrPause)}><span class="material-symbol-icon">{play.showsPause ? "pause" : "play_arrow"}</span></button>
           <button id="next-btn" class={OVERLAY_BUTTON} aria-label="Next" title={player.nextReason.value ?? "Next"} disabled={player.nextReason.value !== null} onClick={press(player.next)}><span class="material-symbol-icon">skip_next</span></button>
           <button id="random-btn" class={OVERLAY_BUTTON} aria-label="Random" title={player.randomReason.value ?? "Random"} disabled={player.randomReason.value !== null} onClick={press(player.pickRandom)}><span class="material-symbol-icon">casino</span></button>
-          <button id="loop-btn" class={lit(OVERLAY_TOGGLE, store.loop.value)} aria-label="Loop" title="Loop" onClick={press(player.toggleLoop)}><span class="material-symbol-icon">repeat_one</span></button>
+          <button id="repeat-btn" class={lit(OVERLAY_TOGGLE, repeat !== "off")} aria-label="Repeat" title={REPEAT_TITLES[repeat]} onClick={press(player.cycleRepeat)}><span class="material-symbol-icon">{repeatIcon}</span></button>
           <button id="autoplay-btn" class={lit(OVERLAY_TOGGLE, store.autoplay.value)} aria-label="Autoplay" title="Autoplay" onClick={press(player.toggleAutoplay)}><span class="material-symbol-icon">autoplay</span></button>
           <button id="fullscreen-btn" class={OVERLAY_BUTTON} aria-label="Fullscreen" title="Fullscreen" onClick={press(fullscreen.toggle)}><span class="material-symbol-icon">{fullscreen.active.value ? "fullscreen_exit" : "fullscreen"}</span></button>
         </div>
@@ -371,22 +380,22 @@ export function Player() {
 }
 
 /**
- * The loop markers on the scrub bar, each a line at its place, on top of the bar's track and thumb, shown while it is
- * set. A press with the main button, a mouse's or a finger's, drags a marker by the time under the pointer (`timeAt`),
- * moving only the marker, and calls `onPress`, which keeps the controls shown until it's let go. Letting go ends the
- * drag, which may send the video to the start marker.
+ * The loop's markers on the scrub bar, each a line at its place, on top of the bar's track and thumb, shown while the
+ * loop is on. A press with the main button, a mouse's or a finger's, drags a marker by the time under the pointer
+ * (`timeAt`), moving only the marker, and calls `onPress`, which keeps the controls shown until it's let go. Letting go
+ * ends the drag, which may send the video to the start marker.
  */
 function LoopMarkers({ timeAt, onPress }: { timeAt: (clientX: number) => number; onPress: () => void }) {
   const { player } = useApp();
   const places = player.loopMarks.value;
   /** The marker being dragged, with its pointer, or null. */
   const drag = useRef<{ which: LoopMark; pointerId: number } | null>(null);
-  // A marker that goes while it is dragged, as another item starts or X clears it, takes its pointer capture with it, so
-  // its drag ends here, with nothing left for its release to do.
-  const dragged = drag.current?.which;
+  // A marker that goes while it is dragged, as another item starts or X turns the loop off, takes its pointer capture
+  // with it, so its drag ends here, with nothing left for its release to do.
+  const shown = places !== null;
   useLayoutEffect(() => {
-    if (dragged && places[dragged] === null) drag.current = null;
-  }, [dragged, places.start, places.end]);
+    if (!shown) drag.current = null;
+  }, [shown]);
 
   function endDrag(event: PointerEvent): void {
     if (drag.current?.pointerId !== event.pointerId) return;
@@ -394,8 +403,7 @@ function LoopMarkers({ timeAt, onPress }: { timeAt: (clientX: number) => number;
     player.endLoopMarkDrag();
   }
 
-  function marker(which: LoopMark, title: string, at: number | null) {
-    if (at === null) return null;
+  function marker(which: LoopMark, title: string, at: number) {
     return (
       <span
         class="loop-mark"
@@ -424,6 +432,7 @@ function LoopMarkers({ timeAt, onPress }: { timeAt: (clientX: number) => number;
     );
   }
 
+  if (!places) return null;
   return (
     <>
       {marker("start", "Loop start", places.start)}

@@ -398,7 +398,7 @@ describe("another page's changes to what the profile keeps", () => {
 });
 
 describe("switching profile", () => {
-  it("shows the new profile's settings, options, and filter, and keeps this device's volume, Mute, Autoplay, Loop, panel width, and row height", async () => {
+  it("shows the new profile's settings, options, and filter, and keeps this device's volume, Mute, Autoplay, Repeat, panel width, and row height", async () => {
     keepSetting("appearance.theme", "light", KIDS_PROFILE.id);
     keepSetting("playback.advanceAfter", 42, KIDS_PROFILE.id);
     keepRandomOptions({ shuffle: false }, KIDS_PROFILE.id);
@@ -407,7 +407,7 @@ describe("switching profile", () => {
     localStorage.setItem("rr_device.library.rowHeight", "240");
     const server = serverWith();
     await mount(server);
-    for (const name of ["Autoplay", "Loop", "Mute"]) {
+    for (const name of ["Autoplay", "Repeat", "Mute"]) {
       await click(playerButton(name));
     }
     fireEvent.input(volume(), { target: { value: "40" } });
@@ -423,7 +423,7 @@ describe("switching profile", () => {
     expect(field("Randomization", "checkbox", "Shuffle").checked).toBe(false);
     await waitFor(() => expect(server.requests("POST", "/api/library/query").at(-1)!.body).toMatchObject({ profileId: "kids", filterState: { onlyUnrated: true } }));
 
-    for (const name of ["Autoplay", "Loop", "Mute"]) {
+    for (const name of ["Autoplay", "Repeat", "Mute"]) {
       expect([name, playerButton(name).classList.contains("active")]).toEqual([name, true]);
     }
     expect(device()).toEqual(before);

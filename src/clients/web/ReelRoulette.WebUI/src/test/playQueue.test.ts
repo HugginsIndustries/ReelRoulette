@@ -8,7 +8,9 @@ import {
   queuedFromLibrary,
   queueRoom,
   picturesOf,
+  stepTarget,
   withRoom,
+  wrapTarget,
   type QueueEntry,
   type QueueState
 } from "../state/playQueue";
@@ -116,6 +118,26 @@ describe("placeIndex", () => {
   it("puts a place before an entry at that entry's index, and before an entry no longer queued at the front, where entries leave", () => {
     expect([placeIndex(queue([4, 5, 6], 1), { before: 4 }), placeIndex(queue([4, 5, 6], 1), { before: 6 })]).toEqual([0, 2]);
     expect(placeIndex(queue([4, 5, 6], 1), { before: 3 })).toBe(0);
+  });
+});
+
+describe("stepping past the queue's ends", () => {
+  const queue = (length: number, index: number): QueueState => ({
+    entries: Array.from({ length }, (_, key) => ({ key, item: { itemId: `item-${key}` } }) as unknown as QueueEntry),
+    index
+  });
+
+  it("wraps forward to the first entry, and back to the last once the queue has started, with nowhere to go in an empty queue", () => {
+    expect([wrapTarget(queue(3, 2), 1), wrapTarget(queue(3, 0), -1), wrapTarget(queue(3, -1), 1), wrapTarget(queue(3, -1), -1)]).toEqual([0, 2, 0, null]);
+    expect([wrapTarget(EMPTY_QUEUE, 1), wrapTarget(EMPTY_QUEUE, -1)]).toEqual([null, null]);
+  });
+
+  it("steps within the queue whether it wraps or not, and past its ends only when it wraps", () => {
+    expect([stepTarget(queue(3, 1), 1, true, true), stepTarget(queue(3, 1), -1, true, true)]).toEqual([2, 0]);
+    expect([stepTarget(queue(3, 2), 1, true, false), stepTarget(queue(3, 0), -1, true, false)]).toEqual([null, null]);
+    expect([stepTarget(queue(3, 2), 1, true, true), stepTarget(queue(3, 0), -1, true, true)]).toEqual([0, 2]);
+    // A queue not started, as Stop leaves it, plays its first entry forward and has nothing before it.
+    expect([stepTarget(queue(3, -1), 1, false, true), stepTarget(queue(3, -1), -1, false, true)]).toEqual([0, null]);
   });
 });
 

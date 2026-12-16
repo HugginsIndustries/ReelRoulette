@@ -121,6 +121,7 @@ ReelRoulette is a thin-client, API-first system:
       - It then keys tags by id, giving every tag a new id.
       - Last, it adds each source's contents, `any` for every one, and each item's last TMDB fetch, none for every item: the TMDB id and edition its path named, when it was, and the movie's poster path.
     - Version 14 to 15 adds each video's probe result, with the size and write time of the file it was read from, none for every item, so the first refresh after it probes every video once, and where each video was left, none for every video.
+      - It then renames the setting Loop stops autoplay to Repeat one stops autoplay in each profile's settings and each Settings preset, keeping its value, so a profile still matches its preset.
   - The `DateAdded` sort orders by the date added and `DateCreated` by the modified time, each through its own indexes.
   - Before an upgrade, the server backs up the catalog as it is, whatever the backup settings, as `library.db.backup.{stamp}.before-upgrade`, at its older version, so the release before can open the backup.
     - An imported or restored file, upgraded as it comes in, takes no such backup, since it's a copy of the upload or the backup, not the live library.
@@ -288,7 +289,7 @@ ReelRoulette is a thin-client, API-first system:
   - The session start reads that item and its source.
   - It does not block blacklisted items.
 - A play counts once enough of it has been watched, as `docs/design.md`'s A play counts once it's watched to its end window says: the WebUI records it through `POST /api/record-playback` once per play, for a library play, a queue step, a random pick, and an Insert pick alike, so a skipped file, or one that fails to load, counts none (`src/playback/player.ts`).
-  - A video counts once it has played into its end window, the resume settings' `endWindowPercent` at its end, checked as its time updates and at its end, so a seek into it counts as playing into it does, and as the browser repeats it from its end while Loop has it, which fires no `ended`. A video shorter than the minimum length, and one played while resuming is off, count by it too.
+  - A video counts once it has played into its end window, the resume settings' `endWindowPercent` at its end, checked as its time updates and at its end, so a seek into it counts as playing into it does, and as the browser repeats it from its end while Repeat one or the loop has it, which fires no `ended`. A video shorter than the minimum length, and one played while resuming is off, count by it too.
   - The end window check is the server's, implemented in each (`src/playback/endWindow.ts`, `ResumePositionService.InEndWindow`) and locked to `shared/fixtures/resume-end-window.json`.
   - The player reads the end window through `GET /api/resume/settings` as each video with a play to count starts, so a changed setting counts the next video by it. Until its answer arrives, a video counts by the share the server last gave, or, before the page's first answer, only at its end, which every end window holds, as a video whose length the browser can't know does.
     - Only the latest read's answer sets the share, so an earlier video's answer that comes late changes nothing.
@@ -448,6 +449,11 @@ ReelRoulette is a thin-client, API-first system:
   - Each entry has a key unique within the page, so an item can be queued twice, and holds its item as its latest session's answer, the random pick that found it, or the library read that queued it gave it, with its thumbnail's version when known, and whether it has a thumbnail, with its size, and a movie's poster, when a library read said.
   - A play of an entry starts from a copy of its item, and its session's answer becomes the playing item and refreshes the entry, so the entry needs nothing more to play.
   - Next, autoplay, and a skip play the entry after the playing one, and pick at random at the queue's end, the pick joining its end. Every entry plays as a step through Next does, from a fresh session that resumes a video where it was left.
+  - With Repeat all on, Next, autoplay, and a skip on play the queue's first entry where they'd pick, while R and the Random button still pick (`wrapTarget` in `src/state/playQueue.ts`).
+    - Previous at the queue's first entry, and a skip back from a file that fails there, play its last entry, up to the ten skips in a row that stop any skipping.
+    - A queue not started, as Stop and Load leave it, still has nothing before its first entry.
+    - With exactly one file queued, Repeat all acts and shows as Repeat one, so the browser repeats the file itself, with no reload and no new play, and the device's kept Repeat all applies again once a file joins; an empty queue keeps it.
+    - A skip never goes onto the file that failed: past a failed random pick it picks again whatever Repeat says, and in a queue of one it picks on, or stops back on the file's message, as with Repeat one.
   - Every entry of an item follows its title and path changes, as the playing item does.
   - An item that leaves the library, as `itemsRemoved` names it, leaves the queue, every entry of it but the playing one, and the entry last played gives way to the nearest entry before it that stays.
   - While the server runs without a library, Next, Previous, and a play of an entry show the "Cannot play" notice a pick shows, and move nothing.
@@ -456,9 +462,9 @@ ReelRoulette is a thin-client, API-first system:
   - Its room is the limit less its entries, and with Drop oldest files automatically on, plus the played entries before the index, the oldest of which drop, as few as the files joining need, writing `queue=dropped-oldest count={n}` to `last.log`.
   - A queue past a limit lowered under it keeps its entries and has no room until it's under, though with Drop oldest files automatically on, files joining drop played entries down to the limit first.
   - A pick checks the room before it asks the server, so autoplay, a skip, Next, Play, a tap on Tap to play…, and R at a full queue's end ask for none, and a Library tile's play starts no session. Each opens the Queue is full dialog instead (`src/queue/queueFull.ts`, `src/ui/QueueFullDialog.tsx`) and writes `queue=full count={n} room={n}` to `last.log`.
-  - The player's Next, where it would pick, and Random are disabled with "Queue is full" as their tooltip while the queue has no room.
-  - The dialog, titled "Queue is full", says how many files the queue holds, its current limit, and how to keep playing. Settings in its text closes it and opens the Settings tab's own section scrolled to Playback. Clear queue clears as Queue actions' Clear queue does, asking first as it does, and closes it once it has; Close, which starts focused, a click outside, and Android's back gesture close it.
-- The player's Random button (`casino`), between Next and Loop, picks from anywhere in the queue, as R does.
+  - The player's Next, where it would pick rather than wrap as Repeat all does, and Random are disabled with "Queue is full" as their tooltip while the queue has no room.
+  - The dialog, titled "Queue is full", says how many files the queue holds, its current limit, and how to keep playing. Settings in its text closes it and opens the Settings tab's own section scrolled to Playback. Repeat all, whatever Repeat is set to, turns Repeat all on, plays the queue's first entry, or leaves it playing when it's the one playing, and closes it. Clear queue clears as Queue actions' Clear queue does, asking first as it does, and closes it once it has; Close, which starts focused, a click outside, and Android's back gesture close it.
+- The player's Random button (`casino`), between Next and Repeat, picks from anywhere in the queue, as R does.
 - The Settings tab's Play behavior places a pick from the Random button or R, and a file chosen from the library, in the queue: right after the playing entry with Insert, the default, ahead of what's queued, or at the end with Jump, after everything queued, keeping every entry either way but those Drop oldest files automatically drops in a full queue.
   - A random pick Insert put there that can't play is skipped by picking again with Insert.
 - Every other random pick, Next and autoplay at the queue's end and Play with nothing left to play, goes at the end.
@@ -617,7 +623,7 @@ ReelRoulette is a thin-client, API-first system:
   - It loads segments from where the video starts, such as where it was left, and waits 70 s for a segment's answer to start, past the server's minute. It asks again after a server error, but not after the server's `503`, its refusal of a stream it can't make, such as one whose encode slots stayed busy, which fails the video at once.
   - An error hls.js gives up on fails the video as its element's error does, with a `playback=hls-error` line giving hls.js's reason and the request's status.
   - A new stream, Stop, a new element taking over the video, and the player's unmount each stop hls.js, so its requests and buffers go.
-  - Loop has the browser repeat a converted video, as it does a file.
+  - Repeat one has the browser repeat a converted video, as it does a file, and so does the loop while its markers are at the video's start and end.
 - A video that fails relays a `playback=video-onerror` line with the browser's `MediaError` code and message.
 - A video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, each relay a `playback=video-on{event}` line with its place, `readyState`, and the buffered ranges around the place (`src/playback/videoEventTrace.ts`).
   - A play's events relay 8 lines at once, then one more every 10 s, and the line after any dropped says how many, so a stall writes a handful of lines.
@@ -826,23 +832,28 @@ ReelRoulette is a thin-client, API-first system:
   - The slider doesn't show it because the slider's own label is its readout.
 - The player's controls don't appear, hide, or move on their own: they show and hide together as Hide player controls says, and a single control may hide only because of a user setting, as the volume slider can while Enhanced audio is off.
 - The slider hides only while Enhanced audio is off where a probe finds a media element's volume read-only, as Apple documents for iOS, though the iPad's, in iPadOS 26.6, can be set.
-- Mute, the volume, Loop, and Autoplay are each remembered per device (`player.muted`, `player.volume`, `player.loop`, `player.autoplay`) and have no Settings tab entry that turns them on or off.
+- The player's Repeat button steps through Repeat off, Repeat all, and Repeat one, and back to off, its tooltip naming the Repeat in effect and its name staying Repeat (`repeatStates` and `repeatInEffect` in `src/state/appStore.ts`):
+  - Off shows `repeat` in the icons' color, Repeat all shows it orange, and Repeat one shows `repeat_one` orange.
+  - With exactly one file queued, it steps between off and Repeat one, off showing `repeat_one` in the icons' color, and a kept Repeat all shows as Repeat one, a tap turning it off. An empty queue keeps all three.
+  - Repeat all repeats the queue, as the queue describes, and Repeat one repeats the playing file, as Autoplay describes.
+- Mute, the volume, Repeat, and Autoplay are each remembered per device (`player.muted`, `player.volume`, `player.repeat`, `player.autoplay`) and have no Settings tab entry that turns them on or off.
+  - A device that keeps a Repeat it doesn't take starts with Repeat off.
 - Corner/transport controls use drop-shadow chrome only (media area not dimmed).
 - **Fullscreen** uses a DOM **stage** that includes the media region, the side panels, and the in-app dialogs (so they work in fullscreen on desktop), and its button shows `fullscreen_exit` while the stage is in fullscreen or pseudo-fullscreen.
 - **iOS WebKit** uses in-page pseudo-fullscreen to avoid native video controls replacing the custom UI.
 - The scrub bar and its time stay in their place before anything plays and on a photo, so the seek row never hides, and the time always shows, as 0:00 / 0:00 whenever no video or photo timer is active, so the controls keep their look: before anything plays the bar is disabled and the time 0:00 / 0:00.
   - On a photo the bar's accessible name is "Photo timer".
-  - On a photo autoplay will advance, with Autoplay on and Loop off or Loop stops autoplay off, the bar is the photo's timer:
+  - On a photo autoplay will advance, with Autoplay on and Repeat one off or Repeat one stops autoplay off, the bar is the photo's timer:
     - It fills as the timer runs, with the time as elapsed and Advance after.
     - Play/Pause holds and resumes the timer with the time it had left.
     - Dragging the bar moves it.
   - Otherwise, and once a photo's timer has ended, until the next item plays, even while its pick waits or after it fails, Play and the bar are disabled on a photo and the time is 0:00 / 0:00.
-  - Turning Loop on or off, or changing Loop stops autoplay, while a photo shows keeps the photo on screen and its time:
-    - Its timer runs on while Autoplay or Loop stays on and stops with both off.
+  - Changing Repeat, or Repeat one stops autoplay, while a photo shows keeps the photo on screen and its time:
+    - Its timer runs on while Autoplay or Repeat one stays on and stops with both off.
     - One that had ended starts over when the photo now repeats.
     - One the user held runs on once the bar no longer shows it, since Play can't resume it then.
     - One Auto-Pause holds stays held.
-  - Turning Autoplay on, or off while Loop is on, starts a photo's timer over from its full time without showing the photo again.
+  - Turning Autoplay on, or off while Repeat one is on, starts a photo's timer over from its full time without showing the photo again.
   - Changing Advance after while a photo's timer is set changes only its length: the photo doesn't show again and keeps the time it has shown and whether it runs or is held, as by Auto-Pause, and a length no longer than that time ends it as soon as it runs.
   - Each new item starts the bar empty.
   - On a video whose length the browser reports as `Infinity`, as it does when it can't know it, the bar is disabled and empty and the total reads 0:00.
@@ -897,7 +908,7 @@ ReelRoulette is a thin-client, API-first system:
   - A turns Autoplay on or off.
   - M turns Mute on or off, showing the volume indicator, Muted or the volume unmuting restores.
   - Comma and period step a paused video one frame back and forward, and do nothing while it plays or on a photo, nor forward from its last frame.
-  - I and O set the loop's start and end markers where a video is, turning Loop on, and X clears them, none of them doing anything on a photo or a video that can't play.
+  - I and O set the loop's start and end markers where a video is, turning the loop on, and X turns the loop off, none of them doing anything on a photo or a video that can't play.
   - [ and ] step the volume by the volume step as the scroll wheel does, on a photo too, and not where the slider hides.
   - T and S show Tags and Settings in the panel that holds them, and while one shows, its key closes its panel.
   - P closes every open panel, and with none open, opens every panel that has tabs.
@@ -967,35 +978,37 @@ ReelRoulette is a thin-client, API-first system:
 
 - The Settings tab's Autoplay mode, kept in the profile as `playback.autoplayMode`, decides how Autoplay advances.
   - Normal, the default, advances a photo after Advance after and a video at its end.
-  - Timer advances every item after Advance after, a video that hasn't finished too, and with Loop off a video shorter than Advance after at its end.
+  - Timer advances every item after Advance after, a video that hasn't finished too, and with Repeat one off a video shorter than Advance after at its end.
   - A video's timer counts from its first `playing`, so loading doesn't count, holds while the video is paused, by the user or Auto-Pause, or while anything else stops it applying, such as switching mode, and runs on from there.
     - A new item starts it from zero.
     - A new Advance after changes only its length.
     - Each advance it makes relays `playback=timer-advance` to `last.log`.
-- Loop stops autoplay, on by default and kept as `playback.loopStopsAutoplay`, decides what Loop does while Autoplay is on.
+- Repeat one stops autoplay, on by default and kept as `playback.repeatOneStopsAutoplay`, decides what Repeat one does while Autoplay is on.
   - On, nothing advances:
     - A photo stays.
     - A video repeats whole in Normal mode.
     - In Timer mode a video repeats a stretch of Advance after seconds, or up to its end when that comes first.
-      - The stretch starts at 0 for a new item, where the video is when the stretch starts to apply, such as when Loop is turned on mid-video, and where a seek lands, except that a video at its end, where a seek lands or where it sits as the stretch starts to apply, starts it, and goes back, Advance after seconds before the end, or at 0 for a shorter video.
+      - The stretch starts at 0 for a new item, where the video is when the stretch starts to apply, such as when Repeat one is turned on mid-video, and where a seek lands, except that a video at its end, where a seek lands or where it sits as the stretch starts to apply, starts it, and goes back, Advance after seconds before the end, or at 0 for a shorter video.
       - The browser repeats a stretch that is the whole video itself.
       - The stretch shows as a faint orange band, 14 px tall, behind the scrub bar's track, in a rounded box over the track's length that clips it, so it lines up with the thumb and rounds at the track's ends (`#seek-loop` in `#seek-wrap`).
-  - Off, autoplay goes on with Loop on:
+  - Off, autoplay goes on with Repeat one on:
     - A photo advances after Advance after.
     - A video shorter than Advance after repeats until it has run and then advances, at once in Timer mode and once the repeat in progress finishes in Normal mode.
     - A longer video advances at Advance after in Timer mode and at its end in Normal mode.
-- With Autoplay off, Loop repeats a video whole in either mode.
-- Loop markers set a stretch of a video that Loop repeats (`src/playback/loopMarks.ts`, kept by the player):
-  - The scrub bar's menu sets the start or the end at the time under the pointer, and I and O where the video is; setting one turns Loop on.
-  - The scrub bar's menu and X clear them, and so does turning Loop off; another item, the same item played again, and a page refresh start without them.
-  - They stay in order at least a second apart, one set within a second of the other or past it clearing the other, and each at least a second from the video's other end.
-  - With only a start set the stretch runs to the video's end, and with only an end set from its start.
-  - Each shows as an orange line 3 px wide and 18 px tall on top of the scrub bar, and the stretch between them in Timer mode's band, square at a marker.
+- With Autoplay off, Repeat one repeats a video whole in either mode and keeps a photo showing.
+- The loop repeats a stretch of a video between two markers, apart from Repeat (`src/playback/loopMarks.ts`, kept by the player):
+  - Loop in the player's menu turns it on with its markers at the video's start and end, and shows a check while it's on.
+  - Setting a marker from the scrub bar's menu, at the time under the pointer, or with I or O, where the video is, turns it on too, putting the other marker, while it isn't set, at the video's end or start.
+  - Loop in the player's menu, Turn off loop in the scrub bar's menu, and X turn it off; another item, the same item played again, and a page refresh start without it.
+  - Its markers stay in order at least a second apart, a marker set within a second of the other or past it putting the other back at the video's end or start, and each at least a second from the video's other end.
+  - Both show while it's on, each as an orange line 3 px wide and 18 px tall on top of the scrub bar, with the stretch between them in Timer mode's band, square at a marker.
   - A marker's line drags it, by a 24 px square around it, or 36 px on a touch screen, with the sideways resize cursor, up to a second from the other, moving only the marker while the video plays on, and keeping the controls shown.
   - Whenever they change, by the menu, I or O, or the end of a drag, a video outside the stretch, before it or at or after its end, goes to the start marker, and one inside it stays.
-  - While either is set, Loop treats the stretch as the whole video, in place of Timer mode's stretch, which starts where the video is once they clear:
-    - A video that plays up to the end marker, or to its own end after a seek past it, goes back to the start marker, as a repeat, with the video's own `loop` off.
-    - With Loop stops autoplay off and Autoplay on, a stretch shorter than Advance after repeats until it has run, and a longer one plays once to its end marker before autoplay goes on.
+  - While it's on, it holds the video on its stretch whatever Repeat and Autoplay say, in place of Timer mode's stretch, which starts where the video is once it's off:
+    - Autoplay doesn't go on and Timer mode's timer doesn't run, and they apply again once it's off.
+    - A video that plays up to the end marker, or to its own end after a seek past it, goes back to the start marker, as a repeat.
+    - The browser repeats the video itself, with its own `loop`, while the markers are at its start and end, and the player moves it back otherwise.
+  - Changing Repeat leaves it on.
 - A repeat only restarts a photo's timer or moves the video back: nothing loads again, shows Loading…, relays a line to `last.log`, or records another play, so a looping photo doesn't flicker and counts one play.
 
 #### Ambient mode
@@ -1024,7 +1037,7 @@ ReelRoulette is a thin-client, API-first system:
   - Never pauses for any of them.
   - A mode change acts at once while a panel is open.
   - It follows the mode from when the profile's values are first read, starting from what shows then without pausing anything, so it never pauses the play that was waiting for them.
-- It pauses the video, or holds a photo's timer, Autoplay's or Loop's, keeping the time it had left, and resumes only what it paused, a photo's timer with that time, without loading the photo again or recording its play again.
+- It pauses the video, or holds a photo's timer, Autoplay's or Repeat one's, keeping the time it had left, and resumes only what it paused, a photo's timer with that time, without loading the photo again or recording its play again.
 - It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a queue step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
 - Playback the user paused stays paused.
 - A play or pause made while a panel is open, or an item the user starts then, stands and ends the hold.
@@ -1292,7 +1305,7 @@ ReelRoulette is a thin-client, API-first system:
 - Playback has:
   - Autoplay mode, Normal or Timer, each choice named by its title, with its line under it, and the hint "The player's autoplay button turns it on and off." under the group.
   - Advance after, the timer both modes use and how long a photo shows, a whole number of seconds from 1 to 3600 in a setting's field of the field validation pattern, where anything else, an emptied field included, is flagged with "Use a whole number from 1 to 3600 seconds." and not taken, and the value in use stays, starting at 10 seconds and kept as `playback.advanceAfter`, with the hint "A photo's play counts once it has shown this long, with autoplay on or off."
-  - Loop stops autoplay, on by default, with its hint.
+  - Repeat one stops autoplay, on by default, with its hint.
   - Seek step, which J and L seek by, 1 second, 5 seconds, or 10 seconds, 5 by default and kept as `player.seekStep`.
   - Play behavior, Insert, the default, or Jump, each with its line, kept as `playback.playBehavior`, with the hint "For the player's Random button, R, and files played from the library."
   - Drop oldest files automatically, off by default and kept as `playback.dropOldest`, with the hint "The queue holds up to {n} files. On, the oldest played files make room for new ones once it's full; off, nothing more joins a full queue.", naming the queue's current limit. The Queue is full dialog's Settings opens the tab scrolled to Playback.
@@ -1599,13 +1612,13 @@ ReelRoulette is a thin-client, API-first system:
 - The menus on the playing item (`src/playback/playingItemMenus.ts`) close when another item plays.
   - The player's opens on its picture, not on its controls, its seek row, or the rating's stars, and with nothing playing none opens.
     - Once the item's loaded tile or `POST /api/library/item` says whether it has playback stats, it holds:
-      - Stop (`stop`).
+      - Stop (`stop`), then, on a video, Loop (`loop`), checked while the loop is on and disabled with "The video is still loading" until the video can seek, "The video's length isn't known" while the browser can't know it, or "The video couldn't load" once it fails.
       - Then Add to or Remove from favorites and the blacklist, which the player's buttons' toggles do.
       - Then Rate…, which opens the player's stars, Edit tags…, which shows the Tags tab on the item, Edit metadata… (`edit_note`), only once the item's read worked, which shows the Info tab with Current file's editor open on the item, Show info (`info`), Fetch from TMDB, while the item is in a source of movies, or while that can't be told, as after a failed read of the item or the source list, and Clear playback stats….
       - Then the file items.
       - Then Delete file…, the last two groups' actions the library menus' on the one item.
   - The picture isn't tinted.
-  - The scrub bar's opens on a video that can play, at the time under the pointer: Set loop start at {time} (`start`) and Set loop end at {time} (`keyboard_tab`), then Clear loop markers (`close`), disabled with "No loop markers to clear" while none is set, and holds the controls as the player's does.
+  - The scrub bar's opens on a video that can play, at the time under the pointer: Set loop start at {time} (`start`) and Set loop end at {time} (`keyboard_tab`), then Turn off loop (`close`), disabled with "Loop is off" while the loop is off, and holds the controls as the player's does.
   - The touch that opened it with a long press is neither a tap nor a swipe.
   - The controls' Hide after countdown holds while it is open and starts again as it closes, showing them only when the user closed it with a pick or a press outside, though opening it, or its closing on its own, as when another item plays, doesn't show hidden controls.
   - The header's now-playing name's menu holds Stop, then Show info, then the file items.

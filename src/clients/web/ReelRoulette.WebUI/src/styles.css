@@ -1141,8 +1141,8 @@ html.theme-light .ambient canvas {
 .volume { display: inline-flex; align-items: center; }
 .volume[hidden] { display: none; }
 .overlay-seek-row .volume .player-slider { flex: none; width: 84px; }
-/* The scrub bar's wrapper holds the stretch that repeats, shown faintly behind the bar's track: the one between the loop
-   markers, or the one Timer mode repeats while Loop holds autoplay. It is drawn in a rounded box over the track's length, which clips it, so at the track's ends it rounds as the
+/* The scrub bar's wrapper holds the stretch that repeats, shown faintly behind the bar's track: the loop's stretch
+   between its markers, or the one Timer mode repeats while Repeat one holds autoplay. It is drawn in a rounded box over the track's length, which clips it, so at the track's ends it rounds as the
    track does. */
 .seek-wrap {
   flex: 1;
@@ -1170,17 +1170,12 @@ html.theme-light .ambient canvas {
   width: calc(100% * (var(--loop-to, 0) - var(--loop-from, 0)));
   background: rgb(239 127 34 / 0.35);
 }
-/* The stretch's end at a loop marker is square; the clip box still rounds it at the track's ends. A loop marker is a
+/* The loop's stretch is square at its markers; the clip box still rounds it at the track's ends. A loop marker is a
    thin orange line across the bar, on top of its track and thumb, a little taller than the stretch and centered on it,
    lined up with the thumb's center as the track is. The square around the line takes presses and drags the marker, so a
    press there doesn't reach the bar; it is larger on a touch screen, and shows the sideways resize cursor. */
-.seek-loop.from-mark {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-.seek-loop.to-mark {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+.seek-loop.marked {
+  border-radius: 0;
 }
 .loop-mark {
   --mark-press: 24px;

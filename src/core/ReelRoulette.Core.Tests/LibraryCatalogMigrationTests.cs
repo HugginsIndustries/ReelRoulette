@@ -424,6 +424,49 @@ public sealed class LibraryCatalogMigrationTests
         AssertJson("""{"spreadCategoryIds":[]}""", state.Randomization.Json);
     }
 
+    // The 14 to 15 step renames Loop stops autoplay to Repeat one stops autoplay in each profile's settings and each
+    // Settings preset, keeping its value a JSON boolean and every other value as it was.
+    [Fact]
+    public void Open_Schema14Catalog_RenamesLoopStopsAutoplay_InProfilesAndSettingsPresets()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.WriteSchemaVersion(dir.Path, 14, sources: [new SeedSource("on", "/media", "On")]);
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(dir.Path, "library.db")};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO presets (position, name, name_fold, content, id, kind) VALUES
+                    (0, 'Quiet', 'quiet', '{"playback.loopStopsAutoplay":false,"playback.advanceAfter":30}', 'quiet', 'settings'),
+                    (1, 'Plain', 'plain', '{"playback.advanceAfter":20}', 'plain', 'settings'),
+                    (2, 'Night', 'night', '{"playback.loopStopsAutoplay":true}', 'night', 'filter');
+                INSERT INTO profiles (id, position, name, name_fold, color, follows_all_sources, settings, settings_preset_id)
+                VALUES ('kids', 1, 'Kids', 'kids', '#3e7bfa', 1, '{"audio.enhanced":false,"playback.loopStopsAutoplay":true}', NULL);
+                UPDATE profiles SET settings = '{"playback.loopStopsAutoplay":false,"playback.advanceAfter":30}', settings_preset_id = 'quiet'
+                WHERE id = 'default';
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var opened = CatalogOpen.Open(dir.Path);
+
+        Assert.True(opened.Status == LibraryCatalogOpenStatus.Opened, opened.FailureError?.ToString());
+        Assert.Equal(14, opened.MigratedFromSchemaVersion);
+        var session = opened.Session!;
+        var presets = session.ReadPresets().ToDictionary(preset => preset.Id, preset => preset.ContentJson);
+        AssertJson("""{"playback.repeatOneStopsAutoplay":false,"playback.advanceAfter":30}""", presets["quiet"]);
+        Assert.Equal("""{"playback.advanceAfter":20}""", presets["plain"]);
+        Assert.Equal("""{"playback.loopStopsAutoplay":true}""", presets["night"]);
+        AssertJson("""{"audio.enhanced":false,"playback.repeatOneStopsAutoplay":true}""", session.ReadProfileState("kids")!.Settings.Json);
+        var main = session.ReadProfileState("default")!.Settings;
+        AssertJson("""{"playback.repeatOneStopsAutoplay":false,"playback.advanceAfter":30}""", main.Json);
+        Assert.Equal(("quiet", true), (main.PresetId, main.Unchanged));
+        Assert.Equal(
+            [JsonValueKind.False, JsonValueKind.True],
+            new[] { presets["quiet"], session.ReadProfileState("kids")!.Settings.Json }
+                .Select(json => JsonDocument.Parse(json).RootElement.GetProperty("playback.repeatOneStopsAutoplay").ValueKind));
+    }
+
     [Fact]
     public void Open_Schema2Catalog_MigratesInPlaceWithEveryKeyFilled()
     {

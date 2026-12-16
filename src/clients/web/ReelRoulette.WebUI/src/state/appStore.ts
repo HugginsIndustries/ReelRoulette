@@ -58,12 +58,12 @@ import { followChanges, readAccepted, readBoolean, type ProfileValues } from "./
  */
 const ADVANCE_AFTER_KEY = "playback.advanceAfter";
 const AUTOPLAY_MODE_KEY = "playback.autoplayMode";
-const LOOP_STOPS_AUTOPLAY_KEY = "playback.loopStopsAutoplay";
+const REPEAT_ONE_STOPS_AUTOPLAY_KEY = "playback.repeatOneStopsAutoplay";
 const PLAY_BEHAVIOR_KEY = "playback.playBehavior";
 const DROP_OLDEST_KEY = "playback.dropOldest";
 const DONT_RECORD_PLAYS_KEY = "developer.dontRecordPlays";
-/** The player's Loop and Autoplay, in the per-device store. */
-const LOOP_KEY = "player.loop";
+/** The player's Repeat and Autoplay, in the per-device store. */
+const REPEAT_KEY = "player.repeat";
 const AUTOPLAY_KEY = "player.autoplay";
 const DEFAULT_ADVANCE_AFTER_SECONDS = 10;
 export const MIN_ADVANCE_AFTER_SECONDS = 1;
@@ -105,6 +105,29 @@ export type AutoplayMode = "normal" | "timer";
  * playing entry with Insert, ahead of what's queued, or at its end with Jump, after everything queued.
  */
 export type PlayBehavior = "insert" | "jump";
+
+/**
+ * The player's Repeat: off; Repeat all, which goes back to the queue's first entry where its end would pick at random,
+ * and from its first entry back to its last; or Repeat one, which repeats the playing file.
+ */
+export type Repeat = "off" | "all" | "one";
+
+const EVERY_REPEAT: readonly Repeat[] = ["off", "all", "one"];
+const ONE_FILE_REPEATS: readonly Repeat[] = ["off", "one"];
+
+/**
+ * The Repeats the button steps through, in its order: off, Repeat all, and Repeat one, or with exactly one file queued,
+ * off and Repeat one, since repeating that queue is repeating its file, which Repeat one does in the browser itself,
+ * with no reload and no new play. An empty queue keeps all three, so Repeat all can be set before a playlist loads.
+ */
+export function repeatStates(queueLength: number): readonly Repeat[] {
+  return queueLength === 1 ? ONE_FILE_REPEATS : EVERY_REPEAT;
+}
+
+/** The Repeat that acts and shows among `states`: the device's own, or Repeat one for a Repeat all they lack. */
+export function repeatInEffect(repeat: Repeat, states: readonly Repeat[]): Repeat {
+  return states.includes(repeat) ? repeat : "one";
+}
 
 /** A saved preset as `GET /api/presets` returns it. */
 export type ApiPreset = components["schemas"]["PresetResponse"];
@@ -166,8 +189,10 @@ export interface AppStoreEvents {
   profileViewChanged: () => void;
   /** The Settings tab's Advance after changed. */
   advanceAfterChanged: () => void;
-  /** The autoplay mode, or Loop stops autoplay, changed. */
+  /** The autoplay mode, or Repeat one stops autoplay, changed. */
   autoplaySettingsChanged: () => void;
+  /** The Repeat in effect changed, as the device's Repeat changed or the queue went to or from one file. */
+  repeatChanged: () => void;
 }
 
 /** State several screens use, and the actions that cross screens. */
@@ -196,8 +221,12 @@ export interface AppStore {
    * none, Unsaved. It stays as the queue changes, which the heading's star shows, and through a reload, beside the queue.
    */
   readonly loadedPlaylistId: Signal<string | null>;
-  /** The player's Loop, kept on this device. Change it with `setLoop`. */
-  readonly loop: ReadonlySignal<boolean>;
+  /** The player's Repeat, off until set, kept on this device. Change it with `setRepeat`. */
+  readonly repeat: ReadonlySignal<Repeat>;
+  /** The Repeats the button steps through for the queue as it is, as `repeatStates` says. */
+  readonly repeatStates: ReadonlySignal<readonly Repeat[]>;
+  /** The Repeat that acts and shows for the queue as it is: `repeat`, but Repeat one for Repeat all with one file queued. */
+  readonly repeatInEffect: ReadonlySignal<Repeat>;
   /** The player's Autoplay, kept on this device. Change it with `setAutoplay`. */
   readonly autoplay: ReadonlySignal<boolean>;
   /** Every saved preset of every kind, those the active profile hides included, as the server last listed them. */
@@ -237,16 +266,16 @@ export interface AppStore {
   readonly randomCycle: Signal<RandomCycle | null>;
   /**
    * The Settings tab's Advance after, in seconds, kept in the profile: how long a photo shows, and the timer of Timer
-   * mode and of a short video Loop repeats. Change it with `setAdvanceAfter`.
+   * mode and of a short video Repeat one repeats. Change it with `setAdvanceAfter`.
    */
   readonly advanceAfterSeconds: ReadonlySignal<number>;
   /** The Settings tab's Autoplay mode, Normal until set, kept in the profile. Change it with `setAutoplayMode`. */
   readonly autoplayMode: ReadonlySignal<AutoplayMode>;
   /**
-   * The Settings tab's Loop stops autoplay, on until set, kept in the profile: with Autoplay and Loop on, the item
-   * repeats and nothing advances. Change it with `setLoopStopsAutoplay`.
+   * The Settings tab's Repeat one stops autoplay, on until set, kept in the profile: with Autoplay and Repeat one on, the
+   * item repeats and nothing advances. Change it with `setRepeatOneStopsAutoplay`.
    */
-  readonly loopStopsAutoplay: ReadonlySignal<boolean>;
+  readonly repeatOneStopsAutoplay: ReadonlySignal<boolean>;
   /**
    * The Settings tab's Play behavior, Insert until set, kept in the profile: where a pick from the player's Random
    * button or R, and a file played from the library, go in the queue. Change it with `setPlayBehavior`.
@@ -423,12 +452,13 @@ export interface AppStore {
   /** Sets Advance after, as its tab's Apply saves it. Anything but a whole number from 1 to 3600 seconds is ignored. */
   setAdvanceAfter(seconds: number): void;
   setAutoplayMode(mode: AutoplayMode): void;
-  setLoopStopsAutoplay(on: boolean): void;
+  setRepeatOneStopsAutoplay(on: boolean): void;
   setPlayBehavior(behavior: PlayBehavior): void;
   setDropOldest(on: boolean): void;
   setQueueLimit(limit: number): void;
   setDontRecordPlays(on: boolean): void;
-  setLoop(on: boolean): void;
+  /** Sets and keeps this device's Repeat. The player follows the Repeat in effect through `repeatChanged`. */
+  setRepeat(repeat: Repeat): void;
   setAutoplay(on: boolean): void;
   /**
    * Makes `item` the playing item, in a new entry: with "next", right after the playing entry, or with nothing playing,
@@ -440,8 +470,8 @@ export interface AppStore {
   playItem(item: PlayingItem, place: "next" | "end", pictures?: EntryPictures): void;
   /**
    * Makes the entry a step reaches the playing item, before its session starts: the entry before or after the playing
-   * one, or with nothing playing, the entry after the one last played forward, or that entry again back. Returns false
-   * when there's none.
+   * one, or with nothing playing, the entry after the one last played forward, or that entry again back, and with Repeat
+   * all on, past either end, the queue's first entry forward and its last back. Returns false when there's none.
    */
   stepQueue(step: -1 | 1): boolean;
   /** Makes the entry with `key` the playing item, before its session starts. Returns false when the queue has none. */
@@ -501,7 +531,7 @@ export interface AppStore {
 
 export interface AppStoreOptions {
   identity: ClientIdentity;
-  /** Remembers the active profile, Loop, and Autoplay on this device. */
+  /** Remembers the active profile, Repeat, and Autoplay on this device. */
   device: DeviceStore;
   /** Keeps Advance after, the autoplay settings, Play behavior, Don't record plays, and the random pick options in the profile. */
   values: Pick<ProfileValues, "setting" | "randomOptions" | "take" | "kinds">;
@@ -520,6 +550,10 @@ function isAutoplayMode(value: unknown): value is AutoplayMode {
 
 function isPlayBehavior(value: unknown): value is PlayBehavior {
   return value === "insert" || value === "jump";
+}
+
+function isRepeat(value: unknown): value is Repeat {
+  return value === "off" || value === "all" || value === "one";
 }
 
 function filterPresetsOf(presets: readonly ApiPreset[]): ApiPreset[] {
@@ -554,7 +588,8 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     filterChosen: [],
     profileViewChanged: [],
     advanceAfterChanged: [],
-    autoplaySettingsChanged: []
+    autoplaySettingsChanged: [],
+    repeatChanged: []
   };
   let lastRelayedStatus = "";
   let lastRelayedStatusAtMs = 0;
@@ -600,12 +635,12 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   });
 
   const libraryState = signal("ready");
-  const loop = signal(options.device.read(LOOP_KEY, false, isBoolean));
+  const repeat = signal(options.device.read<Repeat>(REPEAT_KEY, "off", isRepeat));
   const autoplay = signal(options.device.read(AUTOPLAY_KEY, false, isBoolean));
   const { values } = options;
   const advanceAfter = values.setting(ADVANCE_AFTER_KEY, readAccepted(DEFAULT_ADVANCE_AFTER_SECONDS, isAdvanceAfter));
   const autoplayMode = values.setting(AUTOPLAY_MODE_KEY, readAccepted<AutoplayMode>("normal", isAutoplayMode));
-  const loopStopsAutoplay = values.setting(LOOP_STOPS_AUTOPLAY_KEY, readBoolean(true));
+  const repeatOneStopsAutoplay = values.setting(REPEAT_ONE_STOPS_AUTOPLAY_KEY, readBoolean(true));
   const playBehavior = values.setting(PLAY_BEHAVIOR_KEY, readAccepted<PlayBehavior>("insert", isPlayBehavior));
   const dropOldest = values.setting(DROP_OLDEST_KEY, readBoolean(false));
   const queueLimit = signal(STARTING_QUEUE_LIMIT);
@@ -614,6 +649,8 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const profileReady = computed(() => entered.value && (profiles.value?.some((profile) => profile.id === activeProfileId.value) ?? false));
   const noLibrary = computed(() => libraryState.value !== "ready");
   const queueState = signal<QueueState>(EMPTY_QUEUE);
+  const repeatStatesNow = computed(() => repeatStates(queueState.value.entries.length));
+  const repeatNow = computed(() => repeatInEffect(repeat.value, repeatStatesNow.value));
   let nextQueueKey = 1;
 
   /** The queue with room for `count` more files, made with its oldest played entries while Drop oldest is on. */
@@ -671,7 +708,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     queue: computed(() => queueState.value.entries),
     queueIndex: computed(() => queueState.value.index),
     loadedPlaylistId: signal(null),
-    loop,
+    repeat,
+    repeatStates: repeatStatesNow,
+    repeatInEffect: repeatNow,
     autoplay,
     presets,
     filterPresets,
@@ -687,7 +726,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     randomCycle: signal<RandomCycle | null>(null),
     advanceAfterSeconds: advanceAfter.value,
     autoplayMode: autoplayMode.value,
-    loopStopsAutoplay: loopStopsAutoplay.value,
+    repeatOneStopsAutoplay: repeatOneStopsAutoplay.value,
     playBehavior: playBehavior.value,
     dropOldest: dropOldest.value,
     queueLimit,
@@ -915,7 +954,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     setAutoplayMode: autoplayMode.set,
-    setLoopStopsAutoplay: loopStopsAutoplay.set,
+    setRepeatOneStopsAutoplay: repeatOneStopsAutoplay.set,
     setPlayBehavior: playBehavior.set,
     setDropOldest: dropOldest.set,
 
@@ -924,9 +963,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
     setDontRecordPlays: dontRecordPlays.set,
 
-    setLoop(on) {
-      loop.value = on;
-      options.device.write(LOOP_KEY, on);
+    setRepeat(value) {
+      repeat.value = value;
+      options.device.write(REPEAT_KEY, value);
     },
 
     setAutoplay(on) {
@@ -945,7 +984,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     stepQueue(step) {
-      const at = stepTarget(queueState.peek(), step, store.current.peek() !== null);
+      const at = stepTarget(queueState.peek(), step, store.current.peek() !== null, repeatNow.peek() === "all");
       if (at === null) {
         return false;
       }
@@ -1076,7 +1115,8 @@ export function createAppStore(options: AppStoreOptions): AppStore {
 
   followChanges(advanceAfter.value, () => emit("advanceAfterChanged"));
   followChanges(autoplayMode.value, () => emit("autoplaySettingsChanged"));
-  followChanges(loopStopsAutoplay.value, () => emit("autoplaySettingsChanged"));
+  followChanges(repeatOneStopsAutoplay.value, () => emit("autoplaySettingsChanged"));
+  followChanges(repeatNow, () => emit("repeatChanged"));
   // Off until the profile's values are read, so a page that loads with it on says so too.
   followChanges(dontRecordPlays.value, (on) => options.relay("info", `developer=dont-record-plays-changed on=${on}`));
 

@@ -2,6 +2,19 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-16
+
+### M15l - Repeat and Loop
+
+- The player's Loop button becomes Repeat, stepping through off, Repeat all, and Repeat one, kept per device, and the marker loop turns on and off on its own from the player's menu, the scrub bar's menu, I, O, and X, holding autoplay and Timer mode while it's on.
+- Repeat all sends everything that would pick at random at the queue's end back to its first entry, and Previous at the first entry to its last; the Queue is full dialog offers it before Clear queue.
+- The developer's test of the whole milestone passed ("otherwise it works great"), but for one change they asked for: with one file queued, Repeat all wrapped by reloading the file, flashing and counting a play each pass, so "i do sometimes just play one file on repeat so if i ever forgot to tap twice for repeat one it'd keep counting plays."
+- From that, with exactly one file queued, Repeat all acts and shows as Repeat one, looping in the browser with no new play, and the button steps between off and Repeat one, both with Repeat one's icon, the developer's design: "`repeat_one` (white - disabled "Repeat off") <-> `repeat_one` (orange - enabled "Repeat one")"; a device's Repeat all stays kept for longer queues, and an empty queue keeps all three states, so Repeat all can be set before loading a playlist.
+- Review found a skip on from a failed file could wrap onto that same file and retry it to the skip limit; a random pick whose file fails now picks again whatever Repeat says, and a skip never goes onto the file that failed.
+- Loop stops autoplay became Repeat one stops autoplay, its stored key renamed in profiles and Settings presets by v0.17.0's 14 to 15 catalog upgrade step, keeping each choice and each profile's match with its preset.
+- Loop in the player's menu gives a video whose length the browser can't know its own disabled reason, rather than saying it's still loading for as long as it plays.
+- The developer's look at the one-file Repeat passed ("Looks good"); both branch servers' logs held only info lines but for one audio-baseline warning while the server restarted.
+
 ## 2026-12-15
 
 ### M15k - Drag Library Tiles into the Queue

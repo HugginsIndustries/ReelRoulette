@@ -84,7 +84,7 @@ const BOUND: readonly [KeyPress, ShortcutAction][] = [
   [press("."), "frameForward"],
   [press("i"), "loopStart"],
   [press("o"), "loopEnd"],
-  [press("x"), "clearLoop"],
+  [press("x"), "loopOff"],
   [press("["), "volumeDown"],
   [press("]"), "volumeUp"],
   [press("t"), "tags"],
@@ -244,7 +244,7 @@ function services(options: { volumeShown?: boolean } = {}) {
       seekBy: note("seekBy"),
       stepFrame: note("stepFrame"),
       setLoopMarkHere: note("setLoopMarkHere"),
-      clearLoopMarks: note("clearLoopMarks"),
+      setLoop: note("setLoop"),
       previous: note("previous"),
       next: note("next"),
       pickRandom: note("pickRandom"),
@@ -266,7 +266,7 @@ describe("runShortcut", () => {
     const actions: ShortcutAction[] = [
       "playOrPause", "seekBack", "seekForward", "previous", "next", "random", "favorite", "blacklist",
       "rate1", "rate2", "rate3", "rate4", "rate5", "clearRating", "ratingDown", "ratingUp",
-      "autoplay", "mute", "frameBack", "frameForward", "loopStart", "loopEnd", "clearLoop", "volumeDown", "volumeUp", "panel", "fullscreen"
+      "autoplay", "mute", "frameBack", "frameForward", "loopStart", "loopEnd", "loopOff", "volumeDown", "volumeUp", "panel", "fullscreen"
     ];
     const { services: shown, calls } = services();
     actions.forEach((action) => runShortcut(action, shown));
@@ -293,7 +293,7 @@ describe("runShortcut", () => {
       "stepFrame(1)",
       "setLoopMarkHere(start)",
       "setLoopMarkHere(end)",
-      "clearLoopMarks",
+      "setLoop(false)",
       "stepVolume(-1)",
       "stepVolume(1)",
       "toggleAll",

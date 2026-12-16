@@ -254,7 +254,7 @@ export function dropOldestHint(limit: number): string {
 }
 
 /**
- * Autoplay mode, Advance after, and Loop stops autoplay, which the store keeps and the player follows at once, the seek
+ * Autoplay mode, Advance after, and Repeat one stops autoplay, which the store keeps and the player follows at once, the seek
  * step, which J and L seek by, Play behavior, which the store keeps for the player's Random button and R and for files
  * played from the library, and Drop oldest files automatically, which the store follows as files join a full queue.
  */
@@ -272,11 +272,11 @@ function PlaybackSettings() {
       />
       <AdvanceAfter />
       <Checkbox
-        id="settings-loop-stops-autoplay"
-        label="Loop stops autoplay"
-        hint="With Autoplay and Loop on, the item repeats and nothing advances. Turned off, autoplay goes on, and a video shorter than Advance after repeats until it advances, as does a shorter stretch between loop markers."
-        checked={store.loopStopsAutoplay.value}
-        onChange={store.setLoopStopsAutoplay}
+        id="settings-repeat-one-stops-autoplay"
+        label="Repeat one stops autoplay"
+        hint="With Autoplay and Repeat one on, the item repeats and nothing advances. Turned off, autoplay goes on, and a video shorter than Advance after repeats until it advances."
+        checked={store.repeatOneStopsAutoplay.value}
+        onChange={store.setRepeatOneStopsAutoplay}
       />
       <Choices
         id="settings-seek-step"

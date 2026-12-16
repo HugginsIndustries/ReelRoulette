@@ -64,7 +64,7 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 ### The sound drifts out of sync on iOS with Enhanced audio on
 
 - **What goes wrong**: On the iPad, with Enhanced audio on, a video's sound drifts out of sync with its picture, most of all once the video loops (measured, on the user's iPad). Pause then Play doesn't reliably bring it back in sync (measured).
-- **How to make it happen**: On the iPad's installed app, with Enhanced audio on (its default), play a video with Loop on and let it loop a few times. With Enhanced audio off, the same video stays in sync (measured).
+- **How to make it happen**: On the iPad's installed app, with Enhanced audio on (its default), play a video with Repeat one on and let it repeat a few times. With Enhanced audio off, the same video stays in sync (measured).
 - **How much it matters**: Moderate. It affects any video that loops on an iPhone or iPad with the default settings (inferred for the iPhone). The workaround is to turn Enhanced audio off in the Settings tab's Audio section, which is a profile setting, so it gives up loudness normalization and compression on every device that uses the profile. The iPad keeps its volume slider, in iPadOS 26.6 (measured). Where the browser makes the volume read-only, as Apple documents for iOS, the slider hides, and no iPhone has been measured.
 - **Since**: v0.15.0, whose WebUI added Enhanced audio.
 - **Where**:

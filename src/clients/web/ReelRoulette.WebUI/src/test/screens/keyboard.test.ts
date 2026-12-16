@@ -243,12 +243,12 @@ describe("keyboard shortcuts", () => {
     await press("k");
     await loadVideo(65);
     await press("s");
-    const loopStops = within(panel()).getByRole("checkbox", { name: "Loop stops autoplay", hidden: true }) as HTMLInputElement;
+    const repeatOneStops = within(panel()).getByRole("checkbox", { name: "Repeat one stops autoplay", hidden: true }) as HTMLInputElement;
     const steps = within(panel()).getByRole("radiogroup", { name: "Seek step", hidden: true });
     const seekStep = within(steps).getByRole("radio", { name: "10 seconds", hidden: true }) as HTMLInputElement;
     const heading = shortcutsSection().querySelector("summary")!;
-    const controls: HTMLElement[] = [button("Favorite"), seekSlider(), volumeSlider(), loopStops, seekStep, heading];
-    const states = () => [server.requests("POST", "/api/favorite").length, loopStops.checked, seekStep.checked, shortcutsSection().open];
+    const controls: HTMLElement[] = [button("Favorite"), seekSlider(), volumeSlider(), repeatOneStops, seekStep, heading];
+    const states = () => [server.requests("POST", "/api/favorite").length, repeatOneStops.checked, seekStep.checked, shortcutsSection().open];
     const before = states();
 
     for (const control of controls) {
@@ -585,8 +585,8 @@ describe("keyboard shortcuts", () => {
       ["A", "Autoplay on or off"],
       ["M", "Mute"],
       [", / .", "One frame back or forward, while a video is paused"],
-      ["I / O", "Set the loop's start or end marker where the video is, turning Loop on"],
-      ["X", "Clear the loop markers"],
+      ["I / O", "Set the loop's start or end marker where the video is, turning the loop on"],
+      ["X", "Turn off the loop"],
       ["[ / ]", "Volume down or up by the volume step"],
       ["T", "Tags"],
       ["S", "Settings"],
@@ -688,7 +688,9 @@ describe("keyboard shortcuts", () => {
     keepSetting("playback.advanceAfter", 10);
     await mount(serverPicking(VIDEO_ITEM));
     await click(button("Autoplay"));
-    await click(button("Loop"));
+    // Off, Repeat all, then Repeat one.
+    await click(button("Repeat"));
+    await click(button("Repeat"));
     await press("k");
     await loadVideo(120);
     expect(stretchFrom()).toBe(0);
@@ -712,25 +714,32 @@ describe("loop marker keys", () => {
     return screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => marker.title);
   }
 
-  it("I and O set the loop's start and end markers where the video is, turning Loop on, and X clears them, leaving Loop on", async () => {
+  /** Where the marker titled `title` shows, as a part of the video's length. */
+  function markerAt(title: string): string {
+    return screen.getByTitle(title).style.getPropertyValue("--at");
+  }
+
+  it("I and O set the loop's start and end markers where the video is, turning the loop on, and X turns it off, each leaving Repeat as it is", async () => {
     await mount(serverPicking(VIDEO_ITEM));
     await press("k");
     await loadVideo(120);
-    expect([isLit("Loop"), markers()]).toEqual([false, []]);
+    // With one file queued, Repeat steps from off to Repeat one.
+    await click(button("Repeat"));
+    expect([button("Repeat").title, markers()]).toEqual(["Repeat one", []]);
 
     video().currentTime = 30;
     await press("i");
-    expect([isLit("Loop"), markers()]).toEqual([true, ["Loop start"]]);
+    expect([button("Repeat").title, markers(), markerAt("Loop end")]).toEqual(["Repeat one", ["Loop start", "Loop end"], "1"]);
     // At the end marker, the video goes to the start marker.
     video().currentTime = 60;
     await press("o");
-    expect([markers(), video().currentTime]).toEqual([["Loop start", "Loop end"], 30]);
+    expect([markers(), markerAt("Loop end"), video().currentTime]).toEqual([["Loop start", "Loop end"], "0.5", 30]);
 
     await press("x");
-    expect([isLit("Loop"), markers()]).toEqual([true, []]);
+    expect([button("Repeat").title, markers()]).toEqual(["Repeat one", []]);
     video().currentTime = 50;
     await press("o");
-    expect([markers(), video().currentTime]).toEqual([["Loop end"], 0]);
+    expect([markers(), markerAt("Loop start"), video().currentTime]).toEqual([["Loop start", "Loop end"], "0", 0]);
   });
 
   it("I, O, and X do nothing on a photo", async () => {
@@ -740,7 +749,7 @@ describe("loop marker keys", () => {
     for (const key of ["i", "o", "x"]) {
       await press(key);
     }
-    expect([isLit("Loop"), markers()]).toEqual([false, []]);
+    expect(markers()).toEqual([]);
   });
 });
 

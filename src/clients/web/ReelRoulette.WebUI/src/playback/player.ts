@@ -27,14 +27,12 @@ import { createFrameClock, type FramedVideo } from "./frameStep";
 import { createHeldFrame, type HeldFrame, type HeldFrameCanvas, type HeldFrameVideo } from "./heldFrame";
 import {
   dragLoopMark,
-  hasLoopMarks,
-  loopStretch,
-  NO_LOOP_MARKS,
+  marksWholeVideo,
   positionAfterMarksChange,
   setLoopMark,
+  wholeVideoMarks,
   type LoopMark,
-  type LoopMarks,
-  type LoopStretch
+  type LoopMarks
 } from "./loopMarks";
 import { inEndWindow } from "./endWindow";
 import { mediaFailureMessage, SKIP_LIMIT, skipText, type MediaFailure } from "./mediaFailure";
@@ -105,7 +103,7 @@ export interface StyledElement {
 
 /**
  * The stretch behind the scrub bar's track, which the player shows and places through its CSS variables, and marks
- * `from-mark` and `to-mark` for a loop marker at its start and its end.
+ * `marked` while it's the loop's, between its markers.
  */
 export interface SeekStretchElement extends StyledElement {
   hidden: boolean;
@@ -127,8 +125,8 @@ export interface PlayerElements {
   /** The scrub bar's wrapper, whose `--fill`, from 0 to 1, is how far its track draws orange, up to the value. */
   seekWrap: StyledElement;
   /**
-   * The stretch that repeats, shown faintly behind the scrub bar: the one between the loop markers while either is set,
-   * or Timer mode's while Loop holds autoplay.
+   * The stretch that repeats, shown faintly behind the scrub bar: the loop's, between its markers, while it's on, or
+   * Timer mode's while Repeat one holds autoplay.
    */
   seekStretch: SeekStretchElement;
 }
@@ -160,10 +158,11 @@ export type PlayOrigin = "library" | "forward" | "back";
 
 /**
  * Where a play attempt came from: a play's origin; inserted, a Random pick that Insert put right after the playing
- * item, which skips a file that can't play by picking again with Insert; or reopened, a reload's reopen of the item the
- * page was playing, which stops on a failure's message as a library choice does once its media has played.
+ * item, which skips a file that can't play by picking again with Insert; picked, a random pick that went at the queue's
+ * end, which skips one by picking again, whatever Repeat says; or reopened, a reload's reopen of the item the page was
+ * playing, which stops on a failure's message as a library choice does once its media has played.
  */
-type AttemptOrigin = PlayOrigin | "inserted" | "reopened";
+type AttemptOrigin = PlayOrigin | "inserted" | "picked" | "reopened";
 
 /** What a reload keeps of playback: the playing item, where in it playback was, and whether it played. */
 export interface PlayingPlace {
@@ -191,15 +190,15 @@ export interface PlayOptions {
  * the scrub bar shows the photo's timer, which Play/Pause holds and resumes and the bar moves, until it ends.
  *
  * Autoplay advances a photo after Advance after, and a video at its end in Normal mode or after Advance after in Timer
- * mode. With Loop on, Loop stops autoplay decides: on, the item repeats and nothing advances, and in Timer mode a video
- * repeats a stretch of Advance after seconds; off, autoplay goes on, and a video shorter than Advance after repeats
- * until it has run. A repeat only restarts the photo's timer or the video's position.
+ * mode. With Repeat one on, Repeat one stops autoplay decides: on, the item repeats and nothing advances, and in Timer mode a
+ * video repeats a stretch of Advance after seconds; off, autoplay goes on, and a video shorter than Advance after
+ * repeats until it has run. A repeat only restarts the photo's timer or the video's position.
  *
- * With Loop on, a video's loop markers mark a stretch of it, from the start marker, or the video's start while it isn't
- * set, to the end marker, or the video's end. While either is set, Loop treats the stretch as the whole video: it takes
- * the place of Timer mode's stretch, and a video that plays up to the end marker, or to the video's end, goes back to
- * the start marker, or autoplay goes on, as at the video's end. Nothing keeps them: another item, or the same one played
- * again, starts without them, and turning Loop off clears them.
+ * The loop, apart from Repeat, repeats a stretch of a video between its two markers, which it has exactly while it's
+ * on. While it's on, it holds the video on its stretch whatever Repeat and Autoplay say: a video that plays up to the
+ * end marker, or to the video's end after a seek past it, goes back to the start marker, autoplay doesn't go on, Timer
+ * mode's timer doesn't run, and its stretch steps aside. Nothing keeps it: another item, or the same one played again,
+ * starts without it.
  *
  * Every play starts a fresh playback session, which gives it its stream, and never reuses one: a random pick, a queue
  * step or entry, a library choice, a reload's reopen, and each renewal after a failure. Failure recovery (`playbackRecovery.ts`)
@@ -211,8 +210,8 @@ export interface PlayOptions {
 export interface Player {
   readonly playButton: ReadonlySignal<PlayButtonView>;
   /**
-   * Why the Next button is disabled, or null while it isn't: at the queue's end, where it would pick, a full queue takes
-   * no pick.
+   * Why the Next button is disabled, or null while it isn't: at the queue's end, where it would pick rather than wrap to
+   * the first entry as Repeat all does, a full queue takes no pick.
    */
   readonly nextReason: ReadonlySignal<string | null>;
   /** Why the Random button is disabled, or null while it isn't: a full queue takes no pick. */
@@ -242,10 +241,10 @@ export interface Player {
   /** The seek indicator, which J, L, and a double-tap show through `seekBy`. */
   readonly seekIndicator: Pick<SeekIndicator, "back" | "forward">;
   /**
-   * The loop markers' places, as parts of the video's length, each null while it isn't set, and both null while no video
-   * whose length is known shows.
+   * The loop's markers' places, as parts of the video's length, while the loop is on and a video whose length is known
+   * shows, or null.
    */
-  readonly loopMarks: ReadonlySignal<LoopMarks>;
+  readonly loopMarks: ReadonlySignal<LoopMarks | null>;
 
   attach(elements: PlayerElements): void;
   /** Stops its timers, a photo's count included, so nothing counts a play once it has gone, and lets go of the elements. */
@@ -290,11 +289,14 @@ export interface Player {
    */
   playOrPause(): void;
   /**
-   * Steps forward in the queue, as `AppStore.stepQueue` says, or picks at its end. With nothing playing, it plays the
-   * entry after the one last played, the first in a queue not started.
+   * Steps forward in the queue, as `AppStore.stepQueue` says, or picks at its end, where Repeat all plays its first entry
+   * instead. With nothing playing, it plays the entry after the one last played, the first in a queue not started.
    */
   next(): void;
-  /** Steps back in the queue, or with nothing playing, plays the entry last played again, which a queue not started lacks. */
+  /**
+   * Steps back in the queue, as `AppStore.stepQueue` says, where Repeat all takes the first entry back to the last, or
+   * with nothing playing, plays the entry last played again, which a queue not started lacks.
+   */
   previous(): void;
   /**
    * Plays the queue's entry with `key` as a step through Next plays its entry, a play the user started. Returns false
@@ -341,7 +343,11 @@ export interface Player {
    * first drops it.
    */
   reopen(place: PlayingPlace, autoPauseWants: () => boolean): Promise<void>;
-  toggleLoop(): void;
+  /**
+   * The Repeat button: steps from the Repeat in effect to the next of `AppStore.repeatStates`, from off to Repeat all,
+   * to Repeat one, and back to off, or with one file queued between off and Repeat one.
+   */
+  cycleRepeat(): void;
   toggleAutoplay(): void;
   toggleFavorite(): Promise<void>;
   toggleBlacklist(): Promise<void>;
@@ -367,19 +373,29 @@ export interface Player {
    */
   stepFrame(direction: -1 | 1): void;
   /**
-   * Sets a loop marker at `seconds`, by the markers' rules (`setLoopMark`), on a video whose length is known, and turns
-   * Loop on, as its button does. A video then outside the stretch, before it or at or after its end, goes to the start
-   * marker, and one inside it stays where it is. Nothing happens on a photo, before the video's length is known, or on a
-   * video that failed.
+   * Sets a loop marker at `seconds`, by the markers' rules (`setLoopMark`), on a video whose length is known, turning the
+   * loop on, and leaving Repeat as it is. A video then outside the stretch, before it or at or after its end, goes to the
+   * start marker, and one inside it stays where it is. Nothing happens on a photo, before the video's length is known, or
+   * on a video that failed.
    */
   setLoopMark(which: LoopMark, seconds: number): void;
   /** I and O: sets a loop marker where the video is, as `setLoopMark` does. */
   setLoopMarkHere(which: LoopMark): void;
-  /** Clears the loop markers. While Timer mode's stretch applies, it then starts where the video is. */
-  clearLoopMarks(): void;
   /**
-   * Moves a set loop marker to `seconds` as a drag does (`dragLoopMark`), leaving the video where it is; playback follows
-   * the markers meanwhile.
+   * Loop in the player's menu, Turn off loop, and X: turns the loop on, with its markers at the video's start and end,
+   * or off, so Repeat and Autoplay apply again, and Timer mode's stretch starts where the video is. It turns on only
+   * where `loopReason` is null.
+   */
+  setLoop(on: boolean): void;
+  /**
+   * Why the loop can't turn on, as Loop in the player's menu shows, or null while it can: on a video that failed, one
+   * whose length the browser can't know, or before the video's length is known. Null on a photo or with nothing playing,
+   * which have no Loop.
+   */
+  loopReason(): string | null;
+  /**
+   * Moves a loop marker to `seconds` as a drag does (`dragLoopMark`), leaving the video where it is; playback follows the
+   * markers meanwhile.
    */
   dragLoopMark(which: LoopMark, seconds: number): void;
   /**
@@ -501,6 +517,13 @@ const HAVE_FUTURE_DATA = 3;
  */
 const LOOP_WRAP_SECONDS = 1;
 
+/** Why Loop in the player's menu is disabled: the video failed to load. */
+export const LOOP_FAILED_REASON = "The video couldn't load";
+/** Why Loop in the player's menu is disabled: the video's length isn't known yet. */
+export const LOOP_LOADING_REASON = "The video is still loading";
+/** Why Loop in the player's menu is disabled: the browser can't know the video's length, as for some streams. */
+export const LOOP_LENGTH_UNKNOWN_REASON = "The video's length isn't known";
+
 export function createPlayer(options: PlayerOptions): Player {
   const { store, audio, api, connection, profileLoader, dialogs, queueFull, notifications, ratings, playingDetails } = options;
   const trace = createPlaybackTrace(store, api);
@@ -520,7 +543,8 @@ export function createPlayer(options: PlayerOptions): Player {
   const randomReason = computed(() => (store.queueRoom.value < 1 ? QUEUE_FULL : null));
   const nextReason = computed(() => {
     const queue = { entries: store.queue.value, index: store.queueIndex.value };
-    return stepTarget(queue, 1, store.current.value !== null) === null ? randomReason.value : null;
+    const wraps = store.repeatInEffect.value === "all";
+    return stepTarget(queue, 1, store.current.value !== null, wraps) === null ? randomReason.value : null;
   });
   const paused = signal(true);
   const seekBar = signal<SeekBarView>({ disabled: true, label: "Seek" });
@@ -547,7 +571,7 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   });
   const { mediaFailed } = recovery;
-  const loopMarkPlaces = signal<LoopMarks>(NO_LOOP_MARKS);
+  const loopMarkPlaces = signal<LoopMarks | null>(null);
   const seekIndicator = createSeekIndicator();
   const photoTimer = createPhotoTimer({ onEnd: photoTimerEnded });
   /**
@@ -618,8 +642,8 @@ export function createPlayer(options: PlayerOptions): Player {
    * `playing` that follows is a repeat's.
    */
   let restartingFromEnd = false;
-  /** The loop markers' times, in seconds, which only the item playing now has. */
-  let marks: LoopMarks = NO_LOOP_MARKS;
+  /** The loop's markers' times, in seconds, while it's on, which only the item playing now has, or null while it's off. */
+  let marks: LoopMarks | null = null;
   /** The markers as a drag found them, until it ends, so a press and release that moved nothing changes nothing. */
   let marksBeforeDrag: LoopMarks | null = null;
   /**
@@ -679,7 +703,7 @@ export function createPlayer(options: PlayerOptions): Player {
   /**
    * Counts the video's play at `position` once it has played into its end window, by the share the server last gave, or,
    * until it has given one, only at its end, which every end window holds. The browser repeating the video itself, as
-   * Loop has it, reaches its end too, though it fires no `ended`.
+   * Repeat one or the loop has it, reaches its end too, though it fires no `ended`.
    */
   function countVideoAt(position: number): void {
     const wrapped = videoWrapped();
@@ -834,18 +858,26 @@ export function createPlayer(options: PlayerOptions): Player {
     checkedAt = position;
   }
 
-  /** Autoplay goes on to the next item unless Loop holds it there, which it does while Loop stops autoplay is on. */
+  /** Repeat one is in effect, set or as Repeat all with one file queued (`repeatInEffect`). */
+  function repeatsOne(): boolean {
+    return store.repeatInEffect.peek() === "one";
+  }
+
+  /**
+   * Autoplay goes on to the next item unless the loop or Repeat one holds it there: the loop always does, and Repeat one
+   * while Repeat one stops autoplay is on.
+   */
   function autoplayGoesOn(): boolean {
-    return store.autoplay.peek() && !(store.loop.peek() && store.loopStopsAutoplay.peek());
+    return store.autoplay.peek() && marks === null && !(repeatsOne() && store.repeatOneStopsAutoplay.peek());
   }
 
   function advanceAfterMs(): number {
     return store.advanceAfterSeconds.peek() * 1000;
   }
 
-  /** A photo's timer runs with Autoplay or Loop on: it advances the photo, or starts over while the photo repeats. */
+  /** A photo's timer runs with Autoplay or Repeat one on: it advances the photo, or starts over while the photo repeats. */
   function photoTimerRuns(): boolean {
-    return store.autoplay.peek() || store.loop.peek();
+    return store.autoplay.peek() || repeatsOne();
   }
 
   /** On a photo autoplay will advance, the scrub bar shows its timer, and Play and the bar move it, until it ends. */
@@ -853,46 +885,36 @@ export function createPlayer(options: PlayerOptions): Player {
     return photoShown() && autoplayGoesOn() && photoTimer.active;
   }
 
-  /** The stretch the loop markers make while either is set and the video's length is known, or null. */
-  function markedStretch(): LoopStretch | null {
-    const video = seekableVideo();
-    return video ? loopStretch(marks, video.duration) : null;
+  /** The loop's markers while it's on and the video's length is known, or null. */
+  function markedStretch(): LoopMarks | null {
+    return marks && seekableVideo() ? marks : null;
   }
 
-  /**
-   * The length Loop treats as the whole video's, once known: the stretch between the loop markers while either is set,
-   * or the video's.
-   */
-  function playLength(): number {
-    const stretch = markedStretch();
-    return stretch ? stretch.to - stretch.from : elements!.video.duration;
-  }
-
-  /** The video's length, or the stretch between the loop markers while either is set, is known and shorter than Advance after. */
+  /** The video's length is known and shorter than Advance after. */
   function videoShorterThanTimer(): boolean {
-    const length = playLength();
+    const length = elements!.video.duration;
     return Number.isFinite(length) && length > 0 && length < store.advanceAfterSeconds.peek();
   }
 
   /**
-   * The video's timer advances it: in Timer mode, and in either mode for a video, or a stretch between loop markers,
-   * shorter than Advance after that Loop repeats while autoplay goes on.
+   * The video's timer advances it: in Timer mode, and in either mode for a video shorter than Advance after that Repeat
+   * one repeats while autoplay goes on.
    */
   function videoTimerApplies(): boolean {
-    return autoplayGoesOn() && (store.autoplayMode.peek() === "timer" || (store.loop.peek() && videoShorterThanTimer()));
+    return autoplayGoesOn() && (store.autoplayMode.peek() === "timer" || (repeatsOne() && videoShorterThanTimer()));
   }
 
   /**
-   * In Timer mode, while Loop holds autoplay, a video repeats a stretch of Advance after seconds, which steps aside while
-   * the loop markers mark one.
+   * In Timer mode, while Repeat one holds autoplay, a video repeats a stretch of Advance after seconds, which steps aside
+   * while the loop is on.
    */
   function stretchApplies(): boolean {
     return (
       store.autoplay.peek() &&
-      store.loop.peek() &&
-      store.loopStopsAutoplay.peek() &&
+      repeatsOne() &&
+      store.repeatOneStopsAutoplay.peek() &&
       store.autoplayMode.peek() === "timer" &&
-      !hasLoopMarks(marks)
+      marks === null
     );
   }
 
@@ -919,27 +941,30 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Loop repeats the video, or the stretch between the loop markers, rather than letting autoplay go on at its end: with
-   * Autoplay off, while Loop holds autoplay, and while it is shorter than Advance after until, in Normal mode, its timer
-   * has run.
+   * With Repeat one, the whole video repeats rather than letting autoplay go on at its end: with Autoplay off, while
+   * Repeat one holds autoplay, and while it is shorter than Advance after until, in Normal mode, its timer has run.
    */
   function videoRepeats(): boolean {
-    return store.loop.peek() && (!autoplayGoesOn() || (videoShorterThanTimer() && !videoTimerDone));
+    return repeatsOne() && (!autoplayGoesOn() || (videoShorterThanTimer() && !videoTimerDone));
   }
 
   /**
-   * The browser repeats the video itself, without a pause or its end, while Loop repeats it whole and Timer mode's stretch
-   * doesn't apply, or while that stretch is the whole video. Any other stretch, Timer mode's or the loop markers', the
-   * player takes back to its start itself.
+   * The browser repeats the video itself, without a pause or its end, while the loop's markers are at its start and end,
+   * or, with the loop off, while Repeat one repeats it whole and Timer mode's stretch doesn't apply, or while that
+   * stretch is the whole video. Any other stretch, Timer mode's or the loop's, the player takes back to its start itself.
    */
   function videoLoops(): boolean {
-    if (!store.loop.peek() || hasLoopMarks(marks)) return false;
+    if (marks) {
+      const video = seekableVideo();
+      return video !== null && marksWholeVideo(marks, video.duration);
+    }
+    if (!repeatsOne()) return false;
     if (stretchApplies()) return stretchIsWholeVideo();
     return videoRepeats();
   }
 
   /**
-   * Brings the video in line with Autoplay, Loop, the autoplay settings, and whether it plays: its timer runs or holds
+   * Brings the video in line with Autoplay, Repeat, the loop, the autoplay settings, and whether it plays: its timer runs or holds
    * with its time, the browser repeats it or not, and Timer mode's stretch starts where the video is when it starts to
    * apply, or, for a video at its end, where a seek to its end starts it, with the video, and shows on the scrub bar.
    */
@@ -965,34 +990,30 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Shows the stretch that repeats faintly behind the scrub bar, once the video's length places it, and hides it
-   * otherwise: the one between the loop markers, marked at each end a marker sets, or Timer mode's. The markers' places
-   * follow.
+   * otherwise: the loop's, marked as it is, or Timer mode's. The markers' places follow.
    */
   function showStretch(): void {
     if (!elements) return;
     const { seekStretch } = elements;
     const video = seekableVideo();
-    const marked = video ? loopStretch(marks, video.duration) : null;
+    const marked = video ? marks : null;
     const shown = !!video && (marked !== null || stretching);
     seekStretch.hidden = !shown;
     if (video && shown) {
-      const [from, to] = marked ? [marked.from, marked.to] : [stretchStart, stretchEnd()];
+      const [from, to] = marked ? [marked.start, marked.end] : [stretchStart, stretchEnd()];
       seekStretch.style.setProperty("--loop-from", String(from / video.duration));
       seekStretch.style.setProperty("--loop-to", String(to / video.duration));
     }
-    seekStretch.classList.toggle("from-mark", marked !== null && marks.start !== null);
-    seekStretch.classList.toggle("to-mark", marked !== null && marks.end !== null);
+    seekStretch.classList.toggle("marked", marked !== null);
     showLoopMarks(video?.duration ?? null);
   }
 
-  /** The loop markers' places, as parts of the video's `duration`, or none while it isn't known. */
+  /** The loop's markers' places, as parts of the video's `duration`, or none while it's off or the length isn't known. */
   function showLoopMarks(duration: number | null): void {
-    const place = (seconds: number | null) => (duration === null || seconds === null ? null : seconds / duration);
-    const start = place(marks.start);
-    const end = place(marks.end);
+    const places = marks && duration !== null ? { start: marks.start / duration, end: marks.end / duration } : null;
     const shown = loopMarkPlaces.peek();
-    if (shown.start !== start || shown.end !== end) {
-      loopMarkPlaces.value = { start, end };
+    if (shown?.start !== places?.start || shown?.end !== places?.end) {
+      loopMarkPlaces.value = places;
     }
   }
 
@@ -1011,21 +1032,17 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * A video that plays up to the end marker, checked on each time update and animation frame from where it was last
-   * checked, goes back to the start marker while Loop repeats it, and otherwise autoplay goes on. A seek past the end
-   * marker doesn't reach it, so the video plays on to its end, and an end marker at the video's end is reached when the
-   * video ends.
+   * checked, goes back to the start marker. A seek past the end marker doesn't reach it, so the video plays on to its
+   * end, and an end marker at the video's end is reached when the video ends.
    */
   function repeatMarkedStretch(): void {
     const stretch = markedStretch();
     if (!stretch) return;
     const position = elements!.video.currentTime;
-    const reached = stretch.to < elements!.video.duration && checkedAt < stretch.to && position >= stretch.to;
+    const reached = stretch.end < elements!.video.duration && checkedAt < stretch.end && position >= stretch.end;
     checkedAt = position;
-    if (!reached) return;
-    if (videoRepeats()) {
-      moveVideo(stretch.from);
-    } else if (autoplayGoesOn()) {
-      advance();
+    if (reached) {
+      moveVideo(stretch.start);
     }
   }
 
@@ -1043,8 +1060,8 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * The loop markers changed by a set or the end of a drag: a video now outside the stretch goes to the start marker, and
-   * playback follows them.
+   * The loop's markers changed by a set or the end of a drag, which turns it on: a video now outside the stretch goes to
+   * the start marker, and playback follows them.
    */
   function followMarksChange(): void {
     const stretch = markedStretch();
@@ -1054,29 +1071,38 @@ export function createPlayer(options: PlayerOptions): Player {
       showTime();
     }
     syncVideo();
+    showPlayState();
   }
 
-  /**
-   * Sets a loop marker at `seconds`, turning Loop on as its button does, on a video whose length is known. The markers
-   * change before Loop turns on, so Timer mode's stretch never starts.
-   */
+  /** Sets a loop marker at `seconds`, turning the loop on, on a video whose length is known that hasn't failed. */
   function markAt(which: LoopMark, seconds: number): void {
     const video = seekableVideo();
     if (!video || mediaFailed.peek()) return;
     marks = setLoopMark(marks, which, seconds, video.duration);
-    if (!store.loop.peek()) {
-      setLoop(true);
-    }
     followMarksChange();
   }
 
-  /** Turns Loop on or off, as its button does; off clears the loop markers, so the video plays on past them. */
+  /** Turns the loop on, with its markers at the video's start and end, or off, as `Player.setLoop` says. */
   function setLoop(on: boolean): void {
-    store.setLoop(on);
     if (!on) {
-      marks = NO_LOOP_MARKS;
+      if (!marks) return;
+      marks = null;
+      syncVideo();
+      showPlayState();
+      return;
     }
-    followLoopChange();
+    const video = seekableVideo();
+    if (marks || !video || mediaFailed.peek()) return;
+    marks = wholeVideoMarks(video.duration);
+    followMarksChange();
+  }
+
+  /**
+   * Follows a change of the Repeat in effect, as the store's `setRepeat` or a queue going to or from one file makes it, or
+   * of the autoplay settings: a photo keeps its time, as Repeat one starts or stops repeating it.
+   */
+  function followRepeatInEffect(): void {
+    followRepeatChange();
     syncVideo();
     showPlayState();
   }
@@ -1109,7 +1135,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // The browser pauses a video at its end just before its `ended`, which repeats it or moves on, so that pause
     // doesn't wait for the user. Neither does the time between items, once an item starts and before its media shows,
     // as while a queue step waits for its fresh session.
-    const movesOn = videoShown() && elements!.video.ended && (stretching || hasLoopMarks(marks) || autoplayGoesOn());
+    const movesOn = videoShown() && elements!.video.ended && (stretching || marks !== null || autoplayGoesOn());
     const betweenItems = !!store.current.peek() && !videoShown() && !photoShown();
     paused.value = !play.disabled && !play.showsPause && !movesOn && !betweenItems;
     moveBarWhilePlaying();
@@ -1178,7 +1204,7 @@ export function createPlayer(options: PlayerOptions): Player {
     advance();
   }
 
-  /** Timer mode advances the video; in Normal mode, a short video Loop repeats finishes the repeat in progress first. */
+  /** Timer mode advances the video; in Normal mode, a short video Repeat one repeats finishes the repeat in progress first. */
   function videoTimerEnded(): void {
     if (!videoShown()) return;
     if (store.autoplayMode.peek() === "timer") {
@@ -1191,11 +1217,12 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Loop or Loop stops autoplay changed while a photo shows, and the photo keeps its time. With Autoplay and Loop off its
-   * timer stops. One that wasn't set, or had ended, starts from its full time when the photo now repeats, and one the
-   * user held runs on once the bar no longer shows it, since Play can't resume it then; one Auto-Pause holds stays held.
+   * The Repeat in effect, or Repeat one stops autoplay, changed while a photo shows, and the photo keeps its time. With
+   * Autoplay off and Repeat one off its timer stops. One that wasn't set, or had ended, starts from its full time when the
+   * photo now repeats, and one the user held runs on once the bar no longer shows it, since Play can't resume it then;
+   * one Auto-Pause holds stays held.
    */
-  function followLoopChange(): void {
+  function followRepeatChange(): void {
     if (!photoShown()) return;
     if (!photoTimerRuns()) {
       photoTimer.clear();
@@ -1308,13 +1335,13 @@ export function createPlayer(options: PlayerOptions): Player {
     // What Auto-Pause held of the last item has nothing left to resume.
     dropAutoPaused();
     // A new item's stretch starts at its start, its frames are timed anew, and the seek indicator's total starts over. It
-    // starts without loop markers, even the same item played again.
+    // starts without the loop, even the same item played again.
     frameClock.reset();
     seekIndicator.clear();
     stretchStart = 0;
     stretching = false;
     restartingFromEnd = false;
-    marks = NO_LOOP_MARKS;
+    marks = null;
     marksBeforeDrag = null;
     checkedAt = 0;
     playedTo = 0;
@@ -1335,7 +1362,7 @@ export function createPlayer(options: PlayerOptions): Player {
     endJump();
     video.src = "";
     photo.src = "";
-    // The bar starts empty, so it never shows the last item's time, nor the last item's stretch or loop markers.
+    // The bar starts empty, so it never shows the last item's time, nor the last item's stretch or loop.
     setSeekBar("0");
     showStretch();
   }
@@ -1532,14 +1559,19 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
+  /** The entry a step through the queue reaches, as `AppStore.stepQueue` says, or null when there's none. */
+  function queueStepTarget(step: -1 | 1): number | null {
+    const queue = { entries: store.queue.peek(), index: store.queueIndex.peek() };
+    return stepTarget(queue, step, store.current.peek() !== null, store.repeatInEffect.peek() === "all");
+  }
+
   /**
    * Steps through the queue, forward or back, as `AppStore.stepQueue` says, and plays the entry it reaches. Returns false
    * when there's no entry to step to. While the server runs without a library, no session can start, so it shows the
    * notice a pick shows and moves nothing.
    */
   function stepQueue(step: -1 | 1): boolean {
-    const queue = { entries: store.queue.peek(), index: store.queueIndex.peek() };
-    if (stepTarget(queue, step, store.current.peek() !== null) === null) return false;
+    if (queueStepTarget(step) === null) return false;
     if (refusedWithoutLibrary()) return true;
     store.stepQueue(step);
     playEntered(step < 0 ? "back" : "forward");
@@ -1776,9 +1808,10 @@ export function createPlayer(options: PlayerOptions): Player {
 
   /**
    * Goes on from a failure whose cause is known. A file this browser can't play, or a missing one, reached forward or
-   * back is skipped in the same direction with a Skipped files popup, up to ten in a row, and one Insert put after the
-   * playing item by picking again with Insert; Previous at the oldest entry has nowhere to go. Anything else stops on
-   * its message.
+   * back is skipped in the same direction with a Skipped files popup, up to ten in a row, and a random pick by picking
+   * again, with Insert for one Insert put after the playing item; Previous at the oldest entry has nowhere to go, unless
+   * Repeat all wraps it to the newest. A skip never lands on the file that failed, since Repeat all with one file queued
+   * acts as Repeat one, which doesn't wrap. Anything else stops on its message.
    */
   function failed(attempt: ArmedAttempt, failure: MediaFailure): void {
     if (reopening) {
@@ -1788,7 +1821,7 @@ export function createPlayer(options: PlayerOptions): Player {
     }
     recovery.goOn();
     const fileName = playingFileName(store.current.peek()!);
-    const atOldest = attemptOrigin === "back" && store.queueIndex.peek() <= 0;
+    const atOldest = attemptOrigin === "back" && queueStepTarget(-1) === null;
     const chosen = attemptOrigin === "library" || attemptOrigin === "reopened";
     if (failure === "unreadable" || chosen || skips >= SKIP_LIMIT || atOldest) {
       stopOn(mediaFailureMessage(attempt.mediaType, failure, fileName));
@@ -1800,6 +1833,8 @@ export function createPlayer(options: PlayerOptions): Player {
       stepQueue(-1);
     } else if (attemptOrigin === "inserted") {
       void pick("afterCurrent");
+    } else if (attemptOrigin === "picked") {
+      void pick();
     } else {
       advance();
     }
@@ -1954,7 +1989,7 @@ export function createPlayer(options: PlayerOptions): Player {
         play("inserted");
       } else {
         store.playItem(picked, "end");
-        play("forward");
+        play("picked");
       }
     } finally {
       store.loading.release("pick");
@@ -1973,7 +2008,7 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
-  /** Steps forward in the queue, or picks at its end, as autoplay, Next, and a skip forward do. */
+  /** Steps forward in the queue, or picks at its end, unless Repeat all wraps, as autoplay, Next, and a skip forward do. */
   function advance(): void {
     if (!stepQueue(1)) {
       void pick();
@@ -2031,11 +2066,8 @@ export function createPlayer(options: PlayerOptions): Player {
     syncVideo();
   });
 
-  store.on("autoplaySettingsChanged", () => {
-    followLoopChange();
-    syncVideo();
-    showPlayState();
-  });
+  store.on("autoplaySettingsChanged", followRepeatInEffect);
+  store.on("repeatChanged", followRepeatInEffect);
 
   return {
     playButton,
@@ -2181,7 +2213,8 @@ export function createPlayer(options: PlayerOptions): Player {
 
     previous() {
       userStarted();
-      // At the oldest entry, or before anything has played, Previous starts nothing, so a pick waiting still plays.
+      // At the oldest entry without Repeat all, or before anything has played, Previous starts nothing, so a pick waiting
+      // still plays.
       if (stepQueue(-1)) {
         userPlays += 1;
       }
@@ -2312,13 +2345,15 @@ export function createPlayer(options: PlayerOptions): Player {
       loadMedia(item, item.stream, attemptId, { paused: !place.playing });
     },
 
-    toggleLoop() {
-      setLoop(!store.loop.peek());
+    cycleRepeat() {
+      const states = store.repeatStates.peek();
+      const at = states.indexOf(store.repeatInEffect.peek());
+      store.setRepeat(states[(at + 1) % states.length]!);
     },
 
     toggleAutoplay() {
       store.setAutoplay(!store.autoplay.peek());
-      // A photo stays on screen: its timer starts over from its full time, or stops with Loop off too.
+      // A photo stays on screen: its timer starts over from its full time, or stops with Repeat one off too.
       if (photoShown()) {
         if (photoTimerRuns()) {
           handBackToUser();
@@ -2377,15 +2412,18 @@ export function createPlayer(options: PlayerOptions): Player {
       if (video) markAt(which, videoPosition());
     },
 
-    clearLoopMarks() {
-      if (!hasLoopMarks(marks)) return;
-      marks = NO_LOOP_MARKS;
-      syncVideo();
+    setLoop,
+
+    loopReason() {
+      if (store.current.peek()?.mediaType !== "video") return null;
+      if (mediaFailed.peek()) return LOOP_FAILED_REASON;
+      if (videoLengthUnknown()) return LOOP_LENGTH_UNKNOWN_REASON;
+      return seekableVideo() ? null : LOOP_LOADING_REASON;
     },
 
     dragLoopMark(which, seconds) {
       const video = seekableVideo();
-      if (!video || marks[which] === null) return;
+      if (!video || !marks) return;
       marksBeforeDrag ??= marks;
       marks = dragLoopMark(marks, which, seconds, video.duration);
       syncVideo();
@@ -2394,7 +2432,7 @@ export function createPlayer(options: PlayerOptions): Player {
     endLoopMarkDrag() {
       const before = marksBeforeDrag;
       marksBeforeDrag = null;
-      if (before && hasLoopMarks(marks) && (before.start !== marks.start || before.end !== marks.end)) followMarksChange();
+      if (before && marks && (before.start !== marks.start || before.end !== marks.end)) followMarksChange();
     },
 
     autoPause() {
@@ -2532,11 +2570,11 @@ export function createPlayer(options: PlayerOptions): Player {
       savePlace(true, { at: elements.video.duration });
       if (videoStarted) countPlay();
       // A stretch that starts mid-video and reaches the video's end starts over from its start, without loading again;
-      // the browser repeats one that is the whole video itself. While loop markers are set, the video's end, reached by
-      // playing or after a seek past the end marker, goes back to the start marker while Loop repeats the stretch.
+      // the browser repeats one that is the whole video itself. While the loop is on, the video's end, reached by playing
+      // or after a seek past the end marker, goes back to the start marker.
       const stretch = markedStretch();
-      if (stretching || (stretch && videoRepeats())) {
-        restartFromEnd(stretch ? stretch.from : stretchStart);
+      if (stretching || stretch) {
+        restartFromEnd(stretch ? stretch.start : stretchStart);
         return;
       }
       if (!autoplayGoesOn()) return;

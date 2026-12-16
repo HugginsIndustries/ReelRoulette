@@ -1044,7 +1044,8 @@ public static class LibraryCatalogStore
     /// and the size and write time, in ticks, of the file it was read from. Then it adds where each video was left (see
     /// <see cref="ResumePositionsSql"/>), none for every video, the playback history (see
     /// <see cref="PlaybackHistorySql"/>), empty, since plays counted before it have no time kept, and the playlists (see
-    /// <see cref="PlaylistTablesSql"/>), none.
+    /// <see cref="PlaylistTablesSql"/>), none. Last, the setting Loop stops autoplay becomes Repeat one stops autoplay
+    /// in each profile's settings and each Settings preset, keeping its value, so a profile still matches its preset.
     /// </summary>
     private static void UpgradeSchema14To15(SqliteConnection connection, SqliteTransaction transaction)
     {
@@ -1052,6 +1053,12 @@ public static class LibraryCatalogStore
         Execute(connection, transaction, ResumePositionsSql);
         Execute(connection, transaction, PlaybackHistorySql);
         Execute(connection, transaction, PlaylistTablesSql);
+        LibraryCatalogStoredValues.Revise(
+            connection,
+            transaction,
+            reviseFilter: null,
+            reviseRandomization: null,
+            LibraryCatalogStoredValues.RenamingKey("playback.loopStopsAutoplay", "playback.repeatOneStopsAutoplay"));
     }
 
     /// <summary>

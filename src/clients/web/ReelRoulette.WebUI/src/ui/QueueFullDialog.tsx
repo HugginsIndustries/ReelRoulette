@@ -5,8 +5,8 @@ import { Dialog } from "./Dialog";
 
 /**
  * The Queue is full dialog, which what would add to a full queue opens: it gives the queue's limit and how to keep
- * playing, its Settings opening the Playback settings, where Drop oldest files automatically is, and offers Clear queue
- * and Close. Close starts focused.
+ * playing, its Settings opening the Playback settings, where Drop oldest files automatically is, and offers Repeat all,
+ * Clear queue, and Close. Close starts focused.
  */
 export function QueueFullDialog() {
   const { queueFull } = useApp();
@@ -14,9 +14,20 @@ export function QueueFullDialog() {
 }
 
 function QueueFullDialogContent() {
-  const { queueFull, queueTab, panel, settings, store } = useApp();
+  const { queueFull, queueTab, panel, settings, store, player } = useApp();
   const titleId = useId();
   const close = useRef<HTMLButtonElement>(null);
+
+  /** Turns Repeat all on and plays the queue's first entry, which goes on playing when it's the one playing. */
+  function repeatAll(): void {
+    store.setRepeat("all");
+    // The first entry playing goes on, as a tap on the playing row leaves it.
+    const first = store.queue.peek()[0];
+    if (first && first.key !== queueTab.playingKey.peek()) {
+      player.playEntry(first.key);
+    }
+    queueFull.close();
+  }
 
   async function clearQueue(): Promise<void> {
     if (await queueTab.clearQueue()) {
@@ -43,6 +54,9 @@ function QueueFullDialogContent() {
           .
         </p>
         <div class="dialog-actions">
+          <button type="button" class="btn" onClick={repeatAll}>
+            Repeat all
+          </button>
           <button type="button" class="btn" onClick={() => void clearQueue()}>
             Clear queue
           </button>

@@ -230,12 +230,31 @@ export function clearEntries(queue: QueueState, playing: boolean): QueueState {
 
 /**
  * Where a step goes: with an entry playing, the entry before or after it, and with nothing playing, the entry after the
- * one last played forward, or that entry again back. Null past either end.
+ * one last played forward, or that entry again back. Past either end, null, or with `wraps`, as Repeat all has it, where
+ * `wrapTarget` says.
  */
-export function stepTarget(queue: QueueState, step: -1 | 1, playing: boolean): number | null {
+export function stepTarget(queue: QueueState, step: -1 | 1, playing: boolean, wraps: boolean): number | null {
   const target = playing ? queue.index + step : step > 0 ? queue.index + 1 : queue.index;
   if (playing && queue.index < 0) {
     return null;
   }
-  return target >= 0 && target < queue.entries.length ? target : null;
+  if (target >= 0 && target < queue.entries.length) {
+    return target;
+  }
+  return wraps ? wrapTarget(queue, step) : null;
+}
+
+/**
+ * Where Repeat all takes a step that `stepTarget` finds nothing for: forward to the queue's first entry, and back to its
+ * last once the queue has started, since a queue not started, as Stop leaves it, has nothing before its first entry.
+ * Null for an empty queue.
+ */
+export function wrapTarget(queue: QueueState, step: -1 | 1): number | null {
+  if (queue.entries.length === 0) {
+    return null;
+  }
+  if (step > 0) {
+    return 0;
+  }
+  return queue.index >= 0 ? queue.entries.length - 1 : null;
 }

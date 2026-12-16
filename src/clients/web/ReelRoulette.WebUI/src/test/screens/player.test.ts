@@ -3,11 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { statusLogLine } from "../../logging/relayLogLines";
 import { DOUBLE_TAP_MS } from "../../playback/mediaGestures";
+import { LOOP_FAILED_REASON, LOOP_LOADING_REASON } from "../../playback/player";
 import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
-import type { AppStore } from "../../state/appStore";
+import type { AppStore, PlaybackItem } from "../../state/appStore";
 import { RELOAD_PLACE_KEY } from "../../state/reloadPlace";
 import { DEFAULT_MENU_HOLD_MS } from "../../settings/settings";
+import { MENU_CHECKED_CLASS } from "../../ui/menuModel";
+import { LOOP_OFF_REASON } from "../../ui/Player";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
   API_BASE_URL,
@@ -237,6 +240,13 @@ function iconOf(name: string): string {
 
 function isLit(name: string): boolean {
   return button(name).classList.contains("active");
+}
+
+/** Presses Repeat until its tooltip names `state`. */
+async function repeatTo(state: "Repeat off" | "Repeat all" | "Repeat one"): Promise<void> {
+  for (let press = 0; press < 3 && button("Repeat").title !== state; press++) {
+    await click(button("Repeat"));
+  }
 }
 
 /** The lines the page relayed for `text`, a message or a state with no message, whatever was playing. */
@@ -1080,26 +1090,69 @@ describe("favorite and blacklist", () => {
   });
 });
 
-describe("loop and autoplay", () => {
-  it("Loop and Autoplay light their buttons, and Loop sets the video to loop", async () => {
-    const server = serverPicking(VIDEO_ITEM);
-    await mount(server);
+describe("Repeat and autoplay", () => {
+  /** The Repeat button's tooltip, icon, and whether it's lit, and whether the video loops. */
+  function repeatShown(): string {
+    return `${button("Repeat").title} ${iconOf("Repeat")} lit=${isLit("Repeat")} loop=${video().loop}`;
+  }
 
-    await click(button("Loop"));
-    await click(button("Autoplay"));
-    expect(isLit("Loop")).toBe(true);
-    expect(isLit("Autoplay")).toBe(true);
+  /** Queues the second video after what's queued, without playing it. */
+  function queueSecondVideo(store: AppStore): void {
+    store.addToQueue([{ item: { ...SECOND_VIDEO, mediaType: "video" } as PlaybackItem, thumbnailVersion: null }], "end");
+  }
 
+  it("Repeat steps through off, Repeat all, and Repeat one with two files queued, lit for both, with each state's icon and tooltip, Repeat one setting the video to loop, and Autoplay lights its button", async () => {
+    const { store } = await mountWithServices(serverPicking(VIDEO_ITEM));
     await click(emptyState());
-    expect(video().loop).toBe(true);
-    await click(button("Loop"));
-    expect(video().loop).toBe(false);
-    expect(isLit("Loop")).toBe(false);
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    queueSecondVideo(store);
+    await flush();
+    const shown = repeatShown;
+
+    const states = [shown()];
+    for (let press = 0; press < 3; press++) {
+      await click(button("Repeat"));
+      states.push(shown());
+    }
+    expect(states).toEqual([
+      "Repeat off repeat lit=false loop=false",
+      "Repeat all repeat lit=true loop=false",
+      "Repeat one repeat_one lit=true loop=true",
+      "Repeat off repeat lit=false loop=false"
+    ]);
+
+    await click(button("Autoplay"));
+    expect(isLit("Autoplay")).toBe(true);
     await click(button("Autoplay"));
     expect(isLit("Autoplay")).toBe(false);
   });
 
-  it("Autoplay plays the next item when a video ends, unless Loop is on", async () => {
+  it("Repeat steps between off and Repeat one with one file queued, both showing repeat_one, a kept Repeat all showing and acting as Repeat one, and all three states come back with a file added, as with none queued", async () => {
+    const { store } = await mountWithServices(serverPicking(VIDEO_ITEM));
+    await click(button("Repeat"));
+    expect(repeatShown()).toBe("Repeat all repeat lit=true loop=false");
+
+    await click(emptyState());
+    await waitFor(() => expect(video().src).toBe(VIDEO_URL));
+    expect([repeatShown(), store.repeat.value]).toEqual(["Repeat one repeat_one lit=true loop=true", "all"]);
+    const states = [];
+    for (let press = 0; press < 3; press++) {
+      await click(button("Repeat"));
+      states.push(repeatShown());
+    }
+    expect(states).toEqual(["Repeat off repeat_one lit=false loop=false", "Repeat one repeat_one lit=true loop=true", "Repeat off repeat_one lit=false loop=false"]);
+
+    store.setRepeat("all");
+    await flush();
+    expect(repeatShown()).toBe("Repeat one repeat_one lit=true loop=true");
+    queueSecondVideo(store);
+    await flush();
+    expect(repeatShown()).toBe("Repeat all repeat lit=true loop=false");
+    await click(button("Repeat"));
+    expect(repeatShown()).toBe("Repeat one repeat_one lit=true loop=true");
+  });
+
+  it("Autoplay plays the next item when a video ends, unless Repeat one is on", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     await mountAndPlay(server);
 
@@ -1113,7 +1166,7 @@ describe("loop and autoplay", () => {
     expect(randomPicks(server)).toBe(2);
     expect(video().src).toBe(SECOND_VIDEO_URL);
 
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     fireEvent.ended(video());
     await flush();
     expect(randomPicks(server)).toBe(2);
@@ -1134,7 +1187,7 @@ describe("loop and autoplay", () => {
     expect(photo().style.display).toBe("none");
   });
 
-  it("Loop repeats a photo after Advance after, keeping its image shown without loading it or counting a play again, and turning it off stops the timer", async () => {
+  it("Repeat one repeats a photo after Advance after, keeping its image shown without loading it or counting a play again, and turning it off stops the timer", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const server = serverPicking(PHOTO_ITEM);
     await mountAndPlay(server);
@@ -1155,7 +1208,7 @@ describe("loop and autoplay", () => {
         setSource.call(image, value);
       }
     });
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     for (let loop = 0; loop < 3; loop++) {
       await vi.advanceTimersByTimeAsync(10_000);
       expect([image.getAttribute("src"), image.style.display]).toEqual([PHOTO_URL, "block"]);
@@ -1165,7 +1218,7 @@ describe("loop and autoplay", () => {
     expect(randomPicks(server)).toBe(1);
     expect(indicatorState()).toBeNull();
 
-    await click(button("Loop"));
+    await repeatTo("Repeat off");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(playRecords(server)).toBe(1);
     expect(randomPicks(server)).toBe(1);
@@ -1208,14 +1261,14 @@ describe("loop and autoplay", () => {
     expect(video().src).toBe(SECOND_VIDEO_URL);
   });
 
-  it("in Timer mode, with Loop holding autoplay, repeats a stretch that starts where a seek lands, and shows the stretch", async () => {
+  it("in Timer mode, with Repeat one holding autoplay, repeats a stretch that starts where a seek lands, and shows the stretch", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     keepSetting("playback.autoplayMode", "timer");
     keepSetting("playback.advanceAfter", 10);
     const server = serverPicking(VIDEO_ITEM);
     await mount(server);
     await click(button("Autoplay"));
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     await click(emptyState());
     Object.defineProperty(video(), "duration", { configurable: true, value: 120 });
     fireEvent.loadedMetadata(video());
@@ -1236,7 +1289,7 @@ describe("loop and autoplay", () => {
     // A stretch that ends before the video's end window never plays into it, so its repeats count no play.
     expect(playRecords(server)).toBe(0);
 
-    await click(button("Loop"));
+    await repeatTo("Repeat off");
     expect(stretch.hidden).toBe(true);
   });
 
@@ -1247,7 +1300,7 @@ describe("loop and autoplay", () => {
     const server = serverPicking(VIDEO_ITEM);
     await mount(server);
     await click(button("Autoplay"));
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     await click(emptyState());
     Object.defineProperty(video(), "duration", { configurable: true, value: 120 });
     fireEvent.loadedMetadata(video());
@@ -2090,7 +2143,7 @@ describe("Auto-Pause", () => {
 });
 
 describe("scrub bar on a photo", () => {
-  it("stays in its place, and with Autoplay on and Loop off fills as the photo's timer runs", async () => {
+  it("stays in its place, and with Autoplay on and Repeat one off fills as the photo's timer runs", async () => {
     useFakeClock();
     const server = serverPicking(VIDEO_ITEM, PHOTO_ITEM);
     await mount(server);
@@ -2144,7 +2197,7 @@ describe("scrub bar on a photo", () => {
     expect(playRecords(server)).toBe(2);
   });
 
-  it("with Autoplay off or Loop on, disables Play and the bar with the time at 0:00 / 0:00; Loop keeps the time, Autoplay starts the full time, and off clears it", async () => {
+  it("with Autoplay off or Repeat one on, disables Play and the bar with the time at 0:00 / 0:00; Repeat one keeps the time, Autoplay starts the full time, and off clears it", async () => {
     useFakeClock();
     const server = serverPicking(PHOTO_ITEM, VIDEO_ITEM);
     await mountAndPlay(server);
@@ -2159,10 +2212,10 @@ describe("scrub bar on a photo", () => {
     await vi.advanceTimersByTimeAsync(5_100);
     expect(timeDisplay()).toBe("0:05 / 0:10");
 
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     expect(disabled()).toEqual([true, true, "0:00 / 0:00"]);
     expect(photoTimerBar().value).toBe("0");
-    await click(button("Loop"));
+    await repeatTo("Repeat off");
     expect(disabled()).toEqual([false, false, "0:05 / 0:10"]);
 
     await click(button("Autoplay"));
@@ -2445,7 +2498,7 @@ describe("the sliders' labels", () => {
 });
 
 describe("the scrub bar's loop markers", () => {
-  const MENU_AT_0_25 = ["start Set loop start at 0:25", "keyboard_tab Set loop end at 0:25", "close Clear loop markers"];
+  const MENU_AT_0_25 = ["start Set loop start at 0:25", "keyboard_tab Set loop end at 0:25", "close Turn off loop"];
 
   /**
    * Plays the first pick as a video 125 seconds long, with the scrub bar 216 px wide from the page's left edge, so the
@@ -2498,15 +2551,15 @@ describe("the scrub bar's loop markers", () => {
     await flush();
   }
 
-  it("a right-click on a video's scrub bar opens its menu at the time under the pointer, with Clear loop markers disabled while none is set", async () => {
+  it("a right-click on a video's scrub bar opens its menu at the time under the pointer, with Turn off loop disabled while the loop is off", async () => {
     await playOnPlacedBar();
 
     expect(rightClick(seekSlider(), 48, 10)).toBe(false);
     await flush();
     const menu = contextMenuShown()!;
     expect(menuIcons(menu)).toEqual(MENU_AT_0_25);
-    const clear = menuItemIn(menu, "Clear loop markers");
-    expect([clear.disabled, clear.title]).toEqual([true, "No loop markers to clear"]);
+    const turnOff = menuItemIn(menu, "Turn off loop");
+    expect([turnOff.disabled, turnOff.title]).toEqual([true, LOOP_OFF_REASON]);
   });
 
   it("a long press with a finger on a video's scrub bar opens its menu at the time where it began", async () => {
@@ -2516,7 +2569,7 @@ describe("the scrub bar's loop markers", () => {
     fireEvent.pointerDown(seekSlider(), { pointerType: "touch", pointerId: 1, isPrimary: true, button: 0, clientX: 108, clientY: 10 });
     await vi.advanceTimersByTimeAsync(500);
     await flush();
-    expect(menuIcons(contextMenuShown()!)).toEqual(["start Set loop start at 1:02", "keyboard_tab Set loop end at 1:02", "close Clear loop markers"]);
+    expect(menuIcons(contextMenuShown()!)).toEqual(["start Set loop start at 1:02", "keyboard_tab Set loop end at 1:02", "close Turn off loop"]);
   });
 
   it("opens no menu on a photo's scrub bar or with nothing playing", async () => {
@@ -2533,39 +2586,37 @@ describe("the scrub bar's loop markers", () => {
     expect(contextMenuShown()).toBeNull();
   });
 
-  it("set a marker from the menu, turning Loop on, show while set, and clear by the menu or as Loop turns off, and the video repeats between them", async () => {
+  it("set a marker from the menu, turning the loop on with both markers shown and Repeat as it was, and the video repeats between them until Turn off loop turns it off", async () => {
     await playOnPlacedBar();
-    expect([isLit("Loop"), markers()]).toEqual([false, []]);
+    await repeatTo("Repeat one");
+    expect([markers(), video().loop]).toEqual([[], true]);
 
     await setMarker("start", 48);
-    expect([isLit("Loop"), markers(), video().currentTime]).toEqual([true, ["Loop start"], 25]);
+    expect([button("Repeat").title, markers(), video().currentTime, video().loop]).toEqual(["Repeat one", ["Loop start", "Loop end"], 25, false]);
+    expect(screen.getByTitle("Loop end").style.getPropertyValue("--at")).toBe("1");
     await setMarker("end", 168);
-    expect(markers()).toEqual(["Loop start", "Loop end"]);
+    expect(screen.getByTitle("Loop end").style.getPropertyValue("--at")).toBe(String(100 / 125));
     video().currentTime = 100.2;
     fireEvent.timeUpdate(video());
     expect(video().currentTime).toBe(25);
 
     const menu = await openBarMenu(48);
-    expect(menuItemIn(menu, "Clear loop markers").disabled).toBe(false);
-    await click(menuItemIn(menu, "Clear loop markers"));
-    expect([isLit("Loop"), markers()]).toEqual([true, []]);
-
-    await setMarker("end", 168);
-    await click(button("Loop"));
-    expect([isLit("Loop"), markers()]).toEqual([false, []]);
+    expect(menuItemIn(menu, "Turn off loop").disabled).toBe(false);
+    await click(menuItemIn(menu, "Turn off loop"));
+    expect([button("Repeat").title, markers(), video().loop]).toEqual(["Repeat one", [], true]);
   });
 
-  it("start another item, and the same item played again, without markers", async () => {
+  it("start another item, and the same item played again, without the loop", async () => {
     await playOnPlacedBar(serverPicking(VIDEO_ITEM, VIDEO_ITEM, SECOND_VIDEO));
     await setMarker("start", 48);
-    expect(markers()).toEqual(["Loop start"]);
+    expect(markers()).toEqual(["Loop start", "Loop end"]);
 
     await click(button("Next"));
     expect([video().src, markers()]).toEqual([VIDEO_URL, []]);
     await setMarker("end", 168);
-    expect(markers()).toEqual(["Loop end"]);
+    expect(markers()).toEqual(["Loop start", "Loop end"]);
     await click(button("Next"));
-    expect([video().src, markers(), isLit("Loop")]).toEqual([SECOND_VIDEO_URL, [], true]);
+    expect([video().src, markers(), button("Repeat").title]).toEqual([SECOND_VIDEO_URL, [], "Repeat off"]);
   });
 
   it("drag a marker with a mouse up to a second from the other, leaving the video where it is until it's let go, and keep the controls shown meanwhile", async () => {
@@ -2653,7 +2704,7 @@ describe("the scrub bar's loop markers", () => {
     fireEvent.keyDown(document.body, { key: "i" });
     fireEvent.keyUp(document.body, { key: "i" });
     await flush();
-    expect([markers(), isLit("Loop")]).toEqual([[], false]);
+    expect(markers()).toEqual([]);
   });
 
   it("a long press on a marker opens no menu, and a right-click there opens the scrub bar's", async () => {
@@ -2834,10 +2885,10 @@ describe("Hide player controls", () => {
     await mountAndPlay(serverPicking(VIDEO_ITEM));
     moveMouse();
     await pass(2000);
-    fireEvent.pointerDown(button("Loop"), { pointerType: "touch" });
-    fireEvent.pointerUp(button("Loop"), { pointerType: "touch" });
-    await click(button("Loop"));
-    expect(document.activeElement).not.toBe(button("Loop"));
+    fireEvent.pointerDown(button("Repeat"), { pointerType: "touch" });
+    fireEvent.pointerUp(button("Repeat"), { pointerType: "touch" });
+    await click(button("Repeat"));
+    expect(document.activeElement).not.toBe(button("Repeat"));
     await pass(2900);
     expect(controlsShown()).toBe(true);
     await pass(100);
@@ -2863,14 +2914,14 @@ describe("Hide player controls", () => {
     expect(controlsShown()).toBe(false);
 
     moveMouse("pen");
-    fireEvent.pointerOver(button("Loop"), { pointerType: "pen" });
+    fireEvent.pointerOver(button("Repeat"), { pointerType: "pen" });
     await pass(10000);
     expect(controlsShown()).toBe(true);
-    fireEvent.pointerOut(button("Loop"), { pointerType: "pen", relatedTarget: video() });
+    fireEvent.pointerOut(button("Repeat"), { pointerType: "pen", relatedTarget: video() });
     await untilHidden();
 
     await swipe(video(), { x: 100, y: 100 }, { x: 102, y: 101 });
-    fireEvent.pointerOver(button("Loop"), { pointerType: "touch" });
+    fireEvent.pointerOver(button("Repeat"), { pointerType: "touch" });
     await untilHidden();
   });
 
@@ -3025,7 +3076,7 @@ describe("controls and gestures, with Hide player controls on On click/tap", () 
     await click(video());
     expect(controlsShown()).toBe(true);
 
-    await click(button("Loop"));
+    await click(button("Repeat"));
     await click(document.getElementById("overlay-controls") as HTMLElement);
     await click(seekSlider());
     expect(controlsShown()).toBe(true);
@@ -3088,8 +3139,8 @@ describe("controls and gestures, with Hide player controls on On click/tap", () 
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO);
     await mountAndPlay(server);
 
-    await swipe(button("Loop"), { x: 300, y: 100 }, { x: 100, y: 100 });
-    await swipe(button("Loop"), { x: 100, y: 100 }, { x: 101, y: 100 });
+    await swipe(button("Repeat"), { x: 300, y: 100 }, { x: 100, y: 100 });
+    await swipe(button("Repeat"), { x: 100, y: 100 }, { x: 101, y: 100 });
     expect(randomPicks(server)).toBe(1);
     expect(video().src).toBe(VIDEO_URL);
     expect(controlsShown()).toBe(true);
@@ -3184,7 +3235,7 @@ describe("double-tap seeking and the seek indicator", () => {
     keepSetting("playback.advanceAfter", 10);
     await mount(serverPicking(VIDEO_ITEM));
     await click(button("Autoplay"));
-    await click(button("Loop"));
+    await repeatTo("Repeat one");
     await click(emptyState());
     await loadVideo(120);
     const stretchFrom = () => Number(document.getElementById("seek-loop")!.style.getPropertyValue("--loop-from"));
@@ -3653,7 +3704,7 @@ describe("page structure", () => {
     await click(button("Fullscreen"));
     await click(button("Fullscreen"));
     await click(button("Mute"));
-    await click(button("Loop"));
+    await click(button("Repeat"));
     await openPanel("Library");
     await closePanel();
 
@@ -3668,7 +3719,7 @@ describe("page structure", () => {
     await mountAndPlay(server);
 
     await click(button("Mute"));
-    await click(button("Loop"));
+    await click(button("Repeat"));
     await click(button("Autoplay"));
     await click(button("Favorite"));
     await click(button("Fullscreen"));
@@ -3679,8 +3730,8 @@ describe("page structure", () => {
       "rr_clientId",
       "rr_device.notifications.recent",
       "rr_device.player.autoplay",
-      "rr_device.player.loop",
       "rr_device.player.muted",
+      "rr_device.player.repeat",
       // The first profile list keeps the default profile as the device's active one.
       "rr_device.profiles.active"
     ]);
@@ -4091,11 +4142,11 @@ describe("the player's rating", () => {
     const { server } = await playRated(VIDEO_ITEM);
 
     await pressStar();
-    fireEvent.pointerDown(button("Loop"), { pointerType: "mouse", button: 0 });
+    fireEvent.pointerDown(button("Repeat"), { pointerType: "mouse", button: 0 });
     await flush();
     expect(ratingPopover().hidden).toBe(true);
-    await click(button("Loop"));
-    expect(isLit("Loop")).toBe(true);
+    await click(button("Repeat"));
+    expect(isLit("Repeat")).toBe(true);
 
     // A tap on the player beside the stars.
     await pressStar();
@@ -4321,6 +4372,7 @@ describe("the player's menu", () => {
   const OTHER_ROW_ID = "item-other";
   const PLAYING_ITEM_ACTIONS = new Set([
     "Stop",
+    "Loop",
     "Add to favorites",
     "Add to blacklist",
     "Rate…",
@@ -4335,7 +4387,7 @@ describe("the player's menu", () => {
   ]);
 
   /** An item the player plays as the library's query and `POST /api/library/item` give it, with playback stats. */
-  function libraryRow(item: typeof VIDEO_ITEM, overrides: Record<string, unknown> = {}) {
+  function libraryRow(item: typeof VIDEO_ITEM | typeof PHOTO_ITEM, overrides: Record<string, unknown> = {}) {
     return {
       id: item.itemId,
       sourceId: "source-1",
@@ -4456,10 +4508,54 @@ describe("the player's menu", () => {
     expect(menu).not.toBeNull();
     expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 120, top: 140 });
     expect(menuLabels(menu)).toEqual(PLAYING_ITEM_ACTIONS);
-    expect([...menu.querySelectorAll("button")].every((item) => !item.disabled)).toBe(true);
+    // Only Loop waits, for the video's length.
+    expect([...menu.querySelectorAll("button")].filter((item) => item.disabled)).toEqual([menuItemIn(menu, "Loop")]);
     expect(mediaArea().classList.contains("is-menu-target")).toBe(false);
     // The playing item isn't a loaded tile, so the menu read it whole.
     expect(itemReads(server)).toEqual(["item-video"]);
+  });
+
+  it("offers Loop on a video, which turns the loop on with its markers at the video's start and end and shows its check, and off, leaving Repeat as it is", async () => {
+    const server = menuServer();
+    await mountAndPlay(server);
+    await loadVideo(120);
+    await repeatTo("Repeat one");
+    video().currentTime = 60;
+    const markerPlaces = () => screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => `${marker.title} ${marker.style.getPropertyValue("--at")}`);
+
+    let loop = menuItemIn(await openMenu(), "Loop");
+    expect([loop.disabled, loop.classList.contains(MENU_CHECKED_CLASS)]).toEqual([false, false]);
+    await click(loop);
+    expect([markerPlaces(), button("Repeat").title, video().currentTime, video().loop]).toEqual([["Loop start 0", "Loop end 1"], "Repeat one", 60, true]);
+
+    loop = menuItemIn(await openMenu(), "Loop");
+    expect(loop.classList.contains(MENU_CHECKED_CLASS)).toBe(true);
+    await click(loop);
+    // Repeat one repeats the whole video again once the loop is off.
+    expect([markerPlaces(), button("Repeat").title, video().loop]).toEqual([[], "Repeat one", true]);
+    expect(menuItemIn(await openMenu(), "Loop").classList.contains(MENU_CHECKED_CLASS)).toBe(false);
+  });
+
+  it("disables Loop with its reason while the video's length isn't known or it failed, and offers none on a photo", async () => {
+    const server = menuServer();
+    server.on("GET", "/api/media/item-video", () => json({ error: "Media can't be read" }, 503));
+    await mountAndPlay(server);
+    const loading = menuItemIn(await openMenu(), "Loop");
+    expect([loading.disabled, loading.title]).toEqual([true, LOOP_LOADING_REASON]);
+    await click(loading);
+    expect(screen.queryAllByTitle(/^Loop (start|end)$/)).toEqual([]);
+
+    await loadVideo(120);
+    await failVideoAndItsFreshSession();
+    await click(screen.getByRole("button", { name: "OK" }));
+    const failed = menuItemIn(await openMenu(), "Loop");
+    expect([failed.disabled, failed.title]).toEqual([true, LOOP_FAILED_REASON]);
+
+    resetPage();
+    const photoServer = serverPicking(PHOTO_ITEM);
+    photoServer.on("POST", "/api/library/item", () => json(libraryRow(PHOTO_ITEM, { mediaType: 1 })));
+    await mountAndPlay(photoServer);
+    expect(menuLabels(await openMenu(photo())).has("Loop")).toBe(false);
   });
 
   it("offers Remove from favorites or Remove from the blacklist while the playing item is one, as the player's buttons do", async () => {
@@ -4490,7 +4586,7 @@ describe("the player's menu", () => {
     expect(ratingPopover().hidden).toBe(false);
     expect(mediaArea().contains(ratingPopover())).toBe(true);
     // The stars first, since a press elsewhere closes them.
-    for (const target of [popoverStars(), button("Loop"), ratingButton(), seekRow()]) {
+    for (const target of [popoverStars(), button("Repeat"), ratingButton(), seekRow()]) {
       rightClick(target);
       await flush();
       expect(contextMenuShown()).toBeNull();
@@ -4953,7 +5049,7 @@ describe("Stop", () => {
     return screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => marker.title);
   }
 
-  it("puts the player back to Tap to play…, with no item, loop markers, or Loading…, keeping the queue but not its place, counting no play, and Next then plays its first entry", async () => {
+  it("puts the player back to Tap to play…, with no item, loop, or Loading…, keeping the queue but not its place, counting no play, and Next then plays its first entry", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
@@ -4966,7 +5062,7 @@ describe("Stop", () => {
     fireEvent.keyDown(document.body, { key: "i" });
     fireEvent.keyUp(document.body, { key: "i" });
     await flush();
-    expect(loopMarkers()).toEqual(["Loop start"]);
+    expect(loopMarkers()).toEqual(["Loop start", "Loop end"]);
     const counted = playRecords(server);
 
     await stopFromMenu();

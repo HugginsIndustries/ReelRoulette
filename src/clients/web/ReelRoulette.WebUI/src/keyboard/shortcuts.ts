@@ -28,7 +28,7 @@ export type ShortcutAction =
   | "frameForward"
   | "loopStart"
   | "loopEnd"
-  | "clearLoop"
+  | "loopOff"
   | "volumeDown"
   | "volumeUp"
   | "tags"
@@ -130,13 +130,13 @@ export const SHORTCUT_LINES: readonly ShortcutLine[] = [
   {
     keys: ["I", "O"],
     join: "/",
-    text: "Set the loop's start or end marker where the video is, turning Loop on",
+    text: "Set the loop's start or end marker where the video is, turning the loop on",
     bindings: [
       { key: "i", action: "loopStart" },
       { key: "o", action: "loopEnd" }
     ]
   },
-  { keys: ["X"], text: "Clear the loop markers", bindings: [{ key: "x", action: "clearLoop" }] },
+  { keys: ["X"], text: "Turn off the loop", bindings: [{ key: "x", action: "loopOff" }] },
   {
     keys: ["[", "]"],
     join: "/",
@@ -238,7 +238,7 @@ export function shortcutFor(press: KeyPress): ShortcutAction | null {
 export interface ShortcutServices {
   player: Pick<
     Player,
-    "playOrPause" | "seekBy" | "stepFrame" | "setLoopMarkHere" | "clearLoopMarks" | "previous" | "next" | "pickRandom" | "toggleFavorite" | "toggleBlacklist" | "toggleAutoplay"
+    "playOrPause" | "seekBy" | "stepFrame" | "setLoopMarkHere" | "setLoop" | "previous" | "next" | "pickRandom" | "toggleFavorite" | "toggleBlacklist" | "toggleAutoplay"
   >;
   audio: Pick<AudioStage, "toggleMute" | "stepVolume" | "volumeShown">;
   panel: Pick<PanelHost, "showTab" | "toggleTab" | "toggleAll">;
@@ -287,13 +287,13 @@ export function runShortcut(action: ShortcutAction, services: ShortcutServices):
       return player.stepFrame(-1);
     case "frameForward":
       return player.stepFrame(1);
-    // The player sets and clears the loop markers only on a video whose length is known.
+    // The player sets the loop's markers only on a video whose length is known, and turns off only a loop that's on.
     case "loopStart":
       return player.setLoopMarkHere("start");
     case "loopEnd":
       return player.setLoopMarkHere("end");
-    case "clearLoop":
-      return player.clearLoopMarks();
+    case "loopOff":
+      return player.setLoop(false);
     // The volume can't change where its slider hides, as for the scroll wheel.
     case "volumeDown":
     case "volumeUp":

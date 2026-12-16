@@ -23,8 +23,9 @@ export const NOTHING_PLAYING_REASON = "Nothing playing";
  */
 export interface PlayingItemMenus {
   /**
-   * The player's picture's menu, at `point`, once the playing item's playback stats are known: Stop; Add to or Remove from
-   * favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
+   * The player's picture's menu, at `point`, once the playing item's playback stats are known: Stop, and on a video Loop,
+   * which shows a check while the loop is on and turns it on or off, disabled with its reason while it can't; Add to or
+   * Remove from favorites and the blacklist, as the player's buttons do; Rate…, which opens the player's stars, Edit tags…, which
    * shows the Tags tab on the item, Edit metadata…, which shows Current file in the Info tab ready to edit, once the
    * item's read worked, Show info, Fetch from TMDB, while the item is in a source of movies or that can't be told, and
    * Clear playback stats…, disabled with its reason while the item has none to clear;
@@ -52,7 +53,7 @@ export interface PlayingItemMenus {
 
 export interface PlayingItemMenusOptions {
   store: Pick<AppStore, "current" | "playingItemId">;
-  player: Pick<Player, "favorite" | "blacklisted" | "toggleFavorite" | "toggleBlacklist">;
+  player: Pick<Player, "favorite" | "blacklisted" | "toggleFavorite" | "toggleBlacklist" | "loopMarks" | "setLoop" | "loopReason">;
   playerRating: Pick<PlayerRating, "openPopover">;
   playerControls: Pick<PlayerControls, "hold">;
   panel: Pick<PanelHost, "showTab">;
@@ -119,6 +120,15 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     return { label: action.label, icon: action.icon, onPick: () => void toggle() };
   }
 
+  /** Loop, on a video: turns the loop on, with its markers at the video's start and end, or off, as its check shows. */
+  function loopItems(item: PlayingItem): MenuItem[] {
+    if (item.mediaType !== "video") {
+      return [];
+    }
+    const on = player.loopMarks.peek() !== null;
+    return [{ label: "Loop", icon: "loop", checked: on, onPick: () => player.setLoop(!on), disabledReason: player.loopReason() }];
+  }
+
   /**
    * The player's menu's groups for `item`, whose playback stats and source `known` gives, or none when its read failed,
    * with `movieSources`, the enabled sources of movies, or null when they couldn't be read.
@@ -128,7 +138,7 @@ export function createPlayingItemMenus(options: PlayingItemMenusOptions): Playin
     const { bulk } = library;
     const summary = known && summarizeLoaded([known.id], [known], movieSources);
     return [
-      [stop],
+      [stop, ...loopItems(item)],
       [
         flagItem("favorite", player.favorite.peek(), player.toggleFavorite),
         flagItem("blacklist", player.blacklisted.peek(), player.toggleBlacklist)

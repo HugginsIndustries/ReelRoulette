@@ -172,7 +172,7 @@ reel.example.com {
 - **The player** fills the rest. Before anything plays, tap it to play something at random.
   - The bell at its top left lists notifications. With tabs in a left panel, that panel's button, a rectangle with a bar on its left side, sits beside it.
   - At its top right are the right panel's button, a rectangle with a bar on its right side, while tabs are on the right, then the star for rating, the heart for favorites, and the thumbs-down for the blacklist.
-  - Its controls along the bottom are Previous, Play/Pause, Next, Random, Loop, Autoplay, Fullscreen, the time bar, Mute, and volume.
+  - Its controls along the bottom are Previous, Play/Pause, Next, Random, Repeat, Autoplay, Fullscreen, the time bar, Mute, and volume.
   - The controls hide after 3 seconds without activity, and come back when you tap the player or move the mouse over it. **Hide player controls** in Settings changes this.
   - Messages such as **Reconnecting…** or a library refresh's progress show at its top.
   - When ReelRoulette has been updated, the page reloads itself to load the new version, bringing back what was playing. While a reload would lose something, such as changes you haven't applied, an open dialog, or a save on its way, **ReelRoulette updated · Tap to reload** appears there instead, and the page reloads as soon as nothing would be lost. Tap it to reload at once.
@@ -215,8 +215,13 @@ reel.example.com {
 - **Autoplay** moves on to the next item by itself.
   - **Autoplay mode** in Settings chooses between **Normal**, where photos advance after the timer and videos play to the end, and **Timer**, where every item advances after the timer.
   - **Advance after** sets the timer, 10 seconds at first, and how long a photo shows before it counts as played.
-- **Loop** repeats what's playing. With **Loop stops autoplay** on, as it is at first, a looping item never advances.
-  - To repeat just part of a video, right-click or long-press the time bar and choose **Set loop start at** and **Set loop end at**, or press **I** and **O** while it plays. Drag a marker to move it, and choose **Clear loop markers**, or press **X**, to remove them.
+- **Repeat** steps through off, **Repeat all**, and **Repeat one**, each device keeping its own.
+  - **Repeat all** plays the queue over again: past its last file, autoplay and **Next** go back to its first, and **Previous** at its first file goes to its last. **Random** and **R** still pick at random.
+  - With just one file in the queue, Repeat all repeats that file as Repeat one does, and the button switches between off and Repeat one.
+  - **Repeat one** repeats what's playing. With **Repeat one stops autoplay** on, as it is at first, an item on Repeat one never advances.
+- **Loop** repeats part of a video. Right-click or long-press the video and choose **Loop**, then drag the markers on the time bar to where the part starts and ends.
+  - You can also right-click or long-press the time bar and choose **Set loop start at** or **Set loop end at**, or press **I** or **O** while it plays.
+  - Choose **Loop** again, or **Turn off loop** on the time bar, or press **X**, to turn it off. Playing another file turns it off too.
 - **Fullscreen** fills the screen with the player.
 - **Ambient mode**, on at first, fills the black space around the picture with a soft glow of its colors.
 - **Enhanced audio**, on at first, processes the sound in ReelRoulette:
@@ -366,7 +371,7 @@ reel.example.com {
 ### Settings and notifications
 
 - The **Settings** tab holds the current profile's settings. Changes show at once, and **Apply** keeps them.
-  - **Playback:** Autoplay mode, Advance after, Loop stops autoplay, Seek step, and Play behavior.
+  - **Playback:** Autoplay mode, Advance after, Repeat one stops autoplay, Seek step, and Play behavior.
   - **Audio:** Volume step, Enhanced audio, Loudness normalization, and Compression.
   - **Player controls:** whether the controls hide after a few seconds, hide and show with a tap, or never hide.
   - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, movie posters on tiles, and seconds in times.
@@ -397,8 +402,8 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
 | A | Autoplay on or off |
 | M | Mute |
 | , / . | One frame back or forward, while a video is paused |
-| I / O | Set the loop's start or end where the video is, turning Loop on |
-| X | Clear the loop markers |
+| I / O | Set the loop's start or end where the video is, turning the loop on |
+| X | Turn off the loop |
 | [ / ] | Volume down or up |
 | T | Tags |
 | S | Settings |

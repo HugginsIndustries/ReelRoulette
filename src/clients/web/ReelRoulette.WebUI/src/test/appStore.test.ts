@@ -49,7 +49,7 @@ function setup(options: Partial<AppStoreOptions> & { saved?: Record<string, stri
 describe("createAppStore", () => {
   it("has the defaults until it enters a profile, then the profile's Advance after, autoplay settings, Play behavior, and random pick options, reading each one it can't use as its default", () => {
     const store = setup().store;
-    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.loopStopsAutoplay.value, store.playBehavior.value]).toEqual([10, "normal", true, "insert"]);
+    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.repeatOneStopsAutoplay.value, store.playBehavior.value]).toEqual([10, "normal", true, "insert"]);
     expect(store.randomOptions.value).toEqual(DEFAULT_RANDOM_OPTIONS);
     expect(store.randomCycle.value).toBeNull();
     expect(store.presetMenu.value).toEqual({ entries: [{ label: "Loading…", value: "" }], selectedValue: "", message: true });
@@ -57,22 +57,22 @@ describe("createAppStore", () => {
     const settings = {
       "playback.advanceAfter": 3600,
       "playback.autoplayMode": "timer",
-      "playback.loopStopsAutoplay": false,
+      "playback.repeatOneStopsAutoplay": false,
       "playback.playBehavior": "jump"
     };
     const randomization = { shuffle: false, rememberPlaysForDays: null, favorHigherRated: true };
     enterProfile(store, [MAIN], MAIN, profileState({ settings, randomization }));
-    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.loopStopsAutoplay.value, store.playBehavior.value]).toEqual([3600, "timer", false, "jump"]);
+    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.repeatOneStopsAutoplay.value, store.playBehavior.value]).toEqual([3600, "timer", false, "jump"]);
     expect(store.randomOptions.value).toEqual({ ...DEFAULT_RANDOM_OPTIONS, ...randomization });
 
     const unusable = {
       "playback.advanceAfter": 3601,
       "playback.autoplayMode": "keep",
-      "playback.loopStopsAutoplay": "no",
+      "playback.repeatOneStopsAutoplay": "no",
       "playback.playBehavior": "after"
     };
     enterProfile(store, [MAIN], MAIN, profileState({ settings: unusable, randomization: { shuffle: "SpreadMode" } }));
-    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.loopStopsAutoplay.value, store.playBehavior.value]).toEqual([10, "normal", true, "insert"]);
+    expect([store.advanceAfterSeconds.value, store.autoplayMode.value, store.repeatOneStopsAutoplay.value, store.playBehavior.value]).toEqual([10, "normal", true, "insert"]);
     expect(store.randomOptions.value).toEqual(DEFAULT_RANDOM_OPTIONS);
   });
 
@@ -95,15 +95,15 @@ describe("createAppStore", () => {
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the autoplay mode and Loop stops autoplay in the profile, and tells listeners", () => {
+  it("keeps the autoplay mode and Repeat one stops autoplay in the profile, and tells listeners", () => {
     const { store, kept } = setup();
     const changed = vi.fn();
     store.on("autoplaySettingsChanged", changed);
 
     store.setAutoplayMode("timer");
-    store.setLoopStopsAutoplay(false);
-    expect([store.autoplayMode.value, store.loopStopsAutoplay.value]).toEqual(["timer", false]);
-    expect(kept.settings).toEqual({ "playback.autoplayMode": "timer", "playback.loopStopsAutoplay": false });
+    store.setRepeatOneStopsAutoplay(false);
+    expect([store.autoplayMode.value, store.repeatOneStopsAutoplay.value]).toEqual(["timer", false]);
+    expect(kept.settings).toEqual({ "playback.autoplayMode": "timer", "playback.repeatOneStopsAutoplay": false });
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
@@ -160,22 +160,28 @@ describe("createAppStore", () => {
     expect([store.profileReady.value, store.recordsPlays.value]).toEqual([false, false]);
   });
 
-  it("starts Loop and Autoplay as kept on this device, off by default, and keeps each change", () => {
+  it("starts Repeat and Autoplay as kept on this device, off by default, and keeps each change", () => {
     const fresh = setup();
-    expect(fresh.store.loop.value).toBe(false);
+    expect(fresh.store.repeat.value).toBe("off");
     expect(fresh.store.autoplay.value).toBe(false);
 
-    fresh.store.setLoop(true);
+    fresh.store.setRepeat("all");
     fresh.store.setAutoplay(true);
-    expect(fresh.storage.values.get("rr_device.player.loop")).toBe("true");
+    expect(fresh.storage.values.get("rr_device.player.repeat")).toBe('"all"');
     expect(fresh.storage.values.get("rr_device.player.autoplay")).toBe("true");
 
-    const kept = setup({ saved: Object.fromEntries(fresh.storage.values) }).store;
-    expect(kept.loop.value).toBe(true);
-    expect(kept.autoplay.value).toBe(true);
+    const kept = setup({ saved: Object.fromEntries(fresh.storage.values) });
+    expect(kept.store.repeat.value).toBe("all");
+    expect(kept.store.autoplay.value).toBe(true);
 
-    kept.setLoop(false);
-    expect(kept.loop.value).toBe(false);
+    kept.store.setRepeat("one");
+    expect(setup({ saved: Object.fromEntries(kept.storage.values) }).store.repeat.value).toBe("one");
+    kept.store.setRepeat("off");
+    expect(setup({ saved: Object.fromEntries(kept.storage.values) }).store.repeat.value).toBe("off");
+  });
+
+  it("starts Repeat off when this device keeps something it doesn't take", () => {
+    expect(setup({ saved: { "rr_device.player.repeat": '"twice"' } }).store.repeat.value).toBe("off");
   });
 
   it("relays a message's text with the playing state, and relays a repeat once a second", () => {
@@ -523,6 +529,22 @@ describe("the queue", () => {
 
     store.moveInQueue([key("e"), key("b")], 1);
     expect([queuedIds(store), store.queueIndex.value]).toEqual([["c", "b", "e"], 0]);
+  });
+
+  it("acts on Repeat all as Repeat one with exactly one file queued, keeping it as kept and stepping past neither end, and keeps all three Repeats with none queued or two", () => {
+    const { store } = setup();
+    store.setRepeat("all");
+    expect([store.repeatStates.value, store.repeatInEffect.value]).toEqual([["off", "all", "one"], "all"]);
+
+    store.playItem(item("a"), "end");
+    expect([store.repeat.value, store.repeatStates.value, store.repeatInEffect.value]).toEqual(["all", ["off", "one"], "one"]);
+    expect([store.stepQueue(1), store.stepQueue(-1)]).toEqual([false, false]);
+
+    store.addToQueue([queued("b")], "end");
+    expect([store.repeatStates.value, store.repeatInEffect.value]).toEqual([["off", "all", "one"], "all"]);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.current.value?.itemId).toBe("a");
   });
 
   it("clears every entry but the playing one, or every entry with nothing playing", () => {
