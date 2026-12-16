@@ -4,9 +4,9 @@ The release pass: automated checks, a short smoke test, checks for this release'
 
 ## Test Run Metadata
 
-- Test date/time: 2026-12-09 02:36:25
+- Test date/time: 2026-12-16 01:13:01
 - Tester: Christian Huggins
-- Release version: v0.16.0
+- Release version: v0.17.0
 - Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale)
 
 ---
@@ -26,7 +26,7 @@ An agent runs these and ticks them.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
-- [x] Docs review: the changelog section being released follows the style note at the top of `CHANGELOG.md`, and the `RELEASE-NOTES.md` entry follows its style guide.
+- [x] Docs review: the changelog section being released follows the tracker skill's changelog style, and the `RELEASE-NOTES.md` entry follows the release skill's format and style.
 - [x] Docs review: this checklist matches current features and workflows.
 
 ## Smoke
@@ -34,9 +34,13 @@ An agent runs these and ticks them.
 A quick pass over the basics no automated test covers end to end.
 
 - [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
+  - Covered: in normal use (the developer, 2026-12-16).
 - [x] The WebUI loads, browses the library, and plays a video on a phone.
+  - Covered: in normal use (the developer, 2026-12-16).
 - [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+  - Covered: in normal use (the developer, 2026-12-16).
 - [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
+  - Covered: in normal use (the developer, 2026-12-16).
 
 ## Release Specific
 
@@ -46,40 +50,44 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
+- [ ] The final build upgrades a fresh copy of the developer's live catalog from schema 14 to 15, keeping every item, tag, preset, and play count, and each profile's Repeat one stops autoplay choice, after writing its `library.db.backup.*.before-upgrade` backup at schema 14.
+  - Pending: it needs the final build, which Part 2 sets.
+
 ### Manual checks
 
-These need a person, real devices, or the Windows VM.
+These need a person or real devices.
 
 - [ ] Play and seek a video during the first refresh after installing, and it plays as usual.
 - [ ] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
-- [ ] In the Windows VM, a video that needs a transcode plays.
-- [ ] A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
+- [x] A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
+  - Covered: in normal use (the developer, 2026-12-16).
 - [ ] On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
-- [ ] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
-- [ ] In the Windows VM, skipping back and forth between two converted videos plays each.
-- [ ] With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
-- [ ] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
-- [ ] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two rows, while a quick swipe still scrolls the Library.
+- [x] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
+  - Covered: in normal use (the developer, 2026-12-16).
+- [ ] Two devices playing converted videos at once both play smoothly.
+- [x] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
+  - Covered: in normal use (the developer, 2026-12-16).
+- [x] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two rows, while a quick swipe still scrolls the Library.
+  - Covered: in normal use (the developer, 2026-12-16).
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux and Windows; on Linux, menu entries still launch the updated AppImage.
-  - Skipped: Windows, since the developer dropped the Windows 11 VM from this release's pass. Linux passed.
+- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version {VERSION}`, and `.version` matches the release's tag.
-- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [x] `RELEASE-NOTES.md` has the new release entry, it follows the style guide at the top of that file, and its Verification section is filled in from this pass.
+- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
+- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
 
-After committing the release, before tagging:
+After the squash merge:
 
-- CI passes on that commit, on both Linux and Windows.
+- CI passes on the merge commit, on both Linux and Windows.
 
-After tagging, keep an eye on:
+After publishing the release, keep an eye on:
 
 - `release.yml` finishing on Windows and Linux for the server.
 - The GitHub release having only `Setup.exe` and `.AppImage`, plus source archives.
@@ -88,7 +96,7 @@ After tagging, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [x] PASS
+  - [ ] PASS
   - [ ] FAIL
-- [x] All failures and skipped checks documented.
-- [x] Ready to tag.
+- [ ] All failures and skipped checks documented.
+- [ ] Ready to publish.

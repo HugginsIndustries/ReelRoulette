@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### Chore: Prepare the v0.17.0 release, Play On, for its testing pass
+
+- v0.17.0 is named Play On ("1 - a"), its changelog condensed from about 2,000 words to about 1,100 at the developer's note ("some bullets that don't belong in the changelog and some with way too much detail"), and its release notes drafted; the developer's review reworded the Enhanced audio and queue limit lines ("the rest looks fine.").
+- The changelog drops its Library upgrade bullet, since the developer asked whether it "actually changed or just saying the library will upgrade which only belongs in release notes" ("Drop it, 1a"), and the tracker skill now keeps a release's upgrade in the release notes' Notes.
+- Review found the reload-onto-update and reload-place features can't work for this update, since pages left open run v0.16.0's code, which saves no place and plays through a route this version removes; the records say they start with the next update, and the notes ask users to reload open pages once.
+- Windows takes no manual checks from now on, recorded in `CLAUDE.md` (the developer's: "i'm generally not going to be doing VM checks for windows going forward. windows support is best-effort only."), so the checklist drops its two VM checks and the in-app update's Windows half.
+- The developer had already covered the smoke checks and four manual checks in normal use ("3 - S1-4, 4, 6, 9, 10"), ticked with `Covered:` notes that the tracker's reset script now clears, and an agent check that the final build upgrades a copy of the live catalog from schema 14 to 15 waits for Part 2 ("4 - a").
+- The build, tests, SystemChecks, WebUI verify, the packaged-server smoke test, the web deploy check, the script tests, and the docs and milestone checks passed (2026-12-16).
+
 ### Improvement: Resume a random pick where the video was left, as every play does
 
 - Every play of a video now resumes where it was left, random picks included, from the developer's reading of v0.17.0's changelog before its release pass: "if a random pick lands on something you haven't finished watching your progress is cleared. i would just make every way to play a video resume if it has progress."

@@ -5,6 +5,63 @@ The notes published with each GitHub release, newest first. Their format and sty
 
 ---
 
+## v0.17.0 — Play On
+
+Videos your browser couldn't play now play anyway, each one picks up right where you left it, and everything lines up in a queue you can see and shape. Hit play and let it run.
+
+## What's New
+
+**A queue you can see and shape.** Previous and Next now walk through a real queue: what you've played, what's playing, and what's coming up. The new Queue tab shows it all and keeps what's playing in view. Tap a file to jump to it, drag it to reorder, or line files up from the Library with **Play next** and **Add to queue**. You can even drag Library tiles straight into the list, right where you want them.
+
+**Playlists for the good runs.** Built a queue worth keeping? Save it as a playlist on the Queue tab, and play it again later on any device. Each playlist brings its own filter, which the Library takes on as the playlist plays, so whatever plays after it still fits, and you choose which profiles see it.
+
+**Pick up right where you left off.** ReelRoulette remembers where you stopped each video, on every device. Start a movie on the iPad, finish it on the desktop. Library tiles show a thin bar for how far in you are, and a video you've finished starts fresh next time. Change how it works, or turn it off, in the admin section's new Resume card.
+
+**Videos your browser can't play now play anyway.** An MKV on the iPad, an AVI anywhere, a download your browser gives up on halfway: the server now converts it on the fly, instead of saying it can't play or skipping it. Seeking in a converted video plays from there right away, and the admin section's new Playback card keeps a busy server from taking on more than it can handle.
+
+**Plays that mean something.** A video now counts as played once you've watched it to near its end, and a photo once it's been on screen for its Advance after time. Skipping through random picks no longer racks up plays.
+
+**Repeat, and a loop of its own.** The Loop button is now Repeat: tap through **Repeat all**, which plays the whole queue over, and **Repeat one**, which repeats what's playing. Looping just part of a video moved to **Loop** in the player's menu, with markers you drag to the stretch you want.
+
+## Also in This Release
+
+- Stop, in the player's menu, the playing file's menu in the top bar, and the Info tab, ends playback but keeps your queue. Play starts it again from the top.
+- Reloading the page brings back what was playing, right where it was, and from the next update on, open pages reload themselves onto the new version.
+- The Info tab's Selected file follows what you select in the Library, with a new **Clear selection** button.
+- Switching profiles stops what's playing and clears the queue, so you start fresh.
+- Long-press menus open faster, and the new Touch section in Settings sets how long a press takes, for menus and for dragging tiles.
+- The queue holds up to 999 files, a limit the admin can change, and Settings can make room by dropping the oldest files you've played.
+- The admin section's Activity page lists what each device is playing, and whether it's being converted.
+- A video that reconnects to the server keeps its picture on screen instead of flashing black.
+- Menus no longer hide under the phone's camera cutout in fullscreen or under the iPad's status bar.
+- Importing or restoring a library with backups turned off no longer deletes older backups.
+- A video replaced by a new file of the same name gets the new file's length on the next refresh.
+- A video that keeps failing at the same spot plays on through the server, instead of retrying forever.
+- A device that loses its connection while ReelRoulette is open catches up within a minute.
+- With Enhanced audio on, MKVs made with MKVToolNix play smoothly in Firefox.
+- With Enhanced audio on, 7.1 sound keeps its dialogue. Browsers allow this only when ReelRoulette is opened over HTTPS or on the server computer itself.
+
+## What's Coming
+
+- Every part of ReelRoulette writing to the new log, so it tells the whole story.
+- Faster, sturdier refreshes and thumbnails on big libraries over a network share.
+- Subtitles on every device, from files beside your videos or tracks inside them, and downloads for movies that are missing them.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with tooltips, animations, and shortcuts you can change.
+- Charts of what you've watched.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **Reload open pages after updating.** Pages and installed apps left open from before this update still run the old version, which can't reload itself and may not play until it's reloaded. Tap the update notice, or reload each one. That first reload starts with nothing playing; from then on, reloads and updates pick up where you were.
+- **The first refresh takes a while.** After updating, the first library refresh reads every video once, which takes several minutes on a big library. It shows "Probing videos" while it works, and your videos play as usual meanwhile.
+- **Updating is one way, but there's a way back.** The first start upgrades your library, and v0.16.0 can't open it after that. v0.17.0 backs up the library first, and the Backups card marks that backup "(before upgrade)". To go back to v0.16.0, put that backup in place of the library by hand, as the README's "ReelRoulette won't load after an update" explains. Plays, resume points, and playlists from after the update aren't in it.
+
+---
+
 ## v0.16.0 — Double Feature
 
 Your movie collection finally looks like one. Point ReelRoulette at your movies, and they fill in their own names, release dates, genres, and posters.

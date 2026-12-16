@@ -191,7 +191,7 @@ reel.example.com {
 ### Playing
 
 - **Random**, the dice button, plays something at random from the library, following your filters and randomization options.
-  - **Play behavior** in Settings decides whether the pick goes right after what's playing, ahead of anything queued (**Insert**, at first), or at the end of your queue (**Jump**).
+  - **Play behavior** in Settings decides whether the pick, or a file played from the library, goes right after what's playing, ahead of anything queued (**Insert**, at first), or at the end of your queue (**Jump**).
 - **Previous** and **Next** step through your queue: what's played, what's playing, and what's queued after it. Next at its end picks something new at random, which joins the queue.
   - **The Queue tab** lists your queue on its **Queue** tab, opening on what's playing, with what's played dimmed. Tap a file to play it, or drag it by its handle to move it. Its **Playlists** tab holds your saved playlists, as [Playlists](#playlists) describes.
   - Right-click a file in the queue, or long-press it, for its menu: **Play next** and **Add to queue** queue it again, right after what's playing or at the end, and **Remove from queue** takes it out.
@@ -371,7 +371,7 @@ reel.example.com {
 ### Settings and notifications
 
 - The **Settings** tab holds the current profile's settings. Changes show at once, and **Apply** keeps them.
-  - **Playback:** Autoplay mode, Advance after, Repeat one stops autoplay, Seek step, and Play behavior.
+  - **Playback:** Autoplay mode, Advance after, Repeat one stops autoplay, Seek step, Play behavior, and Drop oldest files automatically.
   - **Audio:** Volume step, Enhanced audio, Loudness normalization, and Compression.
   - **Player controls:** whether the controls hide after a few seconds, hide and show with a tap, or never hide.
   - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, movie posters on tiles, and seconds in times.
@@ -550,7 +550,9 @@ In the data folder:
 
 - Building ReelRoulette from source, its scripts, and how to release it: `docs/dev-setup.md`
 - Current implemented capability inventory: `CONTEXT.md`
+- The product's lasting design decisions: `docs/design.md`
 - Milestone planning and tracking: `MILESTONES.md`
+- Changes too small for a milestone: `TODO.md`
 - What changed and when, with the decisions behind it: `docs/history.md`
 - Known bugs: `ISSUES.md`
 - API contract and endpoint/event behavior: `docs/api.md`

@@ -2001,7 +2001,9 @@ For full setup/run details and every script and command use `docs/dev-setup.md`.
 
 ## Related Docs and Ownership
 
+- `docs/design.md`: the product's lasting design decisions: what it does and why.
 - `MILESTONES.md`: roadmap, scope, acceptance criteria, verification evidence.
+- `TODO.md`: changes too small for a milestone.
 - `docs/history.md`: what landed on main, by date, with the decisions made and the numbers worth keeping.
 - `ISSUES.md`: known bugs, until they are fixed.
 - `README.md`: installing and using ReelRoulette on Windows and Linux, for end users, with troubleshooting.
