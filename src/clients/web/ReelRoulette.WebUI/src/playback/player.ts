@@ -20,7 +20,7 @@ import type { ItemRatings } from "../rating/itemRatings";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, PlaybackItem, PlaybackStream, PlayingItem } from "../state/appStore";
 import { playRefusalNotice } from "../state/lastingStates";
-import { stepTarget } from "../state/playQueue";
+import { stepTarget, type QueuedItem } from "../state/playQueue";
 import type { ServerConnection } from "../state/serverConnection";
 import type { AudioStage } from "./audioStage";
 import { createFrameClock, type FramedVideo } from "./frameStep";
@@ -291,10 +291,10 @@ export interface Player {
   playOrPause(): void;
   /**
    * Steps forward in the queue, as `AppStore.stepQueue` says, or picks at its end. With nothing playing, it plays the
-   * entry after the one last played.
+   * entry after the one last played, the first in a queue not started.
    */
   next(): void;
-  /** Steps back in the queue, or with nothing playing, plays the entry last played again. */
+  /** Steps back in the queue, or with nothing playing, plays the entry last played again, which a queue not started lacks. */
   previous(): void;
   /**
    * Plays the queue's entry with `key` as a step through Next plays its entry, a play the user started. Returns false
@@ -302,9 +302,21 @@ export interface Player {
    */
   playEntry(key: number): boolean;
   /**
-   * Stop: nothing plays, and the queue keeps its entries and the entry last played, so Play, Next, and Previous go on
-   * from there. The playing item stops as a new play stops the last one, without Loading… or a play recorded, and a
-   * random pick or queue step still waiting plays nothing. Nothing happens with nothing playing.
+   * Plays `items` as the queue, in place of every entry, from the first, as `playEntry` plays an entry, a play the user
+   * started, as a playlist's Play does. Returns false, changing nothing, while the server runs without a library, which
+   * shows its notice. `items` holds at least one.
+   */
+  playList(items: readonly QueuedItem[]): boolean;
+  /**
+   * Puts `items` in the queue in place of every entry, as a playlist's Load does: what plays stops as Stop stops it, and
+   * the queue counts as not started, so Play starts its first entry. `items` holds at least one.
+   */
+  loadList(items: readonly QueuedItem[]): void;
+  /**
+   * Stop: nothing plays, and the queue keeps its entries but forgets its place, counting as not started, every entry
+   * unplayed, so Play and Next start its first entry and Previous has nothing before it. The playing item stops as a new
+   * play stops the last one, without Loading… or a play recorded, and a random pick or queue step still waiting plays
+   * nothing. With nothing playing, it only drops a random pick still waiting, as a profile switch needs.
    */
   stop(): void;
   /**
@@ -1771,7 +1783,7 @@ export function createPlayer(options: PlayerOptions): Player {
   function failed(attempt: ArmedAttempt, failure: MediaFailure): void {
     if (reopening) {
       trace("warn", "reopen-failed", { failure });
-      empty();
+      empty(false);
       return;
     }
     recovery.goOn();
@@ -1800,7 +1812,7 @@ export function createPlayer(options: PlayerOptions): Player {
   function streamFailed(refusal: HttpStatusError): void {
     if (reopening) {
       trace("warn", "reopen-failed", { failure: "streamFailed" });
-      empty();
+      empty(false);
       return;
     }
     const { text, logText } = requestFailure("Playback failed", refusal);
@@ -1808,16 +1820,16 @@ export function createPlayer(options: PlayerOptions): Player {
   }
 
   /**
-   * Leaves nothing playing, as Stop does: the playing item unloads, the player's own waits for Loading… end, the queue
-   * keeps its entries and the entry last played, which a random pick or queue step still waiting for its session isn't,
-   * and Tap to play… shows. A library play still waiting holds Loading… until it answers, and plays.
+   * Leaves nothing playing: the playing item unloads, the player's own waits for Loading… end, and Tap to play… shows.
+   * The queue keeps its entries, and with `forgetPlace`, as Stop leaves it, counts as not started; without it, as a
+   * reload's reopen failing leaves it, its index keeps marking the entry. A library play still waiting holds Loading…
+   * until it answers, and plays.
    */
-  function empty(): void {
-    const waiting = sessionWaiting;
+  function empty(forgetPlace: boolean): void {
     unload();
     store.loading.release("media");
     store.loading.release("pick");
-    store.stopPlaying(waiting);
+    store.stopPlaying(forgetPlace);
     timeText.value = NO_TIME;
     elements!.emptyState.style.display = "";
     showPlayState();
@@ -2184,14 +2196,41 @@ export function createPlayer(options: PlayerOptions): Player {
       return true;
     },
 
+    playList(items) {
+      userPressed();
+      if (refusedWithoutLibrary()) return false;
+      store.replaceQueue(items);
+      playEntered("forward");
+      return true;
+    },
+
+    loadList(items) {
+      // The user's own choice, which a pick waiting since gives way to, as to Stop.
+      userPressed();
+      if (store.current.peek() && elements) {
+        trace("info", "stop");
+        empty(true);
+      }
+      store.loadQueue(items);
+    },
+
     stop() {
-      if (!store.current.peek() || !elements) return;
+      if (!elements) return;
+      if (!store.current.peek()) {
+        // A pick still waiting gives way, as below, and lets go of Loading….
+        if (pickWaiting) {
+          trace("info", "stop");
+          userPressed();
+          store.loading.release("pick");
+        }
+        return;
+      }
       trace("info", "stop");
       // The user's own choice, which ends Auto-Pause's hold, and which a pick waiting since gives way to, as to a play
       // they started. A queue step waiting, or a failed item still recovering or asking about its file, finds nothing
       // playing and stops.
       userPressed();
-      empty();
+      empty(true);
     },
 
     place() {

@@ -132,6 +132,8 @@ Reconnect/resync behavior:
   - The Info tab, Auto Tag, and duplicate review name the tags items hold by id from the catalog, leaving out an id it no longer has, and duplicate review's cards take a merge too.
   - After a resync, which may have missed one, the page takes the catalog as a `tagCatalogChanged` without merges once the presets reload the resync asked for has ended, whether the presets loaded or not, loading it (`POST /api/tag-editor/model`) unless something has since: an id the catalog no longer has goes from what the page holds, while the presets and the profile list bring a missed merge's tag into the applied preset and Default first. It queries the library again only when that changed the query, which the resync reloaded already.
 - WebUI profiles: the page reads the active profile's state once the server is ready, before its first query and before any play, and a reconnect or a resync loads only the profile list again. `profilesChanged` brings the profile list and `newProfiles`, and a change to the active profile's sources, or to the tags and categories it hides, starts the Library tab over and loads the Info tab and the Shuffle cycle again; a change to the presets it hides rebuilds the preset dropdown.
+- WebUI playlists: once the Queue tab, Add Profile, or Edit Profile has asked for the playlist list, or a playlist is loaded, `playlistCatalogChanged`, `resyncRequired`, `profilesChanged`, the four source events, `itemsRemoved`, `serverReady`, and a profile switch read it again, a burst sharing one read.
+  - The WebUI tells another device's changes from its own by `clientId`, a null one counting as another device's, and pops up another device's, though none after a resync, which can't tell whose they were.
 - WebUI Info tab and loudness baseline: `sourceStateChanged` loads the Info tab again while it shows, and the library's loudness baseline, since the library totals and the baseline count only enabled sources.
 - When the server starts stopping, it ends every open stream normally. Clients reconnect as after any dropped stream.
 - `playbackRecorded` always includes `itemId`, `clientId`, `sessionId`, `playCount`, `lastPlayedUtc`, and `previousLastPlayedUtc`, with `clientId` and `sessionId` null when the play's request named none.
@@ -157,11 +159,12 @@ Reconnect/resync behavior:
 - `itemMetadataChanged`, from `POST /api/metadata`, `POST /api/bulk/metadata`, and TMDB's fetch, in a refresh or from `POST /api/library/tmdb-fetch`, includes `items`, the ones the write changed, each with `itemId`, `sourceId`, and `metadata`, both fields after the change, each null when not set, and `clientId`, from the request, or null when it named none.
   - It is published once for the write, only when it changed an item, and goes to every client.
 - The item events carry each item's `sourceId` so that a client can leave out changes to items in sources its profile hides, since every event goes to every client.
-- `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, or preset write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, preset, or playlist write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
+- `playlistCatalogChanged`, from each playlist create, update, rename, reorder, and delete, includes `playlistId`, the playlist changed, or null for a reorder, and `clientId`, from the request, or null when it named none. An item's removal takes it out of every playlist and publishes none.
 - `playbackSettingsChanged`, from each `POST /api/playback/settings` that changes the playback settings, includes `settings`, the playback settings after the change, from which the WebUI takes the queue's limit.
 - `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
-- `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove`, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once.
+- `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, `POST /api/sources/{sourceId}/remove`, and each library refresh's source stage, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once, drops the items from the queue, and reads the playlist list again once it has been asked for.
 - `sourceAdded` and `sourceUpdated`, from changing a source's name, media types, contents, or more than one, include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
 - A movie TMDB's fetch writes publishes `tagCatalogChanged` with reason `tmdbFetch` when it added a tag or a category, then `itemTagsChanged` with that movie's own added and removed tags, then `itemMetadataChanged`, each only for what changed, so every device knows the tags the movie's events name. The refresh's fetch names no client.
 - `itemPostersChanged` includes `itemIds`, each once, the movies whose posters a TMDB fetch saved or removed, published once as Fetch from TMDB's fetch or a refresh's TMDB stage ends.
@@ -201,7 +204,7 @@ Reconnect/resync behavior:
 
 - `GET /api/version`
 
-### Library, playback, presets, sources
+### Library, playback, presets, playlists, sources
 
 - `GET /api/presets`
 - `POST /api/presets/add`
@@ -209,6 +212,12 @@ Reconnect/resync behavior:
 - `POST /api/presets/{presetId}/rename`
 - `POST /api/presets/reorder`
 - `POST /api/presets/{presetId}/delete`
+- `GET /api/playlists`
+- `POST /api/playlists/add`
+- `POST /api/playlists/{playlistId}/update`
+- `POST /api/playlists/{playlistId}/rename`
+- `POST /api/playlists/reorder`
+- `POST /api/playlists/{playlistId}/delete`
 - `GET /api/profiles`
 - `POST /api/profiles/add`
 - `POST /api/profiles/{profileId}/update`
@@ -411,14 +420,37 @@ Reconnect/resync behavior:
 - A category's delete removes its id from filter presets' `categoryLocalMatchModes` and randomization presets' `spreadCategoryIds` in the same write, publishing no `presetCatalogChanged`.
 - Presets live in a catalog table, and core settings stay in `core-settings.json`.
 
+#### Playlists
+
+- A playlist is a saved list of library items in order, with a name and a filter preset. `GET /api/playlists` answers every playlist in order, those the profile hides included, each a `PlaylistResponse`: `id`, `name`, `filterPresetId`, the filter preset it keeps, or null for Default, `itemIds`, and `hiddenItemCount`.
+- Each playlist route that answers a playlist takes a profile, as a `profileId` query parameter on the list and in the body of add, update, and rename, and answers each playlist as that profile shows it.
+  - `itemIds` holds the entries whose items are in sources the profile shows that are turned on, in order, each as often as the playlist holds it, and `hiddenItemCount` counts the rest.
+  - No `profileId`, or one the library doesn't have, is the default profile, which shows every source, so only turned-off sources hide entries.
+- Each playlist has an id of its own, kept across renames, which the per-playlist routes take in their path and `playlistCatalogChanged` carries.
+- `POST /api/playlists/add` (`{ name, itemIds, filterPresetId?, profileId?, clientId? }`) adds a playlist after every other one, with a new id, shown in every profile, and answers with it.
+- `POST /api/playlists/{playlistId}/update` (`{ itemIds?, filterPreset?, profileId?, clientId? }`) replaces what it names and answers with the playlist.
+  - New `itemIds` replace every old entry, those the profile doesn't show included.
+  - `filterPreset` is `{ presetId }`, a null `presetId` being Default, so that Default differs from leaving the preset as it is.
+  - An update that names neither changes and publishes nothing.
+- `POST /api/playlists/{playlistId}/rename` (`{ name, profileId?, clientId? }`) renames it and answers with it.
+- `POST /api/playlists/reorder` (`{ playlistIds, clientId? }`) takes the id of every playlist once, in the new order, and changes nothing else, and `POST /api/playlists/{playlistId}/delete` (an optional `{ clientId? }`) deletes one; both answer 200 with no body.
+- Item ids the library doesn't have are left out as a playlist is stored, and an item may be in a playlist more than once.
+- A filter preset id is stored as posted, a blank one as Default, and the server doesn't check it: the playlist keeps it when the preset is deleted, and the WebUI decides what a gone or hidden preset means.
+- Names are trimmed, and no two playlists may have the same one, ignoring case (**409**, with `error` naming that playlist); a playlist may take its own name in another case.
+- An empty name is **400**, an id no playlist has is **404**, and an order that doesn't name every playlist once is **409**.
+- A write the catalog doesn't take answers **500** with the server's reason, changes and publishes nothing, and writes a `last.log` warning.
+- Each write publishes `playlistCatalogChanged` with the playlist's id, or a null `playlistId` for a reorder, and the request's `clientId`, so a client can tell its own change from another device's.
+- An item's removal from the library takes it out of every playlist in the same write, and publishes no `playlistCatalogChanged`.
+- Playlists live in catalog tables, so they travel with catalog export, import, and backups.
+
 #### Profiles
 
 - A profile is a named view of the library that shows every source, following newly added ones, or a chosen list, with its own color and default filter.
 - `GET /api/profiles` answers `ProfileListResponse`: `profiles`, each a `ProfileResponse`, in the order they were added, so the default profile comes first, and `newProfiles`, what a profile added later would hide (see Visibility below).
-  - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides.
+  - A `ProfileResponse` has `id`, `name`, `color` as lower-case `#rrggbb`, `isDefault`, `followsAllSources`, `sourceIds`, the chosen list, empty while it follows all sources, `defaultFilter`, a filter state, or null for the built-in default filter, and `hiddenTagIds`, `hiddenCategoryIds`, `hiddenPresetIds`, and `hiddenPlaylistIds`, what it hides.
 - The default profile, `"Main"` in `#ef7f22` in a new library, always shows every source and can't be deleted; its name, color, and default filter change like any profile's.
-- `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
-- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
+- `POST /api/profiles/add` (`{ name, color, followsAllSources?, sourceIds?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, hiddenPlaylistIds?, clientId? }`) adds a profile after every other one, with a new id and the default profile's default filter, and answers with it.
+- `POST /api/profiles/{profileId}/update` (`{ name?, color?, followsAllSources?, sourceIds?, defaultFilter?, hiddenTagIds?, hiddenCategoryIds?, hiddenPresetIds?, hiddenPlaylistIds?, clientId? }`) changes only the fields it names and answers with the profile; `sourceIds` replaces the chosen list whenever the profile has one after the update, and following all sources drops it.
 - `POST /api/profiles/{profileId}/delete` (an optional `{ clientId? }`) deletes the profile with its chosen list, what it keeps for its devices, and its shuffle cycle, answering 200 with no body.
 - Names are trimmed, a name another profile has, ignoring case, is **409** with `error` naming it, and a profile may take its own name in another case.
 - An empty name, a color that isn't `#rrggbb`, a default filter that isn't an object, a chosen list or anything hidden for the default profile, and deleting the default profile are **400**, and an id no profile has is **404**.
@@ -449,16 +481,16 @@ Reconnect/resync behavior:
 
 #### Visibility
 
-- Each tag, category, and preset shows either in every profile or only in some, and the default profile shows them all.
+- Each tag, category, preset, and playlist shows either in every profile or only in some, and the default profile shows them all.
 - It is kept as whether new profiles show it and which profiles differ from that, so a profile added later shows what new profiles show, and hiding one that new profiles show in one profile leaves it shown in profiles added later.
 - A profile hides a tag in a category it hides, and its `hiddenTagIds` lists only the tags it hides by their own visibility.
-- A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, and `POST /api/presets/add` alike, so a create publishes no `profilesChanged`.
-- `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, or preset: `kind` is `tag`, `category`, or `preset`, `id` the tag's, category's, or preset's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
+- A new tag, category, preset, or playlist shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, `POST /api/presets/add`, and `POST /api/playlists/add` alike, so a create publishes no `profilesChanged`.
+- `POST /api/profiles/visibility` (`{ changes: [{ kind, id, showsInNewProfiles, profileIds? }], clientId? }`) sets the visibility of each change's tag, category, preset, or playlist: `kind` is `tag`, `category`, `preset`, or `playlist`, `id` the tag's, category's, preset's, or playlist's id, and `profileIds` the profiles besides the default that show it, every other one hiding it.
   - It makes every change in one write, skipping one the library doesn't have, answers 200 with no body, and publishes one `profilesChanged`.
   - It answers **404** when the library has none of them, with the reason for the first, **400** for no changes or any with another `kind`, which makes none of them, and **500** for a write the catalog doesn't take.
-- A profile's create and update take `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and ids the library doesn't have are ignored.
-- A tag rename keeps its visibility, a rename that merges a tag into another keeps that tag's own visibility, and deleting a tag, category, preset, or profile deletes its visibility, while a deleted category's tags keep their own.
-  - The tag update and delete, category delete, and preset delete routes publish `profilesChanged` too when what a profile hides changed.
+- A profile's create and update take `hiddenTagIds`, `hiddenCategoryIds`, `hiddenPresetIds`, and `hiddenPlaylistIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and ids the library doesn't have are ignored.
+- A tag rename keeps its visibility, a rename that merges a tag into another keeps that tag's own visibility, and deleting a tag, category, preset, playlist, or profile deletes its visibility, while a deleted category's tags keep their own.
+  - The tag update and delete, category delete, preset delete, and playlist delete routes publish `profilesChanged` too when what a profile hides changed.
 - In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's included and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
   - `shared/fixtures/profile-filter-projection.json` locks this rule.
 - In a profile, random picks' tag spread counts only the tags it shows, so a file whose tags are all hidden counts as having none, and `POST /api/autotag/scan` matches only the tags it shows.
@@ -778,6 +810,7 @@ Reconnect/resync behavior:
   - Before it removes a missing file's item, it lists the sources again, and `source` and the percent start again.
   - It lists every media file in a source, whatever the source takes. It never adds or matches a file of a type its source doesn't take, and such a file never keeps a missing item.
   - It removes a listed item of a type its source doesn't take while its file is there, leaving the file on disk. If the file has gone since it was listed, the item waits for the next refresh, and isn't counted as `unmatched`.
+  - It publishes one `itemsRemoved` for every item it removed, when it removed any, even when the run is canceled after removing some, or `resyncRequired` in its place past 1,000.
   - It counts `added`, `removed`, which includes the items their source doesn't take, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
     - missing files kept because an unmatched new file could be them by type and size, even one with other content, which is added,
     - missing files kept because, when the sources were listed again, a file that could be them had appeared, or their source's folder was missing or listed no media files,

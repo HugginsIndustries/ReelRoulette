@@ -207,8 +207,8 @@ export const UPDATE_POLL_MS = 15000;
 const OPEN_FAILED = "Opening admin failed";
 /**
  * What changes the sources' totals: changes to the sources, made here or by another admin, finished refreshes, and files
- * deleted here or on another device, by delete files or duplicate apply, or the resync the server sends in place of a
- * removal past 1,000 items.
+ * removed here or on another device, by delete files, duplicate apply, or a refresh, or the resync the server sends in
+ * place of a removal past 1,000 items.
  */
 const SOURCE_EVENTS: ReadonlyArray<keyof ServerConnectionEvents> = [
   "sourceAdded",

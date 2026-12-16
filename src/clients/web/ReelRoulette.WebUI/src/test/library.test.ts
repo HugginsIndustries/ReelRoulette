@@ -17,6 +17,7 @@ import { createAppStore, type PlayingItem } from "../state/appStore";
 import { playbackItemOf, STARTING_QUEUE_LIMIT, type QueuedItem } from "../state/playQueue";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createDeviceStore, type DeviceStorage } from "../state/deviceStore";
+import { json } from "./fakeResponses";
 import { memoryStorage } from "./memoryStorage";
 import { NO_LIBRARY_PLAY_NOTICE, noLibraryText } from "../state/lastingStates";
 import type { ServerConnection, ServerConnectionEvents } from "../state/serverConnection";
@@ -48,10 +49,6 @@ const PLAYED: PlayingItem = {
   rating: null,
   resumePosition: null
 };
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
 
 /** `count` files to queue, as many as the queue holds unless given, none of them a test library's items. */
 function fullQueue(count = STARTING_QUEUE_LIMIT): QueuedItem[] {

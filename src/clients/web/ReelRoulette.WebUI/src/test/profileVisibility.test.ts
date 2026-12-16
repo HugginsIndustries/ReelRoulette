@@ -11,6 +11,7 @@ import {
   showInChoiceOf,
   showInIncludes,
   showsCategory,
+  showsPlaylist,
   showsPreset,
   showsTag,
   showsTagIn,
@@ -71,6 +72,14 @@ describe("what a profile hides", () => {
     expect(showsPreset(hidden, "p2")).toBe(true);
   });
 
+  it("hides the playlists it hides, a profile that hides only playlists included", () => {
+    const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenPlaylistIds: ["road"] }, catalog);
+    expect(showsPlaylist(hidden, "road")).toBe(false);
+    expect(showsPlaylist(hidden, "trip")).toBe(true);
+    expect(showsPreset(hidden, "road")).toBe(true);
+    expect(showsPlaylist(null, "road")).toBe(true);
+  });
+
   it("places a tag by its own category where a list gives it one", () => {
     const hidden = hiddenInProfile({ ...KIDS_PROFILE, hiddenCategoryIds: ["places"] }, catalog);
     expect(showsTagIn(hidden, { id: "t-paris", categoryId: "people" })).toBe(true);
@@ -127,7 +136,7 @@ describe("Show in", () => {
   const profiles: Profile[] = [MAIN_PROFILE, { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"] }, TRAVEL_PROFILE];
 
   it("starts from the profiles that don't hide it and whether profiles added later would", () => {
-    expect(showInChoiceOf("tag", "t-beach", profiles, { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [] })).toEqual({
+    expect(showInChoiceOf("tag", "t-beach", profiles, { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [], hiddenPlaylistIds: [] })).toEqual({
       showsInNewProfiles: false,
       profileIds: ["travel"]
     });
@@ -135,7 +144,7 @@ describe("Show in", () => {
   });
 
   it("starts a saved one from the profile list, and one not saved yet in every profile, those added later included", () => {
-    const newProfiles = { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+    const newProfiles = { hiddenTagIds: ["t-beach"], hiddenCategoryIds: [], hiddenPresetIds: [], hiddenPlaylistIds: [] };
     expect(startingShowIn("tag", { id: "t-beach" }, profiles, newProfiles)).toEqual({ showsInNewProfiles: false, profileIds: ["travel"] });
     expect(startingShowIn("tag", null, profiles, newProfiles)).toEqual({ showsInNewProfiles: true, profileIds: ["kids", "travel"] });
   });

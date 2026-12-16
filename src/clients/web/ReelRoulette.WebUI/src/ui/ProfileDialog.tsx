@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { SOURCE_OFF_REASON, SOURCES_PROBLEM, sourceLabel, type FilterSource } from "../filter/filterDialogModel";
+import { NO_PLAYLISTS } from "../playlists/playlistWords";
 import { HEX_COLOR_PROBLEM, randomProfileColor } from "../profiles/profileColors";
-import { profileNameProblem, type Profile } from "../profiles/profileModel";
+import { DEFAULT_PROFILE_SHOWS_ALL, profileNameProblem, type Profile } from "../profiles/profileModel";
 import type { ProfileDialogTarget } from "../profiles/profiles";
 import { categoryFold, type NewProfiles } from "../profiles/profileVisibility";
 import type { ApiPreset } from "../state/appStore";
@@ -15,7 +16,7 @@ import { Icon } from "./Icon";
 import { ProfileCircle } from "./ProfileCircle";
 import { TextTabs } from "./TextTabs";
 
-type ProfileTab = "general" | "sources" | "tags" | "presets";
+type ProfileTab = "general" | "sources" | "tags" | "presets" | "playlists";
 
 /** The Presets page's groups, each shown only when it has any. */
 const PRESET_GROUPS: readonly { kind: ApiPreset["kind"]; heading: string }[] = [
@@ -43,22 +44,27 @@ function startingChecks(own: Profile | null): ReadonlySet<string> | "all" {
   return !own || own.isDefault || own.followsAllSources ? "all" : new Set(own.sourceIds.map((id) => id.toLowerCase()));
 }
 
-/** What the Tags and Presets tabs leave unchecked: tags and presets by id, categories by `categoryFold`. */
+/**
+ * What the Tags, Presets, and Playlists tabs leave unchecked: tags, presets, and playlists by id, and categories by
+ * `categoryFold`.
+ */
 interface Unchecked {
   tags: ReadonlySet<string>;
   categories: ReadonlySet<string>;
   presets: ReadonlySet<string>;
+  playlists: ReadonlySet<string>;
 }
 
 /**
- * The Tags and Presets checks as they start: the profile's own lists for Edit Profile, and for Add Profile what a
- * profile added later would hide, so what Show in leaves out of profiles added later starts unchecked.
+ * The Tags, Presets, and Playlists checks as they start: the profile's own lists for Edit Profile, and for Add Profile
+ * what a profile added later would hide, so what Show in leaves out of profiles added later starts unchecked.
  */
 function startingUnchecked(lists: NewProfiles | null): Unchecked {
   return {
     tags: new Set(lists?.hiddenTagIds ?? []),
     categories: new Set((lists?.hiddenCategoryIds ?? []).map(categoryFold)),
-    presets: new Set(lists?.hiddenPresetIds ?? [])
+    presets: new Set(lists?.hiddenPresetIds ?? []),
+    playlists: new Set(lists?.hiddenPlaylistIds ?? [])
   };
 }
 
@@ -68,18 +74,19 @@ function tagCategories(catalog: TagCatalogSnapshot): CategoryGroup<CatalogTagSna
 }
 
 /**
- * Add Profile and Edit Profile: one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs of the
- * shared tab rule. General holds the name, under the field validation pattern, flagged when another profile has it, and
- * the color, from the color picker its color button opens, which starts Add Profile on a random color clearly different
- * from the other profiles'. Sources holds all of them, following newly added ones, or a chosen list, of every source,
- * those turned off on the server too. Tags checks every category and its tags, a category's tags disabled while it is
- * unchecked and keeping their checks, with Select all and Select none for the page and for each category's tags, and
- * Presets each saved preset; what they leave unchecked the profile hides. A page
- * holding a flagged field shows the tab's badge, and any problem disables Save. Edit Profile has a red Delete that asks
- * first. The default profile's has only the General fields, and no Delete.
+ * Add Profile and Edit Profile: one in-app dialog whose General, Sources, Tags, Presets, and Playlists pages are text
+ * tabs of the shared tab rule. General holds the name, under the field validation pattern, flagged when another profile
+ * has it, and the color, from the color picker its color button opens, which starts Add Profile on a random color
+ * clearly different from the other profiles'. Sources holds all of them, following newly added ones, or a chosen list,
+ * of every source, those turned off on the server too. Tags checks every category and its tags, a category's tags
+ * disabled while it is unchecked and keeping their checks, with Select all and Select none for the page and for each
+ * category's tags, Presets each saved preset, and Playlists each playlist, saying so while the playlists haven't loaded;
+ * what they leave unchecked the profile hides. A page holding a flagged field shows the tab's badge, and any problem
+ * disables Save. Edit Profile has a red Delete that asks first. The default profile's has only the General fields, and
+ * no Delete.
  */
 function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
-  const { store, profiles } = useApp();
+  const { store, profiles, playlists } = useApp();
   const list = store.profiles.value ?? [];
   const own = target.kind === "edit" ? (list.find((profile) => profile.id === target.id) ?? null) : null;
   const tabs = !own?.isDefault;
@@ -102,6 +109,10 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
   const tagKeys = categories.flatMap(({ items }) => items.map((tag) => tag.id));
   const presets = store.presets.value;
   const presetsListed = store.presetsListed.value;
+  const playlistList = playlists.list.value;
+  // What the Playlists page says in their place until they've loaded, or null once they have.
+  const playlistMessage = playlists.listMessage.value;
+  const playlistKeys = playlistMessage === null ? playlistList.map((playlist) => playlist.id) : [];
   const checked = (source: FilterSource) => checks === "all" || checks.has(source.id.toLowerCase());
   const chosen = sources.filter(checked);
 
@@ -166,7 +177,8 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
             categoryIds: categories.filter(({ category }) => unchecked.categories.has(categoryFold(category.id))).map(({ category }) => category.id)
           }
         : null,
-      hiddenPresetIds: presetsListed ? presets.filter((preset) => unchecked.presets.has(preset.id)).map((preset) => preset.id) : null
+      hiddenPresetIds: presetsListed ? presets.filter((preset) => unchecked.presets.has(preset.id)).map((preset) => preset.id) : null,
+      hiddenPlaylistIds: playlistMessage === null ? playlistKeys.filter((key) => unchecked.playlists.has(key)) : null
     });
   }
 
@@ -188,7 +200,8 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
               { tab: "general", label: "General", problem: isFlagged(problems.name) || colorFlagged },
               { tab: "sources", label: "Sources", problem: isFlagged(problems.sources) },
               { tab: "tags", label: "Tags", problem: false },
-              { tab: "presets", label: "Presets", problem: false }
+              { tab: "presets", label: "Presets", problem: false },
+              { tab: "playlists", label: "Playlists", problem: false }
             ]}
             active={tab}
             onShow={showTab}
@@ -228,7 +241,7 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
               pickRandom={(current) => randomProfileColor([...others, current])}
               onFlaggedChange={setColorFlagged}
             />
-            {tabs ? null : <p class="filter-hint">The default profile always shows every source, tag, and preset.</p>}
+            {tabs ? null : <p class="filter-hint">{DEFAULT_PROFILE_SHOWS_ALL}</p>}
           </div>
           {tabs ? (
             <div class="profile-page" hidden={tab !== "sources"}>
@@ -339,6 +352,33 @@ function ProfileDialog({ target }: { target: ProfileDialogTarget }) {
               {presetsListed && presets.length === 0 ? <span class="filter-hint">No presets</span> : null}
             </div>
           ) : null}
+          {tabs ? (
+            <div class="profile-page" hidden={tab !== "playlists"}>
+              {playlistKeys.length > 0 ? (
+                <>
+                  <CheckAll
+                    allChecked={playlistKeys.every((key) => !unchecked.playlists.has(key))}
+                    noneChecked={playlistKeys.every((key) => unchecked.playlists.has(key))}
+                    onSet={(on) => setAll("playlists", playlistKeys, on)}
+                  />
+                  <div class="profile-check-list">
+                    {playlistList.map((playlist) => (
+                      <label key={playlist.id}>
+                        <input
+                          type="checkbox"
+                          checked={!unchecked.playlists.has(playlist.id)}
+                          onChange={(event) => setShown("playlists", playlist.id, event.currentTarget.checked)}
+                        />{" "}
+                        {playlist.name}
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <span class="filter-hint">{playlistMessage ?? NO_PLAYLISTS}</span>
+              )}
+            </div>
+          ) : null}
         </div>
         <div class="dialog-actions">
           {own && !own.isDefault ? (
@@ -402,7 +442,10 @@ function SourceChecks({
   );
 }
 
-/** Select all and Select none, above the Tags or Presets page's boxes, each disabled while it would change nothing. */
+/**
+ * Select all and Select none, above the Tags, Presets, or Playlists page's boxes, each disabled while it would change
+ * nothing.
+ */
 function CheckAll({ allChecked, noneChecked, onSet }: { allChecked: boolean; noneChecked: boolean; onSet: (on: boolean) => void }) {
   return (
     <div class="profile-check-all">

@@ -128,7 +128,7 @@ describe("the queue across a reload", () => {
   it("restores the kept queue in order, an item queued twice in each place and items that left the library left out, before the reopen plays its entry in place", async () => {
     const storage = memoryStorage({
       [RELOAD_PLACE_KEY]: JSON.stringify({ playing: PLACE, admin: null }),
-      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "gone", "b", "a", "c"], index: 2 })
+      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "gone", "b", "a", "c"], index: 2, playlistId: null })
     });
     const page = setup({ storage });
     page.reloadPlace.start();
@@ -145,7 +145,7 @@ describe("the queue across a reload", () => {
   it("restores a queue kept while nothing played, with nothing playing", async () => {
     const storage = memoryStorage({
       [RELOAD_PLACE_KEY]: JSON.stringify({ playing: null, admin: null }),
-      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b", "c"], index: 1 })
+      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b", "c"], index: 1, playlistId: null })
     });
     const page = setup({ storage });
     page.reloadPlace.start();
@@ -159,7 +159,7 @@ describe("the queue across a reload", () => {
   it("restores nothing when the read fails, writing a log line, and still reopens the playing item", async () => {
     const storage = memoryStorage({
       [RELOAD_PLACE_KEY]: JSON.stringify({ playing: PLACE, admin: null }),
-      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b"], index: 1 })
+      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b"], index: 1, playlistId: null })
     });
     const page = setup({ storage, readFails: true });
     page.reloadPlace.start();
@@ -173,7 +173,7 @@ describe("the queue across a reload", () => {
   it("drops the kept queue when the user plays something while its items are read, so their play and queue stand", async () => {
     const storage = memoryStorage({
       [RELOAD_PLACE_KEY]: JSON.stringify({ playing: null, admin: null }),
-      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b", "c"], index: 1 })
+      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b", "c"], index: 1, playlistId: null })
     });
     let release = () => {};
     const page = setup({ storage, readHeld: new Promise<void>((resolve) => (release = resolve)) });
@@ -200,7 +200,7 @@ describe("the queue across a reload", () => {
     page.reloadPlace.keep();
 
     expect(kept(storage, RELOAD_PLACE_KEY)).toEqual({ playing: { ...PLACE, itemId: "a" }, admin: null });
-    expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a", "b", "a"], index: 0 });
+    expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a", "b", "a"], index: 0, playlistId: null });
   });
 
   it("keeps the place when the queue is too big to store, dropping the smaller queue kept before", () => {
@@ -210,7 +210,7 @@ describe("the queue across a reload", () => {
     page.store.playItem(playingItem("a"), "end");
     page.setPlace({ ...PLACE, itemId: "a" });
     page.reloadPlace.keep();
-    expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a"], index: 0 });
+    expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a"], index: 0, playlistId: null });
 
     page.store.addToQueue(Array.from({ length: 100 }, (_, at) => ({ item: playingItem(`item-${at}`), thumbnailVersion: null })));
     page.reloadPlace.keep();
@@ -219,8 +219,40 @@ describe("the queue across a reload", () => {
     expect(storage.getItem(RELOAD_QUEUE_KEY)).toBeNull();
   });
 
+  it("keeps the loaded playlist beside the queue, and gives it back with the queue", async () => {
+    const storage = memoryStorage();
+    const page = setup({ storage });
+    page.reloadPlace.start();
+    page.store.playItem(playingItem("a"), "end");
+    page.store.loadedPlaylistId.value = "road";
+    page.reloadPlace.keep();
+    expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a"], index: 0, playlistId: "road" });
+
+    const reloaded = setup({ storage });
+    reloaded.reloadPlace.start();
+    await reloaded.serverReady();
+    expect([queuedIds(reloaded.store), reloaded.store.loadedPlaylistId.peek()]).toEqual([["a"], "road"]);
+  });
+
+  it("gives the loaded playlist back only with its queue, so a play the user started meanwhile keeps the heading on none", async () => {
+    const storage = memoryStorage({
+      [RELOAD_PLACE_KEY]: JSON.stringify({ playing: null, admin: null }),
+      [RELOAD_QUEUE_KEY]: JSON.stringify({ itemIds: ["a", "b"], index: 0, playlistId: "road" })
+    });
+    let release = () => {};
+    const page = setup({ storage, readHeld: new Promise<void>((resolve) => (release = resolve)) });
+    page.reloadPlace.start();
+
+    await page.serverReady();
+    page.store.playItem(playingItem("z"), "end");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect([queuedIds(page.store), page.store.loadedPlaylistId.peek()]).toEqual([["z"], null]);
+  });
+
   it("keeps a kept queue still waiting to be restored, for a reload before the server is ready", () => {
-    const queue = { itemIds: ["a", "b"], index: 0 };
+    const queue = { itemIds: ["a", "b"], index: 0, playlistId: null };
     const storage = memoryStorage({ [RELOAD_QUEUE_KEY]: JSON.stringify(queue) });
     const page = setup({ storage });
     page.reloadPlace.start();
@@ -234,7 +266,7 @@ describe("the queue across a reload", () => {
 describe("restoredQueue", () => {
   const items = (...ids: string[]) => ids.map((id) => projectionItemOf(libraryItem(id)));
   const restore = (itemIds: string[], index: number, found: string[]) => {
-    const restored = restoredQueue({ itemIds, index }, items(...found));
+    const restored = restoredQueue({ itemIds, index, playlistId: null }, items(...found));
     return [restored.items.map((queued) => queued.item.itemId), restored.index];
   };
 

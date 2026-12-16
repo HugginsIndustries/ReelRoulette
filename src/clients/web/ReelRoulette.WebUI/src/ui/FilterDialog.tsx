@@ -130,7 +130,7 @@ export function FilterDialog() {
           <button id="filter-clear-all-btn" class="icon-btn" type="button" title={applying ? APPLYING_REASON : "Clear all filters"} aria-label="Clear all filters" disabled={!view || view.filterIsDefault || applying} onClick={() => filterDialog.clearAll()}><span class="material-symbol-icon">filter_alt_off</span></button>
         }
       >
-        <div class="preset-tab-body themed-scrollbar">
+        <div class="section-body themed-scrollbar">
           <ProfileContents />
           <div id="filter-panel-general" class="filter-panel" style={panelStyle(shown, general!)}>{view ? <GeneralPanel view={view} /> : null}</div>
           <div id="filter-panel-tags" class="filter-panel" style={panelStyle(shown, tags!)}>{view ? <TagsPanel view={view} /> : null}</div>

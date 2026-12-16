@@ -1,11 +1,8 @@
-import { namesEqualIgnoringCase } from "../text/names";
-import { EMPTY_FIELD, type FieldProblem } from "../validation/fieldValidation";
+import { editNameProblem, newNameProblem, type EntryShown, type SavedEntry, type SavedNameWords } from "../saved/savedNames";
+import type { FieldProblem } from "../validation/fieldValidation";
 
 /** A preset of any kind, by its id: the server's, or in a tab, a temporary one until Apply creates it. */
-export interface PresetBase {
-  id: string;
-  name: string;
-}
+export type PresetBase = SavedEntry;
 
 /**
  * What each kind's presets call its default, first in each list, so no preset can have the name: for the filter
@@ -19,33 +16,11 @@ export const PRESET_NAME_PROBLEM = "Use a name no other preset has.";
 /** A preset name only a preset the active profile hides has, which the tab doesn't list. */
 export const HIDDEN_PRESET_NAME_PROBLEM = "Use a name no other preset has. A preset this profile hides has it.";
 
-/** Whether the active profile shows a preset, by id. */
-export type PresetShown = (id: string) => boolean;
+const PRESET_NAME_WORDS: SavedNameWords = { taken: PRESET_NAME_PROBLEM, takenByHidden: HIDDEN_PRESET_NAME_PROBLEM, reserved: DEFAULT_PRESET_NAME };
 
-const everyPresetShown: PresetShown = () => true;
-
-/** The saved preset with this id. */
-export function findPresetById<T extends { id: string }>(presets: readonly T[], id: string): T | undefined {
-  return presets.find((preset) => preset.id === id);
-}
-
-/**
- * The problem of a name Default or another preset than the one with `ownId` has, ignoring case, or null. Every preset
- * of the kind counts, those the active profile hides included, and a name only a hidden one has says so, since the tab
- * doesn't list it.
- */
-function takenPresetNameProblem(name: string, presets: readonly PresetBase[], ownId: string | null, shown: PresetShown): FieldProblem | null {
-  const taken = presets.filter((row) => row.id !== ownId && namesEqualIgnoringCase(row.name, name));
-  if (namesEqualIgnoringCase(name, DEFAULT_PRESET_NAME) || taken.some((row) => shown(row.id))) {
-    return { message: PRESET_NAME_PROBLEM };
-  }
-  return taken.length > 0 ? { message: HIDDEN_PRESET_NAME_PROBLEM } : null;
-}
-
-/** The problem of the name typed for a new preset, checked against every one, or null while it is valid. */
-export function newPresetNameProblem(text: string, presets: readonly PresetBase[], shown: PresetShown = everyPresetShown): FieldProblem | null {
-  const name = text.trim();
-  return name ? takenPresetNameProblem(name, presets, null, shown) : EMPTY_FIELD;
+/** The problem of the name typed for a new preset, checked against every one, Default included, or null while it is valid. */
+export function newPresetNameProblem(text: string, presets: readonly PresetBase[], shown?: EntryShown): FieldProblem | null {
+  return newNameProblem(text, presets, PRESET_NAME_WORDS, shown);
 }
 
 /**
@@ -53,7 +28,6 @@ export function newPresetNameProblem(text: string, presets: readonly PresetBase[
  * another preset's name, ignoring case, a preset the active profile hides included, as `shown` says. The preset's own
  * name is valid, in any case.
  */
-export function editPresetNameProblem(text: string, presets: readonly PresetBase[], id: string, shown: PresetShown = everyPresetShown): FieldProblem | null {
-  const name = text.trim();
-  return name ? takenPresetNameProblem(name, presets, id, shown) : EMPTY_FIELD;
+export function editPresetNameProblem(text: string, presets: readonly PresetBase[], id: string, shown?: EntryShown): FieldProblem | null {
+  return editNameProblem(text, presets, id, PRESET_NAME_WORDS, shown);
 }

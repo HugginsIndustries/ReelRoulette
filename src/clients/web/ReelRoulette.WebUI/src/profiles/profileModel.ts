@@ -19,6 +19,9 @@ export const PROFILE_NAME_PROBLEM = "Use a name no other profile has.";
 /** Why a default profile's Delete… is disabled. */
 export const DEFAULT_PROFILE_KEPT_REASON = "The default profile can't be deleted";
 
+/** What the default profile's Edit Profile says in place of the other profiles' pages. */
+export const DEFAULT_PROFILE_SHOWS_ALL = "The default profile always shows every source, tag, preset, and playlist.";
+
 /** The profile that always shows everything: the list's first, as the server gives it, or null in an empty list. */
 export function defaultProfileOf(profiles: readonly Profile[]): Profile | null {
   return profiles.find((profile) => profile.isDefault) ?? null;

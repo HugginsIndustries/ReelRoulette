@@ -84,6 +84,22 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
   - `start` in `src/clients/web/ReelRoulette.WebUI/src/playback/audioStage.ts` runs the gain stage without the fold where the context has no `audioWorklet`, which is `[SecureContext]` in the [Web Audio spec](https://webaudio.github.io/web-audio-api/), [Gecko](https://searchfox.org/mozilla-central/source/dom/webidl/BaseAudioContext.webidl), and [WebKit](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/Modules/webaudio/BaseAudioContext.idl).
   - Without the fold, the chain's first `DynamicsCompressorNode` folds its input into stereo with the speakers interpretation, which defines folds only for 1, 2, 4, and 6 channels and falls back to discrete for 8, keeping the first two ([Web Audio spec](https://www.w3.org/TR/webaudio/#enumdef-channelinterpretation)).
 
+## Playlists
+
+### A loaded playlist shows changed once a source it holds is hidden
+
+- **What goes wrong**: With a playlist loaded, turning off one of its files' sources, or hiding that source in the active profile's own Edit Profile, leaves those files in the queue, while the playlist as the profile now shows it leaves them out, so the queue counts as changed with nothing changed (inferred):
+  - The Queue tab's heading stars the playlist, and Discard changes is enabled.
+  - Save playlist and Update from queue ask first, naming files they drop, though saving keeps those the queue holds.
+  - After saving, the heading stays starred, and a playlist saved from the queue as a new one starts starred.
+- **How to make it happen**: Play a playlist that holds files from a source, then turn that source off in Admin's Sources, or edit the active profile to stop showing it (inferred, from the code).
+- **How much it matters**: Low. It takes a source hidden while a loaded playlist's files from it are queued, and Discard changes or playing the playlist again puts the queue back to what the profile shows. A profile switch can't cause it, since it empties the queue (inferred).
+- **Since**: v0.17.0, with playlists.
+- **Where**:
+  - `ReadPlaylists` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs` leaves a playlist's hidden files out of its `itemIds` and gives only their count, `hiddenItemCount`.
+  - `holdsQueue`, `changed`, and `updateReason` in `src/clients/web/ReelRoulette.WebUI/src/playlists/playlists.ts` compare the queue with `itemIds`, and saving over a playlist asks while `hiddenItemCount` isn't zero.
+- **Intended fix**: The server lists the playlist's hidden files by id, in place of only their count, so the star, Discard changes, and Save playlist ignore queue files the playlist hides, saving keeps them, and the question counts only hidden files the queue doesn't hold.
+
 ## Server
 
 ### An import can point two sources at one folder

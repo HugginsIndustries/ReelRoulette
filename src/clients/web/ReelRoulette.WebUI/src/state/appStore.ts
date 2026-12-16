@@ -19,7 +19,7 @@ import {
 } from "../filter/filterStateModel";
 import { statusLogLine } from "../logging/relayLogLines";
 import { createLoadingHolds, type LoadingHolds } from "../playback/loadingHolds";
-import { findPresetById } from "../presets/presetNames";
+import { findById } from "../saved/savedNames";
 import { defaultProfileOf, shownSourceIds, type Profile, type ProfileState } from "../profiles/profileModel";
 import { categoryFold, filterAsSeen, hiddenInProfile, projectFilter, showsPreset, type NewProfiles, type ProfileHidden } from "../profiles/profileVisibility";
 import { readRandomOptions, type RandomOptions } from "../random/randomOptions";
@@ -33,7 +33,7 @@ import {
   EMPTY_QUEUE,
   entryIndex,
   insertEntries,
-  keptPlace,
+  keepingIndexEntry,
   moveEntries,
   playbackItemOf,
   playingItemOf,
@@ -71,9 +71,11 @@ const ACTIVE_PROFILE_KEY = "profiles.active";
 /** A repeated message is relayed to the server log at most once in this window. */
 const STATUS_RELAY_REPEAT_MS = 1000;
 
-export const PRESET_MENU_LOADING = "Loading…";
+/** What the preset menus and lists of the playlists say before their first read. */
+export const LIST_LOADING_TEXT = "Loading…";
 export const PRESET_MENU_LOAD_FAILED = "Error loading presets";
-export const PRESET_MENU_NO_LIBRARY = "Running without a library";
+/** What the preset menus and Manage Playlists say while the server runs without a library. */
+export const NO_LIBRARY_TEXT = "Running without a library";
 
 /** An item to play, as a session's start or a random pick describes it. */
 export type PlaybackItem = components["schemas"]["PlaybackItemResponse"];
@@ -182,8 +184,16 @@ export interface AppStore {
    * it. Previous and Next move through it. Change it with the queue's methods.
    */
   readonly queue: ReadonlySignal<readonly QueueEntry[]>;
-  /** The playing entry's place in `queue`, or with nothing playing, the place of the entry last played, or -1 before any. */
+  /**
+   * The playing entry's place in `queue`, or with nothing playing, the place of the entry last played, or -1 while the
+   * queue counts as not started, as `QueueState` says.
+   */
   readonly queueIndex: ReadonlySignal<number>;
+  /**
+   * The id of the playlist the queue was loaded from or last saved as, which the Queue tab's heading names, or null for
+   * none, Unsaved. It stays as the queue changes, which the heading's star shows, and through a reload, beside the queue.
+   */
+  readonly loadedPlaylistId: Signal<string | null>;
   /** The player's Loop, kept on this device. Change it with `setLoop`. */
   readonly loop: ReadonlySignal<boolean>;
   /** The player's Autoplay, kept on this device. Change it with `setAutoplay`. */
@@ -437,13 +447,11 @@ export interface AppStore {
   /** Takes `item`, the answer of the playing entry's session, as the playing item, and refreshes the entry from it. */
   takePlaying(item: PlayingItem): void;
   /**
-   * Nothing plays, and the queue keeps its entries and its index, which marks the entry last played, as Stop leaves it.
-   * With `waiting`, the playing entry was still waiting for its session's answer, so it hasn't played and stays to play:
-   * the index goes to the entry that played last, or to the entry before the waiting one when that is earlier, as after a
-   * step back or a tap on an earlier row, so the waiting entry plays next. A pick that jumped to the queue's end waits
-   * behind the entries queued ahead of it.
+   * Nothing plays, and the queue keeps its entries. With `forgetPlace`, as Stop leaves it, the queue forgets its place and
+   * counts as not started, every entry unplayed, so a step forward plays its first entry and one back has none. Without
+   * it, as a reload's reopen failing leaves it, the index keeps marking the entry that was playing.
    */
-  stopPlaying(waiting: boolean): void;
+  stopPlaying(forgetPlace: boolean): void;
   /**
    * Puts `items` right after the playing entry, or with nothing playing, the entry last played, without playing them,
    * making room as `playItem` does.
@@ -464,6 +472,22 @@ export interface AppStore {
    * plays, so a play the user started meanwhile stands. Returns whether it took them.
    */
   restoreQueue(items: readonly QueuedItem[], index: number): boolean;
+  /**
+   * Makes `items` the queue, in place of every entry, the playing one included, and the first of them the playing item,
+   * before its session starts, as a playlist's Play does. `items` holds at least one.
+   */
+  replaceQueue(items: readonly QueuedItem[]): void;
+  /**
+   * Makes `items` the queue, in place of every entry, not started, as a playlist's Load leaves it, so a step forward plays
+   * its first entry. Only while nothing plays.
+   */
+  loadQueue(items: readonly QueuedItem[]): void;
+  /**
+   * Makes `items` the queue, in place of every entry, but keeps the playing entry, as it is, in place of its item's copy
+   * in `items`, as `keepingIndexEntry` says, so it plays on, as a playlist's Discard changes does. Returns false, changing
+   * nothing, while nothing plays or `items` don't hold the playing item.
+   */
+  replaceAroundPlaying(items: readonly QueuedItem[]): boolean;
   /** Takes what a library read said of each item's thumbnail, by item id, for every entry of the item. */
   takeThumbnails(thumbnails: ReadonlyMap<string, EntryThumbnail>): void;
   /**
@@ -590,29 +614,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const noLibrary = computed(() => libraryState.value !== "ready");
   const queueState = signal<QueueState>(EMPTY_QUEUE);
   let nextQueueKey = 1;
-  /**
-   * The key of the entry that played last: the one whose session answered last, or that a reload's queue marks, or null
-   * before any has. An entry Stop finds still waiting for its session's answer goes back to this one.
-   */
-  let playedKey: number | null = null;
-
-  /**
-   * Makes `next` the queue. The entry that played last, once taken out, gives way to the nearest entry before it that
-   * stays, as the index does.
-   */
-  function setQueue(next: QueueState): void {
-    const before = queueState.peek();
-    if (playedKey !== null && entryIndex(next, playedKey) < 0) {
-      playedKey = next.entries[keptPlace(before.entries, next.entries, entryIndex(before, playedKey))]?.key ?? null;
-    }
-    queueState.value = next;
-  }
-
-  /** The entry at the queue's index has played: its session answered. */
-  function markPlayed(): void {
-    const queue = queueState.peek();
-    playedKey = queue.entries[queue.index]?.key ?? null;
-  }
 
   /** The queue with room for `count` more files, made with its oldest played entries while Drop oldest is on. */
   function makingRoom(queue: QueueState, count: number): QueueState {
@@ -655,7 +656,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   function playAt(at: number): void {
     batch(() => {
       const queue = leavePlaying();
-      setQueue({ ...queue, index: at });
+      queueState.value = { ...queue, index: at };
       store.current.value = playingItemOf(queue.entries[at]!);
     });
   }
@@ -668,13 +669,14 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     playAttemptId: signal(0),
     queue: computed(() => queueState.value.entries),
     queueIndex: computed(() => queueState.value.index),
+    loadedPlaylistId: signal(null),
     loop,
     autoplay,
     presets,
     filterPresets,
     shownFilterPresets,
     presetsListed: presetsLoadedOnce,
-    presetMenu: signal<PresetMenu>({ entries: [{ label: PRESET_MENU_LOADING, value: "" }], selectedValue: "", message: true }),
+    presetMenu: signal<PresetMenu>({ entries: [{ label: LIST_LOADING_TEXT, value: "" }], selectedValue: "", message: true }),
     appliedFilter,
     shownApplied: computed(() => projectFilter(appliedFilter.value, profileHidden.value)),
     filterView,
@@ -740,7 +742,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       const followed = batch(() => {
         const applied = store.appliedFilter.peek();
         const before = activeBefore?.id === store.activePresetId.peek() ? activeBefore : null;
-        const reloaded = before ? findPresetById(filterPresetsOf(presets), before.id) : undefined;
+        const reloaded = before ? findById(filterPresetsOf(presets), before.id) : undefined;
         const wasOwn = !!before && isPresetOwnFilter(applied, [before], before.id, filterView.peek());
         const next = wasOwn && reloaded ? presetFilter(reloaded) : null;
         // The applied filter takes the preset's new filter, so its conditions on what the profile hides stay the preset's
@@ -936,11 +938,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         const queue = makingRoom(leavePlaying(), 1);
         const at = place === "next" ? queue.index + 1 : queue.entries.length;
         const entry: QueueEntry = { key: nextQueueKey++, item: playbackItemOf(item), ...thumbnail };
-        setQueue({ ...insertEntries(queue, at, [entry]), index: at });
-        // A library play comes with its session's answer, its stream; a random pick's answer is still to come.
-        if (item.stream) {
-          markPlayed();
-        }
+        queueState.value = { ...insertEntries(queue, at, [entry]), index: at };
         store.current.value = item;
       });
     },
@@ -966,28 +964,26 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     takePlaying(item) {
       batch(() => {
         store.current.value = item;
-        setQueue(withPlayingKept(queueState.peek()));
-        markPlayed();
+        queueState.value = withPlayingKept(queueState.peek());
       });
     },
 
-    stopPlaying(waiting) {
+    stopPlaying(forgetPlace) {
       batch(() => {
         const queue = leavePlaying();
-        const played = playedKey === null ? -1 : entryIndex(queue, playedKey);
-        setQueue({ ...queue, index: waiting ? Math.min(played, queue.index - 1) : queue.index });
+        queueState.value = forgetPlace ? { ...queue, index: -1 } : queue;
         store.current.value = null;
       });
     },
 
     playNext(items) {
       const queue = makingRoom(queueState.peek(), items.length);
-      setQueue(insertEntries(queue, queue.index + 1, keyed(items)));
+      queueState.value = insertEntries(queue, queue.index + 1, keyed(items));
     },
 
     addToQueue(items) {
       const queue = makingRoom(queueState.peek(), items.length);
-      setQueue(insertEntries(queue, queue.entries.length, keyed(items)));
+      queueState.value = insertEntries(queue, queue.entries.length, keyed(items));
     },
 
     removeFromQueue(keys) {
@@ -995,28 +991,48 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       if (!queue) {
         return false;
       }
-      setQueue(queue);
+      queueState.value = queue;
       return true;
     },
 
     moveInQueue(keys, to) {
-      setQueue(moveEntries(queueState.peek(), new Set(keys), to));
+      queueState.value = moveEntries(queueState.peek(), new Set(keys), to);
     },
 
     clearQueue() {
-      setQueue(clearEntries(withPlayingKept(queueState.peek()), store.current.peek() !== null));
+      queueState.value = clearEntries(withPlayingKept(queueState.peek()), store.current.peek() !== null);
     },
 
     dropFromQueue(itemIds) {
-      setQueue(dropItems(queueState.peek(), new Set(itemIds), store.current.peek() !== null));
+      queueState.value = dropItems(queueState.peek(), new Set(itemIds), store.current.peek() !== null);
     },
 
     restoreQueue(items, index) {
       if (queueState.peek().entries.length > 0 || store.current.peek()) {
         return false;
       }
-      setQueue({ entries: keyed(items), index: Math.max(-1, Math.min(index, items.length - 1)) });
-      markPlayed();
+      queueState.value = { entries: keyed(items), index: Math.max(-1, Math.min(index, items.length - 1)) };
+      return true;
+    },
+
+    replaceQueue(items) {
+      batch(() => {
+        const entries = keyed(items);
+        queueState.value = { entries, index: 0 };
+        store.current.value = playingItemOf(entries[0]!);
+      });
+    },
+
+    loadQueue(items) {
+      queueState.value = { entries: keyed(items), index: -1 };
+    },
+
+    replaceAroundPlaying(items) {
+      const queue = store.current.peek() ? keepingIndexEntry(leavePlaying(), keyed(items)) : null;
+      if (!queue) {
+        return false;
+      }
+      queueState.value = queue;
       return true;
     },
 
@@ -1032,7 +1048,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         return withThumbnail(entry, thumbnail);
       });
       if (changed) {
-        setQueue({ ...queue, entries });
+        queueState.value = { ...queue, entries };
       }
     },
 
@@ -1053,7 +1069,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         return { ...entry, item: { ...untitled, ...(title === null ? {} : { title }), id: moved ? path : item.id } };
       });
       if (changed) {
-        setQueue({ ...queueState.peek(), entries });
+        queueState.value = { ...queueState.peek(), entries };
       }
     },
 

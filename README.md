@@ -26,6 +26,7 @@ ReelRoulette plays your own videos and photos at random. It runs on the computer
   - [Filters](#filters)
   - [Randomization](#randomization)
   - [Presets](#presets)
+  - [Playlists](#playlists)
   - [Profiles](#profiles)
   - [Settings and notifications](#settings-and-notifications)
   - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -185,22 +186,22 @@ reel.example.com {
   - On a phone, or in a narrow window, it covers the whole screen.
   - The Filter, Randomization, and Settings tabs keep your changes until you press **Apply**, the floppy-disk icon at the tab's foot. The curved arrow beside it, **Discard changes**, drops them.
   - An orange dot on a tab, and on its panel's button, means it has changes you haven't saved.
-- **Right-click** with a mouse, or **long-press** on a touch screen, to open a menu of actions for the player, a library tile, a tag, a preset, a source, a profile, or a notification.
+- **Right-click** with a mouse, or **long-press** on a touch screen, to open a menu of actions for the player, a library tile, a tag, a preset, a playlist, a source, a profile, or a notification.
 
 ### Playing
 
 - **Random**, the dice button, plays something at random from the library, following your filters and randomization options.
   - **Play behavior** in Settings decides whether the pick goes right after what's playing, ahead of anything queued (**Insert**, at first), or at the end of your queue (**Jump**).
 - **Previous** and **Next** step through your queue: what's played, what's playing, and what's queued after it. Next at its end picks something new at random, which joins the queue.
-  - **The Queue tab** lists your queue, opening on what's playing, with what's played dimmed. Tap a file to play it, or drag it by its handle to move it.
+  - **The Queue tab** lists your queue on its **Queue** tab, opening on what's playing, with what's played dimmed. Tap a file to play it, or drag it by its handle to move it. Its **Playlists** tab holds your saved playlists, as [Playlists](#playlists) describes.
   - Right-click a file in the queue, or long-press it, for its menu: **Play next** and **Add to queue** queue it again, right after what's playing or at the end, and **Remove from queue** takes it out.
   - Select files in the queue as you do in the Library, with the check circle at a file's right, **Select** in its menu, or Ctrl-click or Shift-click. While you're selecting, tapping a file selects it instead of playing it, its menu acts on every selected file, and dragging one moves them all together.
-  - The bar at the tab's foot shows how many are selected, and its three dots hold the selection's actions, **Clear selection**, and **Clear queue**, which removes everything but what's playing, and asks first while files you haven't played would go.
+  - The bar at the tab's foot shows how many are selected, and its three dots hold the selection's actions, **Clear selection**, and **Clear queue**, which removes everything but what's playing, and asks first while files you haven't played would go and your queue isn't the playlist it came from, unchanged.
   - **Auto scroll**, also in the three dots, keeps what's playing in the middle of the list as each file starts, so you see what just played and what's coming; scroll freely in between. It's on at first, and each device keeps its own.
   - The queue holds up to 999 files, or the **Max queue size** set in Admin. Once it's full, nothing more joins it, and what would add a file says so, until you clear the queue or remove files from it. Turn on **Drop oldest files automatically** in Settings' Playback section to have the oldest files you've played make room instead, so playback goes on.
   - On a touch screen, swipe right for previous and left for next.
 - **Play/Pause** pauses a video, or a photo's timer.
-- **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, keeping your queue: Play, a tap, or Next plays what comes after the file you stopped, and Previous plays that file again.
+- **Stop**, in the player's menu, the menu on the playing file's name in the top bar, or the square beside Current file in the Info tab, ends playback, keeping your queue but not your place in it, as most media players do: Play, a tap on the player, or Next starts the queue from its first file, and a tap on a file in the queue plays that file. To keep your place, pause instead.
 - **Resuming:** ReelRoulette remembers where you left each video, on every device. Playing it again from the library, or stepping back to it with Previous or Next, picks up there, on any device. A random pick starts from the beginning.
   - A video you watch to its last part counts as finished and starts from the beginning next time. A place in a video's first part isn't kept, and short videos keep none. The admin section's **Resume** card sets these, or turns resuming off.
   - A Library tile shows how far into a video you got with a thin bar along its bottom, filled orange up to where you left it over a dark gray track, as the time bar is.
@@ -340,11 +341,24 @@ reel.example.com {
 - Adding, loading, updating, and reordering all wait for the tab's **Apply**, like its other changes.
 - The Library's **Preset:** menu applies a filter preset at once.
 
+### Playlists
+
+- A playlist is a saved queue, kept on the server, so every device has it. The Queue tab's **Playlists** tab lists them, laid out as the Presets sections are, and everything on it saves at once.
+- The Queue tab's heading names the playlist your queue came from, with a star once the queue differs from it, or **Unsaved**.
+- To save your queue as a playlist, type a name under **Create New Playlist From Queue** and press its **+**, **Add playlist**. It keeps the filter preset the Library's **Preset:** menu shows.
+- Under **Choose Playlist**, pick a playlist, then press **Load playlist**, the circling arrows, to make it your queue ready to play from its first file, stopping what plays and leaving the panel open, or **Update playlist**, the floppy disk, to save your queue over it. A playlist's **Play** plays it at once and closes the panel when it covers the player.
+- Under your queue, **Save playlist**, the floppy disk, saves the queue as a new playlist or over one you pick, with a filter preset. It turns orange once your queue differs from the playlist it came from. **Discard changes**, the curved arrow, puts that playlist back, and what's playing keeps playing when the playlist has it.
+- Each playlist's row has **Add to queue** and **Play**. Its menu also has **Update from queue**, **Edit…**, which renames it, picks its filter preset, and chooses the profiles that show it, **Copy name**, and **Delete…**. Drag a row by its handle to reorder.
+- Playing or loading a playlist replaces your queue, asking first while files you haven't played would go and your queue isn't the playlist it came from, unchanged. It applies the playlist's filter preset, or your profile's default filter when your profile hides the preset or it's gone.
+- A playlist bigger than **Max queue size** plays its first files, up to the size, and the playlist keeps the rest.
+- A playlist leaves out files in folders your profile doesn't show, or that are turned off. Saving your queue over a playlist with such files drops them, so ReelRoulette asks first.
+
 ### Profiles
 
-- A profile keeps its own settings, randomization options, and filter, and can show only some of your sources, tags, and presets. Each device remembers which profile it uses.
+- A profile keeps its own settings, randomization options, and filter, and can show only some of your sources, tags, presets, and playlists. Each device remembers which profile it uses.
 - Your profile's button, the colored circle at the top, opens the **Profiles** list. Choose one to switch to it.
-- **Add Profile** makes a new one, with a name, a color, and which sources, tags, and presets it shows.
+  - Switching stops what's playing and clears your queue, so you start fresh with that profile's files. It asks first while files you haven't played would go and your queue isn't the playlist it came from, unchanged.
+- **Add Profile** makes a new one, with a name, a color, and which sources, tags, presets, and playlists it shows.
 - Right-click or long-press a profile to edit or delete it. The default profile can't be deleted.
 
 ### Settings and notifications
@@ -411,7 +425,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
   - After moving a folder's files somewhere else, such as to a new drive or share, change its **Path** in **Edit** to where they are now. Its files keep their tags, ratings, and play history. ReelRoulette refuses a path that holds none of the folder's files, and **Save** can't change the path while a refresh runs.
   - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files.
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
-- **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
+- **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, playlists, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
 - **Resume:** whether ReelRoulette remembers where you left each video, how much of a video's start saves no place, how much of its end counts it as finished, clearing its place and counting its play, the shortest video that keeps one, and how many days a place is kept.
 - **Playback:** **Videos encoded at once**, how many videos ReelRoulette re-encodes at once for devices that can't play them as they are. Videos past it wait their turn to start. Lower it if playback stutters while several devices play.

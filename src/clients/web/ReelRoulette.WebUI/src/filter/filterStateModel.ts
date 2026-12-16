@@ -3,8 +3,10 @@
  * Enums use numeric values (System.Text.Json default for C# enums).
  */
 
-import { anchorOn, presetDisplayName, resolveAnchor, type PresetAnchor, type PresetMatch } from "../presets/presetHeading";
-import { DEFAULT_PRESET_NAME, findPresetById, type PresetBase } from "../presets/presetNames";
+import { anchorOn, resolveAnchor, type PresetMatch } from "../presets/presetHeading";
+import { savedDisplayName, type SavedAnchor } from "../saved/savedHeading";
+import { DEFAULT_PRESET_NAME, type PresetBase } from "../presets/presetNames";
+import { findById } from "../saved/savedNames";
 import type { PresetHolding } from "../presets/presetWrites";
 import { parseRating } from "../rating/rating";
 import { splitDuration, twoDigits } from "../time/timeText";
@@ -126,7 +128,7 @@ export function isPresetOwnFilter(
   id: string | null,
   view: FilterView = asItIs
 ): boolean {
-  const preset = id === null ? undefined : findPresetById(presets, id);
+  const preset = id === null ? undefined : findById(presets, id);
   return !!preset && sameFilterSeen(presetFilter(preset), filter, view);
 }
 
@@ -148,7 +150,7 @@ export function resolvePresetAnchor(
   previousBase: string | null | undefined,
   defaultFilter: FilterState,
   view: FilterView = asItIs
-): PresetAnchor {
+): SavedAnchor {
   return resolveAnchor(filterMatch(current, defaultFilter, view), presets, previousBase);
 }
 
@@ -163,12 +165,12 @@ export function presetAnchorForFilter(
   baseId: string | null,
   defaultFilter: FilterState,
   view: FilterView = asItIs
-): PresetAnchor {
+): SavedAnchor {
   return anchorOn(filter && filterMatch(filter, defaultFilter, view), presets, baseId);
 }
 
 export function buildHeaderPresetOptions(
-  anchor: PresetAnchor,
+  anchor: SavedAnchor,
   presets: readonly { id: string; name: string }[]
 ): { entries: PresetListEntry[]; selectedValue: string } {
   const entries: PresetListEntry[] = [];
@@ -177,7 +179,7 @@ export function buildHeaderPresetOptions(
   }
   entries.push({ label: DEFAULT_PRESET_NAME, value: "" });
   for (const preset of presets) {
-    const name = presetDisplayName(preset);
+    const name = savedDisplayName(preset);
     if (!name) {
       continue;
     }
@@ -186,7 +188,7 @@ export function buildHeaderPresetOptions(
   if (anchor.starred) {
     return { entries, selectedValue: HEADER_PRESET_STARRED_VALUE };
   }
-  return { entries, selectedValue: (anchor.baseId && findPresetById(presets, anchor.baseId)?.id) || "" };
+  return { entries, selectedValue: (anchor.baseId && findById(presets, anchor.baseId)?.id) || "" };
 }
 
 export function headerPresetPick(value: string | null | undefined): HeaderPresetPick {
@@ -612,7 +614,7 @@ export interface PresetRow extends PresetBase {
 
 /** The server's filter presets as rows. */
 export function presetRows(presets: readonly { id: string; name: string; filterState?: ApiFilterState | null }[]): PresetRow[] {
-  return presets.map((preset) => ({ id: preset.id, name: presetDisplayName(preset), filterState: presetFilter(preset) }));
+  return presets.map((preset) => ({ id: preset.id, name: savedDisplayName(preset), filterState: presetFilter(preset) }));
 }
 
 /** What filter presets hold, their filters, compared as `view` sees them. */

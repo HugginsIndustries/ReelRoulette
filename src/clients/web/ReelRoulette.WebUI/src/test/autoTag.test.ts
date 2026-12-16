@@ -8,6 +8,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { createAutoTag, type AutoTag } from "../tags/autoTag";
 import { createTagCatalog } from "../tags/tagCatalog";
 import { createTagEditor } from "../tags/tagEditor";
+import { json } from "./fakeResponses";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
 
@@ -41,10 +42,6 @@ const SCAN = {
     }
   ]
 };
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
 
 /** Lets fetch replies finish. */
 async function settle(): Promise<void> {

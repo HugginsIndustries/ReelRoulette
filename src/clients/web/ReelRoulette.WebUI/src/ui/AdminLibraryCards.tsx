@@ -226,7 +226,7 @@ export function RefreshCard({ cardRef }: { cardRef: CardRef }) {
 
 /** What the library transfer card's hint says export and import do. */
 export const TRANSFER_HINT =
-  "Export saves the whole library: items, tags, presets, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.";
+  "Export saves the whole library: items, tags, presets, playlists, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens.";
 
 /**
  * Library transfer: Export Library, which downloads the server's copy of the library; Import Library…, which uploads a

@@ -3,6 +3,7 @@ import { ControlSessionEnded, createControlRequests } from "../api/controlReques
 import { routePath, type RouteFill } from "../api/routes";
 import { HttpStatusError } from "../api/serverRequest";
 import type { AppApi } from "../state/appApi";
+import { json } from "./fakeResponses";
 
 /** Control requests whose every request gets `response`, keeping in `requested` the path each one filled. */
 function answering(response: Response, requested: string[] = []) {
@@ -13,10 +14,6 @@ function answering(response: Response, requested: string[] = []) {
     }) as AppApi["requestAroundPairing"],
     url: (path) => path
   });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 describe("control requests", () => {

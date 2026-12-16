@@ -235,7 +235,7 @@ describe("a phone on its side", () => {
     const style = currentStyle(tab("Library"));
     expect([style.width, style.flexBasis, style.flexShrink, style.minWidth, style.minHeight]).toEqual(["44px", "auto", "1", "36px", "44px"]);
     await click(tab("Filter"));
-    expect(currentStyle(document.querySelector(".preset-tab-sections .text-tab")!).minHeight).toBe("44px");
+    expect(currentStyle(document.querySelector(".tab-sections .text-tab")!).minHeight).toBe("44px");
 
     await click(screen.getByRole("button", { name: "Play/Pause" }));
     expect(currentStyle(topDialog()!).maxHeight).toBe("calc(100dvh - 32px)");

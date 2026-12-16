@@ -14,7 +14,8 @@ export const MAIN_PROFILE: Profile = {
   defaultFilter: null,
   hiddenTagIds: [],
   hiddenCategoryIds: [],
-  hiddenPresetIds: []
+  hiddenPresetIds: [],
+  hiddenPlaylistIds: []
 };
 
 /** A profile that shows only the source with the id "videos". */
@@ -28,7 +29,8 @@ export const KIDS_PROFILE: Profile = {
   defaultFilter: null,
   hiddenTagIds: [],
   hiddenCategoryIds: [],
-  hiddenPresetIds: []
+  hiddenPresetIds: [],
+  hiddenPlaylistIds: []
 };
 
 /** A profile that shows every source, those added later included. */
@@ -42,11 +44,12 @@ export const TRAVEL_PROFILE: Profile = {
   defaultFilter: null,
   hiddenTagIds: [],
   hiddenCategoryIds: [],
-  hiddenPresetIds: []
+  hiddenPresetIds: [],
+  hiddenPlaylistIds: []
 };
 
 /** Nothing hidden from a profile added later. */
-export const NOTHING_HIDDEN: ProfileListResponse["newProfiles"] = { hiddenTagIds: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
+export const NOTHING_HIDDEN: ProfileListResponse["newProfiles"] = { hiddenTagIds: [], hiddenCategoryIds: [], hiddenPresetIds: [], hiddenPlaylistIds: [] };
 
 /** `GET /api/profiles`'s answer for `profiles`, with what a profile added later would hide, nothing unless given. */
 export function profileList(profiles: Profile[], newProfiles: ProfileListResponse["newProfiles"] = NOTHING_HIDDEN): ProfileListResponse {

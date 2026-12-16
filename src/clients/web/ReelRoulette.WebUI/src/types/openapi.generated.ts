@@ -456,6 +456,132 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the playlists
+         * @description Every playlist in order, those the profile hides included, each with its entries as the profile shows them.
+         */
+        get: operations["getPlaylists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a playlist after every other one
+         * @description Gives the playlist a new id and publishes `playlistCatalogChanged` with it and the request's `clientId`. A new
+         *     playlist shows in every profile.
+         */
+        post: operations["postPlaylistAdd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlistId}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace a playlist's entries, its filter preset, or both
+         * @description Publishes `playlistCatalogChanged` with the playlist's id and the request's `clientId`. New entries replace
+         *     every old one, those the profile doesn't show included. An update that names neither changes and publishes
+         *     nothing.
+         */
+        post: operations["postPlaylistUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlistId}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename a playlist, keeping its id
+         * @description Publishes `playlistCatalogChanged` with the playlist's id and the request's `clientId`. A playlist may take its
+         *     own name in another case.
+         */
+        post: operations["postPlaylistRename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the playlists in a new order
+         * @description Changes only the order, and publishes `playlistCatalogChanged` with a null `playlistId` and the request's
+         *     `clientId`.
+         */
+        post: operations["postPlaylistReorder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlistId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a playlist
+         * @description Publishes `playlistCatalogChanged` with the deleted playlist's id and the request's `clientId`, and
+         *     `profilesChanged` too when a profile hid the playlist.
+         */
+        post: operations["postPlaylistDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles": {
         parameters: {
             query?: never;
@@ -619,11 +745,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Set the visibility of tags, categories, and presets
-         * @description Sets, for each change, whether new profiles show its tag, category, or preset and which profiles besides the
-         *     default show it; every other profile hides it, and the default profile always shows it. Makes every change in
-         *     one write, skipping one the catalog doesn't have, and publishes one `profilesChanged` with every profile and
-         *     the request's `clientId`.
+         * Set the visibility of tags, categories, presets, and playlists
+         * @description Sets, for each change, whether new profiles show its tag, category, preset, or playlist and which profiles
+         *     besides the default show it; every other profile hides it, and the default profile always shows it. Makes
+         *     every change in one write, skipping one the catalog doesn't have, and publishes one `profilesChanged` with
+         *     every profile and the request's `clientId`.
          */
         post: operations["postProfilesVisibility"];
         delete?: never;
@@ -3198,7 +3324,7 @@ export interface components {
             eventType: string;
             /** Format: date-time */
             timestamp: string;
-            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemMetadataChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResumePositionChangedPayload"] | components["schemas"]["ResumePositionsClearedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["ItemPostersChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["PlaybackSettingsChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
+            payload: components["schemas"]["ItemStateChangedPayload"] | components["schemas"]["BulkItemStateChangedPayload"] | components["schemas"]["ItemRatingChangedPayload"] | components["schemas"]["BulkItemRatingChangedPayload"] | components["schemas"]["ItemMetadataChangedPayload"] | components["schemas"]["ItemsRemovedPayload"] | components["schemas"]["PlaybackRecordedPayload"] | components["schemas"]["ResumePositionChangedPayload"] | components["schemas"]["ResumePositionsClearedPayload"] | components["schemas"]["ResyncRequiredPayload"] | components["schemas"]["ItemTagsChangedPayload"] | components["schemas"]["ItemPostersChangedPayload"] | components["schemas"]["TagCatalogChangedPayload"] | components["schemas"]["PresetCatalogChangedPayload"] | components["schemas"]["PlaylistCatalogChangedPayload"] | components["schemas"]["ProfilesChangedPayload"] | components["schemas"]["RandomCycleChangedPayload"] | components["schemas"]["PlaybackSettingsChangedPayload"] | components["schemas"]["SourceStateChangedPayload"] | components["schemas"]["SourceAddedPayload"] | components["schemas"]["SourceUpdatedPayload"] | components["schemas"]["SourceRemovedPayload"] | components["schemas"]["RefreshStatusChangedPayload"] | components["schemas"]["StreamOpenedPayload"];
         };
         ItemStateChangedPayload: {
             itemId: string;
@@ -3291,7 +3417,7 @@ export interface components {
             sourceId: string;
             metadata: components["schemas"]["ItemMetadataSnapshot"];
         };
-        /** @description Published by `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove` for the items they removed from the library, at most 1,000; past that, they publish `resyncRequired` in its place. */
+        /** @description Published by `POST /api/library/delete-files`, `POST /api/duplicates/apply`, and `POST /api/sources/{sourceId}/remove` for the items they removed from the library, and once by each library refresh for the items its source stage removed, at most 1,000; past that, they publish `resyncRequired` in its place. */
         ItemsRemovedPayload: {
             itemIds: string[];
         };
@@ -3438,6 +3564,67 @@ export interface components {
             /** @description The client making the change, which `presetCatalogChanged` carries back. */
             clientId?: string | null;
         };
+        /** @description A saved list of library items in order, as a profile shows it. */
+        PlaylistResponse: {
+            /** @description The playlist's own id, kept across renames, which the playlist routes and `playlistCatalogChanged` use. */
+            id: string;
+            name: string;
+            /** @description The filter preset the playlist keeps, or null for Default. The preset may be gone, or hidden in the profile. */
+            filterPresetId: string | null;
+            /** @description The catalog ids of the entries the profile shows, in order, each as often as the playlist holds it: those in sources the profile shows that are turned on. */
+            itemIds: string[];
+            /**
+             * Format: int32
+             * @description How many entries the profile doesn't show, in sources it hides or that are turned off, which `itemIds` leaves out.
+             */
+            hiddenItemCount: number;
+        };
+        AddPlaylistRequest: {
+            /** @description Trimmed before it is saved. */
+            name: string;
+            /** @description The entries' catalog ids, in order, an item as often as it is named. Ids the library doesn't have are left out. */
+            itemIds: string[];
+            /** @description The filter preset the playlist keeps, stored as posted. Omitted, null, or blank is Default. */
+            filterPresetId?: string | null;
+            /** @description The device's active profile, which the answer shows the playlist as. Omitted, null, or an id the library doesn't have is the default profile, which shows every source. */
+            profileId?: string | null;
+            /** @description The client making the change, which `playlistCatalogChanged` carries back. */
+            clientId?: string | null;
+        };
+        /** @description Each field omitted or null keeps the playlist's own. */
+        UpdatePlaylistRequest: {
+            /** @description The entries' catalog ids, in order, an item as often as it is named, in place of every old entry, those the profile doesn't show included. Ids the library doesn't have are left out. */
+            itemIds?: string[] | null;
+            /** @description The filter preset the playlist keeps from now on. */
+            filterPreset?: components["schemas"]["PlaylistFilterPreset"] | null;
+            /** @description As in `AddPlaylistRequest`. */
+            profileId?: string | null;
+            /** @description The client making the change, which `playlistCatalogChanged` carries back. */
+            clientId?: string | null;
+        };
+        /** @description A playlist's filter preset in an update, wrapped so that Default, a null `presetId`, differs from no change. */
+        PlaylistFilterPreset: {
+            /** @description The filter preset, stored as posted, or null or blank for Default. */
+            presetId: string | null;
+        };
+        RenamePlaylistRequest: {
+            /** @description Trimmed before it is saved. */
+            name: string;
+            /** @description As in `AddPlaylistRequest`. */
+            profileId?: string | null;
+            /** @description The client making the change, which `playlistCatalogChanged` carries back. */
+            clientId?: string | null;
+        };
+        ReorderPlaylistsRequest: {
+            /** @description The id of every playlist, once each, in the new order. */
+            playlistIds: string[];
+            /** @description The client making the change, which `playlistCatalogChanged` carries back. */
+            clientId?: string | null;
+        };
+        DeletePlaylistRequest: {
+            /** @description The client making the change, which `playlistCatalogChanged` carries back. */
+            clientId?: string | null;
+        };
         /** @description A named view of the library that shows every source, following newly added ones, or a chosen list. */
         ProfileResponse: {
             /** @description The profile's id, which the profile routes and each scoped request's `profileId` use. */
@@ -3459,18 +3646,21 @@ export interface components {
             hiddenCategoryIds: string[];
             /** @description The presets the profile hides, none for the default profile. */
             hiddenPresetIds: string[];
+            /** @description The playlists the profile hides, none for the default profile. */
+            hiddenPlaylistIds: string[];
         };
         ProfileListResponse: {
             /** @description Every profile, in the order they were added, so the default profile comes first. */
             profiles: components["schemas"]["ProfileResponse"][];
             newProfiles: components["schemas"]["NewProfilesResponse"];
         };
-        /** @description What a profile added later would hide: the tags, categories, and presets new profiles don't show, which Show in's "Profiles added later" leaves unchecked. A new profile shows the rest. */
+        /** @description What a profile added later would hide: the tags, categories, presets, and playlists new profiles don't show, which Show in's "Profiles added later" leaves unchecked. A new profile shows the rest. */
         NewProfilesResponse: {
             /** @description The ids of the tags that new profiles don't show. */
             hiddenTagIds: string[];
             hiddenCategoryIds: string[];
             hiddenPresetIds: string[];
+            hiddenPlaylistIds: string[];
         };
         AddProfileRequest: {
             /** @description Trimmed. Refused when empty or another profile's, ignoring case. */
@@ -3490,6 +3680,8 @@ export interface components {
             hiddenCategoryIds?: string[] | null;
             /** @description The presets the profile hides. Omitted or null hides what new profiles hide. */
             hiddenPresetIds?: string[] | null;
+            /** @description The playlists the profile hides. Omitted or null hides what new profiles hide. */
+            hiddenPlaylistIds?: string[] | null;
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
         };
@@ -3511,6 +3703,8 @@ export interface components {
             hiddenCategoryIds?: string[] | null;
             /** @description The presets the profile hides from now on. */
             hiddenPresetIds?: string[] | null;
+            /** @description The playlists the profile hides from now on. */
+            hiddenPlaylistIds?: string[] | null;
             /** @description The client making the change, which `profilesChanged` carries back. */
             clientId?: string | null;
         };
@@ -3574,8 +3768,8 @@ export interface components {
         };
         VisibilityChange: {
             /** @enum {string} */
-            kind: "tag" | "category" | "preset";
-            /** @description The tag's, category's, or preset's id. */
+            kind: "tag" | "category" | "preset" | "playlist";
+            /** @description The tag's, category's, preset's, or playlist's id. */
             id: string;
             /** @description Whether profiles added later show it, "Profiles added later" in Show in. */
             showsInNewProfiles: boolean;
@@ -4359,7 +4553,14 @@ export interface components {
             /** @description The client whose request made the change, so it can tell its own change from another device's. */
             clientId: string | null;
         };
-        /** @description Published by each profile create, update, and delete, each visibility write, and each tag, category, or preset write that changes what a profile hides. */
+        /** @description Published by each playlist create, update, rename, reorder, and delete. An item's removal from the library takes it out of every playlist and publishes none. */
+        PlaylistCatalogChangedPayload: {
+            /** @description The playlist created, updated, renamed, or deleted, or null when the playlists were reordered. */
+            playlistId: string | null;
+            /** @description The client whose request made the change, so it can tell its own change from another device's. */
+            clientId: string | null;
+        };
+        /** @description Published by each profile create, update, and delete, each visibility write, and each tag, category, preset, or playlist write that changes what a profile hides. */
         ProfilesChangedPayload: {
             /** @description Every profile after the change, in the order `GET /api/profiles` gives them. */
             profiles: components["schemas"]["ProfileResponse"][];
@@ -5657,6 +5858,331 @@ export interface operations {
             503: components["responses"]["LibraryUnavailable"];
         };
     };
+    getPlaylists: {
+        parameters: {
+            query?: {
+                /** @description The device's active profile, whose sources each playlist's entries keep to. Omitted, or an id the library doesn't have, is the default profile, which shows every source. */
+                profileId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Playlist list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistResponse"][];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postPlaylistAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddPlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description The new playlist, with its id, as the profile shows it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistResponse"];
+                };
+            };
+            /** @description The name is empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another playlist has the name, ignoring case, and `error` names it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postPlaylistUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlistId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description The playlist after the update, as the profile shows it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No playlist has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postPlaylistRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlistId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenamePlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description The playlist with its new name, as the profile shows it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistResponse"];
+                };
+            };
+            /** @description The name is empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No playlist has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another playlist has the name, ignoring case, and `error` names it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postPlaylistReorder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderPlaylistsRequest"];
+            };
+        };
+        responses: {
+            /** @description The playlists are in the new order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `playlistIds` doesn't name every playlist exactly once, as when another device has since added or deleted
+             *     one
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
+    postPlaylistDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlistId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeletePlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description The playlist is deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No playlist has this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The catalog didn't take the write, which changed nothing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["LibraryUnavailable"];
+        };
+    };
     getProfiles: {
         parameters: {
             query?: never;
@@ -6064,7 +6590,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request has no changes, or a change's kind isn't `tag`, `category`, or `preset` */
+            /** @description The request has no changes, or a change's kind isn't `tag`, `category`, `preset`, or `playlist` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6082,7 +6608,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The catalog has none of the tags, categories, and presets */
+            /** @description The catalog has none of the tags, categories, presets, and playlists */
             404: {
                 headers: {
                     [name: string]: unknown;

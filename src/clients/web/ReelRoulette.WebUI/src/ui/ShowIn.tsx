@@ -12,10 +12,10 @@ export interface ShowInProps {
 }
 
 /**
- * Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for
- * each profile but the default one, which shows everything, with its circle, then one for profiles added later, over a
- * hint that the default profile shows every one. The dialog holds the choices until its Save; nothing shows with one
- * profile.
+ * Show in, in Edit Tag, Edit {n} Tags, Edit Category, Edit Preset, and Edit Playlist, once a second profile exists: a
+ * checkbox for each profile but the default one, which shows everything, with its circle, then one for profiles added
+ * later, over a hint that the default profile shows every one. The dialog holds the choices until its Save; nothing
+ * shows with one profile.
  */
 export function ShowIn({ kind, choices, onPress }: ShowInProps) {
   const { store } = useApp();

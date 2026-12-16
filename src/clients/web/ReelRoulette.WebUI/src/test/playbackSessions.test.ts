@@ -3,6 +3,7 @@ import { HttpStatusError, UnauthorizedError } from "../api/serverRequest";
 import type { PlaybackHints } from "../playback/playbackHints";
 import { SESSION_START_TIMEOUT_MS, startPlaybackSession, startedItem } from "../playback/playbackSessions";
 import { createAppApi } from "../state/appApi";
+import { json } from "./fakeResponses";
 import { startedBody } from "./sessionAnswer";
 
 function apiWith(fetchMock: typeof fetch, onUnauthorized: (route: string) => void = () => {}) {
@@ -29,10 +30,6 @@ function answering(response: Response) {
   return vi.fn().mockResolvedValue(response) as unknown as typeof fetch;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
-
 describe("startPlaybackSession", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -40,7 +37,7 @@ describe("startPlaybackSession", () => {
 
   it("asks for a session for the item with the browser's hints, from its client and page, answering the session and the item", async () => {
     const body = startedBody(ITEM, "/api/media/session-1");
-    const fetchMock = answering(jsonResponse(body));
+    const fetchMock = answering(json(body));
 
     const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"));
 
@@ -54,7 +51,7 @@ describe("startPlaybackSession", () => {
   });
 
   it("returns the refusal with its status, reason, and code", async () => {
-    const fetchMock = answering(jsonResponse({ error: "Source is disabled for this item", code: "play_source_disabled" }, 409));
+    const fetchMock = answering(json({ error: "Source is disabled for this item", code: "play_source_disabled" }, 409));
 
     const outcome = await startPlaybackSession(apiWith(fetchMock), request("disabled-item"));
 

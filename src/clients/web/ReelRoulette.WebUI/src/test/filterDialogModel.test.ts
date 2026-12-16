@@ -652,7 +652,7 @@ describe("filterTagCategories", () => {
 
   it("leaves out the categories and tags a profile hides", () => {
     // The profile hides Beach itself, and mood, so Calm with it.
-    const hidden: ProfileHidden = { ownTags: new Set(["t-beach"]), tags: new Set(["t-beach", "t-calm"]), categories: new Set(["mood"]), presets: new Set() };
+    const hidden: ProfileHidden = { ownTags: new Set(["t-beach"]), tags: new Set(["t-beach", "t-calm"]), categories: new Set(["mood"]), presets: new Set(), playlists: new Set() };
     const working = filter({ includedTagIds: ["t-beach"], excludedTagIds: ["t-calm", "t-bob"] });
     const blocks = filterTagCategories(model, working, new Set(), working, hidden);
     expect(blocks.map((block) => [block.name, block.chips.map((chip) => chip.name)])).toEqual([["People", ["alice", "Bob"]]]);

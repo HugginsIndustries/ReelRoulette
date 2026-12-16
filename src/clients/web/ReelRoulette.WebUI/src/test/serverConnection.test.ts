@@ -12,6 +12,7 @@ import { createPlayerIndicator } from "../state/lastingStates";
 import { createServerConnection, VERSION_CHECK_TIMEOUT_MS, VERSION_RECHECK_MS } from "../state/serverConnection";
 import { webUiBuildOfHtml, type WebUiBuild } from "../state/webUiBuild";
 import type { RefreshKeptSource } from "../types/serverContracts";
+import { json } from "./fakeResponses";
 import { refreshStatus } from "./refreshStatus";
 import { enterProfile, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { PAIRING_TOKEN_WRONG } from "./serverReasons";
@@ -40,10 +41,6 @@ class FakeSource {
   ping(): void {
     this.handlers.get("ping")?.({ data: "{}" } as MessageEvent<string>);
   }
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 type Route = (init?: RequestInit) => Response | Promise<Response>;

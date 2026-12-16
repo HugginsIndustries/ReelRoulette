@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-15
 
+### M15j - Playlists
+
+- Saved playlists, kept in the library for every device, are played, loaded, and saved from the Queue tab's new Playlists subtab, each with its own filter preset and hidden per profile as presets are, so a queue worth keeping can be played again anywhere; v0.17.0's 14 to 15 upgrade step adds their tables.
+- A playlist longer than the queue's limit loses its last files when played or loaded, the developer's call: "dropping the end of the list down to the limit would be better for UX. then the playlist starts the same and just looses the files over the limit."
+- The developer's first test brought "None to choose" in Choose Playlist's own box, the heading Create New Playlist From Queue ("there's only 1 queue so it makes no sense"), and Load leaving the overlay open with nothing playing ("if load playlist in the playlists subtab can not start playing that'd be better").
+- Stop now forgets the queue's place, so Play starts from the queue's first file, the developer's choice over the recommendation to keep the queue's earlier rule: "that's the difference between pause and stop. most media players handle it the same way."
+- Save Playlist's Filter Preset stays on the Library's preset when saving over another playlist, the developer's choice over a review's fix: "it's part of updating the playlist. most of the time they'll be the same anyway."
+- A profile switch stops playback and empties the queue, asking first as Clear queue does, the developer's design over the recommended server listing of a playlist's hidden files: "when you switch a profile generally it's because you want to switch what you're playing anyway"; a source turned off while a loaded playlist holds its files is left in `ISSUES.md`.
+- A refresh now tells every device which files it removed, as a delete does, so each device's queue and playlists drop them; the shared parts of the preset tabs' Presets sections now build the Playlists subtab too.
+- Five review rounds fixed, among others, a reload making a profile switch ask about an unchanged playlist, and the developer's last test passed: "Looks good"; the branch servers' logs held only info lines but for one audio-baseline warning while the server restarted.
+
 ### Bugfix: Stop a photo's play count once the player goes, so screen tests no longer see an earlier test's play
 
 - A photo's play count kept running after the player left the page, though its Advance after timer stopped, so a screen test that ended with a photo still counting recorded that play 10 seconds later into whichever test was running then, failing most `npm run verify` runs on the Playlists branch; the player now stops it with its other timers.

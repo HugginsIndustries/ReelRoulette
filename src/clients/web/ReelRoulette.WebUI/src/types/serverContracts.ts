@@ -38,6 +38,7 @@ const SERVER_EVENT_SCHEMAS = {
   itemPostersChanged: "ItemPostersChangedPayload",
   tagCatalogChanged: "TagCatalogChangedPayload",
   presetCatalogChanged: "PresetCatalogChangedPayload",
+  playlistCatalogChanged: "PlaylistCatalogChangedPayload",
   profilesChanged: "ProfilesChangedPayload",
   randomCycleChanged: "RandomCycleChangedPayload",
   playbackSettingsChanged: "PlaybackSettingsChangedPayload",

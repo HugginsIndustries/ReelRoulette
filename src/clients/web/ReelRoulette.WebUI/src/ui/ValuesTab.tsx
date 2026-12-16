@@ -65,7 +65,7 @@ export function ValuesTabPanel({ tab, prefix, children }: ValuesTabPanelProps) {
         <div id={`${prefix}-body`} class="settings-body themed-scrollbar" hidden={section !== "values"}>
           {children}
         </div>
-        <div id={`${prefix}-presets`} class="preset-tab-body themed-scrollbar" hidden={section !== "presets"}>
+        <div id={`${prefix}-presets`} class="section-body themed-scrollbar" hidden={section !== "presets"}>
           {section === "presets" ? <ProfileContents /> : null}
           {view ? (
             <PresetsSection

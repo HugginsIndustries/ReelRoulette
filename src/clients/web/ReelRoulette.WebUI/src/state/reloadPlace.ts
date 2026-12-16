@@ -26,10 +26,14 @@ export interface KeptPlace {
 
 const NOTHING_KEPT: KeptPlace = { playing: null, admin: null };
 
-/** The queue a reload picks up: its entries' item ids, in order, and the index of the entry that played. */
+/**
+ * The queue a reload picks up: its entries' item ids, in order, the index of the entry that played, and the playlist it
+ * was loaded from or saved as, or null for none.
+ */
 export interface KeptQueue {
   itemIds: string[];
   index: number;
+  playlistId: string | null;
 }
 
 function isKeptQueue(value: unknown): value is KeptQueue {
@@ -41,7 +45,8 @@ function isKeptQueue(value: unknown): value is KeptQueue {
     typeof value.index === "number" &&
     Number.isInteger(value.index) &&
     value.index >= -1 &&
-    value.index < value.itemIds.length
+    value.index < value.itemIds.length &&
+    (value.playlistId === null || (typeof value.playlistId === "string" && value.playlistId !== ""))
   );
 }
 
@@ -87,7 +92,7 @@ export interface ReloadPlace {
 
 export interface ReloadPlaceOptions {
   player: Pick<Player, "place" | "reopen" | "settlePlace">;
-  store: Pick<AppStore, "queue" | "queueIndex" | "restoreQueue">;
+  store: Pick<AppStore, "queue" | "queueIndex" | "restoreQueue" | "loadedPlaylistId">;
   api: Pick<AppApi, "postJson" | "relayLog">;
   /** Auto-Pause wants playback paused now, which a reopened item Auto-Pause held waits for. */
   autoPauseWants: () => boolean;
@@ -150,7 +155,7 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
     if (entries.length === 0) {
       return pendingQueue;
     }
-    return { itemIds: entries.map((entry) => entry.item.itemId), index: store.queueIndex.peek() };
+    return { itemIds: entries.map((entry) => entry.item.itemId), index: store.queueIndex.peek(), playlistId: store.loadedPlaylistId.peek() };
   }
 
   function keep(): void {
@@ -182,7 +187,10 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
       return;
     }
     const restored = restoredQueue(kept, items);
-    store.restoreQueue(restored.items, restored.index);
+    // The playlist comes back only with its queue, so a play the user started meanwhile keeps the heading on none.
+    if (store.restoreQueue(restored.items, restored.index)) {
+      store.loadedPlaylistId.value = kept.playlistId;
+    }
   }
 
   function keepAsHidden(): void {

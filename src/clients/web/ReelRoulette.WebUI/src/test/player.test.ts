@@ -3817,24 +3817,50 @@ describe("the queue", () => {
     expect(page.relayed.some((line) => line.startsWith("playback=random-pick-stale"))).toBe(true);
   });
 
+  it("loads a list as the queue, stopping what plays and starting nothing, so Play starts its first entry", async () => {
+    const page = setup();
+    seedQueue(page, [VIDEO, SECOND_VIDEO], 0);
+    page.player.next();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+
+    page.player.loadList([queuedItem(MKV), queuedItem(VIDEO)]);
+    expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-mkv", "item-video"]);
+    expect([page.store.current.value, page.store.queueIndex.value, page.sessionStarts("item-mkv").length]).toEqual([null, -1, 0]);
+    expect(page.relayed.some((line) => line.startsWith("playback=stop"))).toBe(true);
+
+    page.player.playOrPause();
+    await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-mkv?token=t"));
+    expect(page.store.queueIndex.value).toBe(0);
+  });
+
+  it("plays a list as the queue, from its first entry, as a tapped entry plays, the user's play", async () => {
+    const page = setup();
+    seedQueue(page, [VIDEO, SECOND_VIDEO], 0);
+
+    expect(page.player.playList([queuedItem(MKV), queuedItem(VIDEO)])).toBe(true);
+    await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-mkv?token=t"));
+
+    expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-mkv", "item-video"]);
+    expect([page.store.current.value?.itemId, page.store.queueIndex.value]).toEqual(["item-mkv", 0]);
+    expect(page.sessionStarts("item-mkv")).toHaveLength(1);
+  });
+
   it.each([
     ["Play", (page: ReturnType<typeof setup>) => page.player.playOrPause()],
     ["Next", (page: ReturnType<typeof setup>) => page.player.next()]
-  ])("keeps the queue once Stop ends playback, so %s plays the entry after the one last played, and Previous plays it again", async (_press, press) => {
+  ])("keeps the queue but forgets its place once Stop ends playback, so Previous plays nothing and %s plays its first entry", async (_press, press) => {
     const page = setup();
     seedQueue(page, [VIDEO, SECOND_VIDEO, MKV], 0);
     page.player.next();
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
     page.player.stop();
-    expect([page.store.current.value, page.store.queue.value.length, page.store.queueIndex.value]).toEqual([null, 3, 1]);
+    expect([page.store.current.value, page.store.queue.value.length, page.store.queueIndex.value]).toEqual([null, 3, -1]);
 
-    press(page);
-    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-mkv"));
-    expect(page.store.queueIndex.value).toBe(2);
-    page.player.stop();
     page.player.previous();
-    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-mkv"));
-    expect([page.store.queueIndex.value, page.requests("/api/random").length]).toEqual([2, 0]);
+    expect([page.store.current.value, page.store.queueIndex.value]).toEqual([null, -1]);
+    press(page);
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-video"));
+    expect([page.store.queueIndex.value, page.requests("/api/random").length]).toEqual([0, 0]);
   });
 
   it("keeps the queue when a reload's reopen fails, so Play goes on from the entry that played", async () => {
@@ -4838,6 +4864,17 @@ describe("without a library", () => {
     expect(page.notices).toHaveLength(3);
     expect(page.sessionStarts("item-other")).toHaveLength(0);
     expect(page.sessionStarts("item-video")).toHaveLength(0);
+  });
+
+  it("a list played shows the notice, starts no session, and leaves the queue as it is", () => {
+    const page = setup();
+    page.play(VIDEO);
+    page.store.libraryState.value = "missing";
+
+    expect(page.player.playList([queuedItem(SECOND_VIDEO)])).toBe(false);
+    expect(page.notices).toEqual([NO_LIBRARY_PLAY_NOTICE]);
+    expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-video"]);
+    expect(page.sessionStarts("item-other")).toHaveLength(0);
   });
 
   it("records no play", async () => {

@@ -120,8 +120,8 @@ public sealed class ServerStateService
     }
 
     /// <summary>
-    /// Publishes <c>itemsRemoved</c> for the items delete files, duplicate apply, or a source's removal took out of the
-    /// library, when there are any, or <c>resyncRequired</c> in its place past <see cref="MaxEventItems"/> of them.
+    /// Publishes <c>itemsRemoved</c> for the items delete files, duplicate apply, a source's removal, or a refresh took
+    /// out of the library, when there are any, or <c>resyncRequired</c> in its place past <see cref="MaxEventItems"/> of them.
     /// </summary>
     public void PublishItemsRemoved(IReadOnlyList<string> removedItemIds)
     {

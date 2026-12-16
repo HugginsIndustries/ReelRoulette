@@ -10,10 +10,10 @@ export type NewProfiles = components["schemas"]["NewProfilesResponse"];
 /** `POST /api/profiles/visibility`: the changes to make, in one write. */
 export type SetVisibilityRequest = components["schemas"]["SetVisibilityRequest"];
 
-/** One of its changes: whether new profiles show a tag, category, or preset, and which profiles do. */
+/** One of its changes: whether new profiles show a tag, category, preset, or playlist, and which profiles do. */
 export type VisibilityChange = components["schemas"]["VisibilityChange"];
 
-/** What Show in chooses for: a tag, a category, or a preset, each by its id. */
+/** What Show in chooses for: a tag, a category, a preset, or a playlist, each by its id. */
 export type VisibilityKind = VisibilityChange["kind"];
 
 /** A tag in the catalog: its id, and the id of its category, empty for none. */
@@ -34,6 +34,7 @@ export interface ProfileHidden {
   /** The categories it hides, by id lower-cased, Uncategorized as "uncategorized". */
   readonly categories: ReadonlySet<string>;
   readonly presets: ReadonlySet<string>;
+  readonly playlists: ReadonlySet<string>;
 }
 
 /** A category's id as visibility compares it: ignoring case, with no id read as Uncategorized's. */
@@ -50,7 +51,12 @@ export function hiddenInProfile(profile: Profile | null, catalogTags: readonly C
   if (!profile || profile.isDefault) {
     return null;
   }
-  if (profile.hiddenTagIds.length === 0 && profile.hiddenCategoryIds.length === 0 && profile.hiddenPresetIds.length === 0) {
+  if (
+    profile.hiddenTagIds.length === 0 &&
+    profile.hiddenCategoryIds.length === 0 &&
+    profile.hiddenPresetIds.length === 0 &&
+    profile.hiddenPlaylistIds.length === 0
+  ) {
     return null;
   }
   const ownTags = new Set(profile.hiddenTagIds);
@@ -61,7 +67,7 @@ export function hiddenInProfile(profile: Profile | null, catalogTags: readonly C
       tags.add(tag.id);
     }
   }
-  return { ownTags, tags, categories, presets: new Set(profile.hiddenPresetIds) };
+  return { ownTags, tags, categories, presets: new Set(profile.hiddenPresetIds), playlists: new Set(profile.hiddenPlaylistIds) };
 }
 
 /** Whether a profile hiding `hidden` shows the category with `id`. */
@@ -85,6 +91,10 @@ export function showsTag(hidden: ProfileHidden | null, id: string): boolean {
 
 export function showsPreset(hidden: ProfileHidden | null, id: string): boolean {
   return !hidden || !hidden.presets.has(id);
+}
+
+export function showsPlaylist(hidden: ProfileHidden | null, id: string): boolean {
+  return !hidden || !hidden.playlists.has(id);
 }
 
 /** The catalog a profile hiding `hidden` shows: its shown categories, each with only the tags it shows. */
@@ -160,8 +170,8 @@ export function moveInFullOrder(full: readonly string[], visible: readonly strin
 }
 
 /**
- * Show in's choice for a tag, category, or preset: whether profiles added later show it, and which profiles besides
- * the default one show it.
+ * Show in's choice for a tag, category, preset, or playlist: whether profiles added later show it, and which profiles
+ * besides the default one show it.
  */
 export interface ShowInChoice {
   showsInNewProfiles: boolean;
@@ -172,14 +182,17 @@ export interface ShowInChoice {
 /** What a press on one of Show in's checkboxes changes in a choice. */
 export type ShowInPress = (choice: ShowInChoice) => ShowInChoice;
 
-function hiddenList(kind: VisibilityKind, lists: { hiddenTagIds: string[]; hiddenCategoryIds: string[]; hiddenPresetIds: string[] }, id: string): boolean {
-  if (kind === "tag") {
-    return lists.hiddenTagIds.includes(id);
+function hiddenList(kind: VisibilityKind, lists: NewProfiles, id: string): boolean {
+  switch (kind) {
+    case "tag":
+      return lists.hiddenTagIds.includes(id);
+    case "category":
+      return lists.hiddenCategoryIds.some((each) => categoryFold(each) === categoryFold(id));
+    case "preset":
+      return lists.hiddenPresetIds.includes(id);
+    case "playlist":
+      return lists.hiddenPlaylistIds.includes(id);
   }
-  if (kind === "category") {
-    return lists.hiddenCategoryIds.some((each) => categoryFold(each) === categoryFold(id));
-  }
-  return lists.hiddenPresetIds.includes(id);
 }
 
 /**

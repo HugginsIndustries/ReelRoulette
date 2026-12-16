@@ -710,6 +710,34 @@ public sealed class LibraryCatalogSessionTests
     }
 
     [Fact]
+    public void PlaylistEntries_HoldOnlyItemsTheLibraryHas_AndDeletingItemsOrASourceTakesThemOutOfEveryPlaylist()
+    {
+        using var dir = new TempDirectory();
+        CatalogSeed.Write(
+            dir.Path,
+            sources: [new SeedSource("gone", "/gone"), new SeedSource("kept", "/kept")],
+            items:
+            [
+                new SeedItem("deleted", "/kept/deleted.mp4") { SourceId = "kept" },
+                new SeedItem("deleted-too", "/kept/deleted-too.mp4") { SourceId = "kept" },
+                new SeedItem("kept-1", "/kept/kept-1.mp4") { SourceId = "kept" },
+                new SeedItem("kept-2", "/kept/kept-2.mp4") { SourceId = "kept" },
+                new SeedItem("gone-1", "/gone/gone.mp4") { SourceId = "gone" }
+            ]);
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        session.CreatePlaylist("road", "Road", null, ["kept-2", "deleted", "gone-1", "unknown", "kept-1", "deleted-too", "KEPT-2", "kept-2"]);
+        session.CreatePlaylist("trip", "Trip", null, ["deleted", "gone-1"]);
+        Assert.Equal(["road: kept-2,deleted,gone-1,kept-1,deleted-too,kept-2", "trip: deleted,gone-1"], CatalogSeed.ReadPlaylistEntries(session.DatabasePath));
+
+        Assert.True(session.DeleteItem("deleted"));
+        Assert.Equal(["deleted-too"], session.DeleteItems(["deleted-too"]));
+        Assert.NotNull(session.RemoveSource("gone"));
+
+        Assert.Equal(["road: kept-2,kept-1,kept-2", "trip: "], CatalogSeed.ReadPlaylistEntries(session.DatabasePath));
+        Assert.Equal(["Road kept-2,kept-1,kept-2", "Trip "], session.ReadPlaylists().Select(playlist => $"{playlist.Name} {string.Join(",", playlist.ItemIds)}"));
+    }
+
+    [Fact]
     public void SummarizeItems_PastOneChunkOfIds_CountsTheNamedItemsInEachState_EachOnce()
     {
         using var dir = new TempDirectory();

@@ -79,6 +79,7 @@ const NAME_WORDS = new Set([
   "tag",
   "category",
   "preset",
+  "playlist",
   "profile",
   "source",
   "search",

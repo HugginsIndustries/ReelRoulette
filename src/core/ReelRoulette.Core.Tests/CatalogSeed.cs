@@ -595,8 +595,58 @@ internal static class CatalogSeed
     }
 
     /// <summary>
-    /// Each tag, category, and preset by name with whether new profiles show it, as "table name=1" in order, and how
-    /// many rows the visibility tables hold, read with SQL.
+    /// Each playlist's stored entries as "playlist id: item id,item id" in order, by playlist id, read with SQL, since a
+    /// playlist read leaves out entries whose item the catalog lacks.
+    /// </summary>
+    public static List<string> ReadPlaylistEntries(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT playlists.id, playlist_items.item_id
+            FROM playlists LEFT JOIN playlist_items ON playlist_items.playlist_id = playlists.id
+            ORDER BY playlists.id, playlist_items.position;
+            """;
+        using var reader = command.ExecuteReader();
+        var entries = new List<(string PlaylistId, string? ItemId)>();
+        while (reader.Read())
+        {
+            entries.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+        }
+
+        return entries
+            .GroupBy(entry => entry.PlaylistId)
+            .Select(playlist => $"{playlist.Key}: {string.Join(",", playlist.Where(entry => entry.ItemId != null).Select(entry => entry.ItemId))}")
+            .ToList();
+    }
+
+    /// <summary>
+    /// How many playlist entries the catalog stores, whatever playlist each names, read with SQL, so entries a delete left
+    /// behind count, though no playlist read finds them.
+    /// </summary>
+    public static int CountPlaylistEntries(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM playlist_items;";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// Each tag, category, preset, and playlist by name with whether new profiles show it, as "table name=1" in order, and
+    /// how many rows the visibility tables hold, read with SQL.
     /// </summary>
     public static (List<string> ShownInNewProfiles, int DifferingRows) ReadVisibility(string databasePath)
     {
@@ -608,7 +658,7 @@ internal static class CatalogSeed
         }.ToString());
         connection.Open();
         var shown = new List<string>();
-        foreach (var table in new[] { "categories", "presets", "tags" })
+        foreach (var table in new[] { "categories", "playlists", "presets", "tags" })
         {
             using var command = connection.CreateCommand();
             command.CommandText = $"SELECT name, shows_in_new_profiles FROM {table} ORDER BY position;";
@@ -622,7 +672,7 @@ internal static class CatalogSeed
         using var count = connection.CreateCommand();
         count.CommandText = """
             SELECT (SELECT COUNT(*) FROM tag_differing_profiles) + (SELECT COUNT(*) FROM category_differing_profiles)
-                + (SELECT COUNT(*) FROM preset_differing_profiles);
+                + (SELECT COUNT(*) FROM preset_differing_profiles) + (SELECT COUNT(*) FROM playlist_differing_profiles);
             """;
         return (shown, Convert.ToInt32(count.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -882,8 +932,8 @@ internal static class CatalogSeed
         """;
 
     /// <summary>
-    /// Schema version 15 added each video's probe result, as the last columns of its row, where each video was left, and
-    /// the playback history.
+    /// Schema version 15 added each video's probe result, as the last columns of its row, where each video was left, the
+    /// playback history, and the playlists.
     /// </summary>
     private const string Schema15 = Schema14 + "\n" +
         """
@@ -901,6 +951,27 @@ internal static class CatalogSeed
             played_utc INTEGER NOT NULL
         );
         CREATE INDEX idx_playback_history_item_id ON playback_history(item_id);
+        CREATE TABLE playlists (
+            id TEXT PRIMARY KEY,
+            position INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_fold TEXT NOT NULL,
+            filter_preset_id TEXT NULL,
+            shows_in_new_profiles INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE UNIQUE INDEX idx_playlists_name_fold ON playlists(name_fold);
+        CREATE TABLE playlist_items (
+            playlist_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            item_id TEXT NOT NULL,
+            PRIMARY KEY (playlist_id, position)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_playlist_items_item_id ON playlist_items(item_id);
+        CREATE TABLE playlist_differing_profiles (
+            playlist_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            PRIMARY KEY (playlist_id, profile_id)
+        );
         """;
 
     private const string ProfileStateSchema =

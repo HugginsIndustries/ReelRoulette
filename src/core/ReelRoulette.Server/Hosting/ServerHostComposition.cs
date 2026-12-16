@@ -72,6 +72,7 @@ public static class ServerHostComposition
             sp.GetRequiredService<ILogger<LibraryCatalogHost>>()));
         services.AddSingleton<ServerStateService>();
         services.AddSingleton<LibraryPresetService>();
+        services.AddSingleton<LibraryPlaylistService>();
         // A host that loaded the settings itself, as the server app does to choose its listen URL, registers that
         // instance, and the log it wrote to, first.
         services.TryAddSingleton(_ => new ServerLogService(ServerDataPaths.DataDirectory()));
@@ -315,6 +316,18 @@ public static class ServerHostComposition
         app.MapPost("/api/presets/reorder", ReorderPresets);
 
         app.MapPost("/api/presets/{presetId}/delete", DeletePreset);
+
+        app.MapGet("/api/playlists", GetPlaylists);
+
+        app.MapPost("/api/playlists/add", AddPlaylist);
+
+        app.MapPost("/api/playlists/{playlistId}/update", UpdatePlaylist);
+
+        app.MapPost("/api/playlists/{playlistId}/rename", RenamePlaylist);
+
+        app.MapPost("/api/playlists/reorder", ReorderPlaylists);
+
+        app.MapPost("/api/playlists/{playlistId}/delete", DeletePlaylist);
 
         app.MapGet("/api/profiles", (LibraryProfileService profiles) => Results.Ok(profiles.GetProfileList()));
 
@@ -879,6 +892,93 @@ public static class ServerHostComposition
 
     private static IResult PresetKindNotValid() => Results.BadRequest(new { error = "kind must be filter, settings, or randomization" });
 
+    /// <summary>Every playlist in order, each as the query's profile shows it.</summary>
+    internal static IResult GetPlaylists(string? profileId, LibraryPlaylistService playlists, LibraryProfileService profiles)
+    {
+        return Results.Ok(playlists.GetPlaylists(profiles.ResolveView(profileId)).Select(ApiContractMapper.MapPlaylist).ToList());
+    }
+
+    /// <summary>Adds a playlist, shown in every profile.</summary>
+    internal static IResult AddPlaylist(AddPlaylistRequest request, LibraryPlaylistService playlists, LibraryProfileService profiles)
+    {
+        var result = playlists.CreatePlaylist(
+            request.Name,
+            request.ItemIds,
+            request.FilterPresetId,
+            profiles.ResolveView(request.ProfileId),
+            NormalizeOptionalIdentity(request.ClientId));
+        return PlaylistWritten(result);
+    }
+
+    /// <summary>Replaces a playlist's entries, its filter preset, or both.</summary>
+    internal static IResult UpdatePlaylist(
+        string playlistId,
+        UpdatePlaylistRequest request,
+        LibraryPlaylistService playlists,
+        LibraryProfileService profiles)
+    {
+        var result = playlists.UpdatePlaylist(
+            playlistId,
+            request.ItemIds,
+            replacesFilterPreset: request.FilterPreset != null,
+            request.FilterPreset?.PresetId,
+            profiles.ResolveView(request.ProfileId),
+            NormalizeOptionalIdentity(request.ClientId));
+        return PlaylistWritten(result);
+    }
+
+    internal static IResult RenamePlaylist(
+        string playlistId,
+        RenamePlaylistRequest request,
+        LibraryPlaylistService playlists,
+        LibraryProfileService profiles)
+    {
+        var result = playlists.RenamePlaylist(
+            playlistId,
+            request.Name,
+            profiles.ResolveView(request.ProfileId),
+            NormalizeOptionalIdentity(request.ClientId));
+        return PlaylistWritten(result);
+    }
+
+    internal static IResult ReorderPlaylists(ReorderPlaylistsRequest request, LibraryPlaylistService playlists)
+    {
+        return PlaylistWritten(playlists.ReorderPlaylists(request.PlaylistIds, NormalizeOptionalIdentity(request.ClientId)));
+    }
+
+    /// <summary>Deletes a playlist, publishing <c>profilesChanged</c> too when a profile hid it.</summary>
+    internal static IResult DeletePlaylist(
+        string playlistId,
+        DeletePlaylistRequest? body,
+        LibraryPlaylistService playlists,
+        LibraryProfileService profiles)
+    {
+        var clientId = NormalizeOptionalIdentity(body?.ClientId);
+        return PlaylistWritten(profiles.WriteTrackingVisibility(() => playlists.DeletePlaylist(playlistId, clientId), clientId));
+    }
+
+    /// <summary>
+    /// Answers a playlist write with the playlist as the request's profile shows it, or an empty 200 for a reorder or a
+    /// delete. A refusal or a write the catalog didn't take answers with the server's reason.
+    /// </summary>
+    private static IResult PlaylistWritten(PlaylistWriteResult result)
+    {
+        if (result.Status == PlaylistWriteStatus.Done)
+        {
+            return result.Playlist != null ? Results.Ok(ApiContractMapper.MapPlaylist(result.Playlist)) : Results.Ok();
+        }
+
+        var statusCode = result.Status switch
+        {
+            PlaylistWriteStatus.NotFound => StatusCodes.Status404NotFound,
+            PlaylistWriteStatus.NameTaken or PlaylistWriteStatus.OrderMismatch => StatusCodes.Status409Conflict,
+            PlaylistWriteStatus.NotSaved => StatusCodes.Status500InternalServerError,
+            PlaylistWriteStatus.NameMissing => StatusCodes.Status400BadRequest,
+            _ => throw new ArgumentOutOfRangeException(nameof(result), result.Status, "Not a playlist refusal.")
+        };
+        return Results.Json(new { error = result.Error }, statusCode: statusCode);
+    }
+
     internal static IResult AddProfile(AddProfileRequest request, LibraryProfileService profiles)
     {
         var result = profiles.CreateProfile(
@@ -887,7 +987,7 @@ public static class ServerHostComposition
             request.FollowsAllSources,
             request.SourceIds,
             NormalizeOptionalIdentity(request.ClientId),
-            HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds));
+            HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds, request.HiddenPlaylistIds));
         return ProfileWritten(result, answersWithProfile: true);
     }
 
@@ -900,7 +1000,7 @@ public static class ServerHostComposition
             FollowsAllSources = request.FollowsAllSources,
             SourceIds = request.SourceIds,
             DefaultFilter = request.DefaultFilter,
-            Hidden = HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds)
+            Hidden = HiddenLists(request.HiddenTagIds, request.HiddenCategoryIds, request.HiddenPresetIds, request.HiddenPlaylistIds)
         };
         return ProfileWritten(profiles.UpdateProfile(profileId, update, NormalizeOptionalIdentity(request.ClientId)), answersWithProfile: true);
     }
@@ -945,7 +1045,7 @@ public static class ServerHostComposition
 
     private static IResult ProfileGone() => Results.NotFound(new { error = LibraryProfileService.ProfileGone });
 
-    /// <summary>Sets the visibility of the tags, categories, and presets named, answering an empty 200.</summary>
+    /// <summary>Sets the visibility of the tags, categories, presets, and playlists named, answering an empty 200.</summary>
     internal static IResult SetVisibility(SetVisibilityRequest request, LibraryProfileService profiles)
     {
         if (request.Changes is not { Count: > 0 } changes)
@@ -961,11 +1061,12 @@ public static class ServerHostComposition
                 "tag" => LibraryCatalogVisibilityKind.Tag,
                 "category" => LibraryCatalogVisibilityKind.Category,
                 "preset" => LibraryCatalogVisibilityKind.Preset,
+                "playlist" => LibraryCatalogVisibilityKind.Playlist,
                 _ => null
             };
             if (kind is not { } known)
             {
-                return Results.BadRequest(new { error = "kind must be tag, category, or preset" });
+                return Results.BadRequest(new { error = "kind must be tag, category, preset, or playlist" });
             }
 
             writes.Add(new VisibilityWrite(known, change.Id?.Trim() ?? string.Empty, change.ShowsInNewProfiles, change.ProfileIds ?? []));
@@ -975,10 +1076,14 @@ public static class ServerHostComposition
     }
 
     /// <summary>A profile write's hidden lists, or null when the request names none, which keeps every kind.</summary>
-    private static ProfileHiddenLists? HiddenLists(List<string>? tagIds, List<string>? categoryIds, List<string>? presetIds) =>
-        tagIds == null && categoryIds == null && presetIds == null
+    private static ProfileHiddenLists? HiddenLists(
+        List<string>? tagIds,
+        List<string>? categoryIds,
+        List<string>? presetIds,
+        List<string>? playlistIds) =>
+        tagIds == null && categoryIds == null && presetIds == null && playlistIds == null
             ? null
-            : new ProfileHiddenLists { TagIds = tagIds, CategoryIds = categoryIds, PresetIds = presetIds };
+            : new ProfileHiddenLists { TagIds = tagIds, CategoryIds = categoryIds, PresetIds = presetIds, PlaylistIds = playlistIds };
 
     /// <summary>
     /// Answers a profile write with the profile as written, or an empty 200 for a delete. A refusal or a write the

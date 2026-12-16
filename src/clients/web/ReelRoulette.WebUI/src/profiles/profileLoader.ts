@@ -44,10 +44,10 @@ export interface ProfileLoader {
   /** A tab that shows the profile's values opened, which tries a failed load again while the server can answer. */
   retry(): void;
   /**
-   * Reads the values of the profile with `id`, then makes it the active one, all at once. A failure leaves the page on
-   * the profile it's on. A later call, or `stay`, drops one still waiting.
+   * Reads the values of the profile with `id`, then makes it the active one, all at once, running `entering` just
+   * before. A failure leaves the page on the profile it's on. A later call, or `stay`, drops one still waiting.
    */
-  switchTo(id: string): Promise<ProfileLoad>;
+  switchTo(id: string, entering?: () => void): Promise<ProfileLoad>;
   /** Drops a switch still waiting, as choosing the active profile does. */
   stay(): void;
   /**
@@ -236,13 +236,14 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
   return {
     ensureLoaded,
     retry,
-    async switchTo(id) {
+    async switchTo(id, entering) {
       const asked = ++switches;
       store.switchingProfile.value = true;
       store.loading.hold("profile");
       const result = await attempt("Switching profile failed", async (signal) => {
         const state = await readState(id, signal);
         if (asked === switches) {
+          entering?.();
           enter(id, state, "profile=switched");
         }
       });

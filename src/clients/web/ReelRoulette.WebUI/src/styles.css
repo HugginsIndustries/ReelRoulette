@@ -497,8 +497,9 @@ html.theme-light .app-dialog {
   filter: none;
 }
 
-/* A selection bar, at the foot of a list that can select: how many are selected at its left, and at its right a menu
-   button, whose menu opens above the bar. */
+/* A selection bar, at the foot of a list that can select: how many are selected at its left, and at its right any buttons
+   of the list's own, such as the Queue tab's Discard changes and Save playlist, after a menu button, whose menu opens
+   above the bar. */
 .selection-bar {
   flex: 0 0 auto;
   display: flex;
@@ -863,11 +864,11 @@ body {
 .profile-tag-grid label { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .profile-tag-grid:disabled { opacity: var(--disabled-opacity); }
 .profile-check-list { display: flex; flex-direction: column; }
-/* Select all and Select none, above the Tags and Presets pages' boxes. */
+/* Select all and Select none, above the Tags, Presets, and Playlists pages' boxes. */
 .profile-check-all { display: flex; flex-wrap: wrap; gap: 8px; }
 .profile-check-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
-/* Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset: a checkbox for each profile but the default
-   one, and one for profiles added later. */
+/* Show in, in Edit Tag, Edit {n} Tags, Edit Category, Edit Preset, and Edit Playlist: a checkbox for each profile but
+   the default one, and one for profiles added later. */
 .show-in-list { display: flex; flex-direction: column; }
 .show-in-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .dialog-body .filter-hint { margin: 0; }
@@ -1491,12 +1492,14 @@ html.theme-light .ambient canvas {
    indicator. */
 .fullscreen-stage:not(.covers-player) .media-container.controls-visible ~ .toasts[data-pos^="bottom"] { bottom: 112px; }
 .player-col.is-narrow .toasts[data-pos^="top"] { top: 104px; }
-/* The panel's tabs: a head with the heading and a body that scrolls. The Filter, Randomization, and Settings tabs share
-   theirs (`PresetTab`), with their sections as text tabs under the head, and a footer, which the Tags tab has too. */
+/* The panel's tabs: a head with the heading and a body that scrolls. The Filter, Randomization, Settings, and Queue
+   tabs have their sections as text tabs under the head (`TabHeading`), and the first three share a footer (`PresetTab`),
+   which the Tags tab has too. */
 .library-overlay,
 .preset-tab,
 .tag-editor,
-.info-tab {
+.info-tab,
+.queue-tab {
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -1506,7 +1509,7 @@ html.theme-light .ambient canvas {
   gap: 10px;
 }
 .library-overlay-header,
-.preset-tab-header,
+.tab-header,
 .tag-editor-header,
 .info-tab-header {
   display: flex;
@@ -1516,7 +1519,7 @@ html.theme-light .ambient canvas {
   flex: 0 0 auto;
 }
 .library-overlay-header h2,
-.preset-tab-header h2,
+.tab-header h2,
 .tag-editor-header h2,
 .info-tab-header h2 {
   flex: 1 1 auto;
@@ -1822,16 +1825,17 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 
 /* A tab's sections are text tabs, as the profile dialog's pages are. Without a border to cover, a text tab's
    badge needs no disc. */
-.preset-tab-sections { display: flex; gap: 4px; flex: 0 0 auto; }
+.tab-sections { display: flex; gap: 4px; flex: 0 0 auto; }
 .text-tab .section-problem {
   top: 2px;
   right: -6px;
   background: none;
 }
-/* The Settings and Randomization tabs' sections each have a body of their own, so each keeps its place. */
+/* The Settings and Randomization tabs' sections, and the Queue tab's Playlists subtab, each have a body of their own,
+   so each keeps its place. */
 .settings-body[hidden],
-.preset-tab-body[hidden] { display: none; }
-.preset-tab-body {
+.section-body[hidden] { display: none; }
+.section-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1858,9 +1862,10 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .filter-row > label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .grow { flex: 1 1 auto; min-width: 0; }
-/* Choose Preset's row never wraps: the dropdown takes the room Load and Update leave, shrinking as the panel narrows. */
-.filter-row.choose-preset-row { flex-wrap: nowrap; }
-.choose-preset-row > .ctl { flex: 1 1 0; min-width: 0; }
+/* A Choose row, such as Choose Preset's, never wraps: the dropdown takes the room Load and Update leave, shrinking as the
+   panel narrows. */
+.filter-row.choose-saved-row { flex-wrap: nowrap; }
+.choose-saved-row > .ctl { flex: 1 1 0; min-width: 0; }
 .duration-field { width: 14rem; max-width: 100%; }
 /* Date Filter: Added, Created, and Released, each a label and its choice, and while Custom range is chosen, From and To
    on rows of their own below it, as Duration Filter has Min and Max. The labels share a width, so the fields line up,
@@ -1871,14 +1876,14 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .date-choice, .date-field { width: 12rem; max-width: 100%; }
 /* iOS centers a date field's text; the app's fields start theirs at the left. */
 .date-field::-webkit-date-and-time-value { text-align: left; }
-.new-preset-field { flex: 1 1 180px; }
+.new-saved-field { flex: 1 1 180px; }
 /* Its icon buttons, as the Tags tab's: Apply turns orange and shows the unsaved-changes dot while there are changes.
    Its gap is the Tags tab footer's, so Discard changes and Apply sit where its Discard changes and Save do. */
 .preset-tab-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: 0 0 auto; }
-.preset-list { border: 1px solid var(--panel-border); border-radius: 8px; padding: 4px 8px 4px 4px; }
-.preset-row { display: flex; align-items: center; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--surface-border); background: var(--surface); }
-.preset-row:last-child { border-bottom: 0; }
-.preset-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-list { border: 1px solid var(--panel-border); border-radius: 8px; padding: 4px 8px 4px 4px; }
+.saved-row { display: flex; align-items: center; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--surface-border); background: var(--surface); }
+.saved-row:last-child { border-bottom: 0; }
+.saved-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Reordering: a row moves only by its handle, so a drag anywhere else on it still scrolls on a touch screen. */
 .drag-handle {
@@ -1903,13 +1908,13 @@ html.theme-light .tag-category-header { background: #e4e6ec; border-color: #c8ce
 .drag-handle:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; color: var(--muted-fg); }
 .is-dragging .drag-handle { cursor: grabbing; color: var(--huggins-orange); }
 .tag-category.is-dragging,
-.preset-row.is-dragging {
+.saved-row.is-dragging {
   position: relative;
   z-index: 5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .tag-category.is-dragging { border-radius: 6px; }
-.preset-row.is-dragging { background: var(--surface-raised); border-radius: 6px; }
+.saved-row.is-dragging { background: var(--surface-raised); border-radius: 6px; }
 /* A dragged category hides its tags until it is dropped, so only its header moves, however many tags it has. */
 .tag-category.is-dragging .tag-grid { display: none; }
 body.sorting,
@@ -1917,19 +1922,10 @@ body.sorting * {
   cursor: grabbing !important;
 }
 
-/* The Queue tab: its list renders only the rows near its viewport, each placed after the rows before it, with the
-   selection bar at the tab's foot. A row's thumbnail is 72 px wide and as tall as its picture's shape makes it, from 40 to 96 px, which
-   the row sets, showing the whole picture with bars on two sides where the shapes differ. Played rows are dimmed and
-   the playing one's name is orange. */
-.queue-tab {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  gap: 10px;
-}
+/* The Queue tab's Queue subtab: its list renders only the rows near its viewport, each placed after the rows before it,
+   with the selection bar at the tab's foot. A row's thumbnail is 72 px wide and as tall as its picture's shape makes it,
+   from 40 to 96 px, which the row sets, showing the whole picture with bars on two sides where the shapes differ.
+   Played rows are dimmed and the playing one's name is orange. */
 .queue-list {
   flex: 1;
   min-height: 0;
@@ -2820,13 +2816,13 @@ body.short-screen .queue-tab {
   gap: 6px;
 }
 body.short-screen .library-overlay-header,
-body.short-screen .preset-tab-header,
+body.short-screen .tab-header,
 body.short-screen .tag-editor-header,
 body.short-screen .info-tab-header {
   min-height: 36px;
 }
 body.short-screen .library-overlay-header h2,
-body.short-screen .preset-tab-header h2,
+body.short-screen .tab-header h2,
 body.short-screen .tag-editor-header h2,
 body.short-screen .info-tab-header h2 {
   font-size: 1rem;

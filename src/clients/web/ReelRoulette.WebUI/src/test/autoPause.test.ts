@@ -10,6 +10,7 @@ import { createQueueFull } from "../queue/queueFull";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
+import { json } from "./fakeResponses";
 import { memoryStorage } from "./memoryStorage";
 import type { ServerConnection } from "../state/serverConnection";
 import { enterProfile, LOADED_PROFILE, profileValues } from "./profileFixtures";
@@ -38,10 +39,6 @@ const PHOTO: PlayingItem = {
   durationSeconds: null,
   stream: progressive("/api/media/item-photo?token=t")
 };
-
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-}
 
 /** Desktop and phone widths, and a phone on its side, where the panel is the overlay at any width. */
 const DESKTOP = { width: 1024, height: 768, coarse: false };

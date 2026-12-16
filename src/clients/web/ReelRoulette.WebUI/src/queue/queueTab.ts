@@ -4,6 +4,7 @@ import { shownName } from "../library/itemMetadata";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
+import type { Playlists } from "../playlists/playlists";
 import { queueActionItems, type QueueAction } from "./queueActions";
 import type { QueueFull } from "./queueFull";
 import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
@@ -54,6 +55,9 @@ export interface QueueRow {
   height: number;
   state: QueueRowState;
 }
+
+/** The Queue tab's subtabs: the queue's list, and the saved playlists. */
+export type QueueSection = "queue" | "playlists";
 
 /** Where this device keeps Auto scroll. */
 const AUTO_SCROLL_KEY = "queue.autoScroll";
@@ -126,10 +130,13 @@ export interface QueueTab {
   readonly ringedKey: ReadonlySignal<number | null>;
   readonly actionsOpen: ReadonlySignal<boolean>;
   readonly actionsGroups: ReadonlySignal<MenuGroups>;
-  /** Counts each time the tab shows, so its list scrolls to the playing entry then. */
-  readonly opened: ReadonlySignal<number>;
-  /** Whether the tab shows, between `open` and `close`. */
-  readonly shown: ReadonlySignal<boolean>;
+  /** The subtab showing, which the tab opens on again until the page reloads. Change it with `showSection`. */
+  readonly section: ReadonlySignal<QueueSection>;
+  showSection(section: QueueSection): void;
+  /** Counts each time the Queue subtab comes into view, as the tab opens on it or it's chosen, so its list scrolls to the playing entry then. */
+  readonly listOpened: ReadonlySignal<number>;
+  /** Whether the Queue subtab shows: the tab is open, between `open` and `close`, on it. */
+  readonly listShown: ReadonlySignal<boolean>;
   /** The playing entry's key, or null with nothing playing. */
   readonly playingKey: ReadonlySignal<number | null>;
   /** Auto scroll, kept on this device, on until turned off. Change it with `setAutoScroll`. */
@@ -137,6 +144,7 @@ export interface QueueTab {
   setAutoScroll(on: boolean): void;
   /** The index the list opens on: the playing entry's, or the entry last played's. */
   openingIndex(): number;
+  /** The tab shows, on the subtab it last showed, and the playlists are read the first time. */
   open(): void;
   /** The tab hides: its menus close, and the selection stays. */
   close(): void;
@@ -146,10 +154,15 @@ export interface QueueTab {
   toggleActions(): void;
   closeActions(): void;
   /**
-   * Clear queue: leaves only the playing entry, asking first when that would throw away entries that haven't played, and
-   * ends the selection. Returns whether it cleared.
+   * Clear queue: leaves only the playing entry, asking first as `confirmClear` does, and ends the selection. Returns
+   * whether it cleared.
    */
   clearQueue(): Promise<boolean>;
+  /**
+   * Asks Clear queue's question while clearing would throw away entries that haven't played and the queue isn't the
+   * loaded playlist unchanged, for Clear queue and a profile switch. Says whether to go on, as it does without asking.
+   */
+  confirmClear(): Promise<boolean>;
   /** The rows that move with the row `key` when it's dragged: the selected ones, in queue order, when it's selected. */
   group(key: string): readonly string[];
   /** Moves the rows `moved` names, as one block in their queue order, to `to`, counted among the rows that stay. */
@@ -169,14 +182,20 @@ export interface QueueTabOptions {
   contextMenu: Pick<ContextMenu, "open" | "close">;
   notifications: Pick<Notifications, "notify">;
   device: Pick<DeviceStore, "read" | "write">;
+  /**
+   * The Playlists subtab's playlists, read as the tab first opens, whose Choose Playlist starts over as it shows, and which
+   * say whether the queue is the loaded playlist unchanged.
+   */
+  playlists: Pick<Playlists, "requestList" | "startChoiceOver" | "queueSaved">;
 }
 
-export function createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device }: QueueTabOptions): QueueTab {
+export function createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device, playlists }: QueueTabOptions): QueueTab {
   const rows = computed(() => queueRows(store.queue.value, store.queueIndex.value, store.current.value !== null));
   const selection = createSelection();
   const ringedKey = signal<number | null>(null);
   const actionsOpen = signal(false);
-  const opened = signal(0);
+  const section = signal<QueueSection>("queue");
+  const listOpened = signal(0);
   const shown = signal(false);
   const autoScroll = signal(device.read(AUTO_SCROLL_KEY, true, isBoolean));
   const playing = computed(() => (store.current.value === null ? null : (store.queue.value[store.queueIndex.value]?.key ?? null)));
@@ -224,9 +243,13 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
     return [queueing, removing];
   }
 
-  async function clearQueue(): Promise<boolean> {
+  async function confirmClear(): Promise<boolean> {
     const unplayed = store.queue.peek().length - store.queueIndex.peek() - 1;
-    if (unplayed > 0 && !(await dialogs.confirm({ message: clearQueueQuestion(unplayed), confirmLabel: "Clear", danger: true }))) {
+    return unplayed === 0 || playlists.queueSaved() || dialogs.confirm({ message: clearQueueQuestion(unplayed), confirmLabel: "Clear", danger: true });
+  }
+
+  async function clearQueue(): Promise<boolean> {
+    if (!(await confirmClear())) {
       return false;
     }
     store.clearQueue();
@@ -255,6 +278,23 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
     return [[...queueing!, ...removing!], [{ ...CLEAR_SELECTION, onPick: selection.clear }], clearing, viewing];
   });
 
+  /** The Queue subtab's menus close as it hides. */
+  function closeMenus(): void {
+    actionsOpen.value = false;
+    if (rowMenu) {
+      contextMenu.close();
+    }
+  }
+
+  /** A subtab comes into view: the Queue list scrolls to the playing entry, and Choose Playlist starts on the loaded playlist. */
+  function showing(next: QueueSection): void {
+    if (next === "queue") {
+      listOpened.value++;
+    } else {
+      playlists.startChoiceOver();
+    }
+  }
+
   // The selection keeps only entries still queued, so it ends when its last entries leave.
   store.queue.subscribe((queue) => {
     const queued = new Set(queue.map((entry) => String(entry.key)));
@@ -275,8 +315,9 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
     ringedKey,
     actionsOpen,
     actionsGroups,
-    opened,
-    shown,
+    section,
+    listOpened,
+    listShown: computed(() => shown.value && section.value === "queue"),
     playingKey: playing,
     autoScroll,
     setAutoScroll,
@@ -284,14 +325,23 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
 
     open() {
       shown.value = true;
-      opened.value++;
+      playlists.requestList();
+      showing(section.peek());
     },
 
     close() {
       shown.value = false;
-      actionsOpen.value = false;
-      if (rowMenu) {
-        contextMenu.close();
+      closeMenus();
+    },
+
+    showSection(next) {
+      if (next === section.peek()) {
+        return;
+      }
+      section.value = next;
+      if (shown.peek()) {
+        closeMenus();
+        showing(next);
       }
     },
 
@@ -334,6 +384,7 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
     },
 
     clearQueue,
+    confirmClear,
 
     group(key) {
       return selection.has(key) ? selectedKeys().map(String) : [key];

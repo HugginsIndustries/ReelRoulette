@@ -1098,6 +1098,275 @@ public sealed class LibraryCatalogSession
         return string.IsNullOrWhiteSpace(contentJson) ? "{}" : contentJson;
     }
 
+    /// <summary>
+    /// Every playlist in order, each as a profile shows it (<paramref name="profile"/>, null for every source): its
+    /// entries whose items are in enabled sources the profile shows, as the library query keeps to them, in order, and a
+    /// count of the rest, from one read. With <paramref name="onlyId"/>, that playlist alone, or none.
+    /// </summary>
+    public IReadOnlyList<LibraryCatalogPlaylist> ReadPlaylists(LibraryProfileView? profile = null, string? onlyId = null)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        LibraryCatalogListSql.RegisterCollation(connection);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var playlists = new List<LibraryCatalogPlaylist>();
+        var byId = new Dictionary<string, LibraryCatalogPlaylist>(StringComparer.Ordinal);
+        var only = onlyId == null ? string.Empty : "WHERE id = $id";
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = $"SELECT id, name, filter_preset_id FROM playlists {only} ORDER BY position;";
+            if (onlyId != null)
+            {
+                command.Parameters.AddWithValue("$id", onlyId);
+            }
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var playlist = new LibraryCatalogPlaylist
+                {
+                    Id = reader.GetString(0),
+                    Name = reader.GetString(1),
+                    FilterPresetId = reader.IsDBNull(2) ? null : reader.GetString(2)
+                };
+                playlists.Add(playlist);
+                byId[playlist.Id] = playlist;
+            }
+        }
+
+        if (playlists.Count > 0)
+        {
+            // An entry shows when its item's source is on, as the list query's join keeps it, and the profile shows it.
+            var shown = new StringBuilder("sources.id IS NOT NULL");
+            var args = new LibraryCatalogListSql.SqlArgs();
+            LibraryCatalogListSql.AppendProfileSources(shown, profile?.SourceIds, args);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"""
+                SELECT playlist_items.playlist_id, playlist_items.item_id, CASE WHEN {shown} THEN 1 ELSE 0 END
+                FROM playlist_items
+                INNER JOIN items ON items.id = playlist_items.item_id
+                LEFT JOIN sources ON sources.id = items.source_id AND sources.is_enabled != 0
+                {(onlyId == null ? string.Empty : "WHERE playlist_items.playlist_id = $id")}
+                ORDER BY playlist_items.playlist_id, playlist_items.position;
+                """;
+            args.Bind(command);
+            if (onlyId != null)
+            {
+                command.Parameters.AddWithValue("$id", onlyId);
+            }
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!byId.TryGetValue(reader.GetString(0), out var playlist))
+                {
+                    continue;
+                }
+
+                if (reader.GetInt32(2) != 0)
+                {
+                    playlist.ItemIds.Add(reader.GetString(1));
+                }
+                else
+                {
+                    playlist.HiddenItemCount++;
+                }
+            }
+        }
+
+        transaction.Commit();
+        return playlists;
+    }
+
+    /// <summary>Whether the catalog has a playlist with this id.</summary>
+    public bool HasPlaylist(string id)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM playlists WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteScalar() != null;
+    }
+
+    /// <summary>The name of the playlist named <paramref name="name"/>, ignoring case, other than <paramref name="exceptId"/>, or null.</summary>
+    public string? PlaylistNamed(string name, string? exceptId)
+    {
+        using var connection = LibraryCatalogStore.OpenWrite(_databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM playlists WHERE name_fold = $fold AND id != $except LIMIT 1;";
+        command.Parameters.AddWithValue("$fold", LibraryCatalogStore.Fold(name));
+        command.Parameters.AddWithValue("$except", exceptId ?? string.Empty);
+        return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// Adds a playlist after every other one, shown in every profile, holding the items of <paramref name="itemIds"/> the
+    /// library has, in order.
+    /// </summary>
+    public void CreatePlaylist(string id, string name, string? filterPresetId, IReadOnlyList<string> itemIds)
+    {
+        ArgumentNullException.ThrowIfNull(itemIds);
+        Commit((connection, transaction) =>
+        {
+            var position = LibraryCatalogStore.ExecuteScalarInt(
+                connection,
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlists;",
+                transaction);
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                """
+                INSERT INTO playlists (id, position, name, name_fold, filter_preset_id)
+                VALUES ($id, $position, $name, $fold, $preset);
+                """,
+                ("$id", id),
+                ("$position", position),
+                ("$name", name),
+                ("$fold", LibraryCatalogStore.Fold(name)),
+                ("$preset", (object?)filterPresetId ?? DBNull.Value));
+            WritePlaylistItems(connection, transaction, id, itemIds);
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Replaces the entries of the playlist with this id, when <paramref name="itemIds"/> isn't null, with the items it
+    /// names that the library has, in order, and its filter preset, when <paramref name="replacesFilterPreset"/>. False
+    /// when there is no such playlist.
+    /// </summary>
+    public bool UpdatePlaylist(string id, IReadOnlyList<string>? itemIds, bool replacesFilterPreset, string? filterPresetId)
+    {
+        return Commit((connection, transaction) =>
+        {
+            if (ScalarString(connection, transaction, "SELECT id FROM playlists WHERE id = $id;", ("$id", id)) == null)
+            {
+                return false;
+            }
+
+            if (replacesFilterPreset)
+            {
+                LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    "UPDATE playlists SET filter_preset_id = $preset WHERE id = $id;",
+                    ("$id", id),
+                    ("$preset", (object?)filterPresetId ?? DBNull.Value));
+            }
+
+            if (itemIds != null)
+            {
+                LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM playlist_items WHERE playlist_id = $id;", ("$id", id));
+                WritePlaylistItems(connection, transaction, id, itemIds);
+            }
+
+            return true;
+        });
+    }
+
+    /// <summary>Renames the playlist with this id. False when there is none.</summary>
+    public bool RenamePlaylist(string id, string name)
+    {
+        return Commit((connection, transaction) =>
+            LibraryCatalogStore.Execute(
+                connection,
+                transaction,
+                "UPDATE playlists SET name = $name, name_fold = $fold WHERE id = $id;",
+                ("$id", id),
+                ("$name", name),
+                ("$fold", LibraryCatalogStore.Fold(name))) > 0);
+    }
+
+    /// <summary>
+    /// Puts the playlists in the order of <paramref name="ids"/>, changing nothing else. False, changing nothing, unless
+    /// it names every playlist once.
+    /// </summary>
+    public bool ReorderPlaylists(IReadOnlyList<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        return Commit((connection, transaction) =>
+        {
+            var stored = new List<string>();
+            using (var read = connection.CreateCommand())
+            {
+                read.Transaction = transaction;
+                read.CommandText = "SELECT id FROM playlists;";
+                using var reader = read.ExecuteReader();
+                while (reader.Read())
+                {
+                    stored.Add(reader.GetString(0));
+                }
+            }
+
+            if (ids.Count != stored.Count || !ids.ToHashSet(StringComparer.Ordinal).SetEquals(stored))
+            {
+                return false;
+            }
+
+            for (var position = 0; position < ids.Count; position++)
+            {
+                LibraryCatalogStore.Execute(
+                    connection,
+                    transaction,
+                    "UPDATE playlists SET position = $position WHERE id = $id;",
+                    ("$position", position),
+                    ("$id", ids[position]));
+            }
+
+            return true;
+        });
+    }
+
+    /// <summary>Deletes the playlist with this id, its entries, and its visibility. False when there is none.</summary>
+    public bool DeletePlaylist(string id)
+    {
+        return Commit((connection, transaction) =>
+        {
+            DeleteDifferingProfiles(connection, transaction, LibraryCatalogVisibilityKind.Playlist, id);
+            LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM playlist_items WHERE playlist_id = $id;", ("$id", id));
+            return LibraryCatalogStore.Execute(connection, transaction, "DELETE FROM playlists WHERE id = $id;", ("$id", id)) > 0;
+        });
+    }
+
+    /// <summary>
+    /// Writes a playlist's entries: the items of <paramref name="itemIds"/> the library has, matched exactly, in order, an
+    /// item as often as it is named.
+    /// </summary>
+    private static void WritePlaylistItems(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string playlistId,
+        IReadOnlyList<string> itemIds)
+    {
+        var named = itemIds.Where(itemId => !string.IsNullOrEmpty(itemId)).Distinct(StringComparer.Ordinal).ToList();
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        ForEachIdChunk(connection, transaction, named, "SELECT id FROM items WHERE id IN ({0});", command =>
+        {
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                known.Add(reader.GetString(0));
+            }
+        });
+
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText = "INSERT INTO playlist_items (playlist_id, position, item_id) VALUES ($playlist, $position, $item);";
+        insert.Parameters.AddWithValue("$playlist", playlistId);
+        var position = insert.Parameters.Add("$position", SqliteType.Integer);
+        var item = insert.Parameters.Add("$item", SqliteType.Text);
+        var next = 0;
+        foreach (var itemId in itemIds)
+        {
+            if (itemId != null && known.Contains(itemId))
+            {
+                position.Value = next++;
+                item.Value = itemId;
+                insert.ExecuteNonQuery();
+            }
+        }
+    }
+
     /// <summary>Every profile, in the order they were added, so the default profile comes first.</summary>
     public IReadOnlyList<LibraryCatalogProfile> ReadProfiles()
     {
@@ -1498,7 +1767,8 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// What a profile added later would hide: the tags, categories, and presets new profiles don't show, from one read.
+    /// What a profile added later would hide: the tags, categories, presets, and playlists new profiles don't show, from
+    /// one read.
     /// </summary>
     public LibraryCatalogHidden ReadHiddenInNewProfiles()
     {
@@ -1510,9 +1780,9 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// Sets whether new profiles show a tag, a category, or a preset, by its id, and which other profiles show it: each
-    /// profile besides the default whose choice in <paramref name="shownProfileIds"/> differs from new profiles' gets a
-    /// row. False, changing nothing, when the catalog doesn't have it.
+    /// Sets whether new profiles show a tag, a category, a preset, or a playlist, by its id, and which other profiles
+    /// show it: each profile besides the default whose choice in <paramref name="shownProfileIds"/> differs from new
+    /// profiles' gets a row. False, changing nothing, when the catalog doesn't have it.
     /// </summary>
     public bool SetVisibility(
         LibraryCatalogVisibilityKind kind,
@@ -1573,9 +1843,9 @@ public sealed class LibraryCatalogSession
     }
 
     /// <summary>
-    /// What one profile hides, or with no profile what new profiles hide. A tag, category, or preset shows in a profile
-    /// when whether new profiles show it differs from whether the profile has a row for it, so the profile hides it when
-    /// the two agree; a new profile has no rows.
+    /// What one profile hides, or with no profile what new profiles hide. A tag, category, preset, or playlist shows in a
+    /// profile when whether new profiles show it differs from whether the profile has a row for it, so the profile hides
+    /// it when the two agree; a new profile has no rows.
     /// </summary>
     private static LibraryCatalogHidden ReadHidden(SqliteConnection connection, SqliteTransaction transaction, string? profileId)
     {
@@ -1607,7 +1877,8 @@ public sealed class LibraryCatalogSession
         {
             TagIds = Read(LibraryCatalogVisibilityKind.Tag),
             CategoryIds = Read(LibraryCatalogVisibilityKind.Category),
-            PresetIds = Read(LibraryCatalogVisibilityKind.Preset)
+            PresetIds = Read(LibraryCatalogVisibilityKind.Preset),
+            PlaylistIds = Read(LibraryCatalogVisibilityKind.Playlist)
         };
     }
 
@@ -1626,6 +1897,7 @@ public sealed class LibraryCatalogSession
         WriteKind(LibraryCatalogVisibilityKind.Tag, profile.Hidden.TagIds.ToHashSet(StringComparer.Ordinal));
         WriteKind(LibraryCatalogVisibilityKind.Category, profile.Hidden.CategoryIds.ToHashSet(StringComparer.OrdinalIgnoreCase));
         WriteKind(LibraryCatalogVisibilityKind.Preset, profile.Hidden.PresetIds.ToHashSet(StringComparer.Ordinal));
+        WriteKind(LibraryCatalogVisibilityKind.Playlist, profile.Hidden.PlaylistIds.ToHashSet(StringComparer.Ordinal));
 
         void WriteKind(LibraryCatalogVisibilityKind kind, HashSet<string> hidden)
         {
@@ -1665,7 +1937,7 @@ public sealed class LibraryCatalogSession
         }
     }
 
-    /// <summary>Deletes the rows of the profiles that differ for one tag, category, or preset.</summary>
+    /// <summary>Deletes the rows of the profiles that differ for one tag, category, preset, or playlist.</summary>
     private static void DeleteDifferingProfiles(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -1704,12 +1976,15 @@ public sealed class LibraryCatalogSession
         private static readonly VisibilityTable Tags = new("tags", "id", "tag_differing_profiles", "tag_id", string.Empty);
         private static readonly VisibilityTable Categories = new("categories", "id", "category_differing_profiles", "category_id", " COLLATE NOCASE");
         private static readonly VisibilityTable Presets = new("presets", "id", "preset_differing_profiles", "preset_id", string.Empty);
+        private static readonly VisibilityTable Playlists = new("playlists", "id", "playlist_differing_profiles", "playlist_id", string.Empty);
 
         public static VisibilityTable Of(LibraryCatalogVisibilityKind kind) => kind switch
         {
             LibraryCatalogVisibilityKind.Tag => Tags,
             LibraryCatalogVisibilityKind.Category => Categories,
-            _ => Presets
+            LibraryCatalogVisibilityKind.Preset => Presets,
+            LibraryCatalogVisibilityKind.Playlist => Playlists,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a visibility kind.")
         };
     }
 
@@ -2216,13 +2491,15 @@ public sealed class LibraryCatalogSession
 
     /// <summary>
     /// Deletes the items with these ids, which are distinct, with their tags, every profile's picks of them, where each
-    /// was left, and their plays in the playback history.
+    /// was left, their plays in the playback history, and their entries in every playlist, whose other entries keep their
+    /// order.
     /// </summary>
     private static void DeleteItemRows(SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<string> ids)
     {
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM item_tags WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM resume_positions WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         ForEachIdChunk(connection, transaction, ids, "DELETE FROM playback_history WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
+        ForEachIdChunk(connection, transaction, ids, "DELETE FROM playlist_items WHERE item_id IN ({0});", command => command.ExecuteNonQuery());
         // Naming the profiles too finds the picks by their key.
         ForEachIdChunk(
             connection,

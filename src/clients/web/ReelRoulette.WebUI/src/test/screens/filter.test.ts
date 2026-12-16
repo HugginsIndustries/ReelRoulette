@@ -431,12 +431,12 @@ async function loadInDialog(name: string): Promise<void> {
 }
 
 function presetRows(): string[] {
-  return Array.from(dialog().querySelectorAll(".preset-name")).map((node) => node.textContent ?? "");
+  return Array.from(dialog().querySelectorAll(".saved-name")).map((node) => node.textContent ?? "");
 }
 
 function presetRow(name: string): HTMLElement {
-  const found = Array.from(dialog().querySelectorAll<HTMLElement>(".preset-row")).find(
-    (candidate) => candidate.querySelector(".preset-name")?.textContent === name
+  const found = Array.from(dialog().querySelectorAll<HTMLElement>(".saved-row")).find(
+    (candidate) => candidate.querySelector(".saved-name")?.textContent === name
   );
   if (!found) {
     throw new Error(`No preset row named ${name}.`);
@@ -454,7 +454,7 @@ function presetHandle(name: string): HTMLButtonElement {
  * lands on.
  */
 async function dragPreset(name: string, places: number): Promise<void> {
-  stubRowLayout("#filter-dialog .preset-row", () => 40);
+  stubRowLayout("#filter-dialog .saved-row", () => 40);
   const from = presetRows().indexOf(name);
   const start = from * 40 + 20;
   const past = Math.sign(places) * 10;
@@ -490,7 +490,7 @@ async function press(button: HTMLElement): Promise<void> {
 
 /** Opens a preset row's menu with a right-click on its name and returns it. */
 async function openPresetMenu(name: string): Promise<HTMLElement> {
-  rightClick(presetRow(name).querySelector(".preset-name")!);
+  rightClick(presetRow(name).querySelector(".saved-name")!);
   await settle();
   return contextMenuShown()!;
 }
@@ -2528,11 +2528,11 @@ describe("Presets tab", () => {
       await showTab("Presets");
       useStylesheet();
       // Preset rows 40 px tall, one under another.
-      stubRowLayout("#filter-dialog .preset-row", () => 40);
+      stubRowLayout("#filter-dialog .saved-row", () => 40);
       return page;
     }
 
-    const transforms = () => Array.from(dialog().querySelectorAll<HTMLElement>(".preset-row")).map((row) => row.style.transform);
+    const transforms = () => Array.from(dialog().querySelectorAll<HTMLElement>(".saved-row")).map((row) => row.style.transform);
 
     it("follows the pointer past each preset its middle crosses, and moves there until Apply saves it", async () => {
       const { server, presets } = await mountLaidOut();
@@ -2570,7 +2570,7 @@ describe("Presets tab", () => {
       await mountLaidOut();
       // The tab's body scrolls the preset list with the rest of its section. It reaches well past the presets, so the
       // pointer stays away from its edges and it scrolls only when told to.
-      const list = dialog().querySelector<HTMLElement>(".preset-tab-body")!;
+      const list = dialog().querySelector<HTMLElement>(".section-body")!;
       stubScroller(list, -200, 600, 1200);
 
       pointerDown(presetHandle("Favorites"), 20);
@@ -2589,7 +2589,7 @@ describe("Presets tab", () => {
       await mountLaidOut();
       // The tab's body scrolls the preset list with the rest of its section. It reaches well past the presets, so the
       // pointer stays away from its edges and it scrolls only when told to.
-      const list = dialog().querySelector<HTMLElement>(".preset-tab-body")!;
+      const list = dialog().querySelector<HTMLElement>(".section-body")!;
       stubScroller(list, -200, 600, 1200);
       list.scrollTop = 30;
 
@@ -2616,7 +2616,7 @@ describe("Presets tab", () => {
       expect(presetRow("Favorites").classList.contains("is-dragging")).toBe(false);
       await pointerUp();
 
-      pointerDown(presetRow("Favorites").querySelector(".preset-name")!, 10);
+      pointerDown(presetRow("Favorites").querySelector(".saved-name")!, 10);
       await pointerMove(100);
       expect(presetRow("Favorites").classList.contains("is-dragging")).toBe(false);
       await pointerUp();
@@ -3454,7 +3454,7 @@ describe("names and storage", () => {
     expect(within(dialog()).getByText("<b>Movies</b> (C:\\m)")).toBeTruthy();
     expect(within(dialog()).getByText("<em>Places</em>")).toBeTruthy();
     expect(within(dialog()).getByText("<i>Beach</i>")).toBeTruthy();
-    expect(within(dialog()).getByText("<u>Mine</u>", { selector: ".preset-name" })).toBeTruthy();
+    expect(within(dialog()).getByText("<u>Mine</u>", { selector: ".saved-name" })).toBeTruthy();
     expect(dialog().querySelector("b, em, i, u")).toBeNull();
   });
 
@@ -3495,11 +3495,11 @@ describe("controls kept in place", () => {
     expect(categoryToggle("Places")).toBe(toggle);
 
     await showTab("Presets");
-    const list = dialog().querySelector(".preset-list");
+    const list = dialog().querySelector(".saved-list");
     fireEvent.input(byId("filter-new-preset-name"), { target: { value: "Draft" } });
     await dragPreset("Favorites", 1);
     expect(presetRows()).toEqual(["Beach days", "Favorites", "Recent"]);
-    expect(dialog().querySelector(".preset-list")).toBe(list);
+    expect(dialog().querySelector(".saved-list")).toBe(list);
     expect(byId<HTMLInputElement>("filter-new-preset-name").value).toBe("Draft");
   });
 });
@@ -3672,7 +3672,7 @@ describe("menus on presets and sources", () => {
     await mountPresets();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-    await fingerPress(presetRow("Favorites").querySelector(".preset-name")!, 500);
+    await fingerPress(presetRow("Favorites").querySelector(".saved-name")!, 500);
     expect(menuLabels(contextMenuShown()!)).toEqual(new Set(["Apply", "Load into filter", "Update from filter", "Edit…", "Copy name", "Delete…"]));
     await fingerPress(presetHandle("Favorites"), 500);
     expect([contextMenuShown(), presetRows()]).toEqual([null, ["Favorites", "Beach days"]]);

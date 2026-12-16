@@ -63,6 +63,8 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Single(backupsBefore);
         Pick(server.Playback);
         Assert.Equal(["x1"], PickedItems(server, LibraryCatalogStore.DefaultProfileId));
+        Assert.Equal(PlaylistWriteStatus.Done, server.Playlists.CreatePlaylist("Old", ["x1"], null, LibraryProfileView.Everything, null).Status);
+        Assert.Equal(["Old x1"], Playlists(server));
         var revision = server.State.GetCurrentRevision();
         var settingsBefore = File.ReadAllBytes(settingsFile);
 
@@ -96,6 +98,7 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Empty(session.ReadItemsByIds(["x1"]));
         Assert.Equal(["New"], server.Presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Name));
         Assert.Contains(server.Profiles.GetProfileList().Profiles, profile => profile.Name == "Kids");
+        Assert.Equal(["Trips y1"], Playlists(server));
 
         // Settings, backups, and thumbnails stay where they are, and the backup before the import holds the old library.
         Assert.Equal(settingsBefore, File.ReadAllBytes(settingsFile));
@@ -575,6 +578,8 @@ public sealed class LibraryImportTests : IDisposable
         SeedServerLibrary();
         var server = Server();
         Pick(server.Playback);
+        Assert.Equal(PlaylistWriteStatus.Done, server.Playlists.CreatePlaylist("Old", ["x1"], null, LibraryProfileView.Everything, null).Status);
+        Assert.Equal(["Old x1"], Playlists(server));
         var backup = Path.GetFileName(PlaceBackup(ExportOtherLibrary(), At(28, 6)));
         var revision = server.State.GetCurrentRevision();
 
@@ -582,6 +587,7 @@ public sealed class LibraryImportTests : IDisposable
 
         Assert.Equal(StatusCodes.Status204NoContent, restored.StatusCode);
         Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["y1"]).Select(item => item.Id));
+        Assert.Equal(["Trips y1"], Playlists(server));
         AssertHasTheOtherLibrarysProfiles(server);
         // A backup is the server's own, so its source folders keep their paths.
         Assert.Contains(server.Host.Session.ReadSources(), source => source.RootPath == "/old/videos");
@@ -621,8 +627,8 @@ public sealed class LibraryImportTests : IDisposable
 
     /// <summary>
     /// Another machine's library, exported: four sources, two of them named and the other two in folders of the same name,
-    /// an item y1 with its thumbnail revision and size, the preset New, and the profile Kids, which has a dark theme,
-    /// shuffle off, a filter, and a pick of y1.
+    /// an item y1 with its thumbnail revision and size, the preset New, the playlist Trips, holding y1, and the profile
+    /// Kids, which has a dark theme, shuffle off, a filter, and a pick of y1.
     /// </summary>
     private string ExportOtherLibrary()
     {
@@ -640,6 +646,7 @@ public sealed class LibraryImportTests : IDisposable
             items: [new SeedItem("y1", "/old/videos/clip.mp4") { SourceId = "src-videos", RelativePath = "clip.mp4", ThumbnailRevision = "r1", ThumbnailWidth = 320, ThumbnailHeight = 180 }],
             presets: [new SeedPreset("New", """{"blacklistedMode":"only"}""")]);
         var session = CatalogOpen.Open(directory).Session!;
+        session.CreatePlaylist("trips", "Trips", null, ["y1"]);
         session.CreateProfile(new LibraryCatalogProfile { Id = "kids", Name = "Kids", Color = "#3e7bfa" });
         Assert.True(session.MergeProfileValues("kids", LibraryPresetKind.Settings, new JsonObject { ["appearance.theme"] = "dark" }));
         Assert.True(session.MergeProfileValues("kids", LibraryPresetKind.Randomization, new JsonObject { ["shuffle"] = false }));
@@ -667,6 +674,10 @@ public sealed class LibraryImportTests : IDisposable
 
     private static IEnumerable<string> PickedItems(ServerParts server, string profileId) =>
         server.Host.Session.ReadRandomPicks(profileId).Picks.Keys;
+
+    /// <summary>The server's playlists, as "name item,item" in order.</summary>
+    private static IEnumerable<string> Playlists(ServerParts server) =>
+        server.Playlists.GetPlaylists(LibraryProfileView.Everything).Select(playlist => $"{playlist.Name} {string.Join(",", playlist.ItemIds)}");
 
     private static DateTimeOffset At(int day, int hour) => new(2026, 11, day, hour, 0, 0, TimeSpan.Zero);
 
@@ -767,6 +778,7 @@ public sealed class LibraryImportTests : IDisposable
         LibraryCatalogHost Host,
         ServerStateService State,
         LibraryPresetService Presets,
+        LibraryPlaylistService Playlists,
         LibraryPlaybackService Playback,
         LibraryProfileService Profiles,
         RefreshPipelineService Refresh,
@@ -774,7 +786,10 @@ public sealed class LibraryImportTests : IDisposable
         LibraryCatalogGate Gate,
         LibraryCatalogTransferService Transfer);
 
-    /// <summary>The server's catalog and the services an import resets, as the server starts with them.</summary>
+    /// <summary>
+    /// The server's catalog and the services an import resets, as the server starts with them, with the playlists, which
+    /// read the catalog on every call.
+    /// </summary>
     private ServerParts Server()
     {
         var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_serverDir), _serverDir);
@@ -782,6 +797,7 @@ public sealed class LibraryImportTests : IDisposable
         var log = new ServerLogService(_serverDir);
         var state = new ServerStateService(log);
         var presets = new LibraryPresetService(state, host, log);
+        var playlists = new LibraryPlaylistService(state, host, log);
         var playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host, log, new Random(1));
         var profiles = new LibraryProfileService(host, state, log);
         var refresh = new RefreshPipelineService(
@@ -790,6 +806,6 @@ public sealed class LibraryImportTests : IDisposable
         var sources = new LibrarySourceService(host, state, profiles, refresh, log);
         var gate = new LibraryCatalogGate();
         var transfer = new LibraryCatalogTransferService(host, gate, refresh, state, presets, profiles, coreSettings, log, _clock);
-        return new ServerParts(host, state, presets, playback, profiles, refresh, sources, gate, transfer);
+        return new ServerParts(host, state, presets, playlists, playback, profiles, refresh, sources, gate, transfer);
     }
 }

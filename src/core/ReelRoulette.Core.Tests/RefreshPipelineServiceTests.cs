@@ -364,6 +364,45 @@ public sealed partial class RefreshPipelineServiceTests
     }
 
     [Fact]
+    public async Task SourceRefresh_PublishesOneItemsRemoved_NamingEveryItemItRemoved_AndNoneWhenItRemovesNothing()
+    {
+        using var scope = new DataFolderScope();
+        var sourceDir = Path.Combine(scope.RootPath, "source-a");
+        Directory.CreateDirectory(sourceDir);
+        var existingPath = Path.Combine(sourceDir, "existing.mp4");
+        var photoPath = Path.Combine(sourceDir, "photo.png");
+        await File.WriteAllTextAsync(existingPath, "existing");
+        await File.WriteAllTextAsync(photoPath, "photo");
+
+        // The source takes only videos, so the photo, whose file is there, leaves, and so does the video whose file is gone.
+        CatalogSeed.Write(
+            scope.RootPath,
+            sources: [new SeedSource("src-a", sourceDir, MediaTypes: SourceMediaTypes.Videos)],
+            items:
+            [
+                new SeedItem("item-existing", existingPath) { SourceId = "src-a", RelativePath = "existing.mp4", FileName = "existing.mp4" },
+                new SeedItem("item-missing", Path.Combine(sourceDir, "missing.mp4")) { SourceId = "src-a", RelativePath = "missing.mp4", FileName = "missing.mp4" },
+                new SeedItem("item-photo", photoPath) { SourceId = "src-a", RelativePath = "photo.png", FileName = "photo.png", MediaType = 1 }
+            ]);
+
+        var state = new ServerStateService();
+        var service = CreateService(state, scope.RootPath);
+        Assert.True(service.TryStartManual().Accepted);
+        await TestWait.ForRefreshToCompleteAsync(service);
+
+        var removed = Assert.Single(state.GetReplayAfter(0).Events, envelope => envelope.EventType == "itemsRemoved");
+        var payload = Assert.IsType<ItemsRemovedPayload>(removed.Payload);
+        Assert.Equal(["item-missing", "item-photo"], payload.ItemIds.Order(StringComparer.Ordinal));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "ItemsRemovedPayload");
+
+        // A refresh that removes nothing publishes none.
+        var revision = state.GetCurrentRevision();
+        Assert.True(service.TryStartManual().Accepted);
+        await TestWait.ForRefreshToCompleteAsync(service);
+        Assert.DoesNotContain(state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "itemsRemoved");
+    }
+
+    [Fact]
     public async Task SourceRefresh_AddsM4vAndWebmFilesAsVideos()
     {
         using var scope = new DataFolderScope();

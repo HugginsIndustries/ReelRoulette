@@ -25,6 +25,7 @@ import { createAutoPause } from "../playback/autoPause";
 import { createCompression, type Compression } from "../playback/compression";
 import { createLoudnessNormalization, type LoudnessNormalization } from "../playback/loudnessNormalization";
 import { createPlayer, type Player } from "../playback/player";
+import { createPlaylists, type Playlists } from "../playlists/playlists";
 import { createPlayerControls, type PlayerControls } from "../playback/playerControls";
 import { createPlayingItemMenus, type PlayingItemMenus } from "../playback/playingItemMenus";
 import { createPlayingDetails, type PlayingDetails } from "../playback/playingDetails";
@@ -116,6 +117,8 @@ export interface AppServices {
   tagsEdit: TagsEdit;
   infoTab: InfoTab;
   queueTab: QueueTab;
+  /** The saved playlists, which the Queue tab's heading names and its Playlists subtab lists. */
+  playlists: Playlists;
   /** The queue's limit, and the Queue is full dialog that what would add to a full queue opens. */
   queueFull: QueueFull;
   randomization: RandomizationTab;
@@ -367,10 +370,14 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     randomization: store.profileReady.value && valuesTabs.randomization.view.value.unsaved,
     settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
+  const playlists = createPlaylists({ store, api, connection, player, queueFull, dialogs, notifications, panel, copyText, relay });
+  const queueTab = createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device, playlists });
   const profiles = createProfiles({
     store,
     api,
     loader: profileLoader,
+    player,
+    queue: queueTab,
     dialogs,
     notifications,
     panel,
@@ -379,9 +386,9 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     applying: computed(() => [filterDialog, valuesTabs.settings, valuesTabs.randomization].some((tab) => tab.applying.value)),
     sources,
     tagCatalog,
+    playlists,
     copyText
   });
-  const queueTab = createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device });
   // An item that leaves the library leaves the queue.
   connection.on("itemsRemoved", (payload) => store.dropFromQueue(payload.itemIds));
   followQueueThumbnails({ store, api });
@@ -424,7 +431,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
    * A tab holds what a reload would lose beyond its unsaved changes, as it says itself: text typed and not yet added or
    * taken, or a dialog of its own open.
    */
-  const tabsHold = computed(() => [tagEditor, filterDialog, valuesTabs.settings, valuesTabs.randomization].some((tab) => tab.holdsReload.value));
+  const tabsHold = computed(() => [tagEditor, filterDialog, valuesTabs.settings, valuesTabs.randomization, playlists].some((tab) => tab.holdsReload.value));
   /** A dialog or overlay outside the tabs is open, whatever it holds: admin's own dialogs and cards are inside it. */
   const overlayOpen = computed(
     () =>
@@ -554,6 +561,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     tagsEdit,
     infoTab,
     queueTab,
+    playlists,
     queueFull,
     randomization,
     valuesTabs,

@@ -1,14 +1,24 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { centeredScrollTop, openingScrollTop, type QueueRow } from "../queue/queueTab";
+import { centeredScrollTop, openingScrollTop, type QueueRow, type QueueSection } from "../queue/queueTab";
 import { formatSelectionCount, SELECT_CHECK_CLASS, SELECTED_CLASS, type SelectClick } from "../selection/selection";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
 import { ItemThumbnail } from "./ItemThumbnail";
 import { MENU_RING_CLASS } from "./menuModel";
+import { DiscardAndSave } from "./DiscardAndSave";
+import { EditPlaylistDialog, PlaylistsSection, SavePlaylistDialog } from "./PlaylistsSection";
 import { prefersReducedMotion } from "./reducedMotion";
 import { DragHandle, useReorder, type Reorder } from "./Reorder";
 import { SelectionActions } from "./SelectionActions";
+import { TabHeading } from "./TabHeading";
+import type { TextTab } from "./TextTabs";
 import { rowOffsets, rowRange } from "./virtualList";
+
+/** The Queue tab's subtabs, which flag nothing. */
+const QUEUE_SECTIONS: readonly TextTab<QueueSection>[] = [
+  { tab: "queue", label: "Queue", problem: false },
+  { tab: "playlists", label: "Playlists", problem: false }
+];
 
 /** Where the list is scrolled to, and how tall its viewport is, which decide the rows it renders. */
 interface ListView {
@@ -17,21 +27,26 @@ interface ListView {
 }
 
 /**
- * The Queue tab: the queue's rows, played ones dimmed and the playing one marked, each with its drag handle, its frame
- * thumbnail, as tall as its picture's shape makes it, its name, which a tap plays, and its selection check, and the
- * selection bar at its foot. A right-click or a long press on a row opens its menu. The list renders only the rows near
- * its viewport, each placed after the heights of the rows before it, and opens scrolled to the playing entry.
+ * The Queue tab: its heading, naming the loaded playlist, above the Queue and Playlists subtabs. The Queue subtab has the
+ * queue's rows, played ones dimmed and the playing one marked, each with its drag handle, its frame thumbnail, as tall as
+ * its picture's shape makes it, its name, which a tap plays, and its selection check, and the selection bar at its foot.
+ * A right-click or a long press on a row opens its menu. The list renders only the rows near its viewport, each placed
+ * after the heights of the rows before it, and opens scrolled to the playing entry. It stays mounted while Playlists
+ * shows, so it keeps its place, and measures again as it comes back.
  *
  * With Auto scroll on, the list centers the playing row as the tab opens, at once, and as the playing entry changes while
  * it shows, smoothly unless the user prefers less motion or it's the first play since the page loaded, waiting for a drag
- * to end, and again once that row grows; in between, the user scrolls it freely. With nothing playing, or Auto scroll
+ * to end, and again once that row grows or Discard changes puts the playlist back around it; in between, the user
+ * scrolls it freely. With nothing playing, or Auto scroll
  * off, a change moves nothing, and the tab opens with the row before the playing entry, or the one last played, at its
  * top.
  */
 export function QueueTab() {
-  const { queueTab, contextMenu } = useApp();
+  const { queueTab, contextMenu, playlists } = useApp();
+  const section = queueTab.section.value;
   const rows = queueTab.rows.value;
-  const opened = queueTab.opened.value;
+  const opened = queueTab.listOpened.value;
+  const discarded = playlists.discardedAroundPlaying.value;
   const selecting = queueTab.selection.active.value;
   // Each row shows whether it's selected.
   queueTab.selection.version.value;
@@ -56,9 +71,9 @@ export function QueueTab() {
   const centerAfterDrag = useRef(false);
   /**
    * The entry that last played, kept while nothing plays, whether or not the list followed it, so a play centers once,
-   * though nothing plays while its session starts, and a play of the entry that stopped, as Previous after Stop's, leaves
-   * the list where it was. It's null until something plays after the page loads, so that play centers at once, as an
-   * opening does, rather than gliding across the whole list as a reload's reopen would.
+   * though nothing plays while its session starts, and a play of the entry that last played, as Play after Stop's while
+   * the first entry played, leaves the list where it was. It's null until something plays after the page loads, so that
+   * play centers at once, as an opening does, rather than gliding across the whole list as a reload's reopen would.
    */
   const lastPlayingKey = useRef<number | null>(null);
   /**
@@ -86,7 +101,7 @@ export function QueueTab() {
 
   /** Whether a change of the playing entry centers it now: Auto scroll is on, something plays, and the tab shows. */
   function follows(): boolean {
-    return queueTab.autoScroll.peek() && queueTab.playingKey.peek() !== null && queueTab.shown.peek();
+    return queueTab.autoScroll.peek() && queueTab.playingKey.peek() !== null && queueTab.listShown.peek();
   }
 
   useLayoutEffect(() => {
@@ -149,6 +164,13 @@ export function QueueTab() {
     }
   }, [playingKey]);
 
+  // And the playing row once Discard changes puts the playlist back around it, which can move it.
+  useLayoutEffect(() => {
+    if (discarded > 0 && follows()) {
+      follow(false);
+    }
+  }, [discarded]);
+
   // And the playing row it centered, once that row's height changes.
   useLayoutEffect(() => {
     const last = centered.current;
@@ -176,24 +198,39 @@ export function QueueTab() {
   }
 
   return (
-    <div id="queue-tab" class={selecting ? "queue-tab is-selecting" : "queue-tab"}>
-      <div id="queue-list" class="queue-list themed-scrollbar" ref={list}>
-        {rows.length === 0 ? <p class="queue-empty">Nothing is queued.</p> : null}
-        <div class="queue-rows" style={{ height: `${offsets[shownRows.length]}px` }}>
-          {shown.map(({ row, index }) => (
-            <QueueRowView
-              key={row.key}
-              row={row}
-              top={offsets[index]!}
-              reorder={reorder}
-              selected={queueTab.selection.has(String(row.key))}
-              ringed={ringed === row.key}
-            />
-          ))}
+    <>
+      <div id="queue-tab" class={selecting ? "queue-tab is-selecting" : "queue-tab"}>
+        <TabHeading
+          id="queue-tab-heading"
+          heading={playlists.heading.value}
+          sections={QUEUE_SECTIONS}
+          active={section}
+          sectionsLabel="Queue sections"
+          onShow={(next) => queueTab.showSection(next)}
+        />
+        <div id="queue-list" class="queue-list themed-scrollbar" ref={list} hidden={section !== "queue"}>
+          {rows.length === 0 ? <p class="queue-empty">Nothing is queued.</p> : null}
+          <div class="queue-rows" style={{ height: `${offsets[shownRows.length]}px` }}>
+            {shown.map(({ row, index }) => (
+              <QueueRowView
+                key={row.key}
+                row={row}
+                top={offsets[index]!}
+                reorder={reorder}
+                selected={queueTab.selection.has(String(row.key))}
+                ringed={ringed === row.key}
+              />
+            ))}
+          </div>
+        </div>
+        {section === "queue" ? <QueueSelectionBar /> : null}
+        <div id="queue-playlists" class="section-body themed-scrollbar" hidden={section !== "playlists"}>
+          <PlaylistsSection />
         </div>
       </div>
-      <QueueSelectionBar />
-    </div>
+      <EditPlaylistDialog />
+      <SavePlaylistDialog />
+    </>
   );
 }
 
@@ -236,11 +273,13 @@ function QueueRowView({ row, top, reorder, selected, ringed }: QueueRowProps) {
 }
 
 /**
- * The selection bar, which always shows: how many rows are selected, out of how many are queued, and Queue actions,
- * whose menu opens above the bar and closes on a press outside it or a pick.
+ * The selection bar, which always shows: how many rows are selected, out of how many are queued, Queue actions, whose
+ * menu opens above the bar and closes on a press outside it or a pick, then Discard changes and Save playlist, as the
+ * preset tabs' foot holds Discard changes and Apply.
  */
 function QueueSelectionBar() {
-  const { queueTab } = useApp();
+  const { queueTab, playlists } = useApp();
+  const save = playlists.saveAction.value;
   return (
     <div id="queue-selection-bar" class="selection-bar">
       <span id="queue-selection-count" class="selection-count">{formatSelectionCount(queueTab.selection.count.value, queueTab.rows.value.length)}</span>
@@ -252,6 +291,16 @@ function QueueSelectionBar() {
         groups={queueTab.actionsGroups.value}
         onToggle={queueTab.toggleActions}
         onClose={queueTab.closeActions}
+      />
+      <DiscardAndSave
+        discardId="queue-discard-btn"
+        saveId="queue-save-playlist-btn"
+        saveLabel="Save playlist"
+        changed={playlists.changed.value}
+        discard={playlists.discardAction.value}
+        save={{ disabled: save.disabled, heldReason: null, disabledReason: save.reason }}
+        onDiscard={() => void playlists.discard()}
+        onSave={() => playlists.saving.open()}
       />
     </div>
   );

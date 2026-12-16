@@ -67,6 +67,28 @@ public sealed class ProfileResponse
 
     /// <summary>The presets the profile hides, none for the default profile.</summary>
     public List<string> HiddenPresetIds { get; set; } = [];
+
+    /// <summary>The playlists the profile hides, none for the default profile.</summary>
+    public List<string> HiddenPlaylistIds { get; set; } = [];
+}
+
+/// <summary>A saved list of library items in order, as a profile shows it.</summary>
+public sealed class PlaylistResponse
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The filter preset the playlist keeps, or null for Default. The preset may be gone, or hidden in the profile.</summary>
+    public string? FilterPresetId { get; set; }
+
+    /// <summary>
+    /// The catalog ids of the entries the profile shows, in order, each as often as the playlist holds it: those in sources
+    /// the profile shows that are turned on.
+    /// </summary>
+    public List<string> ItemIds { get; set; } = [];
+
+    /// <summary>How many entries the profile doesn't show, in sources it hides or that are turned off.</summary>
+    public int HiddenItemCount { get; set; }
 }
 
 /// <summary>Every profile, the default first, and what a profile added later would hide.</summary>
@@ -76,7 +98,7 @@ public sealed class ProfileListResponse
     public NewProfilesResponse NewProfiles { get; set; } = new();
 }
 
-/// <summary>What a profile added later would hide: the tags, categories, and presets new profiles don't show.</summary>
+/// <summary>What a profile added later would hide: the tags, categories, presets, and playlists new profiles don't show.</summary>
 public sealed class NewProfilesResponse
 {
     /// <summary>The ids of the tags that new profiles don't show.</summary>
@@ -84,6 +106,7 @@ public sealed class NewProfilesResponse
 
     public List<string> HiddenCategoryIds { get; set; } = [];
     public List<string> HiddenPresetIds { get; set; } = [];
+    public List<string> HiddenPlaylistIds { get; set; } = [];
 }
 
 public sealed class SourceResponse
@@ -749,6 +772,66 @@ public sealed class DeletePresetRequest
     public string? ClientId { get; set; }
 }
 
+public sealed class AddPlaylistRequest
+{
+    public string? Name { get; set; }
+
+    /// <summary>The entries' catalog ids, in order; ids the library doesn't have are left out.</summary>
+    public List<string>? ItemIds { get; set; }
+
+    /// <summary>The filter preset the playlist keeps, stored as posted; null or blank is Default.</summary>
+    public string? FilterPresetId { get; set; }
+
+    /// <summary>The device's active profile, which the answer shows the playlist as.</summary>
+    public string? ProfileId { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>A playlist update: each field left out or null keeps the playlist's own.</summary>
+public sealed class UpdatePlaylistRequest
+{
+    /// <summary>The entries' catalog ids, in order, in place of every old entry, those the profile doesn't show included.</summary>
+    public List<string>? ItemIds { get; set; }
+
+    /// <summary>The filter preset the playlist keeps from now on, wrapped so that Default differs from no change.</summary>
+    public PlaylistFilterPreset? FilterPreset { get; set; }
+
+    /// <summary>The device's active profile, which the answer shows the playlist as.</summary>
+    public string? ProfileId { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+/// <summary>A playlist's filter preset in an update.</summary>
+public sealed class PlaylistFilterPreset
+{
+    /// <summary>The filter preset, stored as posted, or null or blank for Default.</summary>
+    public string? PresetId { get; set; }
+}
+
+public sealed class RenamePlaylistRequest
+{
+    public string? Name { get; set; }
+
+    /// <summary>The device's active profile, which the answer shows the playlist as.</summary>
+    public string? ProfileId { get; set; }
+
+    public string? ClientId { get; set; }
+}
+
+public sealed class ReorderPlaylistsRequest
+{
+    /// <summary>The id of every playlist, once each, in the new order.</summary>
+    public List<string>? PlaylistIds { get; set; }
+    public string? ClientId { get; set; }
+}
+
+public sealed class DeletePlaylistRequest
+{
+    public string? ClientId { get; set; }
+}
+
 public sealed class AddProfileRequest
 {
     public string? Name { get; set; }
@@ -769,6 +852,9 @@ public sealed class AddProfileRequest
 
     /// <summary>The presets the profile hides; null for what new profiles hide.</summary>
     public List<string>? HiddenPresetIds { get; set; }
+
+    /// <summary>The playlists the profile hides; null for what new profiles hide.</summary>
+    public List<string>? HiddenPlaylistIds { get; set; }
 
     public string? ClientId { get; set; }
 }
@@ -797,10 +883,13 @@ public sealed class UpdateProfileRequest
     /// <summary>The presets the profile hides from now on.</summary>
     public List<string>? HiddenPresetIds { get; set; }
 
+    /// <summary>The playlists the profile hides from now on.</summary>
+    public List<string>? HiddenPlaylistIds { get; set; }
+
     public string? ClientId { get; set; }
 }
 
-/// <summary>Sets the visibility of tags, categories, and presets, in one write.</summary>
+/// <summary>Sets the visibility of tags, categories, presets, and playlists, in one write.</summary>
 public sealed class SetVisibilityRequest
 {
     public List<VisibilityChange>? Changes { get; set; }
@@ -809,15 +898,15 @@ public sealed class SetVisibilityRequest
 }
 
 /// <summary>
-/// A tag's, category's, or preset's new visibility: whether new profiles show it, and which profiles besides the
-/// default show it; every other profile hides it.
+/// A tag's, category's, preset's, or playlist's new visibility: whether new profiles show it, and which profiles besides
+/// the default show it; every other profile hides it.
 /// </summary>
 public sealed class VisibilityChange
 {
-    /// <summary><c>tag</c>, <c>category</c>, or <c>preset</c>.</summary>
+    /// <summary><c>tag</c>, <c>category</c>, <c>preset</c>, or <c>playlist</c>.</summary>
     public string? Kind { get; set; }
 
-    /// <summary>The tag's, category's, or preset's id.</summary>
+    /// <summary>The tag's, category's, preset's, or playlist's id.</summary>
     public string? Id { get; set; }
 
     public bool ShowsInNewProfiles { get; set; }
@@ -1567,6 +1656,18 @@ public sealed class PresetCatalogChangedPayload
     public string? PresetId { get; set; }
 
     /// <summary>The client whose request changed the presets, so it can tell its own change from another device's.</summary>
+    public string? ClientId { get; set; }
+}
+
+/// <summary>A playlist's create, update, rename, or delete, or the playlists' reorder.</summary>
+public sealed class PlaylistCatalogChangedPayload
+{
+    public const string EventType = "playlistCatalogChanged";
+
+    /// <summary>The playlist created, updated, renamed, or deleted, or null when the playlists were reordered.</summary>
+    public string? PlaylistId { get; set; }
+
+    /// <summary>The client whose request changed the playlists, so it can tell its own change from another device's.</summary>
     public string? ClientId { get; set; }
 }
 

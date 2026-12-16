@@ -47,7 +47,8 @@ export function withThumbnail(entry: QueueEntry, thumbnail: EntryThumbnail): Que
 
 /**
  * The queue: its entries, played and to play, and the index of the playing entry, or with nothing playing, of the entry
- * last played, or -1 before any has played.
+ * last played, or -1 while the queue counts as not started: before any entry has played, and once Stop or a playlist's
+ * Load forgot its place.
  */
 export interface QueueState {
   readonly entries: readonly QueueEntry[];
@@ -125,7 +126,7 @@ export function insertEntries(queue: QueueState, at: number, entries: readonly Q
  * The place in `kept`, what stays of `entries`, of the entry at `at` in `entries`, or once it's gone, of the nearest entry
  * before it that stays, or -1 when none does.
  */
-export function keptPlace(entries: readonly QueueEntry[], kept: readonly QueueEntry[], at: number): number {
+function keptPlace(entries: readonly QueueEntry[], kept: readonly QueueEntry[], at: number): number {
   const keys = new Set(kept.map((entry) => entry.key));
   for (let index = Math.min(at, entries.length - 1); index >= 0; index--) {
     const key = entries[index]!.key;
@@ -174,6 +175,28 @@ export function moveEntries(queue: QueueState, keys: ReadonlySet<number>, to: nu
   }
   const marked = queue.entries[queue.index]?.key;
   return { entries, index: marked === undefined ? queue.index : entries.findIndex((entry) => entry.key === marked) };
+}
+
+/**
+ * `entries` as the queue, with the entry at the queue's index kept in place of one of them: the copy of its item at the
+ * same count, so the queue's second copy of the item takes the place of `entries`' second, or of their last when they
+ * hold fewer. Null when the index marks no entry or `entries` don't hold its item.
+ */
+export function keepingIndexEntry(queue: QueueState, entries: readonly QueueEntry[]): QueueState | null {
+  const kept = queue.entries[queue.index];
+  if (!kept) {
+    return null;
+  }
+  const itemId = kept.item.itemId;
+  const copy = queue.entries.slice(0, queue.index).filter((entry) => entry.item.itemId === itemId).length;
+  const places = entries.flatMap((entry, at) => (entry.item.itemId === itemId ? [at] : []));
+  if (places.length === 0) {
+    return null;
+  }
+  const at = places[Math.min(copy, places.length - 1)]!;
+  const list = [...entries];
+  list[at] = kept;
+  return { entries: list, index: at };
 }
 
 /** Leaves only the playing entry, or nothing with nothing playing. */

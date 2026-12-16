@@ -6,6 +6,7 @@ import {
   type ApiFilterState
 } from "../filter/filterStateModel";
 import type { components } from "../types/openapi.generated";
+import { json, refused } from "./fakeResponses";
 import { PRESET_GONE, PRESETS_CHANGED } from "./serverReasons";
 
 type PresetKind = components["schemas"]["PresetKind"];
@@ -65,14 +66,6 @@ export interface FakePresets {
 }
 
 const VISIBILITY_ROUTE = "/api/profiles/visibility";
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
-
-function refused(status: number, error: string): Response {
-  return json({ error }, status);
-}
 
 function sameName(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();

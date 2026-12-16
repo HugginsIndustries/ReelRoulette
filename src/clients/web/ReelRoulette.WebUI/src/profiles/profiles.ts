@@ -1,9 +1,12 @@
-import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
+import { batch, computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import { noticeRequestFailure, refusalError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
+import type { Player } from "../playback/player";
 import type { StageFullscreen } from "../playback/stageFullscreen";
+import type { Playlists } from "../playlists/playlists";
+import type { QueueTab } from "../queue/queueTab";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import type { SourceList } from "../state/sourceList";
@@ -27,11 +30,13 @@ export interface ProfileFields {
   /** The chosen sources, read while it doesn't follow all sources. */
   sourceIds: string[];
   /**
-   * What the profile hides by each one's own visibility, as its Tags and Presets tabs leave unchecked, or null to keep
-   * what it hides, or for a new profile what new profiles hide, as while the tags or presets couldn't load.
+   * What the profile hides by each one's own visibility, as its Tags, Presets, and Playlists tabs leave unchecked, or
+   * null to keep what it hides, or for a new profile what new profiles hide, as while the tags, presets, or playlists
+   * couldn't load.
    */
   hidden: { tagIds: string[]; categoryIds: string[] } | null;
   hiddenPresetIds: string[] | null;
+  hiddenPlaylistIds: string[] | null;
 }
 
 /** Why a tab's Apply and Discard changes, and the picker's profiles, are disabled while a tab's Apply is saving. */
@@ -57,9 +62,11 @@ export interface Profiles {
   /** The dialog's save is waiting for the server, which keeps its Save from sending again. */
   readonly saving: ReadonlySignal<boolean>;
   /**
-   * Makes the profile with `id` the active one, closing the picker first. While any tab holds unsaved changes, it asks
-   * "Discard changes?" first, and Cancel leaves everything as it was. So does a read of the profile's values that fails,
-   * which a notice says. Another choice takes the place of one still waiting.
+   * Makes the profile with `id` the active one, closing the picker first, and ends playback and empties the queue as it
+   * does, as Stop and then Clear queue do, leaving no playlist loaded. While any tab holds unsaved changes, it asks
+   * "Discard changes?" first, then Clear queue's question while it asks, and Cancel leaves everything as it was. So
+   * does a read of the profile's values that fails, which a notice says. Another choice drops one still waiting at once,
+   * before asking anything.
    */
   switchTo(id: string): Promise<void>;
   /** Why the picker's profiles are disabled, or null while one can be chosen. */
@@ -84,6 +91,10 @@ export interface ProfilesOptions {
   api: AppApi;
   /** Loads the profiles, and moves the page between them. */
   loader: Pick<ProfileLoader, "switchTo" | "stay" | "takeList">;
+  /** The player, which a switch stops. */
+  player: Pick<Player, "stop">;
+  /** Clear queue's question, which a switch asks, since it empties the queue. */
+  queue: Pick<QueueTab, "confirmClear">;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
   notifications: Pick<Notifications, "notify">;
   panel: Pick<PanelHost, "coversPlayer" | "shortScreen">;
@@ -96,11 +107,13 @@ export interface ProfilesOptions {
   sources: SourceList;
   /** The tag catalog, whose categories and tags Add Profile and Edit Profile's Tags list. */
   tagCatalog: Pick<TagCatalog, "ensureLoaded">;
+  /** The playlists, which Add Profile and Edit Profile's Playlists list. */
+  playlists: Pick<Playlists, "requestList">;
   copyText: CopyText;
 }
 
 export function createProfiles(options: ProfilesOptions): Profiles {
-  const { store, api, loader, dialogs, notifications, panel, fullscreen, unsaved, applying, sources, tagCatalog, copyText } = options;
+  const { store, api, loader, player, queue, dialogs, notifications, panel, fullscreen, unsaved, applying, sources, tagCatalog, copyText } = options;
   const pickerOpen = signal(false);
   const dialog = signal<ProfileDialogTarget | null>(null);
   const saving = signal(false);
@@ -185,6 +198,16 @@ export function createProfiles(options: ProfilesOptions): Profiles {
   function loadLists(): void {
     void loadSources();
     void loadTags();
+    options.playlists.requestList();
+  }
+
+  /** Ends playback and empties the queue, as Stop and then Clear queue do, leaving no playlist loaded. */
+  function emptyQueue(): void {
+    player.stop();
+    batch(() => {
+      store.clearQueue();
+      store.loadedPlaylistId.value = null;
+    });
   }
 
   const profilesApi: Profiles = {
@@ -217,18 +240,24 @@ export function createProfiles(options: ProfilesOptions): Profiles {
 
     async switchTo(id) {
       pickerOpen.value = false;
+      // A switch still waiting gives way to this choice at once, so Cancel on a question below leaves the page where it is.
+      loader.stay();
       if (id === store.activeProfileId.peek()) {
-        loader.stay();
         return;
       }
       if (unsaved.peek() && !(await dialogs.confirm(DISCARD_CHANGES))) {
         return;
       }
-      // Another device can delete it while the question shows.
+      if (!(await queue.confirmClear())) {
+        return;
+      }
+      // Another device can delete it while a question shows.
       if (!current().some((profile) => profile.id === id)) {
         return;
       }
-      loadedOrNotice(dialogs, await loader.switchTo(id));
+      // A profile mostly shows other files, so what plays and the queue go with the one left. A switch that fails, or
+      // that a later choice drops, leaves them.
+      loadedOrNotice(dialogs, await loader.switchTo(id, emptyQueue));
     },
 
     async save(target, fields) {
@@ -244,7 +273,8 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       // A list left out keeps what the profile hides of that kind, or for a new profile what new profiles hide.
       const hidden = {
         ...(fields.hidden ? { hiddenTagIds: fields.hidden.tagIds, hiddenCategoryIds: fields.hidden.categoryIds } : {}),
-        ...(fields.hiddenPresetIds ? { hiddenPresetIds: fields.hiddenPresetIds } : {})
+        ...(fields.hiddenPresetIds ? { hiddenPresetIds: fields.hiddenPresetIds } : {}),
+        ...(fields.hiddenPlaylistIds ? { hiddenPlaylistIds: fields.hiddenPlaylistIds } : {})
       };
       saving.value = true;
       let saved: Profile;
@@ -262,7 +292,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
               {
                 name: fields.name,
                 color: fields.color,
-                // The default profile always shows every source, tag, and preset.
+                // The default profile always shows every source, tag, preset, and playlist.
                 ...(own!.isDefault ? {} : { ...sources, ...hidden }),
                 clientId: store.identity.clientId
               } satisfies Schemas["UpdateProfileRequest"],

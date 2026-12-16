@@ -2158,7 +2158,7 @@ describe("server events", () => {
 describe("presets in a profile", () => {
   /** Kids, showing every source, those added later included, and hiding nothing until a test says. */
   const KIDS: Profile = { ...KIDS_PROFILE, followsAllSources: true, sourceIds: [] };
-  const NOTHING_HIDDEN = { hiddenTagIds: [], hiddenCategoryIds: [], hiddenPresetIds: [] };
+  const NOTHING_HIDDEN = { hiddenTagIds: [], hiddenCategoryIds: [], hiddenPresetIds: [], hiddenPlaylistIds: [] };
   /** Places has Alps and Beach, and Mood has Calm. */
   const TAG_MODEL = {
     categories: [

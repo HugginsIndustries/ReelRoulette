@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_PLAYLISTS, PLAYLISTS_LOAD_FAILED } from "../../playlists/playlistWords";
+import { LIST_LOADING_TEXT } from "../../state/appStore";
 import { oklab } from "../../profiles/profileColors";
-import type { Profile } from "../../profiles/profileModel";
+import { DEFAULT_PROFILE_SHOWS_ALL, type Profile } from "../../profiles/profileModel";
 import type { NewProfiles } from "../../profiles/profileVisibility";
+import { keepPlaylists, type FakePlaylist } from "../fakePlaylistServer";
 import { NOTHING_HIDDEN } from "../profileFixtures";
+import { formatSelectionCount } from "../../selection/selection";
 import {
   buttonIn,
   chooseProfile,
@@ -93,7 +97,8 @@ function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewP
       defaultFilter: profiles.list[0]!.defaultFilter,
       hiddenTagIds: call.body.hiddenTagIds ?? profiles.newProfiles.hiddenTagIds,
       hiddenCategoryIds: call.body.hiddenCategoryIds ?? profiles.newProfiles.hiddenCategoryIds,
-      hiddenPresetIds: call.body.hiddenPresetIds ?? profiles.newProfiles.hiddenPresetIds
+      hiddenPresetIds: call.body.hiddenPresetIds ?? profiles.newProfiles.hiddenPresetIds,
+      hiddenPlaylistIds: call.body.hiddenPlaylistIds ?? profiles.newProfiles.hiddenPlaylistIds
     };
     profiles.list.push(profile);
     return json(profile);
@@ -125,7 +130,8 @@ function serveProfiles(server: FakeServer, initial: Profile[], newProfiles: NewP
       defaultFilter: call.body.defaultFilter ?? own.defaultFilter,
       hiddenTagIds: call.body.hiddenTagIds ?? own.hiddenTagIds,
       hiddenCategoryIds: call.body.hiddenCategoryIds ?? own.hiddenCategoryIds,
-      hiddenPresetIds: call.body.hiddenPresetIds ?? own.hiddenPresetIds
+      hiddenPresetIds: call.body.hiddenPresetIds ?? own.hiddenPresetIds,
+      hiddenPlaylistIds: call.body.hiddenPlaylistIds ?? own.hiddenPlaylistIds
     };
     profiles.list[index] = updated;
     return json(updated);
@@ -232,7 +238,7 @@ function saveButton(): HTMLButtonElement {
   return buttonIn(profileDialog(), "Save");
 }
 
-function dialogTab(name: "General" | "Sources" | "Tags" | "Presets"): HTMLButtonElement {
+function dialogTab(name: "General" | "Sources" | "Tags" | "Presets" | "Playlists"): HTMLButtonElement {
   return within(profileDialog()).getByRole("tab", { name }) as HTMLButtonElement;
 }
 
@@ -265,12 +271,12 @@ function profileIds(calls: FetchCall[]): (string | null)[] {
   return calls.map((call) => (call.method === "GET" ? new URL(call.url).searchParams.get("profileId") : (call.body?.profileId ?? null)));
 }
 
-function panelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): HTMLButtonElement {
+function panelTab(name: "Library" | "Queue" | "Tags" | "Filter" | "Info" | "Randomization"): HTMLButtonElement {
   const tablist = panelElement().querySelector(".panel-tablist") as HTMLElement;
   return within(tablist).getByRole("tab", { name: new RegExp(`^${name}(, unsaved changes)?$`), hidden: true }) as HTMLButtonElement;
 }
 
-async function openPanelTab(name: "Library" | "Tags" | "Filter" | "Info" | "Randomization"): Promise<void> {
+async function openPanelTab(name: "Library" | "Queue" | "Tags" | "Filter" | "Info" | "Randomization"): Promise<void> {
   if (panelElement().hidden) {
     await click(document.getElementById("right-panel-btn")!);
   }
@@ -559,7 +565,7 @@ describe("Add Profile and Edit Profile", () => {
     await openPicker();
     await click(within(profileRow("Main")).getByRole("button", { name: "Edit Main" }));
     expect(within(profileDialog()).queryAllByRole("tab")).toEqual([]);
-    expect(within(profileDialog()).getByText("The default profile always shows every source, tag, and preset.")).toBeTruthy();
+    expect(within(profileDialog()).getByText(DEFAULT_PROFILE_SHOWS_ALL)).toBeTruthy();
     expect(within(profileDialog()).queryByRole("button", { name: "Delete" })).toBeNull();
 
     await typeName("Everything");
@@ -695,11 +701,27 @@ function presetPage(): HTMLElement {
   return profileDialog().querySelector(".profile-check-list")!.parentElement!;
 }
 
+const PLAYLISTS: FakePlaylist[] = [
+  { id: "road", name: "Road", filterPresetId: null, itemIds: ["item-1"] },
+  { id: "trip", name: "Trip", filterPresetId: null, itemIds: ["item-2"] },
+  { id: "night", name: "Night", filterPresetId: null, itemIds: [] }
+];
+
+/** The page showing, as the Playlists tab once it's chosen. */
+function shownPage(): HTMLElement {
+  return profileDialog().querySelector<HTMLElement>(".profile-page:not([hidden])")!;
+}
+
+/** The Playlists tab's playlists, in its order, and whether each is checked. */
+function playlistChecks(): Record<string, boolean> {
+  return Object.fromEntries(Array.from(shownPage().querySelectorAll("label")).map((label) => [label.textContent!.trim(), label.querySelector("input")!.checked]));
+}
+
 function presetCheck(name: string): HTMLInputElement {
   return within(presetPage()).getByLabelText(name) as HTMLInputElement;
 }
 
-describe("Add Profile and Edit Profile's Tags and Presets", () => {
+describe("Add Profile and Edit Profile's Tags, Presets, and Playlists", () => {
   it("check what the profile shows, a tag it hides unchecked, and save what is left unchecked as what it hides", async () => {
     const kids = { ...KIDS_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["people"], hiddenPresetIds: ["preset-cats"] };
     const { server } = await mountProfiles([MAIN_PROFILE, kids, TRAVEL_PROFILE], serveTagsAndPresets);
@@ -879,10 +901,15 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
   });
 
   it("start Add Profile with what a profile added later shows checked, and what it would hide unchecked", async () => {
-    const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serveTagsAndPresets, {
+    const serve = (fake: FakeServer) => {
+      serveTagsAndPresets(fake);
+      keepPlaylists(fake, PLAYLISTS);
+    };
+    const { server } = await mountProfiles([MAIN_PROFILE, KIDS_PROFILE], serve, {
       hiddenTagIds: ["t-bob"],
       hiddenCategoryIds: ["Places"],
-      hiddenPresetIds: ["preset-cats"]
+      hiddenPresetIds: ["preset-cats"],
+      hiddenPlaylistIds: ["trip"]
     });
     await openPicker();
     await click(within(picker()).getByRole("button", { name: "Add Profile" }));
@@ -901,14 +928,78 @@ describe("Add Profile and Edit Profile's Tags and Presets", () => {
     });
     await click(dialogTab("Presets"));
     expect([presetCheck("Dogs").checked, presetCheck("Cats").checked]).toEqual([true, false]);
+    await click(dialogTab("Playlists"));
+    await waitFor(() => expect(playlistChecks()).toEqual({ Road: true, Trip: false, Night: true }));
     await click(saveButton());
 
     await waitFor(() => expect(findDialog("Add Profile")).toBeNull());
     expect(server.requests("POST", "/api/profiles/add")[0]!.body).toMatchObject({
       hiddenTagIds: ["t-bob"],
       hiddenCategoryIds: ["places"],
-      hiddenPresetIds: ["preset-cats"]
+      hiddenPresetIds: ["preset-cats"],
+      hiddenPlaylistIds: ["trip"]
     });
+  });
+
+  it("check every playlist but those the profile hides, those the active profile hides too, reading them as the dialog opens, and save what's left unchecked, with Select all and Select none", async () => {
+    const kids = { ...KIDS_PROFILE, hiddenPlaylistIds: ["trip"] };
+    const travel = { ...TRAVEL_PROFILE, hiddenPlaylistIds: ["night"] };
+    const { server } = await mountProfiles([MAIN_PROFILE, kids, travel], (fake) => keepPlaylists(fake, PLAYLISTS));
+    await chooseProfile("Travel");
+    await settle();
+    expect(server.requests("GET", "/api/playlists")).toHaveLength(0);
+    await openPicker();
+    await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+    await click(dialogTab("Playlists"));
+    await waitFor(() => expect(playlistChecks()).toEqual({ Road: true, Trip: false, Night: true }));
+    expect(server.requests("GET", "/api/playlists").map((call) => new URL(call.url).searchParams.get("profileId"))).toEqual(["travel"]);
+
+    await click(within(shownPage()).getByRole("button", { name: "Select none" }));
+    expect(playlistChecks()).toEqual({ Road: false, Trip: false, Night: false });
+    await click(within(shownPage()).getByRole("button", { name: "Select all" }));
+    expect(playlistChecks()).toEqual({ Road: true, Trip: true, Night: true });
+    await click(within(shownPage()).getByLabelText("Night"));
+    await click(within(shownPage()).getByLabelText("Road"));
+    await click(saveButton());
+
+    await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+    expect(server.requests("POST", "/api/profiles/kids/update")[0]!.body.hiddenPlaylistIds).toEqual(["road", "night"]);
+  });
+
+  it("say Loading… on Playlists until the playlists have loaded, Error loading playlists after a failed read, and No playlists with none, leaving them out of Save until they've loaded", async () => {
+    let release = () => {};
+    const { server } = await mountProfiles(undefined, (fake) => {
+      keepPlaylists(fake, []);
+      release = fake.hold("GET", "/api/playlists");
+    });
+    const editKids = async () => {
+      await openPicker();
+      await click(within(profileRow("Kids")).getByRole("button", { name: "Edit Kids" }));
+      await click(dialogTab("Playlists"));
+    };
+    const saved = async (count: number) => {
+      await click(saveButton());
+      await waitFor(() => expect(findDialog("Edit Profile")).toBeNull());
+      const updates = server.requests("POST", "/api/profiles/kids/update");
+      expect(updates).toHaveLength(count);
+      return updates.at(-1)!.body;
+    };
+    await editKids();
+    expect(shownPage().textContent).toBe(LIST_LOADING_TEXT);
+    expect(await saved(1)).not.toHaveProperty("hiddenPlaylistIds");
+
+    server.on("GET", "/api/playlists", () => status(500));
+    release();
+    await editKids();
+    await waitFor(() => expect(shownPage().textContent).toBe(PLAYLISTS_LOAD_FAILED));
+    expect(await saved(2)).not.toHaveProperty("hiddenPlaylistIds");
+
+    // Opening the dialog again reads the list again.
+    server.on("GET", "/api/playlists", () => json([]));
+    await editKids();
+    await waitFor(() => expect(shownPage().textContent).toBe(NO_PLAYLISTS));
+    expect(within(shownPage()).queryByRole("button", { name: "Select all" })).toBeNull();
+    expect((await saved(3)).hiddenPlaylistIds).toEqual([]);
   });
 
   it("say \"No presets\" while there are none", async () => {
@@ -957,7 +1048,7 @@ describe("switching", () => {
     await waitFor(() => expect(profileIds(server.requests("POST", "/api/autotag/scan"))).toEqual(["kids"]));
   });
 
-  it("starts the library over, loads the Info tab and the cycle again, and leaves the playing item playing", async () => {
+  it("starts the library over, loads the Info tab and the cycle again, and stops what plays without starting another play", async () => {
     const { server } = await mountProfiles();
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
     await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip"));
@@ -972,7 +1063,7 @@ describe("switching", () => {
     await waitFor(() => expect(server.requests("GET", "/api/library/stats").length).toBeGreaterThan(stats));
     expect(profileIds(server.requests("GET", "/api/library/stats")).at(-1)).toBe("kids");
     await waitFor(() => expect(server.requests("POST", "/api/library/query").length).toBeGreaterThan(queries));
-    expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
+    expect(document.getElementById("now-playing")!.style.display).toBe("none");
     expect(server.requests("POST", "/api/random")).toHaveLength(1);
     expect(popupsShown()).toEqual([]);
 
@@ -1027,9 +1118,19 @@ describe("switching", () => {
 });
 
 describe("a profile deleted elsewhere", () => {
-  it("moves this device to the default profile, saying so, and drops the Filter tab's unsaved changes without asking", async () => {
+  it("moves this device to the default profile, saying so, keeping what plays and the queue, and drops the Filter tab's unsaved changes without asking", async () => {
     const { page, server } = await mountProfiles();
     await chooseProfile("Kids");
+    await waitFor(() => expect(profileButton()!.title).toBe("Profile: Kids"));
+    await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
+    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip"));
+    // A second pick queues after the first.
+    await click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(server.requests("POST", "/api/random")).toHaveLength(2));
+    await settle();
+    await openPanelTab("Queue");
+    const queueCount = () => document.getElementById("queue-selection-count")!.textContent;
+    expect(queueCount()).toBe(formatSelectionCount(0, 2));
     await openPanelTab("Filter");
     await waitFor(() => expect(document.getElementById("filter-fav")).not.toBeNull());
     await click(document.getElementById("filter-fav")!);
@@ -1040,6 +1141,9 @@ describe("a profile deleted elsewhere", () => {
     expect(popupsShown()).toEqual(['Your profile "Kids" was deleted on another device. This device now shows "Main".']);
     expect(findDialog("Discard changes?")).toBeNull();
     expect((document.getElementById("filter-fav") as HTMLInputElement).checked).toBe(false);
+    expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
+    await openPanelTab("Queue");
+    expect(queueCount()).toBe(formatSelectionCount(0, 2));
     await waitFor(() => expect(server.requests("POST", "/api/library/query").at(-1)!.body.profileId).toBe("default"));
   });
 
@@ -1228,10 +1332,15 @@ describe("the profile's sources", () => {
     await waitFor(() => expect(server.requests("POST", "/api/library/query").length).toBeGreaterThan(sorted));
   });
 
-  it("still load the Info tab again for a change to the playing file, which a switch leaves playing from a source the profile hides", async () => {
+  it("still load the Info tab again for a change to the playing file, which plays on once the profile hides its source", async () => {
     const { page, server } = await mountProfiles();
+    await chooseProfile("Travel");
+    await waitFor(() => expect(profileButton()!.title).toBe("Profile: Travel"));
     await click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
-    await chooseProfile("Kids");
+    await waitFor(() => expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip"));
+    // Another device's edit of the active profile hides the playing file's source.
+    const hiding = { ...TRAVEL_PROFILE, followsAllSources: false, sourceIds: ["videos"] };
+    page.stream().emit("profilesChanged", 4, { ...profileList([MAIN_PROFILE, KIDS_PROFILE, hiding]), clientId: "another-client" });
     await openPanelTab("Info");
     await new Promise((resolve) => setTimeout(resolve, 400));
     await settle();

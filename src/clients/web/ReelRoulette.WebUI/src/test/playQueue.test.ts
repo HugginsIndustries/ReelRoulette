@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { projectionItemOf } from "../library/libraryProjectionModel";
-import { EMPTY_QUEUE, moveEntries, queuedFromLibrary, queueRoom, thumbnailOf, withRoom, type QueueEntry, type QueueState } from "../state/playQueue";
+import {
+  EMPTY_QUEUE,
+  keepingIndexEntry,
+  moveEntries,
+  queuedFromLibrary,
+  queueRoom,
+  thumbnailOf,
+  withRoom,
+  type QueueEntry,
+  type QueueState
+} from "../state/playQueue";
 import { testItemResponse } from "./contractFixtures";
 
 describe("queuedFromLibrary", () => {
@@ -82,6 +92,29 @@ describe("moveEntries", () => {
     expect(move(queue(["a", "b", "c", "d", "e"], 2), [3, 0], 2)).toEqual([["b", "c", "a", "d", "e"], 1]);
     expect(move(queue(["a", "b", "c", "d", "e"], 2), [4, 1], 0)).toEqual([["b", "e", "a", "c", "d"], 3]);
     expect(move(queue(["a", "b", "c", "d", "e"], 1), [1, 2], 9)).toEqual([["a", "d", "e", "b", "c"], 3]);
+  });
+});
+
+describe("keepingIndexEntry", () => {
+  /** Entries of the items `ids`, keyed from `firstKey` on. */
+  const entries = (ids: string[], firstKey: number) => ids.map((id, at) => ({ key: firstKey + at, item: { itemId: id } }) as unknown as QueueEntry);
+  const queue = (ids: string[], index: number): QueueState => ({ entries: entries(ids, 0), index });
+  /** The new entries' items, the kept entry's marked by its key, and the index. */
+  const kept = (state: QueueState | null) => state && [state.entries.map((entry) => (entry.key < 100 ? `${entry.item.itemId}#${entry.key}` : entry.item.itemId)), state.index];
+
+  it("keeps the entry at the index in place of its item's copy among the new entries", () => {
+    expect(kept(keepingIndexEntry(queue(["a", "b", "c"], 1), entries(["c", "b", "d"], 100)))).toEqual([["c", "b#1", "d"], 1]);
+  });
+
+  it("puts it at its item's copy of the same count, or the last copy when the new entries hold fewer", () => {
+    expect(kept(keepingIndexEntry(queue(["a", "x", "a"], 2), entries(["a", "b", "a", "a"], 100)))).toEqual([["a", "b", "a#2", "a"], 2]);
+    expect(kept(keepingIndexEntry(queue(["a", "a", "a"], 2), entries(["b", "a", "a"], 100)))).toEqual([["b", "a", "a#2"], 2]);
+    expect(kept(keepingIndexEntry(queue(["a", "a"], 0), entries(["a", "a"], 100)))).toEqual([["a#0", "a"], 0]);
+  });
+
+  it("is null when the new entries don't hold its item, or the index marks no entry", () => {
+    expect(keepingIndexEntry(queue(["a", "b"], 1), entries(["a", "c"], 100))).toBeNull();
+    expect(keepingIndexEntry(queue(["a", "b"], -1), entries(["a", "b"], 100))).toBeNull();
   });
 });
 

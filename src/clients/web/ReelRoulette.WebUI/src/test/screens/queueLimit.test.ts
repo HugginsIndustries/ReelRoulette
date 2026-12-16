@@ -143,23 +143,7 @@ describe("a full queue", () => {
       }
     ],
     ["R", () => press("r")],
-    ["the Next key at its end", () => press("ArrowRight")],
-    [
-      "Play after Stop at its end",
-      async (services) => {
-        services.player.stop();
-        await flush();
-        await click(playerButton("play-btn"));
-      }
-    ],
-    [
-      "a tap on Tap to play… after Stop at its end",
-      async (services) => {
-        services.player.stop();
-        await flush();
-        await click(document.getElementById("empty-state")!);
-      }
-    ]
+    ["the Next key at its end", () => press("ArrowRight")]
   ];
 
   for (const [name, add] of paths) {

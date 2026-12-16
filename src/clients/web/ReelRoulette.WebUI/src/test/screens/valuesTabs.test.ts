@@ -230,11 +230,11 @@ async function addPreset(tab: Tab, name: string): Promise<void> {
 }
 
 function presetRows(tab: Tab): string[] {
-  return Array.from(tabPage(tab).querySelectorAll(".preset-name")).map((name) => name.textContent!);
+  return Array.from(tabPage(tab).querySelectorAll(".saved-name")).map((name) => name.textContent!);
 }
 
 async function openPresetMenu(tab: Tab, name: string): Promise<HTMLElement> {
-  const row = Array.from(tabPage(tab).querySelectorAll(".preset-name")).find((each) => each.textContent === name)!;
+  const row = Array.from(tabPage(tab).querySelectorAll(".saved-name")).find((each) => each.textContent === name)!;
   rightClick(row);
   await flush();
   return contextMenuShown()!;
@@ -393,7 +393,7 @@ describe.each(TABS)("the $name tab", (tab) => {
   it("reorders, renames, hides in profiles, and deletes presets, each until Apply, which Discard changes drops", async () => {
     const { server, presets } = await mountTab(tab);
     const [night, day] = tab.presets;
-    stubRowLayout(`#${tab.prefix}-tab .preset-row`, () => 40);
+    stubRowLayout(`#${tab.prefix}-tab .saved-row`, () => 40);
     await showSection(tab, "Presets");
     const changeAll = async () => {
       pointerDown(button(tab, "Reorder Day"), 60);
@@ -716,7 +716,7 @@ describe("Apply and a profile switch, which block each other", () => {
     const root = () => byId(name === "Filter" ? "filter-dialog" : `${name.toLowerCase()}-tab`);
     const choose = () => within(root()).getByRole("combobox", { name: "Choose preset" }) as HTMLSelectElement;
     const newName = () => within(root()).getByRole("textbox", { name: "New preset name" }) as HTMLInputElement;
-    const row = () => Array.from(root().querySelectorAll(".preset-name")).find((each) => each.textContent === "Night")!.closest(".preset-row")!;
+    const row = () => Array.from(root().querySelectorAll(".saved-name")).find((each) => each.textContent === "Night")!.closest(".saved-row")!;
     /** Load, Update, Add, and the drag handle, each as its tooltip while it's disabled, or null. */
     const blocked = () =>
       [...["load-preset", "update-preset", "add-preset"].map((id) => byId<HTMLButtonElement>(`${name.toLowerCase()}-${id}-btn`)), row().querySelector("button")!].map(
@@ -733,7 +733,7 @@ describe("Apply and a profile switch, which block each other", () => {
     const release = server.hold(waitsFor[0], waitsFor[1]);
     await click(byId(`${name.toLowerCase()}-apply-btn`));
     expect(blocked()).toEqual(Array(4).fill("Saving changes…"));
-    rightClick(row().querySelector(".preset-name")!);
+    rightClick(row().querySelector(".saved-name")!);
     await flush();
     const copy = menuItemIn(contextMenuShown()!, "Copy name");
     expect(copy.disabled).toBe(false);

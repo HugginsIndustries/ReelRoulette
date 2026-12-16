@@ -1,30 +1,9 @@
-import { DEFAULT_PRESET_NAME, findPresetById } from "./presetNames";
-
-/** The preset something is named for, by id, or null for Default, and how the dropdown and the heading name it. */
-export interface PresetAnchor {
-  baseId: string | null;
-  starred: boolean;
-  label: string;
-}
-
-/** A preset's name as the dropdown and the heading show it: its name, or its id while it has none. */
-export function presetDisplayName(preset: { id: string; name?: string }): string {
-  return String(preset.name || preset.id || "").trim();
-}
+import { describeAnchor, savedHeading, type SavedAnchor } from "../saved/savedHeading";
+import { DEFAULT_PRESET_NAME } from "./presetNames";
 
 /** The anchor on the preset with `baseId`, named from `presets`, or Default while the list doesn't have it. */
-export function describePresetAnchor(
-  baseId: string | null,
-  presets: readonly { id: string; name: string }[],
-  starred: boolean
-): PresetAnchor {
-  const preset = baseId === null ? undefined : findPresetById(presets, baseId);
-  const shown = preset ? presetDisplayName(preset) : DEFAULT_PRESET_NAME;
-  return {
-    baseId,
-    starred,
-    label: starred ? `${shown}*` : shown
-  };
+export function describePresetAnchor(baseId: string | null, presets: readonly { id: string; name: string }[], starred: boolean): SavedAnchor {
+  return describeAnchor(baseId, presets, starred, DEFAULT_PRESET_NAME);
 }
 
 /** How what a tab holds, or what is applied, compares with the presets of its kind. */
@@ -44,7 +23,7 @@ export function resolveAnchor<R extends { id: string; name: string }>(
   match: PresetMatch<R>,
   presets: readonly R[],
   previousBase: string | null | undefined
-): PresetAnchor {
+): SavedAnchor {
   if (match.isDefault) {
     return describePresetAnchor(null, presets, false);
   }
@@ -60,14 +39,14 @@ export function anchorOn<R extends { id: string; name: string }>(
   match: PresetMatch<R> | null,
   presets: readonly R[],
   baseId: string | null
-): PresetAnchor {
+): SavedAnchor {
   const matches = !!match && (baseId === null ? match.isDefault : presets.some((preset) => preset.id === baseId && match.isPresets(preset)));
   return describePresetAnchor(baseId, presets, !matches);
 }
 
 /** A tab's heading, naming its preset. */
-export function presetHeading(anchor: PresetAnchor): string {
-  return `Preset: ${anchor.label}`;
+export function presetHeading(anchor: SavedAnchor): string {
+  return savedHeading("Preset", anchor);
 }
 
 /** A tab's heading before the page holds what it shows. */

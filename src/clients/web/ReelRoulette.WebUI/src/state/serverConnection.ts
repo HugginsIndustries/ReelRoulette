@@ -2,14 +2,15 @@ import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import { newRefreshCompletionRunId, refreshOutcome, refreshProgress, settledKeptSources } from "../events/refreshStatusProjection";
 import { errorText, noticeRequestFailure, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
-import { findPresetById } from "../presets/presetNames";
+import { recordSavedEvent } from "../saved/savedEvents";
+import { findById } from "../saved/savedNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
 import { createSseClient, SSE_QUIET_RECONNECT_MS, type EventSourceLike, type SseClient } from "../events/sseClient";
 import type { Notifications } from "../notifications/notifications";
 import { showsPreset } from "../profiles/profileVisibility";
 import type { RefreshKeptSource, RefreshStatusSnapshot, ServerEventPayloads } from "../types/serverContracts";
 import type { AppApi } from "./appApi";
-import { PRESET_MENU_LOAD_FAILED, PRESET_MENU_NO_LIBRARY, type ApiPreset, type AppStore } from "./appStore";
+import { NO_LIBRARY_TEXT, PRESET_MENU_LOAD_FAILED, type ApiPreset, type AppStore } from "./appStore";
 import { createCoalescedRefresh } from "./coalescedRefresh";
 import { DEFAULT_SETTINGS_TITLE } from "./lastingStates";
 import { sameWebUiBuild, webUiBuildOfHtml, webUiBuildScriptName, type WebUiBuild } from "./webUiBuild";
@@ -76,6 +77,8 @@ export interface ServerConnectionEvents {
   sourceUpdated: EventListener<"sourceUpdated">;
   /** A source was removed with its items. */
   sourceRemoved: EventListener<"sourceRemoved">;
+  /** A playlist was added, updated, renamed, or deleted, or the playlists were reordered, on this device or another. */
+  playlistCatalogChanged: EventListener<"playlistCatalogChanged">;
   /** A profile was created, changed, or deleted, on this device or another, with every profile as they now are. */
   profilesChanged: EventListener<"profilesChanged">;
   /** A pick or a reset, on this device or another, changed a profile's shuffle cycle. */
@@ -180,6 +183,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     sourceAdded: [],
     sourceUpdated: [],
     sourceRemoved: [],
+    playlistCatalogChanged: [],
     profilesChanged: [],
     randomCycleChanged: [],
     playbackSettingsChanged: [],
@@ -300,7 +304,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     if (!store.noLibrary.peek()) {
       return false;
     }
-    store.showPresetMenuMessage(PRESET_MENU_NO_LIBRARY);
+    store.showPresetMenuMessage(NO_LIBRARY_TEXT);
     return true;
   }
 
@@ -341,23 +345,15 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   }
 
   /**
-   * Records a preset event for the next reload, which it asks for. The preset is kept as the page holds it now, since
-   * another load, such as the Filter tab's, can land before the reload and hide the change. A preset named by several
-   * events in a burst keeps its first record, counts as another device's when any of them came from one, and as hidden
-   * when the active profile hid it as any of them arrived. An event without a client id counts as another device's.
+   * Records a preset event for the next reload, which it asks for, as `recordSavedEvent` does. The preset is kept as the
+   * page holds it now, since another load, such as the Filter tab's, can land before the reload and hide the change.
+   * An event without a client id counts as another device's.
    */
   function recordPresetEvent(payload: ServerEventPayloads["presetCatalogChanged"]): void {
     const id = payload.presetId;
     if (id !== null) {
       const anotherDevice = !payload.clientId || payload.clientId !== store.identity.clientId;
-      const hidden = !showsPreset(store.profileHidden.peek(), id);
-      const recorded = presetEvents.get(id);
-      if (recorded) {
-        recorded.anotherDevice ||= anotherDevice;
-        recorded.hidden ||= hidden;
-      } else {
-        presetEvents.set(id, { before: findPresetById(store.presets.peek(), id) ?? null, anotherDevice, hidden });
-      }
+      recordSavedEvent(presetEvents, id, () => findById(store.presets.peek(), id) ?? null, anotherDevice, !showsPreset(store.profileHidden.peek(), id));
     }
     // A reorder names no preset, and needs the reload all the same.
     void presetReloads.request();
@@ -380,7 +376,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     if (resync && activeId !== null) {
       const recorded = records.get(activeId);
       records.set(activeId, {
-        before: recorded ? recorded.before : findPresetById(store.presets.peek(), activeId) ?? null,
+        before: recorded ? recorded.before : findById(store.presets.peek(), activeId) ?? null,
         anotherDevice: true,
         hidden: recorded?.hidden ?? false
       });
@@ -443,7 +439,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }
     if (!libraryReady) {
       serverReady = false;
-      store.showPresetMenuMessage(PRESET_MENU_NO_LIBRARY);
+      store.showPresetMenuMessage(NO_LIBRARY_TEXT);
       return;
     }
     if (!serverReady) {
@@ -594,6 +590,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         },
         presetCatalogChanged(payload) {
           recordPresetEvent(payload);
+        },
+        playlistCatalogChanged(payload) {
+          emit("playlistCatalogChanged", payload);
         },
         profilesChanged(payload) {
           emit("profilesChanged", payload);

@@ -75,7 +75,7 @@ const NO_PROFILES = { profiles: [], newProfiles: null, clientId: "client-1" };
 /** Kids hides Mood, and Bob and Loose by their own visibility; Travel hides nothing. */
 const KIDS = { ...KIDS_PROFILE, hiddenCategoryIds: ["mood"], hiddenTagIds: ["t-bob", "t-loose"] };
 const PROFILES = [MAIN_PROFILE, KIDS, TRAVEL_PROFILE];
-const NEW_PROFILES = { hiddenTagIds: ["t-bob"], hiddenCategoryIds: [], hiddenPresetIds: [] };
+const NEW_PROFILES = { hiddenTagIds: ["t-bob"], hiddenCategoryIds: [], hiddenPresetIds: [], hiddenPlaylistIds: [] };
 const NOTHING_HELD = createPendingTagEdits();
 
 function pending(change: Partial<PendingTagEdits>): PendingTagEdits {

@@ -7,9 +7,9 @@ namespace ReelRoulette.Server.Services;
 
 /// <summary>
 /// The library's profiles, kept in the catalog and read from it on every call: lists and writes them, the visibility of
-/// tags, categories, and presets, and what each profile keeps for its devices, and resolves a request's profile to what
-/// it shows. Each write to a profile or to visibility, and each tag, category, or preset write that changes what a
-/// profile hides, publishes <c>profilesChanged</c> with every profile, within one lock, so events follow the order of
+/// tags, categories, presets, and playlists, and what each profile keeps for its devices, and resolves a request's
+/// profile to what it shows. Each write to a profile or to visibility, and each tag, category, preset, or playlist write
+/// that changes what a profile hides, publishes <c>profilesChanged</c> with every profile, within one lock, so events follow the order of
 /// the writes. A write to what a profile keeps, its settings, randomization options, and current filter, publishes
 /// nothing: a page reads those only when it loads and when it switches profile. Profiles hold tags by id.
 /// </summary>
@@ -48,7 +48,8 @@ public sealed class LibraryProfileService
             {
                 HiddenTagIds = [.. hidden.TagIds],
                 HiddenCategoryIds = [.. hidden.CategoryIds],
-                HiddenPresetIds = [.. hidden.PresetIds]
+                HiddenPresetIds = [.. hidden.PresetIds],
+                HiddenPlaylistIds = [.. hidden.PlaylistIds]
             }
         };
     }
@@ -173,7 +174,7 @@ public sealed class LibraryProfileService
 
             if (update.Hidden is { HidesAny: true } && IsDefault(stored))
             {
-                return ProfileRefused(ProfileWriteStatus.DefaultProfile, "The default profile always shows every tag, category, and preset.");
+                return ProfileRefused(ProfileWriteStatus.DefaultProfile, "The default profile always shows every tag, category, preset, and playlist.");
             }
 
             var defaultFilter = stored.DefaultFilterJson;
@@ -225,8 +226,8 @@ public sealed class LibraryProfileService
     }
 
     /// <summary>
-    /// Makes every one of <paramref name="changes"/> in one write and publishes once, skipping a tag, category, or
-    /// preset the catalog doesn't have. It is refused, as its first change, when the catalog has none of them.
+    /// Makes every one of <paramref name="changes"/> in one write and publishes once, skipping a tag, category, preset,
+    /// or playlist the catalog doesn't have. It is refused, as its first change, when the catalog has none of them.
     /// </summary>
     public ProfileWriteResult SetVisibility(IReadOnlyList<VisibilityWrite> changes, string? clientId)
     {
@@ -312,10 +313,10 @@ public sealed class LibraryProfileService
             : WriteProfileChange($"{change} in {id}", write) ?? new ProfileWriteResult { Status = ProfileWriteStatus.Done };
 
     /// <summary>
-    /// Runs a tag, category, preset, or source write, such as a rename or a delete, and publishes <c>profilesChanged</c>
-    /// once when it changed what a profile, or a profile added later, hides, a profile's chosen sources, as removing a
-    /// source does, or a profile's default filter, as a tag's delete or merge does. The
-    /// write runs within the profile lock, so the event follows the order of the writes.
+    /// Runs a tag, category, preset, playlist, or source write, such as a rename or a delete, and publishes
+    /// <c>profilesChanged</c> once when it changed what a profile, or a profile added later, hides, a profile's chosen
+    /// sources, as removing a source does, or a profile's default filter, as a tag's delete or merge does. The write runs
+    /// within the profile lock, so the event follows the order of the writes.
     /// </summary>
     public T WriteTrackingVisibility<T>(Func<T> write, string? clientId)
     {
@@ -349,7 +350,8 @@ public sealed class LibraryProfileService
         {
             TagIds = NamedOnce(hidden?.TagIds) ?? kept.TagIds,
             CategoryIds = NamedOnce(hidden?.CategoryIds) ?? kept.CategoryIds,
-            PresetIds = NamedOnce(hidden?.PresetIds) ?? kept.PresetIds
+            PresetIds = NamedOnce(hidden?.PresetIds) ?? kept.PresetIds,
+            PlaylistIds = NamedOnce(hidden?.PlaylistIds) ?? kept.PlaylistIds
         };
     }
 
@@ -359,7 +361,9 @@ public sealed class LibraryProfileService
         {
             LibraryCatalogVisibilityKind.Tag => "That tag no longer exists.",
             LibraryCatalogVisibilityKind.Category => "That category no longer exists.",
-            _ => LibraryPresetService.PresetGone
+            LibraryCatalogVisibilityKind.Preset => LibraryPresetService.PresetGone,
+            LibraryCatalogVisibilityKind.Playlist => LibraryPlaylistService.PlaylistGone,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a visibility kind.")
         });
 
     private static bool IsDefault(LibraryCatalogProfile profile) =>
@@ -378,7 +382,8 @@ public sealed class LibraryProfileService
             DefaultFilter = profile.DefaultFilterJson == null ? null : ParseDefaultFilter(profile.DefaultFilterJson),
             HiddenTagIds = [.. profile.Hidden.TagIds],
             HiddenCategoryIds = [.. profile.Hidden.CategoryIds],
-            HiddenPresetIds = [.. profile.Hidden.PresetIds]
+            HiddenPresetIds = [.. profile.Hidden.PresetIds],
+            HiddenPlaylistIds = [.. profile.Hidden.PlaylistIds]
         };
     }
 
@@ -484,7 +489,7 @@ public sealed class LibraryProfileService
 }
 
 /// <summary>
-/// A visibility to set: whether new profiles show the tag, category, or preset with the id <paramref name="Id"/>, and
+/// A visibility to set: whether new profiles show the tag, category, preset, or playlist with the id <paramref name="Id"/>, and
 /// which profiles besides the default show it, <paramref name="ProfileIds"/>; any other profile hides it.
 /// </summary>
 public sealed record VisibilityWrite(
@@ -513,17 +518,19 @@ public sealed class ProfileUpdate
 }
 
 /// <summary>
-/// The tags, categories, and presets a profile hides, by id, each by its own visibility. A list left null keeps that
-/// kind as it is: for a new profile, as new profiles have it.
+/// The tags, categories, presets, and playlists a profile hides, by id, each by its own visibility. A list left null
+/// keeps that kind as it is: for a new profile, as new profiles have it.
 /// </summary>
 public sealed class ProfileHiddenLists
 {
     public IReadOnlyList<string>? TagIds { get; init; }
     public IReadOnlyList<string>? CategoryIds { get; init; }
     public IReadOnlyList<string>? PresetIds { get; init; }
+    public IReadOnlyList<string>? PlaylistIds { get; init; }
 
     /// <summary>Whether any list names something to hide.</summary>
-    public bool HidesAny => TagIds is { Count: > 0 } || CategoryIds is { Count: > 0 } || PresetIds is { Count: > 0 };
+    public bool HidesAny =>
+        TagIds is { Count: > 0 } || CategoryIds is { Count: > 0 } || PresetIds is { Count: > 0 } || PlaylistIds is { Count: > 0 };
 }
 
 public enum ProfileWriteStatus

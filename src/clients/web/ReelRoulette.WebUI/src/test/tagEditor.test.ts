@@ -8,6 +8,7 @@ import { statusLogLine } from "../logging/relayLogLines";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
+import { json } from "./fakeResponses";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
 import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
@@ -50,10 +51,6 @@ function countedModel(catalog: Pick<TagEditorModel, "categories" | "tags">, item
 
 const ITEM = { itemId: "item-1", id: "C:\\clip.mp4", fileName: "clip.mp4", mediaType: "video" } as PlayingItem;
 const OTHER = { itemId: "item-2", id: "C:\\other.mp4", fileName: "other.mp4", mediaType: "video" } as PlayingItem;
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
 
 /**
  * The tag editor, with the shared tag catalog and Auto Tag connected to it as the page connects them. `scanFullLibrary`

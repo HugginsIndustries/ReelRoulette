@@ -553,17 +553,21 @@ describe("Info tab", () => {
   it("leaves out of the file's tags those the active profile hides, itself or by their category, following a change to them", async () => {
     const travel = { ...TRAVEL_PROFILE, hiddenTagIds: ["t-beach"], hiddenCategoryIds: ["cat-mood"] };
     const { page } = await mountInfo({
+      play: false,
       items: [itemRow(VIDEO, { tagIds: ["t-loose", "t-bob", "t-beach", "t-calm"] })],
       setup: (server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, travel])))
     });
-    await openInfoTab();
-    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
-
+    // A switch stops what plays, so the file plays once the page is on Travel.
     await chooseProfile("Travel");
+    await waitFor(() => expect(document.getElementById("profile-btn")!.title).toBe("Profile: Travel"));
+    await playNext(VIDEO, "Tap to play, or open the panel to choose a preset or filter.");
+    await openInfoTab();
     await waitFor(() => expect(tagChips()).toEqual(["Bob", "Loose"]));
 
     emit(page, "profilesChanged", { ...profileList([MAIN_PROFILE, { ...travel, hiddenCategoryIds: [] }]), clientId: "another-client" });
     await waitFor(() => expect(tagChips()).toEqual(["Calm", "Bob", "Loose"]));
+    emit(page, "profilesChanged", { ...profileList([MAIN_PROFILE, { ...travel, hiddenTagIds: [], hiddenCategoryIds: [] }]), clientId: "another-client" });
+    await waitFor(() => expect(tagChips()).toEqual(["Beach", "Calm", "Bob", "Loose"]));
   });
 
   it("loads the tag catalog itself when no tab has loaded it", async () => {

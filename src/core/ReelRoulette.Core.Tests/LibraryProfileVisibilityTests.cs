@@ -9,7 +9,7 @@ using Xunit;
 namespace ReelRoulette.Core.Tests;
 
 /// <summary>
-/// Which profiles show each tag, category, and preset: kept as whether new profiles show it and which profiles differ,
+/// Which profiles show each tag, category, preset, and playlist: kept as whether new profiles show it and which profiles differ,
 /// written by a visibility write and a profile's hidden lists, kept through renames and deletes, and published as
 /// <c>profilesChanged</c> whenever what a profile hides changes.
 /// </summary>
@@ -19,12 +19,14 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     private readonly LibraryCatalogHost _host;
     private readonly ServerStateService _state = new();
     private readonly LibraryPresetService _presets;
+    private readonly LibraryPlaylistService _playlists;
     private readonly LibraryProfileService _profiles;
     private readonly LibraryOperationsService _operations;
     private readonly string _kids;
     private readonly string _travel;
     private readonly string _night;
     private readonly string _clips;
+    private readonly string _trips;
 
     public LibraryProfileVisibilityTests()
     {
@@ -35,8 +37,10 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
             presets: [new SeedPreset("Night", """{"favoritesMode":"only"}"""), new SeedPreset("Clips", """{"mediaTypeFilter":1}""")]);
         _host = CatalogOpen.Host(_tempDir);
         _presets = new LibraryPresetService(_state, _host);
+        _playlists = new LibraryPlaylistService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
         _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        _trips = _playlists.CreatePlaylist("Trips", [], null, LibraryProfileView.Everything, null).Playlist!.Id;
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null).Profile!.Id;
         _travel = _profiles.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;
         _night = PresetId("Night");
@@ -49,6 +53,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.True(_operations.CreateTag(new CreateTagRequest { Id = "cid", Name = "Cid", CategoryId = "people" }));
         Assert.True(_operations.UpsertCategory(new UpsertCategoryRequest { Id = "pets", Name = "Pets" }));
         Assert.Equal(PresetWriteStatus.Done, _presets.CreatePreset(LibraryPresetKind.Filter, "Everyone", Filter("""{"onlyUnrated":true}"""), null).Status);
+        Assert.Equal(PlaylistWriteStatus.Done, _playlists.CreatePlaylist("Road", [], null, LibraryProfileView.Everything, null).Status);
 
         Assert.Empty(Hides(_kids));
         Assert.Empty(Hides(_travel));
@@ -89,6 +94,9 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(
             (ProfileWriteStatus.NotFound, "That preset no longer exists."),
             Refusal(SetVisibility(LibraryCatalogVisibilityKind.Preset, "Night", false, [], null)));
+        Assert.Equal(
+            (ProfileWriteStatus.NotFound, "That playlist no longer exists."),
+            Refusal(SetVisibility(LibraryCatalogVisibilityKind.Playlist, "Trips", false, [], null)));
         Assert.Empty(ProfileEvents(revision));
     }
 
@@ -138,6 +146,32 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         Assert.Equal(["category places", "tag Ann"], Hides(pets));
         Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(pets, new ProfileUpdate { Hidden = new ProfileHiddenLists { TagIds = ["bob", "gone"] } }, null).Status);
         Assert.Equal(["category places", "tag Bob"], Hides(pets));
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(pets, new ProfileUpdate { Hidden = new ProfileHiddenLists { PlaylistIds = [_trips] } }, null).Status);
+        Assert.Equal(["category places", "playlist Trips", "tag Bob"], Hides(pets));
+    }
+
+    [Fact]
+    public void AProfilesHiddenPlaylists_HideThem_AndANewProfileHidesWhatNewProfilesHide()
+    {
+        var road = _playlists.CreatePlaylist("Road", [], null, LibraryProfileView.Everything, null).Playlist!.Id;
+        SetVisibility(LibraryCatalogVisibilityKind.Playlist, road, false, [_kids], null);
+
+        var pets = _profiles.CreateProfile("Pets", "#30a46c", followsAllSources: true, null, null).Profile!.Id;
+        var trips = _profiles.CreateProfile(
+            "Trips",
+            "#8e4ec6",
+            followsAllSources: true,
+            null,
+            null,
+            new ProfileHiddenLists { PlaylistIds = [_trips] }).Profile!.Id;
+
+        Assert.Empty(Hides(_kids));
+        Assert.Equal(["playlist Road"], Hides(_travel));
+        Assert.Equal(["playlist Road"], NewProfilesHide());
+        Assert.Equal(["playlist Road"], Hides(pets));
+        Assert.Equal(["playlist Trips"], Hides(trips));
+        Assert.Equal(ProfileWriteStatus.Done, _profiles.UpdateProfile(trips, new ProfileUpdate { Hidden = new ProfileHiddenLists { PlaylistIds = [road] } }, null).Status);
+        Assert.Equal(["playlist Road"], Hides(trips));
     }
 
     [Fact]
@@ -158,11 +192,17 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         var revision = _state.GetCurrentRevision();
 
         Assert.Equal(
-            (ProfileWriteStatus.DefaultProfile, "The default profile always shows every tag, category, and preset."),
+            (ProfileWriteStatus.DefaultProfile, "The default profile always shows every tag, category, preset, and playlist."),
             Refusal(_profiles.UpdateProfile(
                 LibraryCatalogStore.DefaultProfileId,
                 new ProfileUpdate { Hidden = new ProfileHiddenLists { PresetIds = [_night] } },
                 null)));
+        Assert.Equal(
+            ProfileWriteStatus.DefaultProfile,
+            _profiles.UpdateProfile(
+                LibraryCatalogStore.DefaultProfileId,
+                new ProfileUpdate { Hidden = new ProfileHiddenLists { PlaylistIds = [_trips] } },
+                null).Status);
         Assert.Empty(ProfileEvents(revision));
         Assert.Equal(
             ProfileWriteStatus.Done,
@@ -192,13 +232,15 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     }
 
     [Fact]
-    public void DeletingATagCategoryPresetOrProfile_RemovesItsVisibility_AndACategorysTagsKeepTheirOwn()
+    public void DeletingATagCategoryPresetPlaylistOrProfile_RemovesItsVisibility_AndACategorysTagsKeepTheirOwn()
     {
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "paris", true, [_travel], null);
         SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _clips, true, [_travel], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Playlist, _trips, true, [_kids], null);
+        Assert.Equal(PlaylistWriteStatus.Done, _playlists.DeletePlaylist(_trips, null).Status);
 
         Assert.True(_operations.DeleteTag(new DeleteTagRequest { Id = "ann" }));
         Assert.True(_operations.CreateTag(new CreateTagRequest { Id = "ann-again", Name = "Ann", CategoryId = "people" }));
@@ -218,11 +260,13 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     }
 
     [Fact]
-    public void TagCategoryAndPresetWrites_PublishProfilesChanged_WhenTheyChangeWhatAProfileHides()
+    public void TagCategoryPresetAndPlaylistWrites_PublishProfilesChanged_WhenTheyChangeWhatAProfileHides()
     {
+        var road = _playlists.CreatePlaylist("Road", [], null, LibraryProfileView.Everything, null).Playlist!.Id;
         SetVisibility(LibraryCatalogVisibilityKind.Tag, "ann", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Category, "places", true, [_kids], null);
         SetVisibility(LibraryCatalogVisibilityKind.Preset, _night, true, [_kids], null);
+        SetVisibility(LibraryCatalogVisibilityKind.Playlist, _trips, true, [_kids], null);
         var revision = _state.GetCurrentRevision();
         int Published() => ProfileEvents(revision).Count;
 
@@ -242,6 +286,11 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         ServerHostComposition.DeletePreset(_night, new DeletePresetRequest { ClientId = "client-2" }, _presets, _profiles);
         Assert.Equal(3, Published());
         Assert.Equal("client-2", ProfileEvents(revision)[^1].ClientId);
+        ServerHostComposition.DeletePlaylist(road, null, _playlists, _profiles);
+        Assert.Equal(3, Published());
+        ServerHostComposition.DeletePlaylist(_trips, new DeletePlaylistRequest { ClientId = "client-3" }, _playlists, _profiles);
+        Assert.Equal(4, Published());
+        Assert.Equal("client-3", ProfileEvents(revision)[^1].ClientId);
     }
 
     [Fact]
@@ -297,14 +346,14 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
 
     private string PresetId(string name) => _presets.GetPresets(LibraryPresetKind.Filter).Single(preset => preset.Name == name).Id;
 
-    /// <summary>Sets one tag's, category's, or preset's visibility.</summary>
+    /// <summary>Sets one tag's, category's, preset's, or playlist's visibility.</summary>
     private ProfileWriteResult SetVisibility(LibraryCatalogVisibilityKind kind, string id, bool showsInNewProfiles, string[] profileIds, string? clientId) =>
         _profiles.SetVisibility([new(kind, id, showsInNewProfiles, profileIds)], clientId);
 
     /// <summary>A profile's default filter as the catalog keeps it, or null for the built-in one.</summary>
     private string? DefaultFilterOf(string profileId) => _host.Session.ReadProfile(profileId)!.DefaultFilterJson;
 
-    /// <summary>What a profile hides, as "kind name" lines in order, presets by name.</summary>
+    /// <summary>What a profile hides, as "kind name" lines in order, presets and playlists by name.</summary>
     private List<string> Hides(string profileId) => Describe(_host.Session.ReadProfile(profileId)!.Hidden);
 
     private List<string> NewProfilesHide() => Describe(_host.Session.ReadHiddenInNewProfiles());
@@ -312,9 +361,11 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
     private List<string> Describe(LibraryCatalogHidden hidden)
     {
         var presetNames = _presets.GetPresets(LibraryPresetKind.Filter).ToDictionary(preset => preset.Id, preset => preset.Name);
+        var playlistNames = _host.Session.ReadPlaylists().ToDictionary(playlist => playlist.Id, playlist => playlist.Name);
         return _host.Session.TagNames(hidden.TagIds).Select(name => "tag " + name)
             .Concat(hidden.CategoryIds.Select(id => "category " + id))
             .Concat(hidden.PresetIds.Select(id => "preset " + presetNames.GetValueOrDefault(id, id)))
+            .Concat(hidden.PlaylistIds.Select(id => "playlist " + playlistNames.GetValueOrDefault(id, id)))
             .Order(StringComparer.Ordinal)
             .ToList();
     }

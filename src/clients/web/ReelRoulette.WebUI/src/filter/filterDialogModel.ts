@@ -1,5 +1,6 @@
 import { shownCatalog, type ProfileHidden } from "../profiles/profileVisibility";
-import { DEFAULT_PRESET_NAME, newPresetNameProblem, type PresetShown } from "../presets/presetNames";
+import { DEFAULT_PRESET_NAME, newPresetNameProblem } from "../presets/presetNames";
+import type { EntryShown } from "../saved/savedNames";
 import { groupByCategory, type TagCatalogSnapshot } from "../tags/tagCatalog";
 import { tagNameFold } from "../tags/tagNameFold";
 import { namesEqualIgnoringCase } from "../text/names";
@@ -532,7 +533,7 @@ export function filterFieldProblems(
   sources: readonly FilterSource[],
   newPresetName: string,
   presets: readonly PresetRow[],
-  shown?: PresetShown
+  shown?: EntryShown
 ): Record<FilterField, FieldProblem | null> {
   const bothOnly =
     draft.favoritesOn && draft.favoritesChoice === "only" && draft.blacklistedOn && draft.blacklistedChoice === "only";

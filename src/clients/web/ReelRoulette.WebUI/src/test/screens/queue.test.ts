@@ -886,8 +886,8 @@ describe("Auto scroll", () => {
     expect(asked).toEqual([centered(25, 40)]);
   });
 
-  it("moves nothing while nothing plays, the tab then opening with the row before the one last played at its top, nor as Previous plays that file again", async () => {
-    const { services, server } = await mountQueue(200, 120);
+  it("moves nothing as Stop ends playback, and the tab then opens at the queue's top, since Stop forgot its place", async () => {
+    const { services } = await mountQueue(200, 120);
     const asked = smoothScrolls();
 
     services.player.stop();
@@ -896,12 +896,20 @@ describe("Auto scroll", () => {
 
     await click(document.getElementById("panel-tab-library")!);
     await click(document.getElementById("panel-tab-queue")!);
-    expect(list().scrollTop).toBe(119 * QUEUE_ROW_MIN_HEIGHT);
+    expect([asked, list().scrollTop]).toEqual([[], 0]);
+  });
 
-    await click(document.getElementById("prev-btn")!);
-    await waitFor(() => expect(server.sessionStarts("item-121")).toHaveLength(2));
+  it("moves nothing as Play after Stop starts the entry that last played again, leaving the list where the user scrolled it", async () => {
+    const { services } = await mountQueue(200, 0);
+    const asked = smoothScrolls();
+    services.player.stop();
     await flush();
-    expect([asked, list().scrollTop]).toEqual([[], 119 * QUEUE_ROW_MIN_HEIGHT]);
+    await scrollListTo(1000);
+
+    await click(document.getElementById("play-btn")!);
+    await waitFor(() => expect(services.store.current.peek()?.itemId).toBe("item-1"));
+    await flush();
+    expect([asked, list().scrollTop]).toEqual([[], 1000]);
   });
 
   it("centers a random pick's row again once its thumbnail's size arrives and makes it taller, at the list's end", async () => {
@@ -926,22 +934,6 @@ describe("Auto scroll", () => {
     await flush();
     const end = 200 * QUEUE_ROW_MIN_HEIGHT + 112;
     expect([asked, list().scrollTop]).toEqual([[centered(200, 201), end - VIEWPORT], end - VIEWPORT]);
-  });
-
-  it("moves nothing as Previous plays again a file that started while the tab was hidden and stopped before it showed", async () => {
-    const { services, server } = await mountQueue(200, 120);
-    const asked = smoothScrolls();
-    await click(document.getElementById("panel-tab-library")!);
-    await play(services, 150);
-    services.player.stop();
-    await flush();
-
-    await click(document.getElementById("panel-tab-queue")!);
-    expect(list().scrollTop).toBe(149 * QUEUE_ROW_MIN_HEIGHT);
-    await click(document.getElementById("prev-btn")!);
-    await waitFor(() => expect(server.sessionStarts("item-151")).toHaveLength(2));
-    await flush();
-    expect([asked, list().scrollTop]).toEqual([[], 149 * QUEUE_ROW_MIN_HEIGHT]);
   });
 
   it("centers at once the first file to play since the page loaded, as a reload's reopen with the tab showing", async () => {

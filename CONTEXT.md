@@ -246,6 +246,7 @@ ReelRoulette is a thin-client, API-first system:
   - A listed item of a type its source doesn't take is removed with its data, only while its file is there, and counts as removed. Its file stays on disk.
   - A listed item whose file has gone since stays for the next refresh, since the file may have moved or its drive or share may have gone.
   - An item whose file is gone is matched before it's removed, whatever its type, so one moved to a source that takes it keeps its data if no refresh has removed it yet.
+- A refresh publishes one `itemsRemoved` naming every item it removed, when it removed any, even when it's canceled after removing some, so every device's queue and playlists drop them.
 - Refresh writes the columns each stage owns as that work finishes.
   - Every file one refresh adds gets the time its source stage started as its date added.
   - Its source stage lists every source, then matches missing items with new files, and only then saves the moves, adds the new files, and removes the missing items and the ones their source doesn't take, so neither the sources' order nor which one a file moved to matters, and a run stopped before it saves changes nothing.
@@ -315,6 +316,13 @@ ReelRoulette is a thin-client, API-first system:
   - A write the catalog doesn't take answers 500 and gets a `last.log` warning.
   - The WebUI's Filter, Settings, and Randomization tabs save each preset they changed through them, one at a time.
   - Every open WebUI reloads its presets on the event.
+- Playlists: each a named list of library items in order, an item as often as it was added, with a filter preset or Default, kept in the catalog in an order of their own. Names are unique, ignoring case.
+  - `GET /api/playlists` returns them in order, each with the entries its `profileId` shows, those in sources it shows that are turned on, and how many it doesn't; no profile, or an id the library doesn't have, sees every source.
+  - `POST /api/playlists/add`, `POST /api/playlists/{playlistId}/update`, `POST /api/playlists/{playlistId}/rename`, `POST /api/playlists/reorder`, and `POST /api/playlists/{playlistId}/delete` write one playlist, or the order, and publish `playlistCatalogChanged` with the playlist's id, or none for a reorder, and the request's `clientId`.
+  - A create, an update, or a rename answers with the playlist as the request's `profileId` shows it.
+  - An update replaces every entry, those the profile doesn't show included, its filter preset, or both, and an id the library doesn't have is left out of a playlist's entries.
+  - A write the catalog doesn't take answers 500 and gets a `last.log` warning.
+  - An item that leaves the library leaves every playlist in the same write.
 - Profiles: each a named view of the library, with a color, every source, following newly added ones, or a chosen list, and its own default filter, null for the built-in one, kept in the catalog with the default profile first.
   - `GET /api/profiles` lists them in the order they were added, each with what it hides, and what a profile added later would hide, and `POST /api/profiles/add`, `POST /api/profiles/{profileId}/update`, which changes only the fields it names, and `POST /api/profiles/{profileId}/delete` write one, each publishing `profilesChanged` with the same and the request's `clientId`.
   - A name another profile has, ignoring case, or a color that isn't `#rrggbb` is refused, the default profile can't be deleted or given a chosen list or anything to hide, and a new profile takes the default profile's default filter.
@@ -330,12 +338,12 @@ ReelRoulette is a thin-client, API-first system:
   - A current filter saved as its filter preset's own is stored as the preset has it now, so a page that hasn't heard of the preset's update, or that leaves out what its profile hides, can't put another filter there.
   - These writes publish nothing, so other pages keep theirs until they load or switch profile.
   - A tag's delete or merge rewrites each profile's current filter too, and deleting a profile deletes what it keeps.
-- Visibility: each tag, category, and preset shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
-  - A new tag, category, or preset shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, or `POST /api/presets/add`.
-  - `POST /api/profiles/visibility` takes a list of tags, categories, and presets and sets, for each, whether new profiles show it and which other profiles show it, in one write that skips any the catalog doesn't have.
-  - A profile's create and update take what it hides, `hiddenTagIds`, `hiddenCategoryIds`, and `hiddenPresetIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
-  - A tag's rename or move keeps its visibility, a merge keeps the visibility of the tag merged into, and deleting a tag, category, preset, or profile deletes its visibility; a deleted category's tags keep their own, apart from one merged into a tag of its name in Uncategorized.
-  - Each visibility write, and each tag, category, or preset rename or delete that changes what a profile hides, publishes `profilesChanged`.
+- Visibility: each tag, category, preset, and playlist shows in every profile or only in some, kept as whether new profiles show it and which profiles differ from that, and the default profile shows everything.
+  - A new tag, category, preset, or playlist shows in every profile, from `POST /api/tag-editor/create-tag`, `POST /api/tag-editor/upsert-category`, `POST /api/presets/add`, or `POST /api/playlists/add`.
+  - `POST /api/profiles/visibility` takes a list of tags, categories, presets, and playlists and sets, for each, whether new profiles show it and which other profiles show it, in one write that skips any the catalog doesn't have.
+  - A profile's create and update take what it hides, `hiddenTagIds`, `hiddenCategoryIds`, `hiddenPresetIds`, and `hiddenPlaylistIds`, a list left out keeping what it had, or for a new profile what new profiles hide.
+  - A tag's rename or move keeps its visibility, a merge keeps the visibility of the tag merged into, and deleting a tag, category, preset, playlist, or profile deletes its visibility; a deleted category's tags keep their own, apart from one merged into a tag of its name in Uncategorized.
+  - Each visibility write, and each tag, category, or preset rename or delete, or playlist delete, that changes what a profile hides, publishes `profilesChanged`.
   - In a profile, the library query and both its counts, the ids-only query, and random picks and their cycle numbers leave out a filter's selected and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides, by the rule `shared/fixtures/profile-filter-projection.json` locks.
   - In a profile, random picks' tag spread counts only the tags it shows.
   - A filter preset updated with a `profileId` keeps its stored conditions on the tags, categories, and sources that profile hides, one at a time, where an empty source list means every source and a result naming every source is stored as an empty list.
@@ -344,7 +352,7 @@ ReelRoulette is a thin-client, API-first system:
   - `PlaybackItemResponse`, `itemStateChanged`, and `itemRatingChanged` carry the item's `title` once it has one, so a client names the item as it shows it.
   - `itemStateChanged` also carries `previousIsFavorite` and `previousIsBlacklisted`, and `clientId`, the client whose favorite or blacklist request made the change, which the WebUI sends.
   - `itemRatingChanged`, published only when a rating changed, carries the item's id and path, its `rating` and `previousRating`, in stars or null for none, and the `clientId` of the rating request.
-  - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files, duplicate apply, or a source's removal took out of the library.
+  - `bulkItemStateChanged` and `bulkItemRatingChanged` carry what the bulk request set, `count`, the named items in the library, the items that changed with their values before and after, and the request's `clientId`, and `itemsRemoved` the ids of the items delete files, duplicate apply, a source's removal, or a refresh took out of the library.
   - `itemMetadataChanged` carries each item the write changed, with its `sourceId` and both metadata fields after the change, and the request's `clientId`.
   - Library items carry `durationSeconds` beside the `duration` string, and a rated item its `rating`, in stars from 0.5 to 5 in half-star steps.
   - Random picks and library plays (`PlaybackItemResponse`) carry the video's `integratedLoudness` and `peakDb` too, null where the loudness scan hasn't measured them, for loudness normalization.
@@ -454,25 +462,25 @@ ReelRoulette is a thin-client, API-first system:
 - The Settings tab's Play behavior places a pick from the Random button or R, and a file chosen from the library, in the queue: right after the playing entry with Insert, the default, ahead of what's queued, or at the end with Jump, after everything queued, keeping every entry either way but those Drop oldest files automatically drops in a full queue.
   - A random pick Insert put there that can't play is skipped by picking again with Insert.
 - Every other random pick, Next and autoplay at the queue's end and Play with nothing left to play, goes at the end.
-- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, ends playback, keeping the queue, and relays a `playback=stop` line.
+- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, ends playback, keeping the queue but not its place, and relays a `playback=stop` line.
   - The playing item stops, with no Loading… and no play recorded, and the player says "Tap to play, or open the panel to choose a preset or filter." again.
-  - The queue keeps its entries and the entry last played, so Play, a tap, or Next plays the entry after it, or picks at random at the queue's end, and Previous plays it again.
+  - The queue keeps its entries but counts as not started, with every entry unplayed, so Play, a tap on Tap to play…, and Next start its first entry, a tap on a row plays that row, and Previous has nothing before it.
   - A random pick or a queue step still waiting plays nothing when it answers, while a library tile's play still waiting plays.
-  - An entry still waiting for its session hasn't played, so Stop puts the index on the entry whose session answered last, or on the entry before the waiting one when that is earlier, as after Previous or a tap on an earlier row, and Play plays the waiting entry next. A pick that jumped to the queue's end waits behind the entries queued ahead of it.
-  - Play pressed while a pick from before it still waits sends nothing, and shows Loading… until that pick plays.
+  - Play pressed while a pick from before Stop still waits starts the queue's first entry, and that pick plays nothing when it answers.
   - Fullscreen and Enhanced audio stay as they are.
 - A reload in the same browser tab or app window picks up where the page was (`src/state/reloadPlace.ts`), from two `sessionStorage` entries, which the page keeps as it goes (`pagehide`) and as its tab hides, since a browser may discard a hidden tab without `pagehide` and restore it later.
-  - `rr_reload` holds the place, and `rr_queue` the queue's item ids with the index of the entry that played, apart, so a queue too big to store never costs the reload its place.
+  - `rr_reload` holds the place, and `rr_queue` the queue's item ids with the index of the entry that played and the loaded playlist's id, apart, so a queue too big to store never costs the reload its place.
   - The page reads the entries once as it starts and drops them, so a restored tab reopens the place it kept as it hid, never an older one.
   - Once the server is ready, it restores the queue through `POST /api/library/items`, leaving out entries whose items left the library or whose source is off, and marking the entry that played, or once its item has gone, the entry before it.
     - A read that fails restores nothing and relays a `queue=restore-failed` line, and a play the user starts first stands.
+    - The loaded playlist comes back with the queue, and the Queue tab's heading finds it in the playlist list, so its name and star are as the server has them.
   - Then, once the profile's values have loaded, it reopens the item that was playing through a fresh session, and relays a `playback=reopen` line.
   - The reopen goes on with the item's play: the entry keeps whether it had counted, so one that had counts no other, and one that hadn't counts once it has been watched, as any play does, a photo's count starting again as it shows.
   - The item plays as the queue's entry that played, in its place, or joins the queue's end when the queue doesn't hold it there, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
   - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
   - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves nothing playing, keeping the queue, with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
   - It reopens the admin section on the page it showed, asking for the control token as opening it does where the server needs one.
-  - A new tab or a fresh start of the installed app has no entries and starts empty, and a reload after Stop or with nothing playing restores the queue with nothing playing.
+  - A new tab or a fresh start of the installed app has no entries and starts empty, and a reload after Stop or with nothing playing restores the queue with nothing playing, still not started after Stop.
   - The library's search, selection, and scroll position start over.
 - Each pick sends the Randomization tab's options, and its answer brings the profile's Shuffle cycle numbers, which the cycle card shows.
 
@@ -625,15 +633,15 @@ ReelRoulette is a thin-client, API-first system:
   - It closes on its Close, the button, a press outside it, the overlay panel opening, fullscreen, and a phone turning on its side, where the header hides.
   - A row's menu, from a right-click or a long press on the name, and the dialogs it opens keep it open, so its list shows their changes.
   - A row's menu holds Edit…, which opens Edit Profile, Copy name, and Delete…, which asks `Delete profile "{name}"?`, disabled on the default profile with "The default profile can't be deleted".
-- Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, and Presets pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags and Presets are as Profile visibility below describes.
+- Add Profile and Edit Profile are one in-app dialog whose General, Sources, Tags, Presets, and Playlists pages are text tabs, as the Filter tab's sections are (`src/ui/TextTabs.tsx`); Tags, Presets, and Playlists are as Profile visibility below describes.
   - General holds the name, flagged with "Use a name no other profile has." when another profile has it, ignoring case, and the color button, the profile's circle with its hex value, which opens the color picker (`src/ui/ColorPicker.tsx`).
   - Sources holds "All sources", with "Sources added later show too.", or "Only these sources", whose checkboxes list every source, one turned off on the server too, and are flagged with "Check at least one source." while none is checked.
     - The list follows sources added, renamed, enabled or disabled, or removed on any device while the dialog is open, since the source list loads again once for a burst of source events or a resync.
   - A page holding a flagged field shows the red badge on its tab, and any problem disables Save.
-  - The default profile's dialog has no tabs, says "The default profile always shows every source, tag, and preset.", saves only the name and color, and has no Delete; any other's Edit Profile has a red Delete that asks first.
+  - The default profile's dialog has no tabs, says "The default profile always shows every source, tag, preset, and playlist.", saves only the name and color, and has no Delete; any other's Edit Profile has a red Delete that asks first.
   - Save sends the write, `POST /api/profiles/add` or `POST /api/profiles/{id}/update`, and closes once the server takes it, popping up `Profile "{name}" added.` or `saved.`; a refusal shows "Adding the profile failed: {the server's reason}" or "Saving the profile failed: …" in the notice and keeps the dialog open.
   - Saving a new profile doesn't switch to it.
-  - A delete pops up `Profile "{name}" deleted.`, and deleting the active profile moves this device to the default profile.
+  - A delete pops up `Profile "{name}" deleted.`, and deleting the active profile moves this device to the default profile, keeping what plays and the queue, since the default profile shows everything.
 - The color picker, in a fixed popover under the color button, or above it where the window has no room below, has a 200 px saturation and brightness square and a 32 px hue slider, each set by a press or a drag, which never scrolls, the 7 quick picks, the hex field, and a random button (`casino`).
   - The hex field always shows the color's value, takes `#rgb` or `#rrggbb`, with or without the `#`, and is flagged with "Use a hex color, such as #ef7f22." while empty or not a color, which goes back to the last valid color as the picker closes.
   - Each change applies at once, and the popover closes on its button and a press outside it.
@@ -655,34 +663,37 @@ ReelRoulette is a thin-client, API-first system:
   - The current filter is saved only when the user changes it, with the preset dropdown, the Filter tab's Apply, or a preset row's Apply, not when the page follows a preset, a default filter, or a tag's rename or delete. While filter saves wait their turn, only the newest filter is sent.
   - A profile on Default with its default filter keeps no filter, which reads as its default filter as it is then.
   - A save that fails, or gets no answer in 10 s, says "Saving the settings failed: {why}", "Saving the randomization options failed: {why}", or "Saving the filter failed: {why}", one notice at a time. A filter stays applied, and choosing it again saves it, unless the profile is read again first. A tab's values stay unsaved in the tab.
-- A switch asks "Discard changes?" while any tab holds unsaved changes, then reads the new profile's values and applies them with it, all at once.
-  - Until they come, the page stays on its profile, with Loading… once that takes half a second. Choosing another profile, or the active one, drops the switch.
+- A switch asks "Discard changes?" while any tab holds unsaved changes, then Clear queue's question whenever Clear queue would ask it, as the Queue tab below describes, then reads the new profile's values and applies them with it, all at once. Cancel on either question stays on the profile, changing nothing.
+  - Until they come, the page stays on its profile, with Loading… once that takes half a second. Choosing another profile, or the active one, drops the switch at once, before asking anything.
   - While the Filter, Settings, or Randomization tab's Apply is saving, the picker's profiles are disabled with "Saving changes…". While a switch is loading, those tabs' Apply is disabled with "Switching profile…", and so is a Settings or Randomization preset row's.
   - When they can't be read, it stays, and the notice says "Switching profile failed: {why}".
   - What each device keeps, such as the volume, Mute, and the panels' layout, stays as it is.
-  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file, leaving the playing item and the queue as they are.
+  - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file.
+  - Just before it applies them, it stops playback and empties the queue, as Stop and then Clear queue do, leaving no playlist loaded and dropping a random pick still waiting while nothing plays yet, for a profile that shows everything too. A switch that fails or is dropped leaves them as they are.
   - It does all of this for a profile chosen before any values have been read too.
   - It pops up nothing and relays `profile=switched`.
 - The library query and its ids-only query, random picks and the cycle, the Info tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
 - A change to the active profile's sources, here or on another device, starts the library over, loads the Info tab and the cycle again, and clears Auto Tag's scan, keeping the tabs' unsaved changes.
-- The Library and Info tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Info tab still loads again for a change to the playing file, which a switch can leave playing from such a source, and to its selected file, which stays when the profile's sources change.
+- The Library and Info tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Info tab still loads again for a change to the playing file, which plays on from such a source once the profile's sources change, and to its selected file, which stays when the profile's sources change.
 - Each profile's default filter, the built-in one until it has its own, is what **Default**, Load on Default, and Clear all load, and the Filter tab's Update writes into while Choose Preset is on Default, which Apply saves after the preset writes with `POST /api/profiles/{id}/update`, saying "Saving the default filter failed: {the server's reason}" and applying nothing on a refusal.
   - Another device's change to it becomes the Filter tab's saved copy, and the tab's own while the tab hasn't changed it, and a device on Default follows it, starting the library over.
-- A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, shows the default profile at once, reads its values, and then drops the tabs' unsaved changes without asking. An Apply still saving sends nothing more, and its answer changes and says nothing. Until they are read, what plays goes on, and no play starts or counts. It pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`.
+- A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, shows the default profile at once, reads its values, and then drops the tabs' unsaved changes without asking. An Apply still saving sends nothing more, and its answer changes and says nothing. Until they are read, what plays goes on, and no play starts or counts. It pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`. What plays and the queue stay as they are, since the user didn't choose the move.
 
 #### Profile visibility (`src/profiles/profileVisibility.ts`, `src/ui/ShowIn.tsx`)
 
-- Each tag, category, and preset shows in every profile or only in some, as the profile list says: each profile lists what it hides by each one's own visibility, and `newProfiles` what a profile added later would hide. A tag hides with its category, and the default profile shows everything.
+- Each tag, category, preset, and playlist shows in every profile or only in some, as the profile list says: each profile lists what it hides by each one's own visibility, and `newProfiles` what a profile added later would hide. A tag hides with its category, and the default profile shows everything.
 - Add Profile's and Edit Profile's Tags page reads "A category's tags show only while the category does." over every category, Uncategorized last, each a checkbox over its tags' checkboxes, which are disabled while it is unchecked and keep their checks, or "No tags yet." while the catalog has no tags, and its Presets page has a checkbox for each preset, under Filter presets, Settings presets, and Randomization presets, each shown only while there are any, or "No presets".
+  - The Playlists page has a checkbox for each playlist, in the playlists' order, those the active profile hides included, or "No playlists", "Loading…" before the list's first read, "Error loading playlists" after a failed one, and "Running without a library" while the server runs without one, as Manage Playlists says them.
   - Each page has Select all and Select none over its boxes, each disabled while it would change nothing, which on Tags check or uncheck every category and tag.
   - On Tags, each category with tags has its own Select all and Select none after its name, a check (`check`) and an X (`close`) with those tooltips, which check or uncheck only its tags, not its own box; each is disabled while it would change nothing, and both while the category is unchecked.
   - Edit Profile starts from what the profile hides, and Add Profile from what a profile added later would hide, so what Show in leaves out of profiles added later starts unchecked.
   - Opening the dialog loads the tag catalog when none has loaded, saying "Loading the tags failed: {the server's reason}" when it fails, and the Tags page lists no tags until it has, nor the Presets page "No presets" until the presets have loaded.
-  - Save sends what the profile hides only for the tags and presets that have loaded, so a list that couldn't load keeps what the profile hides.
-- Add tag, a category's New tag in this category, New Category, and Add Preset ask nothing about profiles, and what they create shows in every profile, those added later included.
-- Show in, in Edit Tag, Edit {n} Tags, Edit Category, and Edit Preset, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset}.`
+  - It asks for the playlist list too, as the Queue tab does: the list is read the first time either asks, and again while that read failed.
+  - Save sends what the profile hides only for the tags, presets, and playlists that have loaded, so a list that couldn't load keeps what the profile hides.
+- Add tag, a category's New tag in this category, New Category, Add Preset, Create New Playlist From Queue, and Save Playlist's New playlist ask nothing about profiles, and what they create shows in every profile, those added later included.
+- Show in, in Edit Tag, Edit {n} Tags, Edit Category, Edit Preset, and Edit Playlist, once a second profile exists: a checkbox for each profile besides the default one, with its circle, then "Profiles added later", over `{default profile's name} shows every {tag|category|preset|playlist}.`
   - It starts from the profile list, or for one not saved yet at every profile, Profiles added later included.
-  - A change is held with the dialog's other changes until the Tags tab's Save or the preset's tab's Apply, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
+  - A change is held with the dialog's other changes until the Tags tab's Save, the preset's tab's Apply, or Edit Playlist's Save, which send it as `POST /api/profiles/visibility` after the creates, and Discard changes drops it.
   - Save sends every held choice, tags' and categories' alike, in one request, and Apply one choice in each.
   - In Edit {n} Tags, a box only some of the tags have checked shows a dash. Left alone, it keeps each tag's own choice, and a press sets it for all of them, checked at first.
   - A held Show in that leaves the active profile out hides the row until then, and after Save until the server's answer lands.
@@ -876,7 +887,7 @@ ReelRoulette is a thin-client, API-first system:
 #### Keyboard shortcuts (`src/keyboard/shortcuts.ts`)
 
 - From any key press the focused element leaves to the page:
-  - K or Space plays or pauses as Play does, and pauses and resumes a photo's timer. With nothing playing, as after Stop, it plays the entry after the one last played, picking at random only at the queue's end.
+  - K or Space plays or pauses as Play does, and pauses and resumes a photo's timer. With nothing playing, it plays the entry after the one last played, the queue's first after Stop, picking at random only at the queue's end.
   - J and L seek a video back and forward by the seek step, within its length, leaving it playing or paused, and show the seek indicator.
   - The left and right arrows play the previous and next item.
   - R picks as Random does.
@@ -1065,7 +1076,7 @@ ReelRoulette is a thin-client, API-first system:
   - The fields hold only the user's edits over the settings as last read, and Save sends `POST /api/refresh/settings` with only the fields that differ from them, popping up "Refresh settings saved."
   - When a refresh finishes or fails while admin shows, it reads the refresh settings again, so a forced rescan the server cleared unticks while an edited field keeps its edit.
   - Clear All Playback Stats…, red, under Playback stats, asks "Clear the playback stats of every item in the library? Plays and last played go back to none." with a red Clear, sends `POST /api/playback/clear-stats` with `allItems`, and pops up "Cleared the library's playback stats."; it is disabled with "Running without a library." without one.
-- Library transfer (`swap_vert`), placed after Library refresh and before Backups, says what export and import do in its hint, "Export saves the whole library: items, tags, presets, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens."
+- Library transfer (`swap_vert`), placed after Library refresh and before Backups, says what export and import do in its hint, "Export saves the whole library: items, tags, presets, playlists, profiles, and stats. Import replaces it while the server runs; the current library is kept aside until the new one opens."
   - Export Library reads `GET /api/library/catalog-checkpoint` whole, pops up "Downloading {file}." with the name the server gave it, such as `library-2026-10-08.db`, once the server has written it, and saves it as a plain download with no save picker.
   - A failed export shows "Exporting the library failed: {reason}" in the notice, and Export Library is disabled with "Running without a library." without one.
   - Import Library… opens the device's file picker for a `.db` file; it works without a library, and is disabled with "A refresh is running." while one runs, with "An import is running." while this page imports, and with "A restore is running." while this page restores.
@@ -1556,11 +1567,11 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Drag reordering
 
-- Tag categories, presets, and the Queue tab's entries reorder by the drag handle at the start of each row.
+- Tag categories, presets, playlists, and the Queue tab's entries reorder by the drag handle at the start of each row.
   - The handle is the only place a drag starts, so a drag elsewhere on a row scrolls on a touch screen.
   - A drag starts once the pointer has moved a few pixels, the dragged row follows it within the list, the rows it passes slide out of its way, the list scrolls near its edges, and a dragged category hides its tags until it is dropped.
   - A drop leaves the list where it was scrolled to, and a cancelled pointer leaves the order as it was.
-  - Uncategorized stays last, and a new order of categories or presets stays pending until Save or Apply, while the queue's applies at once.
+  - Uncategorized stays last, and a new order of categories or presets stays pending until Save or Apply, while the queue's and the playlists' apply at once.
   - A drag on a selected Queue row's handle moves every selected row: they gather into the dragged row as it lifts, the list scrolling so it stays under the pointer, and land as one block in their queue order, even dropped where the dragged row started, the list scrolling so the dragged row stays where it was dropped. A cancelled pointer shows them back in their places, the list scrolling back where it was.
   - In a profile, only the dragged one moves, and the ones it hides keep their order, as Profile visibility describes.
 
@@ -1824,18 +1835,22 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Queue tab (the panel's, `src/queue/queueTab.ts`, `src/ui/QueueTab.tsx`)
 
-- The Queue tab lists the queue in order: the entries that have played dimmed, the playing entry with its name orange and bold, and the entries queued after it.
-  - With nothing playing, the entry last played shows as played too.
+- The tab's heading names the loaded playlist, "Playlist: {name}", starred while the queue's item ids, in order, differ from the playlist's entries the profile shows, or "Playlist: Unsaved" with none, before the playlist list has loaded, and while the profile hides the loaded playlist.
+- Under it, the Queue and Playlists subtabs, text tabs as the preset tabs' sections are (`src/ui/TabHeading.tsx`, which they share). The tab opens on the subtab it last showed, until the page reloads.
+  - The Queue subtab's list stays rendered while Playlists shows, keeping its place, and opens on the playing entry again as it comes back.
+  - The selection bar shows on the Queue subtab only.
+- The Queue subtab lists the queue in order: the entries that have played dimmed, the playing entry with its name orange and bold, and the entries queued after it.
+  - With nothing playing, the entry last played shows as played too, and after Stop none does.
   - Each row has its drag handle, its frame thumbnail at the version its entry holds, its title or else its file name without the extension, and at its right the selection check, a Library tile's, as Selection below describes.
   - The thumbnail is left out, and not asked for, when the entry's library read said the item has none, and once its image fails to load (`src/ui/ItemThumbnail.tsx`, which duplicate review's cards share).
   - The thumbnail is 72 px wide and as tall as its picture's shape makes it, from 40 px for a widescreen video to 96 px, and shows the whole picture, with bars above and below a wider one or at the sides of a taller one. The row is 16 px taller than its thumbnail.
   - A thumbnail whose size isn't known, or that has none, takes the least height. Its size comes with the entry from a library read, so rows lay out before their pictures load.
   - An entry that joins without a library read's thumbnail, as a random pick's or a reopened item's does, takes it from `POST /api/library/items` (`src/queue/queueThumbnails.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails writes `queue=thumbnails-failed` to `last.log`, its items asked for again when the queue next changes.
   - With nothing queued, it says "Nothing is queued.".
-- Each time the tab shows, the list opens on the playing entry, or with nothing playing on the entry last played: centered with Auto scroll on while something plays, and otherwise with the row before it at the top.
+- Each time the Queue subtab shows, the list opens on the playing entry, or with nothing playing on the entry last played, or at its top after Stop: centered with Auto scroll on while something plays, and otherwise with the row before it at the top.
 - Auto scroll, in Queue actions' menu (`vertical_align_center`), shows a check at its right while it's on, the menu's shared way of showing an option's state. It's on until turned off, kept on the device as `queue.autoScroll`.
-  - While it's on, the list centers the playing row in its visible height, as near as its ends let it, each time a different entry starts playing while the tab shows, and as the tab opens. A play that passes through nothing playing as its session starts centers once, and a play of the entry that last played, as Previous after Stop's, moves nothing, whether or not the list followed that entry.
-  - It centers the playing row again once the row grows, as a random pick's does when its thumbnail's size arrives.
+  - While it's on, the list centers the playing row in its visible height, as near as its ends let it, each time a different entry starts playing while the tab shows, and as the tab opens. A play that passes through nothing playing as its session starts centers once, and a play of the entry that last played, as Play after Stop's while the first entry played, moves nothing, whether or not the list followed that entry.
+  - It centers the playing row again once the row grows, as a random pick's does when its thumbnail's size arrives, and after Discard changes keeps it playing, since the playlist put back around it can move it.
   - A change scrolls smoothly, or at once under `prefers-reduced-motion` or for the first play since the page loaded, as a reload's reopen, and one during a drag centers once the drag ends. The user scrolls freely in between, and the queue changing moves nothing.
 - The list renders only the rows near its viewport, each placed after the heights of the rows before it (`src/ui/virtualList.ts`), so a long queue stays quick.
 - Its edits apply at once, so the tab holds no unsaved changes, and its icon takes no dot.
@@ -1855,7 +1870,46 @@ ReelRoulette is a thin-client, API-first system:
   - It lasts while the panel shows another tab or is closed, and ends on Clear selection, on Clear queue, and when its last entries leave the queue.
 - The bar at the tab's foot always shows "{n} / {queued} selected", both numbers grouped as the Library's count groups them, and at its right Queue actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, a pick, or the tab hiding.
   - With a selection, its menu holds Play next, Add to queue, and Remove from queue for the selection, then Clear selection (`deselect`), then Clear queue (`clear_all`); with none, Clear queue alone; and last, always, Auto scroll, so Queue actions is never disabled.
-  - Clear queue removes every entry but the playing one, shown while that would change the queue, and while entries that haven't played would go, it asks first, "Clear the queue? {n} files that haven't played will be removed.", with a red Clear and Cancel.
+  - Clear queue removes every entry but the playing one, shown while that would change the queue, and while entries that haven't played would go and the queue isn't the loaded playlist unchanged, it asks first, "Clear the queue? {n} files that haven't played will be removed.", with a red Clear and Cancel.
+- After Queue actions, the bar holds Discard changes (`undo`) and Save playlist (`save`), from the parts the preset tabs' Discard changes and Apply use (`src/ui/DiscardAndSave.tsx`).
+  - Discard changes is disabled with "No playlist is loaded.", "The queue hasn't changed.", or "This playlist has no files this profile shows.", and asks nothing.
+  - It reads the loaded playlist's entries as the server has them now through `POST /api/library/items` and makes them the queue, up to its limit with Load's popup, keeping the filter as it is.
+  - While the playlist holds the playing file, that entry plays on, with no new session, in place of the playlist's copy of its item at the same count, or its last copy; otherwise it stops what plays, as Load does, and the queue is not started.
+  - Save playlist is disabled with "The queue is empty.", or with `Playlist "{name}" already has this queue.` while the queue is the loaded playlist unchanged, even one the profile doesn't fully show, which Update would save to drop its hidden files. It's orange with the unsaved-changes dot only while the heading is starred.
+- Save playlist opens Save Playlist, with Cancel and Save:
+  - Playlist, "New playlist" and then the playlists the profile shows, starting on the loaded playlist, or New playlist with none.
+  - Playlist Name, only while New playlist is chosen, flagged as Create New Playlist From Queue's name is, an empty one disabling Save quietly, and Enter in it saving.
+  - Filter Preset, Default and the filter presets the profile shows, starting on the one the Library's dropdown shows, or Default while the profile hides it.
+  - Saving over a playlist asks as Update does while the profile doesn't show some of its entries, and sends the filter preset only when it differs from the playlist's as the profile shows it, so a preset the profile hides stays the playlist's.
+  - The saved playlist becomes the loaded one, and the dialog closes. A failure shows its notice and keeps the dialog open, as does Cancel on the question.
+
+#### Playlists subtab (`src/playlists/playlists.ts`, `src/ui/PlaylistsSection.tsx`)
+
+- The Queue tab's Playlists subtab is laid out as the preset tabs' Presets sections are, from the same parts (`src/ui/SavedSection.tsx`), and everything on it saves at once, so it has no Apply.
+  - Choose Playlist starts on the loaded playlist each time the subtab shows, or with none chosen on "Choose a playlist", which its box shows. With no playlists to choose, it's disabled, and its box reads "None to choose" once the list has loaded, or before then what Manage Playlists says while it lists none. Load playlist (`sync`) and Update playlist (`save`) are disabled with "Choose a playlist first." while none is chosen.
+  - Create New Playlist From Queue takes a name, flagged as presets' are when another playlist has it, ignoring case, "Use a name no other playlist has.", or only a playlist the profile hides, which says so. Playlists reserve no name. Add playlist (`add`) is disabled with "The queue is empty." while it is.
+  - Manage Playlists lists the playlists the profile shows, "No playlists" with none, "Loading…" before the first read, and "Error loading playlists" after a failed one. Each row has its drag handle, its name, and Add to queue (`add_to_queue`) and Play (`play_arrow`) at its right.
+  - A drag saves the new order at once, the playlists the profile hides keeping their places, as Drag reordering describes. A failed save says so and reads the list again.
+- A row's menu holds Play and Add to queue, Update from queue (`save`), left out while the playlist already holds the queue, Edit… (`edit_note`), Copy name, and Delete… (`delete`, red), which asks first, `Delete playlist "{name}"?`.
+- Play, and Load playlist for the playlist chosen, read the playlist's entries through `POST /api/library/items`, each item at each of its places, and make them the queue.
+  - Play plays the first as a tapped row plays, closing the overlay.
+  - Load stops whatever plays, as Stop does, and leaves the queue not started, so Play starts its first entry, with the overlay still open.
+  - They ask first, "Replace the queue? {n} files that haven't played will be removed.", with a red Play or Load and Cancel, only while entries after the playing one, or the one last played, would go and the queue isn't the loaded playlist unchanged.
+  - A playlist with more entries than the queue's limit puts its first files up to it in the queue, pops up "Left out the last {n} files: the queue holds {limit}.", relays a `queue=playlist-left-out` line, and saves nothing, so the playlist keeps them. The queue counts as the playlist unchanged while it holds those first files, unstarred, with Update disabled.
+  - Then they apply the playlist's filter preset as choosing it in the Library's dropdown does, or Default while the profile hides that preset or it's gone, and the playlist becomes the loaded one.
+  - A playlist with no entries the profile shows has them disabled with "This playlist has no files this profile shows.", and Add to queue too.
+- Add to queue adds the playlist's entries at the queue's end with the Library's popup, "Added {n} files to the queue.", disabled for more than the queue has room for, with the Library's reasons, and checking again as they join.
+- Update playlist, for the playlist chosen, and Update from queue save the queue's item ids over the playlist, which becomes the loaded one, disabled with "The queue is empty." or `Playlist "{name}" already has this queue.`.
+  - While the profile doesn't show some of the playlist's entries, they ask first, `Saving over "{name}" drops {n} of its files that this profile doesn't show.`, with a red Save and Cancel.
+- A new playlist takes the filter preset the Library's dropdown shows, or Default while the profile hides it, and becomes the loaded one.
+- Edit Playlist holds the name, the Filter Preset dropdown, Default and the filter presets the profile shows, starting on the playlist's, or Default while the profile hides it or it's gone, and Show in, with Save, Cancel, and a red Delete.
+  - Save sends the rename, the filter preset, and the visibility, in that order, each only when it changed, so a preset the profile hides stays the playlist's.
+  - A failure shows its notice and keeps the dialog open with what was typed, the writes before it kept.
+- A failed write shows its notice, worded with `requestFailure`.
+- The list is read with the active profile as the Queue tab, Add Profile, or Edit Profile first opens, or as a playlist is loaded, as when a reload brings one back, and again, coalesced, on `playlistCatalogChanged`, `resyncRequired`, a profile switch, `profilesChanged`, the four source events, `itemsRemoved`, and the server becoming ready again. A read that fails relays an `Error loading playlists` line.
+  - Another device's changes pop up as presets' do: `Playlist "{name}" added on another device`, renamed to `"{new}"`, updated, or deleted, or "{n} playlists changed on another device". A change to the entries, the hidden count, or the filter preset counts as updated. A resync pops nothing up.
+  - A change to the loaded playlist leaves the queue as it is, starred, and once a read no longer has it, as after its delete, the heading goes to Unsaved.
+- A name typed and not added, and an open Edit Playlist or Save Playlist, hold the page's reload onto a new server build, as a tab's unsaved changes do.
 
 #### Logo and name
 

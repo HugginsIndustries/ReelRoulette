@@ -192,6 +192,8 @@ describe("log", () => {
       [{ data: { categoryName: "People" } }, "data.name", "People"],
       [{ data: { categories: "People" } }, "data.name", "People"],
       [{ data: { presetName: "Favorites" } }, "data.name", "Favorites"],
+      [{ data: { playlist: "Trips" } }, "data.name", "Trips"],
+      [{ data: { deletedPlaylist: "Trips" } }, "data.name", "Trips"],
       [{ data: { profile: "Kids" } }, "data.name", "Kids"],
       [{ data: { source: "Nas" } }, "data.name", "Nas"],
       [{ data: { searchText: "sunset" } }, "data.name", "sunset"],

@@ -4952,7 +4952,7 @@ describe("Stop", () => {
     return screen.queryAllByTitle(/^Loop (start|end)$/).map((marker) => marker.title);
   }
 
-  it("puts the player back to Tap to play…, with no item, loop markers, or Loading…, keeping the queue, counting no play, and Next then picks at its end", async () => {
+  it("puts the player back to Tap to play…, with no item, loop markers, or Loading…, keeping the queue but not its place, counting no play, and Next then plays its first entry", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
@@ -4973,38 +4973,37 @@ describe("Stop", () => {
 
     expect(emptyState().style.display).not.toBe("none");
     expect([video().style.display, video().paused]).toEqual(["none", true]);
-    expect([store.current.value, queuedIds(store), store.queueIndex.value]).toEqual([null, [VIDEO_ITEM.itemId, SECOND_VIDEO.itemId], 1]);
+    expect([store.current.value, queuedIds(store), store.queueIndex.value]).toEqual([null, [VIDEO_ITEM.itemId, SECOND_VIDEO.itemId], -1]);
     expect([loopMarkers(), timeDisplay(), iconOf("Play/Pause"), indicatorState()]).toEqual([[], "0:00 / 0:00", "play_arrow", null]);
     expect(playRecords(server)).toBe(counted);
     expect(server.logLines()).toContain("playback=stop attempt=2 hasCurrent=true");
 
-    // The entry last played is the queue's last, so Next picks, and the pick joins the queue.
     await click(button("Next"));
-    expect(randomPicks(server)).toBe(3);
-    expect(photo().src).toBe(PHOTO_URL);
-    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId, PHOTO_ITEM.itemId]);
+    expect([store.current.value?.itemId, video().src, store.queueIndex.value, randomPicks(server)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 0, 2]);
+    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId]);
   });
 
-  it("goes on from the entry last played: a tap and Play play the entry after it, or pick at the queue's end, and Previous plays it again", async () => {
+  it("forgets the queue's place: Previous then plays nothing, and a tap on Tap to play… and Play each start its first entry", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const { store } = await mountWithServices(server);
     await click(emptyState());
     await click(button("Next"));
-    await click(button("Previous"));
-    expect([video().src, store.queueIndex.value]).toEqual([VIDEO_URL, 0]);
+    expect([video().src, store.queueIndex.value]).toEqual([SECOND_VIDEO_URL, 1]);
 
     await stopFromMenu();
+    const starts = server.sessionStarts(SECOND_VIDEO.itemId).length;
+    await click(button("Previous"));
+    expect([store.current.value, store.queueIndex.value, emptyState().style.display]).toEqual([null, -1, ""]);
+    expect(server.sessionStarts(SECOND_VIDEO.itemId)).toHaveLength(starts);
+
     await click(emptyState());
-    expect([video().src, store.queueIndex.value, randomPicks(server)]).toEqual([SECOND_VIDEO_URL, 1, 2]);
+    expect([store.current.value?.itemId, video().src, store.queueIndex.value]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 0]);
 
-    await stopFromMenu();
-    await click(button("Previous"));
-    expect([video().src, store.queueIndex.value, randomPicks(server)]).toEqual([SECOND_VIDEO_URL, 1, 2]);
-
+    await click(button("Next"));
     await stopFromMenu();
     await click(button("Play/Pause"));
-    expect([photo().src, store.queueIndex.value, randomPicks(server)]).toEqual([PHOTO_URL, 2, 3]);
-    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId, PHOTO_ITEM.itemId]);
+    expect([store.current.value?.itemId, video().src, store.queueIndex.value, randomPicks(server)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 0, 2]);
+    expect(queuedIds(store)).toEqual([VIDEO_ITEM.itemId, SECOND_VIDEO.itemId]);
   });
 
   it("ends a photo's timer, so Autoplay moves on to nothing", async () => {
@@ -5021,7 +5020,7 @@ describe("Stop", () => {
     expect([photo().style.display, emptyState().style.display]).toEqual(["none", ""]);
   });
 
-  it("plays nothing for a random pick answered after it, and Play then picks again", async () => {
+  it("plays nothing for a random pick answered after it, and Play then starts the queue's first entry", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const server = serverPicking(VIDEO_ITEM);
     const { store } = await mountWithServices(server);
@@ -5038,16 +5037,13 @@ describe("Stop", () => {
     await flush();
 
     expect([store.current.value, video().style.display, emptyState().style.display]).toEqual([null, "none", ""]);
-    answerRandom(server, PHOTO_ITEM);
     await click(button("Play/Pause"));
-    expect(randomPicks(server)).toBe(3);
-    expect(photo().src).toBe(PHOTO_URL);
+    expect([store.current.value?.itemId, video().src, randomPicks(server), queuedIds(store)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 2, [VIDEO_ITEM.itemId]]);
   });
 
-  it("shows Loading… again for Play while a pick from before it still waits, and plays that pick's answer", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("starts the queue's first entry for Play while a pick from before it still waits, and plays nothing for that pick's answer", async () => {
     const server = serverPicking(VIDEO_ITEM);
-    await mount(server);
+    const { store } = await mountWithServices(server);
     await click(emptyState());
     const held: Array<() => void> = [];
     server.on("POST", "/api/random", () => new Promise<Response>((resolve) => held.push(() => resolve(randomAnswer(SECOND_VIDEO)))));
@@ -5055,11 +5051,10 @@ describe("Stop", () => {
     await stopFromMenu();
 
     await click(button("Play/Pause"));
-    await vi.advanceTimersByTimeAsync(500);
-    expect([randomPicks(server), indicatorState()]).toEqual([2, "loading"]);
+    expect([store.current.value?.itemId, video().src, randomPicks(server)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 2]);
     held.splice(0).forEach((answer) => answer());
     await flush();
-    expect([video().src, video().style.display]).toEqual([SECOND_VIDEO_URL, "block"]);
+    expect([store.current.value?.itemId, video().src, queuedIds(store)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, [VIDEO_ITEM.itemId]]);
   });
 
   it("plays nothing for a queue step answered after it", async () => {
@@ -5077,7 +5072,7 @@ describe("Stop", () => {
     await flush();
 
     expect([store.current.value, video().src === VIDEO_URL, video().style.display, emptyState().style.display]).toEqual([null, false, "none", ""]);
-    // The entry it stepped back to never showed, so the index goes before it, and Play plays it.
+    // Stop forgets the place, so Play starts the queue's first entry, the one it stepped back to.
     expect(store.queueIndex.value).toBe(-1);
     server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM));
     await click(button("Play/Pause"));
@@ -5157,7 +5152,7 @@ describe("a reload", () => {
     expect(video().src).toBe(VIDEO_URL);
   });
 
-  it("restores the queue with nothing playing after a reload while stopped, leaving out an item that left the library", async () => {
+  it("restores the queue, not started, with nothing playing after a reload while stopped, leaving out an item that left the library", async () => {
     const server = serverPicking(VIDEO_ITEM, SECOND_VIDEO, PHOTO_ITEM);
     const page = await mountAndPlay(server);
     await click(button("Next"));
@@ -5172,11 +5167,15 @@ describe("a reload", () => {
     await flush();
     expect([emptyState().style.display, video().style.display, photo().style.display]).toEqual(["", "none", "none"]);
 
-    // Previous plays the entry last played, and then the one before it, the item that left gone from between them.
+    // Previous has nothing before the queue's start; Play starts its first entry, and Next the one after it, the item that
+    // left gone from between them.
+    const starts = server.sessionStarts(PHOTO_ITEM.itemId).length;
     await click(button("Previous"));
-    expect(photo().src).toBe(PHOTO_URL);
-    await click(button("Previous"));
-    expect([video().src, randomPicks(server)]).toEqual([VIDEO_URL, 3]);
+    expect([emptyState().style.display, server.sessionStarts(PHOTO_ITEM.itemId).length]).toEqual(["", starts]);
+    await click(button("Play/Pause"));
+    expect(video().src).toBe(VIDEO_URL);
+    await click(button("Next"));
+    expect([photo().src, randomPicks(server)]).toEqual([PHOTO_URL, 3]);
   });
 
   it("reopens a playing video whose play hasn't counted, recording its one play once it reaches its end window", async () => {

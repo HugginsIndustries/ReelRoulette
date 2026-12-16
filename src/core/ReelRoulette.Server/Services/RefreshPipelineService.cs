@@ -743,28 +743,37 @@ public sealed class RefreshPipelineService : BackgroundService
             }
         }
 
-        var removed = 0;
-        foreach (var item in gone)
+        // Every device hears of the items removed in one event, even when the refresh is canceled partway, since each
+        // removal is already written.
+        var removedIds = new List<string>();
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(item.FullPath))
+            foreach (var item in gone)
             {
-                DeleteRefreshItem(item);
-                removed++;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(item.FullPath) && DeleteRefreshItem(item))
+                {
+                    removedIds.Add(item.Id);
+                }
             }
+
+            // An item its source doesn't take is removed only while its file is there. A file that's gone since it was
+            // listed may have moved, or its drive or share may have gone, so its item waits for the next refresh.
+            foreach (var item in notTaken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (File.Exists(presentPaths[item]) && DeleteRefreshItem(item))
+                {
+                    removedIds.Add(item.Id);
+                }
+            }
+        }
+        finally
+        {
+            _state.PublishItemsRemoved(removedIds);
         }
 
-        // An item its source doesn't take is removed only while its file is there. A file that's gone since it was
-        // listed may have moved, or its drive or share may have gone, so its item waits for the next refresh.
-        foreach (var item in notTaken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(presentPaths[item]))
-            {
-                DeleteRefreshItem(item);
-                removed++;
-            }
-        }
+        var removed = removedIds.Count;
 
         CompleteStage(SourceRefreshStage, status =>
         {
@@ -1621,11 +1630,12 @@ public sealed class RefreshPipelineService : BackgroundService
         }
     }
 
-    private void DeleteRefreshItem(CatalogRefreshItem item)
+    /// <summary>Deletes the item from the catalog, and says whether it was there to delete.</summary>
+    private bool DeleteRefreshItem(CatalogRefreshItem item)
     {
         lock (_catalogWriteLock)
         {
-            _catalog.Session.DeleteItem(item.Id);
+            return _catalog.Session.DeleteItem(item.Id);
         }
     }
 

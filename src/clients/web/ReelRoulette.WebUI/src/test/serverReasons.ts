@@ -19,6 +19,12 @@ export const PRESETS_CHANGED = "The presets changed since they were loaded.";
 /** A preset update, rename, or delete for an id no preset has, as after another device deleted it (404). */
 export const PRESET_GONE = "That preset no longer exists.";
 
+/** A playlist reorder that doesn't name every playlist the server has, as after another device changed them (409). */
+export const PLAYLISTS_CHANGED = "The playlists changed since they were loaded.";
+
+/** A playlist update, rename, or delete for an id no playlist has, as after another device deleted it (404). */
+export const PLAYLIST_GONE = "That playlist no longer exists.";
+
 /** A tag update or delete for an id no tag has, as after another device deleted it (409). */
 export const TAG_GONE = "That tag no longer exists.";
 

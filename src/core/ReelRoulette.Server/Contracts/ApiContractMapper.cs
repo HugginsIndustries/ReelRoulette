@@ -116,6 +116,18 @@ public static class ApiContractMapper
         };
     }
 
+    public static PlaylistResponse MapPlaylist(LibraryCatalogPlaylist playlist)
+    {
+        return new PlaylistResponse
+        {
+            Id = playlist.Id,
+            Name = playlist.Name,
+            FilterPresetId = playlist.FilterPresetId,
+            ItemIds = [.. playlist.ItemIds],
+            HiddenItemCount = playlist.HiddenItemCount
+        };
+    }
+
     public static PresetResponse MapPreset(StoredPreset preset)
     {
         var isFilter = preset.Kind == LibraryPresetKind.Filter;

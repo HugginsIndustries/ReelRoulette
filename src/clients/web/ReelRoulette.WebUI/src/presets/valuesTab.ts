@@ -20,7 +20,8 @@ import {
   type PresetDraftState,
   type PresetDraftView
 } from "./presetDrafts";
-import { describePresetAnchor, presetHeading, resolveAnchor, type PresetAnchor, type PresetMatch } from "./presetHeading";
+import type { SavedAnchor } from "../saved/savedHeading";
+import { describePresetAnchor, presetHeading, resolveAnchor, type PresetMatch } from "./presetHeading";
 import { DEFAULT_PRESET_NAME, type PresetBase } from "./presetNames";
 import { applyChangesFirstReason, presetMenuGroups } from "./presetMenus";
 import type { PresetHolding } from "./presetWrites";
@@ -188,7 +189,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
    * place of one with a star, the profile's saved values are on the preset they were exactly, without a star, while
    * `shown` has it, though another device has updated it since.
    */
-  function anchorOf(held: KeptValues, shown: readonly ValuesPreset[], base: string | null): PresetAnchor {
+  function anchorOf(held: KeptValues, shown: readonly ValuesPreset[], base: string | null): SavedAnchor {
     const anchor = resolveAnchor(matchOf(held), shown, base);
     const { id, unchanged } = kind.preset.peek();
     const updatedSince = anchor.starred && unchanged && sameValues(held, kind.saved.peek()) && shown.some((preset) => preset.id === id);

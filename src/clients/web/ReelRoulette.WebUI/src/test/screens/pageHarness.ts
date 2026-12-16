@@ -18,6 +18,7 @@ import { mergeValues, sameValues, type KeptValues, type ProfileValuesKind } from
 import type { RuntimeConfig } from "../../types/runtimeConfig";
 import { App } from "../../ui/App";
 import { createFakePresets, type FakePreset, type FakePresets } from "../fakePresetServer";
+import { json, refused } from "../fakeResponses";
 import { enterProfile, MAIN_PROFILE, profileList, profileState } from "../profileFixtures";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "../stubs";
 import { testItemResponse } from "../contractFixtures";
@@ -51,9 +52,7 @@ export interface FetchCall {
 
 export type Reply = (call: FetchCall) => Response | Promise<Response>;
 
-export function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
+export { json, refused };
 
 export function status(code: number): Response {
   return new Response(code === 204 ? null : "{}", { status: code });
@@ -228,6 +227,7 @@ export class FakeServer {
   constructor() {
     this.on("GET", "/api/version", () => json(VERSION_ANSWER));
     this.on("GET", "/api/presets", () => json([]));
+    this.on("GET", "/api/playlists", () => json([]));
     this.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE])));
     this.on("POST", "/api/logs/client", () => status(204));
     this.on("POST", "/api/library/query", () => json({ items: [], totalCount: 0, searchBaselineCount: 0 }));
