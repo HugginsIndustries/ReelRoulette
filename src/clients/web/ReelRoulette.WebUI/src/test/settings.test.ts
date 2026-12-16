@@ -5,11 +5,16 @@ import {
   AUTO_PAUSE_KEY,
   boostLimitProblem,
   createSettings,
+  DRAG_HOLD_KEY,
+  dragHoldProblem,
   manualTargetProblem,
+  MENU_HOLD_KEY,
+  menuHoldProblem,
   numberProblem,
   SHOW_SECONDS_KEY,
   TILE_NAMES_KEY,
-  wholeNumberProblem
+  wholeNumberProblem,
+  type Settings
 } from "../settings/settings";
 import { STARTUP_THEME_KEY, THEME_KEY } from "../settings/theme";
 import { createDeviceStore } from "../state/deviceStore";
@@ -82,6 +87,39 @@ describe("createSettings", () => {
     settings.setAutoPauseMode("always");
     expect(settings.autoPauseMode.value).toBe("always");
     expect(kept.settings).toEqual({ [AUTO_PAUSE_KEY]: "always" });
+  });
+});
+
+describe("createSettings' Touch", () => {
+  it("has Drag hold at 50 ms and Menu hold at 400 ms, or as the profile keeps them, and keeps each change", () => {
+    const holds = ({ dragHold, menuHold }: Settings) => [dragHold.value, menuHold.value];
+    expect(holds(setup().settings)).toEqual([50, 400]);
+    expect(holds(setup({ [DRAG_HOLD_KEY]: 19, [MENU_HOLD_KEY]: 2001 }).settings)).toEqual([50, 400]);
+    expect(holds(setup({ [DRAG_HOLD_KEY]: 40.5, [MENU_HOLD_KEY]: "500" }).settings)).toEqual([50, 400]);
+
+    const { settings, kept } = setup({ [DRAG_HOLD_KEY]: 20, [MENU_HOLD_KEY]: 2000 });
+    expect(holds(settings)).toEqual([20, 2000]);
+    settings.setDragHold(1000);
+    settings.setMenuHold(200);
+    expect(holds(settings)).toEqual([1000, 200]);
+    expect(kept.settings).toEqual({ [DRAG_HOLD_KEY]: 1000, [MENU_HOLD_KEY]: 200 });
+  });
+});
+
+describe("the Touch section's fields", () => {
+  it("take Menu hold from 200 to 2000 ms", () => {
+    expect([menuHoldProblem("200"), menuHoldProblem("2000")]).toEqual([null, null]);
+    for (const text of ["199", "2001", ""]) {
+      expect([text, menuHoldProblem(text)]).toEqual([text, wholeNumberProblem(text, 200, 2000, "ms")]);
+    }
+  });
+
+  it("take Drag hold from 20 to 1000 ms, as long as Menu hold or shorter", () => {
+    expect([dragHoldProblem("20", 300), dragHoldProblem("299", 300), dragHoldProblem("300", 300)]).toEqual([null, null, null]);
+    for (const text of ["19", "1001", ""]) {
+      expect([text, dragHoldProblem(text, 2000)]).toEqual([text, wholeNumberProblem(text, 20, 1000, "ms")]);
+    }
+    expect(dragHoldProblem("301", 300)).not.toBeNull();
   });
 });
 

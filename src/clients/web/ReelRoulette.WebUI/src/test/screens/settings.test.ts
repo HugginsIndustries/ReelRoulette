@@ -51,6 +51,7 @@ import { readAmbientTuning } from "../../playback/ambient";
 import { COMPRESSION_GLIDE_SECONDS } from "../../playback/audioStage";
 import { COMPRESSION_PRESETS, compressionGainDb, readCompressionSettings, webAudioMakeupDb } from "../../playback/compression";
 import { readNormalizationSettings } from "../../playback/loudnessNormalization";
+import { DRAG_HOLD_KEY, MENU_HOLD_KEY } from "../../settings/settings";
 import { THEME_META } from "../../settings/theme";
 import { STARTING_QUEUE_LIMIT } from "../../state/playQueue";
 import { FADE_MS } from "../../ui/FieldValidation";
@@ -849,6 +850,80 @@ describe("Drop oldest files automatically", () => {
     await mount();
     await openSettings();
     expect(dropOldest().checked).toBe(true);
+  });
+});
+
+describe("Touch", () => {
+  function hold(name: "Drag hold" | "Menu hold"): HTMLInputElement {
+    return within(settingsPage()).getByRole("textbox", { name, hidden: true }) as HTMLInputElement;
+  }
+
+  /** Types `text` in `input` and leaves it, which takes it while it's valid. */
+  async function setHold(input: HTMLInputElement, text: string): Promise<void> {
+    input.focus();
+    type(input, text);
+    fireEvent.blur(input);
+    await settle();
+  }
+
+  it("starts at a 50 ms Drag hold and a 400 ms Menu hold, each with its hint, or as the profile keeps them, and Apply saves a change", async () => {
+    await mount();
+    await openSettings();
+    expect([hold("Drag hold").value, hold("Menu hold").value]).toEqual(["50", "400"]);
+    expect([hintOf(hold("Drag hold")) !== null, hintOf(hold("Menu hold")) !== null]).toEqual([true, true]);
+    await setHold(hold("Drag hold"), "120");
+    await setHold(hold("Menu hold"), "600");
+    await apply();
+    expect([keptSetting(DRAG_HOLD_KEY), keptSetting(MENU_HOLD_KEY)]).toEqual([120, 600]);
+
+    resetPage();
+    keepSetting(DRAG_HOLD_KEY, 80);
+    keepSetting(MENU_HOLD_KEY, 900);
+    await mount();
+    await openSettings();
+    expect([hold("Drag hold").value, hold("Menu hold").value]).toEqual(["80", "900"]);
+  });
+
+  it("flags values outside 20 to 1000 ms for Drag hold and 200 to 2000 ms for Menu hold while typed, and takes none of them", async () => {
+    await mount();
+    await openSettings();
+    for (const [name, text] of [
+      ["Drag hold", "19"],
+      ["Drag hold", "1001"],
+      ["Menu hold", "199"],
+      ["Menu hold", "2001"]
+    ] as const) {
+      hold(name).focus();
+      type(hold(name), text);
+      await settle();
+      expect([name, text, problemOf(hold(name)) !== null]).toEqual([name, text, true]);
+      fireEvent.blur(hold(name));
+      await settle();
+    }
+    expect([hold("Drag hold").value, hold("Menu hold").value, applyButton().disabled]).toEqual(["50", "400", true]);
+  });
+
+  it("flags Drag hold while it's more than Menu hold, taking it as long as Menu hold, and a flagged Drag hold holds Apply", async () => {
+    await mount();
+    await openSettings();
+    hold("Drag hold").focus();
+    type(hold("Drag hold"), "401");
+    await settle();
+    expect(problemOf(hold("Drag hold"))).not.toBeNull();
+    fireEvent.blur(hold("Drag hold"));
+    await settle();
+    expect([hold("Drag hold").value, problemOf(hold("Drag hold"))]).toEqual(["50", null]);
+    await setHold(hold("Drag hold"), "400");
+    expect([hold("Drag hold").value, problemOf(hold("Drag hold"))]).toEqual(["400", null]);
+
+    // Menu hold lowered under it flags Drag hold, which holds Apply, and Apply moves to it.
+    await setHold(hold("Menu hold"), "250");
+    expect([hold("Menu hold").value, problemOf(hold("Drag hold")) !== null]).toEqual(["250", true]);
+    await apply();
+    expect([document.activeElement, keptSetting(DRAG_HOLD_KEY), keptSetting(MENU_HOLD_KEY)]).toEqual([hold("Drag hold"), undefined, undefined]);
+    await setHold(hold("Drag hold"), "250");
+    await apply();
+    expect([problemOf(hold("Drag hold")), keptSetting(DRAG_HOLD_KEY), keptSetting(MENU_HOLD_KEY)]).toEqual([null, 250, 250]);
   });
 });
 

@@ -1,11 +1,11 @@
 import type { WindowPoint } from "./placement";
 
-/** How long a finger or a pen rests before the press counts as a long press. */
-export const LONG_PRESS_MS = 500;
 /** How far the press may move, in pixels, before it is a scroll or a drag rather than a long press. */
 export const LONG_PRESS_MOVE_PX = 8;
 
 export interface LongPressOptions<T> {
+  /** How long a finger or a pen rests before the press counts as a long press, in ms, read as each press starts. */
+  holdMs(): number;
   /** What a finger's or a pen's press on `target` would act on, or null where a long press does nothing. */
   pressAt(target: Element): T | null;
   /** A long press on what `pressAt` gave was held long enough, at the point where it began. */
@@ -32,7 +32,7 @@ interface Press {
 
 /**
  * A long press anywhere in `root`, from a finger or a pen; a mouse has its right-click. It counts once it has rested
- * for `LONG_PRESS_MS` without moving `LONG_PRESS_MOVE_PX`, and a second finger, as for a pinch, a scroll the browser
+ * for `holdMs` without moving `LONG_PRESS_MOVE_PX`, and a second finger, as for a pinch, a scroll the browser
  * takes over, or lifting the finger first, ends it before then. Only the first finger down starts one, so a pinch never
  * does. It hears presses in the capture phase, so nothing in the page can keep one from it.
  */
@@ -74,7 +74,7 @@ export function listenForLongPress<T>(root: Document, options: LongPressOptions<
         press = null;
         pressed = true;
         options.onLongPress(at, point);
-      }, LONG_PRESS_MS)
+      }, options.holdMs())
     };
     press = started;
   }

@@ -378,31 +378,45 @@ describe("the queue", () => {
     expect(store.queue.value[1]!.item).not.toHaveProperty("stream");
   });
 
-  it("puts Play next's entries right after the playing entry and Add to queue's at the end, playing nothing", () => {
+  it("adds entries next, right after the playing entry, at the end, or before an entry, playing nothing", () => {
     const { store } = playing(["a", "b", "c"], 1);
     const playingItem = store.current.value;
     const seen = watch(store);
+    const key = (itemId: string) => store.queue.value.find((entry) => entry.item.itemId === itemId)!.key;
 
-    store.playNext([queued("x"), queued("y")]);
-    store.addToQueue([queued("z")]);
+    store.addToQueue([queued("x"), queued("y")], "next");
+    store.addToQueue([queued("z")], "end");
+    store.addToQueue([queued("w")], { before: key("c") });
 
-    expect([queuedIds(store), store.queueIndex.value]).toEqual([["a", "b", "x", "y", "c", "z"], 1]);
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["a", "b", "x", "y", "w", "c", "z"], 1]);
     expect(store.current.value).toBe(playingItem);
     expect(seen).toEqual([
       [["a", "b", "x", "y", "c"], 1],
-      [["a", "b", "x", "y", "c", "z"], 1]
+      [["a", "b", "x", "y", "c", "z"], 1],
+      [["a", "b", "x", "y", "w", "c", "z"], 1]
     ]);
+    // Before the playing entry, they join the played ones, and the same entry stays playing.
+    store.addToQueue([queued("v")], { before: key("b") });
+    expect([queuedIds(store).slice(0, 3), store.queueIndex.value, store.current.value]).toEqual([["a", "v", "b"], 2, playingItem]);
     // An item can be queued twice, each its own entry.
-    store.addToQueue([queued("a")]);
-    expect(new Set(store.queue.value.map((entry) => entry.key)).size).toBe(7);
-    expect(store.queue.value[6]!.thumbnailVersion).toBe("v-a");
+    store.addToQueue([queued("a")], "end");
+    expect(new Set(store.queue.value.map((entry) => entry.key)).size).toBe(9);
+    expect(store.queue.value[8]!.thumbnailVersion).toBe("v-a");
+  });
+
+  it("adds entries before an entry that left the queue at its front, where entries leave", () => {
+    const { store } = playing(["a", "b", "c"], 2);
+    const gone = store.queue.value[0]!.key;
+    store.removeFromQueue([gone]);
+    store.addToQueue([queued("x")], { before: gone });
+    expect([queuedIds(store), store.queueIndex.value]).toEqual([["x", "b", "c"], 2]);
   });
 
   /** A store whose queue holds as many entries as it can, the one at `index` playing, with Drop oldest files automatically on. */
   function full(index: number) {
     const page = setup();
     page.store.setDropOldest(true);
-    page.store.addToQueue(Array.from({ length: STARTING_QUEUE_LIMIT }, (_, at) => queued(`i${at}`)));
+    page.store.addToQueue(Array.from({ length: STARTING_QUEUE_LIMIT }, (_, at) => queued(`i${at}`)), "end");
     page.store.playEntry(page.store.queue.value[index]!.key);
     return page;
   }
@@ -422,7 +436,7 @@ describe("the queue", () => {
 
     store.setDropOldest(true);
     expect(store.queueRoom.value).toBe(51);
-    store.addToQueue([queued("x")]);
+    store.addToQueue([queued("x")], "end");
     expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.queueIndex.value, store.current.value?.itemId]).toEqual([
       950,
       "i50",
@@ -435,7 +449,7 @@ describe("the queue", () => {
   it("with Drop oldest files automatically on, drops as few of the oldest played entries as files joining a full queue need, logging how many", () => {
     const { store, relayed } = full(3);
 
-    store.addToQueue([queued("x")]);
+    store.addToQueue([queued("x")], "end");
     expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.queueIndex.value, store.current.value?.itemId]).toEqual([
       STARTING_QUEUE_LIMIT,
       "i1",
@@ -443,7 +457,7 @@ describe("the queue", () => {
       2,
       "i3"
     ]);
-    store.playNext([queued("y"), queued("z")]);
+    store.addToQueue([queued("y"), queued("z")], "next");
     expect([store.queue.value.length, queuedIds(store).slice(0, 4), store.queueIndex.value]).toEqual([STARTING_QUEUE_LIMIT, ["i3", "y", "z", "i4"], 0]);
     store.stepQueue(1);
     store.playItem(item("w"), "end");
@@ -455,10 +469,21 @@ describe("the queue", () => {
     ]);
   });
 
+  it("with Drop oldest files automatically on, adds entries before an entry the room they need drops at the queue's front", () => {
+    const { store } = full(3);
+    store.addToQueue([queued("x")], { before: store.queue.value[0]!.key });
+    expect([queuedIds(store).slice(0, 2), store.queue.value.length, store.queueIndex.value, store.current.value?.itemId]).toEqual([
+      ["x", "i1"],
+      STARTING_QUEUE_LIMIT,
+      3,
+      "i3"
+    ]);
+  });
+
   it("with Drop oldest files automatically off, drops no entry, though only its callers keep the queue within its limit", () => {
     const { store, relayed } = full(3);
     store.setDropOldest(false);
-    store.addToQueue([queued("x")]);
+    store.addToQueue([queued("x")], "end");
     store.playItem(item("w"), "next");
     expect([queuedIds(store)[0], relayed.filter((line) => line.startsWith("queue="))]).toEqual(["i0", []]);
   });
@@ -466,7 +491,7 @@ describe("the queue", () => {
   it("drops nothing while the queue has room", () => {
     const { store } = playing(["a", "b", "c"], 2);
     store.setDropOldest(true);
-    store.addToQueue([queued("d")]);
+    store.addToQueue([queued("d")], "end");
     store.playItem(item("e"), "next");
     expect(queuedIds(store)).toEqual(["a", "b", "c", "e", "d"]);
   });
@@ -481,7 +506,7 @@ describe("the queue", () => {
     expect(store.removeFromQueue([key("d")])).toBe(true);
     expect([queuedIds(store), store.queueIndex.value]).toEqual([["b", "c"], 1]);
 
-    store.addToQueue([queued("e"), queued("f")]);
+    store.addToQueue([queued("e"), queued("f")], "end");
     store.moveInQueue([key("f")], 0);
     expect([queuedIds(store), store.queueIndex.value]).toEqual([["f", "b", "c", "e"], 2]);
     store.moveInQueue([key("c")], 3);
@@ -552,7 +577,7 @@ describe("the queue", () => {
 
   it("loads a list as the queue in place of every entry, not started, so a step forward plays its first entry", () => {
     const { store } = setup();
-    store.addToQueue([queued("a")]);
+    store.addToQueue([queued("a")], "end");
     store.loadQueue([queued("b"), queued("c")]);
     expect([queuedIds(store), store.queueIndex.value, store.current.value]).toEqual([["b", "c"], -1, null]);
     expect(store.stepQueue(1)).toBe(true);
@@ -597,7 +622,7 @@ describe("the queue", () => {
 
   it("takes a library read's thumbnail for every entry of its item, leaving the others", () => {
     const { store } = playing(["a", "b", "a"], 1);
-    store.takeThumbnails(new Map([["a", { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } }]]));
+    store.takePictures(new Map([["a", { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } }]]));
     expect(store.queue.value.map(({ thumbnailVersion, hasThumbnail, thumbnailSize }) => ({ thumbnailVersion, hasThumbnail, thumbnailSize }))).toEqual([
       { thumbnailVersion: "v-a2", hasThumbnail: true, thumbnailSize: { width: 640, height: 640 } },
       { thumbnailVersion: null, hasThumbnail: undefined, thumbnailSize: undefined },
@@ -610,7 +635,7 @@ describe("the queue", () => {
     const { store } = setup();
     expect([store.stepQueue(1), store.stepQueue(-1), store.current.value]).toEqual([false, false, null]);
 
-    store.addToQueue([queued("a"), queued("b")]);
+    store.addToQueue([queued("a"), queued("b")], "end");
     expect(store.queueIndex.value).toBe(-1);
     expect(store.stepQueue(-1)).toBe(false);
     expect(store.stepQueue(1)).toBe(true);
@@ -643,7 +668,7 @@ describe("the queue", () => {
 
   it("takes a title and path for every entry of the item, as new entries the queue's watchers hear", () => {
     const { store } = playing(["a", "b"]);
-    store.addToQueue([queued("a")]);
+    store.addToQueue([queued("a")], "end");
     const seen = watch(store);
 
     store.reviseQueued("a", { title: "Ay", path: "/moved/a.mp4" });

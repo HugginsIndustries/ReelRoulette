@@ -552,7 +552,7 @@ function RatingButton() {
     <>
       <button id="rating-btn" type="button" class={lit(`${OVERLAY_TOGGLE} overlay-corner-btn`, rated)} aria-label={label} title={label} ref={button} onClick={onClick}>
         <span class="material-symbol-icon">star</span>
-        <span class="rating-badge" hidden={!rated}>{rated ? String(rating) : ""}</span>
+        <span class="count-badge rating-badge" hidden={!rated}>{rated ? String(rating) : ""}</span>
       </button>
       {/* A tap that sets a rating hides the popover as it lifts, so the click a browser sends after a touch would land on
           the video under it; a touch on the stars sends no click. */}

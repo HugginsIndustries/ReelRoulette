@@ -12,7 +12,7 @@ import { createInfoTab, type InfoTab } from "../info/infoTab";
 import { createQueueFull, type QueueFull } from "../queue/queueFull";
 import { followQueueLimit } from "../queue/queueLimit";
 import { createQueueTab, type QueueTab } from "../queue/queueTab";
-import { followQueueThumbnails } from "../queue/queueThumbnails";
+import { followQueuePictures } from "../queue/queuePictures";
 import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
@@ -47,6 +47,7 @@ import { createTagSelection, type TagSelection } from "../tags/tagSelection";
 import type { RuntimeConfig } from "../types/runtimeConfig";
 import { createCopyText, type CopyText } from "../ui/copyText";
 import { createContextMenu, type ContextMenu } from "../ui/menuModel";
+import { createDropTargets, type DropTargets } from "../ui/tileDrag";
 import { createAppApi, type AppApi } from "./appApi";
 import { createAppStore, type AppStore } from "./appStore";
 import { browserStorage, createDeviceStore } from "./deviceStore";
@@ -151,6 +152,8 @@ export interface AppServices {
   notifications: Notifications;
   /** The context menu that shows at a point, one at a time, such as a library tile's. */
   contextMenu: ContextMenu;
+  /** The lists a dragged Library tile can drop into, as the Queue tab's. */
+  dropTargets: DropTargets;
   /** Copies text from a menu item and says so in a popup, as the menus' Copy items do. */
   copyText: CopyText;
   /**
@@ -371,7 +374,18 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
   const playlists = createPlaylists({ store, api, connection, player, queueFull, dialogs, notifications, panel, copyText, relay });
-  const queueTab = createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device, playlists });
+  const queueTab = createQueueTab({
+    store,
+    player,
+    queueFull,
+    dialogs,
+    panel,
+    contextMenu,
+    notifications,
+    device,
+    playlists,
+    moviePosters: library.moviePosters
+  });
   const profiles = createProfiles({
     store,
     api,
@@ -391,7 +405,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   // An item that leaves the library leaves the queue.
   connection.on("itemsRemoved", (payload) => store.dropFromQueue(payload.itemIds));
-  followQueueThumbnails({ store, api });
+  followQueuePictures({ store, api, connection });
   const infoTab = createInfoTab({
     store,
     api,
@@ -578,6 +592,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     },
     notifications,
     contextMenu,
+    dropTargets: createDropTargets(),
     copyText,
     fileLocation,
     playingMenus,

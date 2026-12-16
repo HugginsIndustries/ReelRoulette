@@ -193,7 +193,7 @@ describe("the queue across a reload", () => {
     page.reloadPlace.start();
     page.store.playItem(playingItem("a"), "end");
     page.store.playItem(playingItem("b"), "end");
-    page.store.addToQueue([{ item: playingItem("a"), thumbnailVersion: null }]);
+    page.store.addToQueue([{ item: playingItem("a"), thumbnailVersion: null }], "end");
     page.store.stepQueue(-1);
     page.setPlace({ ...PLACE, itemId: "a" });
 
@@ -212,7 +212,7 @@ describe("the queue across a reload", () => {
     page.reloadPlace.keep();
     expect(kept(storage, RELOAD_QUEUE_KEY)).toEqual({ itemIds: ["a"], index: 0, playlistId: null });
 
-    page.store.addToQueue(Array.from({ length: 100 }, (_, at) => ({ item: playingItem(`item-${at}`), thumbnailVersion: null })));
+    page.store.addToQueue(Array.from({ length: 100 }, (_, at) => ({ item: playingItem(`item-${at}`), thumbnailVersion: null })), "end");
     page.reloadPlace.keep();
 
     expect(kept(storage, RELOAD_PLACE_KEY)).toEqual({ playing: { ...PLACE, itemId: "a" }, admin: null });

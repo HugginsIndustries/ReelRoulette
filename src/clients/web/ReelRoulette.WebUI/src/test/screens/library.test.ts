@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { HttpStatusError, requestFailure } from "../../api/serverRequest";
 import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, clearQuestion, clearedText, QUEUE_FAILED } from "../../library/bulkActions";
-import { QUEUE_ACTIONS } from "../../queue/queueActions";
+import { PLAY_NEXT, ADD_TO_QUEUE } from "../../queue/queueActions";
+import { DEFAULT_MENU_HOLD_MS, DRAG_HOLD_KEY, MENU_HOLD_KEY } from "../../settings/settings";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { MIXED } from "../../info/infoModel";
 import { NO_METADATA_CHANGE_REASON } from "../../info/metadataEditor";
@@ -72,6 +73,7 @@ import {
   status,
   stubClipboard,
   stubContextMenuSize,
+  stubSafeAreaInsets,
   stubElementProperty,
   stubLayoutSize,
   stubStarLayout,
@@ -1381,6 +1383,212 @@ describe("tile patching", () => {
 
     expect(bars()).toEqual([false, true, false]);
     expect(library.queries()).toHaveLength(queries);
+  });
+});
+
+describe("dragging a tile", () => {
+  /** A mouse pressed on `element`, moved by `dx` pixels, and let go there, with the click a browser sends. */
+  async function slide(element: HTMLElement, dx: number): Promise<void> {
+    fireEvent.pointerDown(element, { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 50 + dx, clientY: 50 });
+    fireEvent.pointerUp(document, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 50 + dx, clientY: 50 });
+    fireEvent.click(element);
+    await flush();
+  }
+
+  it("plays nothing for a tile dragged by mouse and dropped on the grid, its copy gone", async () => {
+    const { server } = await mountLibrary(libraryItems(2));
+    await openLibrary();
+
+    await slide(tile("item-1")!, 60);
+
+    expect([server.sessionStarts("item-1"), document.querySelector(".tile-drag-ghost")]).toEqual([[], null]);
+  });
+
+  it("still plays a tile whose click slid less than the start distance", async () => {
+    const { server } = await mountLibrary(libraryItems(2), (fake) => fake.onSession("item-1", () => sessionAnswer(playResponse(1))));
+    await openLibrary();
+
+    await slide(tile("item-1")!, 4);
+
+    expect(server.sessionStarts("item-1")).toHaveLength(1);
+  });
+
+  it("keeps a tile's menu still being read from opening when a mouse drags the tile", async () => {
+    // A loaded tile's menu reads only the source list, the first time a menu needs it.
+    const held: Array<() => void> = [];
+    const { server } = await mountLibrary(libraryItems(2), (fake) => {
+      fake.on("GET", "/api/sources", () => new Promise<Response>((resolve) => held.push(() => resolve(json([])))));
+    });
+    await openLibrary();
+
+    rightClick(tile("item-1")!, 50, 50);
+    await flush();
+    expect([server.requests("GET", "/api/sources").length, contextMenuShown()]).toEqual([1, null]);
+    fireEvent.pointerDown(tile("item-1")!, { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: 110, clientY: 50 });
+    for (const answer of held) answer();
+    await flush();
+    expect(contextMenuShown()).toBeNull();
+    fireEvent.pointerUp(document, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 110, clientY: 50 });
+  });
+
+  describe("by touch", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Where each finger goes down. */
+    const AT = { x: 50, y: 50 };
+
+    function fingerDown(element: HTMLElement): void {
+      fireEvent.pointerDown(element, { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: AT.x, clientY: AT.y });
+    }
+
+    function fingerTo(x: number, y: number): void {
+      fireEvent.pointerMove(document, { pointerId: 1, pointerType: "touch", clientX: x, clientY: y });
+    }
+
+    function fingerUp(x: number, y: number): void {
+      fireEvent.pointerUp(document, { pointerId: 1, pointerType: "touch", button: 0, clientX: x, clientY: y });
+    }
+
+    /** A finger's move over the grid as the browser sends it to scroll: answers whether the scroll goes ahead. */
+    function scrolls(): boolean {
+      const target = gridScroll();
+      const touches = [new Touch({ identifier: 1, target, clientX: AT.x, clientY: AT.y + 20 })];
+      const event = new TouchEvent("touchmove", { bubbles: true, cancelable: true, touches, changedTouches: touches });
+      target.dispatchEvent(event);
+      return !event.defaultPrevented;
+    }
+
+    function copy(): HTMLElement | null {
+      return document.querySelector<HTMLElement>(".tile-drag-ghost");
+    }
+
+    it("lifts a tile on a finger's move after it rests for Drag hold, the grid not scrolling, and opens no menu", async () => {
+      const { server } = await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fingerDown(tile("item-1")!);
+      await vi.advanceTimersByTimeAsync(49);
+      expect([scrolls(), copy()]).toEqual([true, null]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(scrolls()).toBe(false);
+      fingerTo(AT.x, AT.y + 8);
+      expect([copy() !== null, scrolls()]).toEqual([true, false]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(contextMenuShown()).toBeNull();
+
+      fingerUp(AT.x, AT.y + 40);
+      await flush();
+      expect([copy(), scrolls(), server.sessionStarts("item-1")]).toEqual([null, true, []]);
+    });
+
+    it("plays a tile a finger taps, though it rests past Drag hold before lifting", async () => {
+      const { server } = await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fingerDown(tile("item-1")!);
+      await vi.advanceTimersByTimeAsync(100);
+      fingerUp(AT.x, AT.y);
+      fireEvent.click(tile("item-1")!, { clientX: AT.x, clientY: AT.y });
+      await flush();
+
+      expect([copy(), server.sessionStarts("item-1").length]).toEqual([null, 1]);
+    });
+
+    it("lets a finger that moves before Drag hold scroll, lifting nothing and opening no menu", async () => {
+      await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fingerDown(tile("item-1")!);
+      await vi.advanceTimersByTimeAsync(49);
+      fingerTo(AT.x, AT.y + 8);
+      await vi.advanceTimersByTimeAsync(1000);
+      fingerTo(AT.x, AT.y + 40);
+
+      expect([copy(), scrolls(), contextMenuShown()]).toEqual([null, true, null]);
+      fingerUp(AT.x, AT.y + 40);
+    });
+
+    it("opens a tile's menu after the profile's Menu hold, and with Drag hold past it, lifts the tile on a move after the menu opens, which closes", async () => {
+      keepSetting(MENU_HOLD_KEY, 800);
+      keepSetting(DRAG_HOLD_KEY, 1000);
+      await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fingerDown(tile("item-1")!);
+      await vi.advanceTimersByTimeAsync(799);
+      expect(contextMenuShown()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect([contextMenuShown() !== null, scrolls()]).toEqual([true, false]);
+      fingerTo(AT.x, AT.y + 8);
+      await flush();
+
+      expect([contextMenuShown(), copy() !== null]).toEqual([null, true]);
+      fingerUp(AT.x, AT.y + 8);
+    });
+
+    it("keeps a tile's menu from opening once a finger's drag starts before its read answers, with Drag hold as long as Menu hold", async () => {
+      keepSetting(DRAG_HOLD_KEY, DEFAULT_MENU_HOLD_MS);
+      // A loaded tile's menu reads only the source list, the first time a menu needs it.
+      const held: Array<() => void> = [];
+      const { server } = await mountLibrary(libraryItems(2), (fake) => {
+        fake.on("GET", "/api/sources", () => new Promise<Response>((resolve) => held.push(() => resolve(json([])))));
+      });
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fingerDown(tile("item-1")!);
+      await vi.advanceTimersByTimeAsync(DEFAULT_MENU_HOLD_MS);
+      await flush();
+      expect([server.requests("GET", "/api/sources").length, contextMenuShown()]).toEqual([1, null]);
+      fingerTo(AT.x, AT.y + 8);
+      for (const answer of held) answer();
+      await flush();
+
+      expect([contextMenuShown(), copy() !== null]).toEqual([null, true]);
+      fingerUp(AT.x, AT.y + 8);
+    });
+
+    it("drags nothing when a second finger joins, as a pinch's does, whether before or after Drag hold", async () => {
+      await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      for (const secondAt of [10, 60]) {
+        fingerDown(tile("item-1")!);
+        await vi.advanceTimersByTimeAsync(secondAt);
+        fireEvent.pointerDown(tile("item-2")!, { pointerId: 2, pointerType: "touch", isPrimary: false, button: 0, clientX: AT.x + 100, clientY: AT.y });
+        await vi.advanceTimersByTimeAsync(100);
+        fingerTo(AT.x - 20, AT.y);
+        fireEvent.pointerMove(document, { pointerId: 2, pointerType: "touch", clientX: AT.x + 120, clientY: AT.y });
+
+        expect(copy()).toBeNull();
+        fireEvent.pointerUp(document, { pointerId: 2, pointerType: "touch", button: 0, clientX: AT.x + 120, clientY: AT.y });
+        fingerUp(AT.x - 20, AT.y);
+        await flush();
+      }
+    });
+
+    it("drags nothing for a second finger, which pinches", async () => {
+      await mountLibrary(libraryItems(2));
+      await openLibrary();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      fireEvent.pointerDown(tile("item-2")!, { pointerId: 2, pointerType: "touch", isPrimary: false, button: 0, clientX: AT.x, clientY: AT.y });
+      await vi.advanceTimersByTimeAsync(1000);
+      fireEvent.pointerMove(document, { pointerId: 2, pointerType: "touch", clientX: AT.x, clientY: AT.y + 40 });
+
+      expect([copy(), scrolls()]).toEqual([null, true]);
+      fireEvent.pointerUp(document, { pointerId: 2, pointerType: "touch", button: 0, clientX: AT.x, clientY: AT.y + 40 });
+    });
   });
 });
 
@@ -3647,7 +3855,7 @@ describe("queueing from the Library", () => {
       await click(menuItemIn(contextMenuShown()!, label));
     }
     expect([video().src, server.sessionStarts("item-2"), server.sessionStarts("item-3")]).toEqual([mediaUrl(1), [], []]);
-    expect(popupsShown()).toContain(QUEUE_ACTIONS.find((action) => action.where === "next")!.done(countText(1, "file")));
+    expect(popupsShown()).toContain(PLAY_NEXT.done(countText(1, "file")));
     expect(server.requests("POST", "/api/library/items")).toEqual([]);
 
     await click(document.getElementById("next-btn")!);
@@ -3667,7 +3875,7 @@ describe("queueing from the Library", () => {
     expect(server.requests("POST", "/api/library/items").map((call) => call.body)).toEqual([
       { itemIds: ["item-3", "item-1"], sortMode: "Name", sortDescending: false }
     ]);
-    expect(popupsShown()).toContain(QUEUE_ACTIONS.find((action) => action.where === "end")!.done(countText(2, "file")));
+    expect(popupsShown()).toContain(ADD_TO_QUEUE.done(countText(2, "file")));
     expect(server.requests("POST", "/api/playback/sessions")).toEqual([]);
 
     await click(document.getElementById("play-btn")!);
@@ -3700,6 +3908,20 @@ describe("a tile's menu", () => {
   function ringed(itemId: string): boolean {
     return tile(itemId)!.classList.contains(MENU_RING_CLASS);
   }
+
+  it("keeps clear of the screen's safe-area insets, as a camera cutout at the side and a home indicator at the bottom", async () => {
+    useStylesheet();
+    stubContextMenuSize(MENU_WIDTH, MENU_HEIGHT);
+    stubSafeAreaInsets({ left: 47, bottom: 21 });
+    await mountLibrary(libraryItems(3));
+    await openLibrary();
+
+    // Below the point it would fit the window, but not above the home indicator, so it opens above the point.
+    const y = window.innerHeight - MENU_HEIGHT - 20;
+    rightClick(tile("item-1")!, 10, y);
+    await flush();
+    expect(contextMenuPlace(MENU_WIDTH, MENU_HEIGHT)).toEqual({ left: 47 + 8, top: y - MENU_HEIGHT });
+  });
 
   it("opens at a mouse's right-click in place of the browser's menu, in the fullscreen stage, with the tile ringed and the items that apply to it", async () => {
     useStylesheet();

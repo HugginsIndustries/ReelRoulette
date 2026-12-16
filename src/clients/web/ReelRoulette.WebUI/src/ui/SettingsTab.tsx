@@ -13,8 +13,10 @@ import { queueHoldsText } from "../queue/queueFull";
 import {
   advanceAfterProblem,
   boostLimitProblem,
+  dragHoldProblem,
   hideAfterProblem,
   manualTargetProblem,
+  menuHoldProblem,
   numberProblem,
   SEEK_STEPS,
   wholeNumberProblem,
@@ -198,6 +200,9 @@ export function SettingsTab() {
           </Section>
           <Section id="settings-panel" title="Panel">
             <PanelSettings />
+          </Section>
+          <Section id="settings-touch" title="Touch">
+            <TouchSettings />
           </Section>
         </ProfileContents>
         {arriving ? null : (
@@ -781,6 +786,48 @@ function PanelSettings() {
   const { settings } = useApp();
   return (
     <Choices id="settings-auto-pause" label="Auto-Pause" choices={AUTO_PAUSE_CHOICES} value={settings.autoPauseMode.value} onChange={settings.setAutoPauseMode} />
+  );
+}
+
+/**
+ * Drag hold and Menu hold, whole numbers of ms taken as a setting's field takes them, which a finger's or a pen's next
+ * press follows. Drag hold is flagged while it's more than Menu hold, as `dragHoldProblem` says, which holds Apply.
+ */
+function TouchSettings() {
+  const { settings } = useApp();
+  return (
+    <>
+      <div class="setting">
+        <label class="setting-label" for="settings-drag-hold">Drag hold</label>
+        <div class="filter-row">
+          <SettingField
+            id="settings-drag-hold"
+            named="Drag hold"
+            inputMode="numeric"
+            inUse={() => String(settings.dragHold.peek())}
+            problemOf={(text) => dragHoldProblem(text, settings.menuHold.value)}
+            take={(text) => settings.setDragHold(Number(text.trim()))}
+          />
+          <span>ms</span>
+        </div>
+        <p class="setting-hint">How long a finger rests on a Library tile before moving it drags the tile, rather than scrolling. Up to Menu hold.</p>
+      </div>
+      <div class="setting">
+        <label class="setting-label" for="settings-menu-hold">Menu hold</label>
+        <div class="filter-row">
+          <SettingField
+            id="settings-menu-hold"
+            named="Menu hold"
+            inputMode="numeric"
+            inUse={() => String(settings.menuHold.peek())}
+            problemOf={menuHoldProblem}
+            take={(text) => settings.setMenuHold(Number(text.trim()))}
+          />
+          <span>ms</span>
+        </div>
+        <p class="setting-hint">How long a finger presses before a menu opens.</p>
+      </div>
+    </>
   );
 }
 

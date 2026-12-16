@@ -259,13 +259,15 @@ reel.example.com {
 - Each refresh then fetches the movies that are new, renamed to another id or edition, or fetched more than six months ago. A movie gets its title and release date, and tags in **Genre**, **Director**, **Collection**, and **Edition**, categories ReelRoulette adds if you don't have them.
 - TMDB's values replace a movie's title, release date, and tags in those four categories at each fetch, so change them on TMDB rather than in ReelRoulette. The movie's other tags stay as they are.
 - **Fetch from TMDB** in a tile's menu, the selection's menu, or the player's menu fetches a movie at once, such as after you correct its id.
-- Each fetch also brings the movie's poster, which its tile in the **Library** shows in place of a frame of the video. Turn off **Show movie posters** in the Settings tab's Appearance to show the frames instead. A movie TMDB has no poster for shows its frame either way.
+- Each fetch also brings the movie's poster, which its tile in the **Library** and its row in the **Queue** show in place of a frame of the video. Turn off **Show movie posters** in the Settings tab's Appearance to show the frames instead. A movie TMDB has no poster for shows its frame either way.
 - When TMDB can't be reached or refuses the token, the refresh says so in its summary, and the next refresh tries again.
 
 ### Browsing the library
 
 - The **Library** tab shows your library as a grid of thumbnails, with how many are shown out of the total.
 - Tap a tile to play it.
+- Drag a tile into the **Queue** tab's list to add it to the queue where you drop it, without playing it. On a touch screen, rest your finger on the tile for a moment before you drag; a quick swipe still scrolls. Drag a selected tile to add every selected file, in the order the Library shows them.
+  - When the Queue tab isn't showing, hold the tile over its icon for half a second to show it, then drop the tile in its list, or drop the tile on the icon to add it at the end of the queue.
 - **Search…** finds files whose title, name, or folder contains the text.
 - The sort menu orders the grid by **Name**, **Last played**, **Play count**, **Duration**, **Date added**, **Date created**, **Rating**, or **Release date**, and the button beside it turns the order around.
 - Hold Ctrl and scroll, or pinch with two fingers, to make the thumbnails bigger or smaller.
@@ -370,6 +372,7 @@ reel.example.com {
   - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, movie posters on tiles, and seconds in times.
   - **Notifications:** whether popups show, for what, where, and for how long.
   - **Panel:** Auto-Pause.
+  - **Touch:** Drag hold, how long a finger rests on a Library tile before dragging it, and Menu hold, how long a long-press takes to open a menu.
   - **Keyboard shortcuts:** the list of shortcuts.
   - **Diagnostics:** versions and connection details, to copy when reporting a problem.
   - **Developer:** Don't record plays in this profile, which leaves play counts and where videos were left as they were, and Show layout measurements.

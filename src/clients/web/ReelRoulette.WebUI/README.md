@@ -53,6 +53,18 @@ The app and the API share one origin, so the browser sends the pairing cookie wi
     - `postsInFlight` counts the POSTs sent through `AppApi`, leaving out the `last.log` lines, so every write holds a reload, as do reads that send a body.
     - Anything that goes around `AppApi` joins `reloadLoses` itself, as the import upload's `XMLHttpRequest` does through `transfer.busy`.
 
+## Drags
+
+- Every drag goes through one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, the reordered rows, and Library tiles.
+  - It starts a drag past 5 px, after a hold, once armed by a hold or `arm` and moved 8 px, as a finger drags a Library tile, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends.
+  - The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
+- A Library tile's drag (`src/ui/tileDrag.ts`) finds the Queue list under the pointer through the drop targets the Queue tab registers (`dropTargets`, as menu surfaces are registered), so neither tab imports the other.
+  - Its pointer is captured by the stage, which never hides, while a panel's pages hide under it.
+  - A finger's press is armed by the Touch section's Drag hold, or by the tile's menu opening (`TileDrag.arm`), and the grid cancels its own `touchmove` while one is armed or dragging (`holdsTouch`), as the scroll would otherwise take the finger. The lifting move is the same 8 px that ends a long press, so a press either opens the menu or lifts.
+  - It finds the Queue tab's icon as the tab drag finds its rows (`tabIconAt` in `src/ui/panelDrag.ts`), and the Library shows the Queue tab for a tile held there through the panel host, as a tap on the icon does.
+- The Queue list takes a tile through `Reorder.tsx`'s drag from outside, which opens a gap from the rows' heights on each move and render, so rows joining mid-drag take their places, and as rows leave its front, it scrolls by as far as a rendered row that stayed moved, however the browser's own scroll anchoring moved it.
+  - It answers where the tile joins as the key of the entry after the gap, or the end, never an index, since the queue can change before the files join.
+
 ## Web Workflows
 
 From this directory:

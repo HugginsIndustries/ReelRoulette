@@ -86,6 +86,8 @@ export interface LibraryGridOptions {
    * settled at, and the gap at that height, for Show layout measurements.
    */
   onZoom?: (zoom: GridZoomFigures, settled: boolean) => void;
+  /** Whether a finger's moves now drag a tile rather than scroll the grid, as `dragTiles` says. */
+  holdsTouch?: () => boolean;
 }
 
 type BrowseContent = Parameters<LibraryGridController["setBrowseContent"]>[0];
@@ -423,8 +425,10 @@ export function createLibraryGridController(
     zoom.touchStart(event.touches);
   }
 
+  // A pinch's moves, and a finger's that drag a tile, cancel the scroll.
   function onTouchMove(event: TouchEvent): void {
-    if (zoom.touchMove(event.touches)) {
+    const zooming = zoom.touchMove(event.touches);
+    if (zooming || options?.holdsTouch?.()) {
       event.preventDefault();
     }
   }

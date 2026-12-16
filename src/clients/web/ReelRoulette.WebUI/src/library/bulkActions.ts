@@ -5,12 +5,12 @@ import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { Player } from "../playback/player";
-import { queueActionItems, type QueueAction } from "../queue/queueActions";
+import { queueActionItems } from "../queue/queueActions";
 import type { QueueFull } from "../queue/queueFull";
 import { ratingText } from "../rating/rating";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
-import { queuedFromLibrary } from "../state/playQueue";
+import { queuedFromLibrary, type QueuePlace } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import type { MenuGroups, MenuItem } from "../ui/menuModel";
@@ -248,11 +248,12 @@ export interface BulkActions {
   deleteFilesItem(target: BulkTarget): MenuItem;
   setFlag(action: BulkFlagAction, target: BulkTarget): Promise<void>;
   /**
-   * Play next or Add to queue: puts `item`, the one item a menu read, or else the items `target` names, read in the
-   * Library's sort, where `action` says, playing nothing, and pops up how many it queued. A read that fails shows in the
-   * notice.
+   * Play next, Add to queue, and a tile's drop in the queue: puts `item`, the one item a menu read or a tile loaded, or
+   * else the items `target` names, read in the Library's sort, in the queue at `place`, playing nothing, unless the queue
+   * filled while they were read, and pops up how many it queued in `done`'s words, unless null, as for a drop, whose rows
+   * show where they landed. A read that fails shows in the notice.
    */
-  queue(action: QueueAction, target: BulkTarget, item: LibraryProjectionItem | null): Promise<void>;
+  queue(place: QueuePlace, target: BulkTarget, item: LibraryProjectionItem | null, done: ((files: string) => string) | null): Promise<void>;
   /**
    * Fetch from TMDB: pops up that it's fetching the `movieCount` movies, or the items when that isn't known, fetches the
    * movies among the items, whatever their fetch state, and pops up how many it fetched, or shows what failed or stopped
@@ -279,7 +280,7 @@ export interface BulkActions {
 }
 
 export interface BulkActionsOptions {
-  store: Pick<AppStore, "identity" | "current" | "playNext" | "addToQueue" | "queueRoom">;
+  store: Pick<AppStore, "identity" | "current" | "addToQueue" | "queueRoom">;
   api: Pick<AppApi, "postJson">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
@@ -353,7 +354,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       const info: InfoTarget | null = target.kind === "selection" ? { kind: "selection" } : item ? { kind: "item", item } : null;
       return [
         // Counted from the ids alone, so a selection too big for the queue reads nothing.
-        queueActionItems(targetIds(target).length, store.queueRoom.peek(), (action) => void actions.queue(action, target, item)),
+        queueActionItems(targetIds(target).length, store.queueRoom.peek(), (action) => void actions.queue(action.place, target, item, action.done)),
         BULK_FLAG_ACTIONS.filter((action) => !summary || action.applies(summary)).map((action) => ({
           label: action.label,
           icon: action.icon,
@@ -411,7 +412,7 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
       }
     },
 
-    async queue(action, target, item) {
+    async queue(place, target, item, done) {
       // One item's menu read it whole, from its loaded tile when it had one, so it needs no other read.
       const items =
         item && target.kind === "item"
@@ -424,12 +425,10 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
         return;
       }
       const entries = items.map(queuedFromLibrary);
-      if (action.where === "next") {
-        store.playNext(entries);
-      } else {
-        store.addToQueue(entries);
+      store.addToQueue(entries, place);
+      if (done) {
+        popup(done(countText(entries.length, "file")));
       }
-      popup(action.done(countText(entries.length, "file")));
     },
 
     async fetchFromTmdb(target, movieCount) {

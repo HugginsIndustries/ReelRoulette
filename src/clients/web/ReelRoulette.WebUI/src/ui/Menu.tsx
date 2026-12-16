@@ -2,7 +2,7 @@ import { createPortal, Fragment, type RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { useApp } from "./appContext";
 import { MENU_CHECKED_CLASS, MENU_TARGET_CLASS, type ContextMenuView, type MenuGroups, type MenuItem } from "./menuModel";
-import { placeAtPoint } from "./placement";
+import { placeAtPoint, windowRoom } from "./placement";
 
 export interface MenuProps {
   id?: string;
@@ -123,11 +123,7 @@ export function ContextMenuHost() {
     if (!view || !element) {
       return;
     }
-    const { left, top } = placeAtPoint(
-      view.point,
-      { width: element.offsetWidth, height: element.offsetHeight },
-      { width: window.innerWidth, height: window.innerHeight }
-    );
+    const { left, top } = placeAtPoint(view.point, { width: element.offsetWidth, height: element.offsetHeight }, windowRoom());
     element.style.left = `${Math.round(left)}px`;
     element.style.top = `${Math.round(top)}px`;
   }, [view]);

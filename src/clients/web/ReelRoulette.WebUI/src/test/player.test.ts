@@ -3767,7 +3767,7 @@ describe("the queue", () => {
   it("plays an entry queued from the library as a step does, resuming it, and takes its session's item as the playing item and its entry's", async () => {
     const page = setup();
     page.play(VIDEO);
-    page.store.addToQueue([{ item: playbackItemOf({ ...SECOND_VIDEO, title: "Old title" }), thumbnailVersion: "v-other" }]);
+    page.store.addToQueue([{ item: playbackItemOf({ ...SECOND_VIDEO, title: "Old title" }), thumbnailVersion: "v-other" }], "end");
     const answered = { ...SECOND_VIDEO, title: "Sunset", integratedLoudness: -20, isFavorite: true, resumePosition: LEFT };
     page.sessions.set("item-other", () => sessionAnswer(answered));
 
@@ -3787,7 +3787,7 @@ describe("the queue", () => {
   it("picks once past its last entry, the pick joining its end", async () => {
     const page = setup();
     page.play(VIDEO);
-    page.store.addToQueue([queuedItem(SECOND_VIDEO)]);
+    page.store.addToQueue([queuedItem(SECOND_VIDEO)], "end");
     page.answerRandom(PHOTO);
 
     page.player.next();
@@ -4850,7 +4850,7 @@ describe("without a library", () => {
   it("Next, Previous, and a tapped entry show the notice, start no session, and move nothing", async () => {
     const page = setup();
     page.play(VIDEO);
-    page.store.addToQueue([queuedItem(SECOND_VIDEO)]);
+    page.store.addToQueue([queuedItem(SECOND_VIDEO)], "end");
     page.store.libraryState.value = "missing";
 
     page.player.next();

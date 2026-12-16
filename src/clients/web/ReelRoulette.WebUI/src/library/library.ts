@@ -24,7 +24,7 @@ import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { thumbnailOf } from "../state/playQueue";
+import { picturesOf } from "../state/playQueue";
 import { followChanges, readBoolean, type ProfileValues } from "../state/profileValues";
 import { playRefusalNotice, profileHeldText } from "../state/lastingStates";
 import type { ServerConnection } from "../state/serverConnection";
@@ -159,8 +159,11 @@ export interface Library {
   attach(): void;
   /** The tab's view went away, so the tab counts as closed from then on. */
   detach(): void;
-  /** Creates the grid in `host`, the body element while the grid shows. Returns a function that destroys it. */
-  attachGrid(host: HTMLElement): () => void;
+  /**
+   * Creates the grid in `host`, the body element while the grid shows, whose scroll gives way to a finger while
+   * `holdsTouch` says it drags a tile. Returns a function that destroys it.
+   */
+  attachGrid(host: HTMLElement, holdsTouch: () => boolean): () => void;
   /**
    * The tab shows, its page already shown, and loads the first page when there is none. While the server runs
    * without a library, the body shows why, in place of the grid, and before the server is ready the first page waits
@@ -210,6 +213,10 @@ export interface Library {
    * leaves the grid, the tab hides, or a selection it acts on ends.
    */
   openTileMenu(itemId: string, point: WindowPoint): Promise<void>;
+  /** What a tile's menu or drag acts on: the selection while the tile is selected, and otherwise the tile alone. */
+  tileTarget(itemId: string): BulkTarget;
+  /** A tile's drag lifted: a tile's menu that is open closes, and one still being read doesn't open. */
+  dropTileMenu(): void;
   /** An item's tile as the grid has loaded it, or null while it isn't loaded. */
   loadedItem(itemId: string): LibraryProjectionItem | null;
   /**
@@ -681,7 +688,7 @@ export function createLibrary(options: LibraryOptions): Library {
       // The file goes where Play behavior says: right after the playing entry, or at the queue's end. No entry is dropped,
       // but the oldest played ones Drop oldest files automatically drops in a full queue.
       const loaded = loadedItem(itemId);
-      store.playItem(item, store.playBehavior.peek() === "insert" ? "next" : "end", loaded ? thumbnailOf(loaded) : undefined);
+      store.playItem(item, store.playBehavior.peek() === "insert" ? "next" : "end", loaded ? picturesOf(loaded) : undefined);
       panel.closeIfOverlay();
       trace("info", "library-play-success");
       // A library play resumes where the video was left, and a file that can't play shows its message rather than being
@@ -882,8 +889,12 @@ export function createLibrary(options: LibraryOptions): Library {
     return tileMenu?.target.kind === "item" ? tileMenu.itemId : null;
   }
 
+  function tileTarget(itemId: string): BulkTarget {
+    return selection.active.peek() && selection.has(itemId) ? { kind: "selection" } : { kind: "item", itemId };
+  }
+
   async function openTileMenu(itemId: string, point: WindowPoint): Promise<void> {
-    const target: BulkTarget = selection.active.peek() && selection.has(itemId) ? { kind: "selection" } : { kind: "item", itemId };
+    const target = tileTarget(itemId);
     const groups = await menuGroupsFor("tile", target);
     if (!groups) {
       return;
@@ -1089,9 +1100,10 @@ export function createLibrary(options: LibraryOptions): Library {
       attached = false;
     },
 
-    attachGrid(host) {
+    attachGrid(host, holdsTouch) {
       const created = createGrid(host, {
         onCoverage,
+        holdsTouch,
         rowHeight,
         showPosters: moviePosters.peek(),
         onRowHeightChange(height) {
@@ -1199,6 +1211,17 @@ export function createLibrary(options: LibraryOptions): Library {
     selectAll,
     toggleSelectionMenu,
     openTileMenu,
+    tileTarget,
+
+    dropTileMenu() {
+      if (menuRead?.menu === "tile") {
+        dropMenuRead();
+      }
+      if (tileMenu) {
+        contextMenu.close();
+      }
+    },
+
     loadedItem,
     readMenuItem,
     readMovieSourceIds

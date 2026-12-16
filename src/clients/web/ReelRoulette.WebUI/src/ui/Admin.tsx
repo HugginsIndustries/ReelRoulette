@@ -343,7 +343,9 @@ function useCardLayout(
     const onPointerDown = (start: PointerEvent) => {
       const target = start.target as Element | null;
       const card = target?.closest<HTMLElement>(".card");
-      if (!layout.editing.peek() || start.button !== 0 || !card || card.parentElement !== area || drag || working) return;
+      // A second finger pinches, so it lifts nothing, as it ends the first finger's hold.
+      const pinching = start.pointerType !== "mouse" && !start.isPrimary;
+      if (!layout.editing.peek() || start.button !== 0 || pinching || !card || card.parentElement !== area || drag || working) return;
       const key = card.id.replace(/^admin-card-/, "");
       if (target!.closest(".resize-handle")) resize(start, key);
       else move(start, key, card);

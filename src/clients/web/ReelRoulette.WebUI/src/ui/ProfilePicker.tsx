@@ -3,7 +3,7 @@ import { profilesInPickerOrder, type Profile } from "../profiles/profileModel";
 import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
 import { inContextMenu, useMenuSurface } from "./Menu";
-import { placeUnder } from "./placement";
+import { placeUnder, windowRoom } from "./placement";
 import { ProfileCircle } from "./ProfileCircle";
 
 /** The header's profile button, while it shows, by id. */
@@ -55,7 +55,7 @@ export function ProfilePicker() {
     const element = list.current;
     if (!anchor || !element) return;
     const width = element.offsetWidth || Math.min(320, window.innerWidth - 16);
-    const { left, top, maxHeight } = placeUnder(anchor, width, { width: window.innerWidth, height: window.innerHeight }, "right");
+    const { left, top, maxHeight } = placeUnder(anchor, width, windowRoom(), "right");
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
     element.style.maxHeight = `${maxHeight}px`;

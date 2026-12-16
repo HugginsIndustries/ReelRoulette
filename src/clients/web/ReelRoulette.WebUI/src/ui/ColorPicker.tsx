@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HEX_COLOR_PROBLEM, hexToHsv, hsvFollowing, hsvToHex, PROFILE_COLORS, readColor, type Hsv } from "../profiles/profileColors";
 import { isFlagged } from "../validation/fieldValidation";
 import { ValidatedField } from "./FieldValidation";
-import { keepInside, WINDOW_MARGIN } from "./placement";
+import { keepInside, windowRoom, WINDOW_MARGIN } from "./placement";
 
 export interface ColorPickerProps {
   open: boolean;
@@ -102,12 +102,13 @@ export function ColorPicker(props: ColorPickerProps) {
       const button = anchor.current;
       if (!element || !button) return;
       const box = button.getBoundingClientRect();
+      const room = windowRoom();
       const below = box.bottom + ANCHOR_GAP;
       const top =
-        below + element.offsetHeight + WINDOW_MARGIN <= window.innerHeight
+        below + element.offsetHeight + WINDOW_MARGIN <= room.bottom
           ? below
-          : Math.max(WINDOW_MARGIN, box.top - element.offsetHeight - ANCHOR_GAP);
-      element.style.left = `${Math.round(keepInside(box.left, element.offsetWidth, window.innerWidth))}px`;
+          : Math.max(room.top + WINDOW_MARGIN, box.top - element.offsetHeight - ANCHOR_GAP);
+      element.style.left = `${Math.round(keepInside(box.left, element.offsetWidth, room.left, room.right))}px`;
       element.style.top = `${Math.round(top)}px`;
     };
     place();

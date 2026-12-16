@@ -34,6 +34,17 @@ function measureRows(stage: Element): Row[] {
   });
 }
 
+/** The tab icon under `pointer` on a tab row that shows, with its tab, or null. */
+export function tabIconAt(stage: Element, pointer: DragPointer): { tab: PanelTab; element: HTMLElement } | null {
+  for (const row of measureRows(stage)) {
+    const list = row.list.getBoundingClientRect();
+    if (pointer.y < list.top || pointer.y > list.bottom) continue;
+    const item = row.items.find(({ tab, span }) => tab !== null && pointer.x >= span.start && pointer.x <= span.end);
+    if (item?.tab) return { tab: item.tab, element: item.element };
+  }
+  return null;
+}
+
 function over(row: Row, pointer: DragPointer): boolean {
   const list = row.list.getBoundingClientRect();
   return pointer.x >= row.box.left && pointer.x <= row.box.right && pointer.y >= list.top - ROW_REACH && pointer.y <= list.bottom + ROW_REACH;
@@ -161,7 +172,7 @@ export function dragTab(start: PointerEvent, tab: PanelTab, button: HTMLElement,
       }
       ghost = button.cloneNode(true) as HTMLElement;
       ghost.removeAttribute("id");
-      ghost.className = "tab panel-tab panel-tab-ghost";
+      ghost.className = "tab panel-tab drag-ghost";
       Object.assign(ghost.style, { width: `${box.width}px`, height: `${box.height}px` });
       stage.appendChild(ghost);
       button.classList.add("is-drag-source");

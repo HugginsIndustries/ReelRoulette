@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlaybackItem } from "../state/appStore";
 import { centeredScrollTop, openingScrollTop, queueRows } from "../queue/queueTab";
-import type { QueueEntry, ThumbnailSize } from "../state/playQueue";
+import type { QueueEntry, PictureSize } from "../state/playQueue";
 import { rowOffsets } from "../ui/virtualList";
 
 function entries(count: number): QueueEntry[] {
@@ -12,7 +12,7 @@ function entries(count: number): QueueEntry[] {
   }));
 }
 
-const states = (index: number, playing: boolean) => queueRows(entries(4), index, playing).map((row) => row.state);
+const states = (index: number, playing: boolean) => queueRows(entries(4), index, playing, false).map((row) => row.state);
 
 describe("the Queue tab's rows", () => {
   it("mark the entries before the playing one played, and those after it still to play", () => {
@@ -22,6 +22,29 @@ describe("the Queue tab's rows", () => {
   it("with nothing playing, mark the entry last played played too, or every entry still to play before any has played", () => {
     expect(states(1, false)).toEqual(["played", "played", "upcoming", "upcoming"]);
     expect(states(-1, false)).toEqual(["upcoming", "upcoming", "upcoming", "upcoming"]);
+  });
+
+  it("show a movie's poster in place of its thumbnail while Show movie posters is on, as tall as the poster's shape makes them", () => {
+    const widescreen = { ...entries(1)[0]!, thumbnailVersion: "t1", thumbnailSize: { width: 1920, height: 1080 } };
+    const shown = (entry: QueueEntry, showPosters: boolean) => {
+      const [row] = queueRows([entry], -1, false, showPosters);
+      return [row!.posterVersion, row!.pictureHeight, row!.height];
+    };
+    const movie = { ...widescreen, poster: { version: "p1", width: 500, height: 750 } };
+    const unsized = { ...widescreen, poster: { version: "p2", width: 0, height: 0 } };
+    expect({
+      on: shown(movie, true),
+      off: shown(movie, false),
+      noPoster: shown({ ...widescreen, poster: null }, true),
+      unread: shown(widescreen, true),
+      posterWithoutSize: shown(unsized, true)
+    }).toEqual({
+      on: ["p1", 96, 112],
+      off: [null, 40, 56],
+      noPoster: [null, 40, 56],
+      unread: [null, 40, 56],
+      posterWithoutSize: ["p2", 40, 56]
+    });
   });
 
   it("open with the row before the playing one at the list's top, or the first row at the top", () => {
@@ -37,10 +60,10 @@ describe("the Queue tab's rows", () => {
     ]);
   });
 
-  it("are as tall as their thumbnails, each 72 px wide and as tall as its picture's shape makes it, from 40 px to 96 px", () => {
-    const sized = (size: ThumbnailSize | undefined) => {
-      const [row] = queueRows([{ ...entries(1)[0]!, ...(size ? { thumbnailSize: size } : {}) }], -1, false);
-      return [row!.thumbnailHeight, row!.height];
+  it("are as tall as their pictures, each 72 px wide and as tall as its picture's shape makes it, from 40 px to 96 px", () => {
+    const sized = (size: PictureSize | undefined) => {
+      const [row] = queueRows([{ ...entries(1)[0]!, ...(size ? { thumbnailSize: size } : {}) }], -1, false, false);
+      return [row!.pictureHeight, row!.height];
     };
     expect({
       portrait: sized({ width: 1080, height: 1920 }),

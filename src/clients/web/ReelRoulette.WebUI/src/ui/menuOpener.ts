@@ -20,12 +20,13 @@ export function takesText(target: EventTarget | null): boolean {
 /**
  * Opens the context menus of `contextMenu`'s surfaces, in place of the browser's own menu, which shows only in text
  * fields. A mouse's right-click anywhere on a surface opens its menu at the pointer, and a right-click where no menu
- * exists opens nothing. A long press with a finger or a pen opens it where the press began, except on what
+ * exists opens nothing. A long press with a finger or a pen, held for `menuHoldMs`, opens it where the press began, except on what
  * `LONG_PRESS_SKIPS` leaves alone, and the click it ends with is used up before anything hears it, so it never also
  * presses, plays, or picks what it lands on, such as the menu's first item under the finger.
  */
-export function listenForMenus(contextMenu: ContextMenu, root: Document = document): () => void {
+export function listenForMenus(contextMenu: ContextMenu, menuHoldMs: () => number, root: Document = document): () => void {
   const press = listenForLongPress<(point: WindowPoint) => void>(root, {
+    holdMs: menuHoldMs,
     pressAt(target) {
       const hit = contextMenu.surfaceAt(target);
       if (!hit) {

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { fireEvent } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LONG_PRESS_MS } from "../ui/longPress";
 import { createContextMenu, type ContextMenu } from "../ui/menuModel";
 import { listenForMenus } from "../ui/menuOpener";
+
+/** The menu hold these tests open menus after. */
+const MENU_HOLD = 300;
 
 let contextMenu: ContextMenu;
 let stop: () => void;
@@ -31,7 +33,7 @@ function fingerDown(target: Element, x = 10, y = 10): void {
  */
 function longPress(target: Element, x = 10, y = 10): boolean {
   fingerDown(target, x, y);
-  vi.advanceTimersByTime(LONG_PRESS_MS);
+  vi.advanceTimersByTime(MENU_HOLD);
   fireEvent.pointerUp(target, { pointerType: "touch", pointerId: 1, button: 0, clientX: x, clientY: y });
   return clickHeard(target);
 }
@@ -85,7 +87,7 @@ beforeEach(() => {
     <textarea id="area"></textarea>`;
   opened = [];
   contextMenu = createContextMenu();
-  stop = listenForMenus(contextMenu);
+  stop = listenForMenus(contextMenu, () => MENU_HOLD);
 });
 
 afterEach(() => {

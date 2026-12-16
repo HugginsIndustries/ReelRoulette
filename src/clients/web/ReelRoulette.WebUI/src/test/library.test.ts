@@ -321,7 +321,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
       if (service.body.peek().kind !== "grid") {
         throw new Error("The body is not showing the grid.");
       }
-      service.attachGrid({} as HTMLElement);
+      service.attachGrid({} as HTMLElement, () => false);
       return grids[grids.length - 1]!;
     }
   };
@@ -578,7 +578,7 @@ describe("library window", () => {
     t.emit("serverReady");
     await settle();
     t.showTab();
-    const destroy = t.library.attachGrid({} as HTMLElement);
+    const destroy = t.library.attachGrid({} as HTMLElement, () => false);
     destroy();
     expect(t.grids[0]!.destroyed).toBe(true);
 
@@ -666,7 +666,7 @@ describe("zoom figures", () => {
     t.emit("serverReady");
     await settle();
     t.showTab();
-    const destroy = t.library.attachGrid({} as HTMLElement);
+    const destroy = t.library.attachGrid({} as HTMLElement, () => false);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     t.grids[0]!.zoom({ rowHeight: 194, gap: 3 }, true);
 
@@ -906,7 +906,7 @@ describe("play", () => {
     const t = setup();
     t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
     t.showTab();
-    t.store.addToQueue(fullQueue());
+    t.store.addToQueue(fullQueue(), "end");
 
     await t.library.clickTile("item-1", PLAIN);
 
@@ -1775,7 +1775,7 @@ describe("menus", () => {
   it("disables Play next and Add to queue for more files than the queue has room for, saying how many fit, and reads none of a selection's items", async () => {
     const t = await shown();
     const queueing = (reason: string | null) => QUEUE_ACTIONS.map((action) => (reason ? `${action.label} (${reason})` : action.label));
-    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1));
+    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1), "end");
 
     await t.library.openTileMenu("item-3", POINT);
     expect(tileMenuItems(t)!.slice(1, 3)).toEqual(queueing(null));
@@ -1785,7 +1785,7 @@ describe("menus", () => {
     await t.library.toggleSelectionMenu();
     expect(selectionMenuItems(t).slice(0, 2)).toEqual(queueing(roomReason(2, 1)));
 
-    t.store.addToQueue(fullQueue(1));
+    t.store.addToQueue(fullQueue(1), "end");
     await t.library.toggleSelectionMenu();
     await t.library.toggleSelectionMenu();
     expect(selectionMenuItems(t).slice(0, 2)).toEqual(queueing(QUEUE_FULL));
@@ -1804,7 +1804,7 @@ describe("menus", () => {
     t.library.selectionMenuGroups.peek().flat().find((item) => item.label === "Add to queue")!.onPick({} as HTMLElement);
     await settle();
 
-    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1));
+    t.store.addToQueue(fullQueue(STARTING_QUEUE_LIMIT - 1), "end");
     answer();
     await settle();
 
@@ -1967,9 +1967,9 @@ describe("menus", () => {
       item.onPick({} as HTMLElement);
     }
 
-    const done = (where: "next" | "end", count: number) => ({
+    const done = (place: "next" | "end", count: number) => ({
       kind: "actions",
-      text: QUEUE_ACTIONS.find((action) => action.where === where)!.done(countText(count, "file")),
+      text: QUEUE_ACTIONS.find((action) => action.place === place)!.done(countText(count, "file")),
       key: ITEMS_POPUP_KEY
     });
 

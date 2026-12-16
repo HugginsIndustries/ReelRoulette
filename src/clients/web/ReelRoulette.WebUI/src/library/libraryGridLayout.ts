@@ -80,11 +80,11 @@ export function projectionMediaTypeToGridMediaType(mediaType: LibraryMediaType):
 }
 
 /**
- * The poster an item's tile shows in place of its thumbnail: a movie's, while Show movie posters is on, or null, so a
- * movie without a poster shows its thumbnail either way.
+ * The poster an item's Library tile, or its queue entry's row, shows in place of its thumbnail: a movie's, while Show
+ * movie posters is on, or null, so a movie without a poster shows its thumbnail either way.
  */
-export function shownPoster(item: LibraryProjectionItem, showPosters: boolean): MoviePoster | null {
-  return showPosters ? item.poster : null;
+export function shownPoster(item: { readonly poster?: MoviePoster | null }, showPosters: boolean): MoviePoster | null {
+  return showPosters ? (item.poster ?? null) : null;
 }
 
 /** The shape of the item's tile: its poster's while it shows one, and its thumbnail's otherwise. */

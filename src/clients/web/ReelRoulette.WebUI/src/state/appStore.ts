@@ -35,6 +35,7 @@ import {
   insertEntries,
   keepingIndexEntry,
   moveEntries,
+  placeIndex,
   playbackItemOf,
   playingItemOf,
   queueRoom,
@@ -42,10 +43,11 @@ import {
   STARTING_QUEUE_LIMIT,
   stepTarget,
   withRoom,
-  withThumbnail,
-  type EntryThumbnail,
+  withPictures,
+  type EntryPictures,
   type QueuedItem,
   type QueueEntry,
+  type QueuePlace,
   type QueueState
 } from "./playQueue";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "./profileValues";
@@ -432,10 +434,10 @@ export interface AppStore {
    * Makes `item` the playing item, in a new entry: with "next", right after the playing entry, or with nothing playing,
    * the entry last played, as Insert puts a Random pick or a file played from the library; with "end", at the queue's
    * end, as Jump puts them and as a pick at the end goes. Only the oldest played entries are dropped, to make room in a
-   * full queue while Drop oldest files automatically is on; a caller checks `queueRoom` first. `thumbnail` is what a
-   * library read said of its thumbnail, when one did.
+   * full queue while Drop oldest files automatically is on; a caller checks `queueRoom` first. `pictures` is what a
+   * library read said of its pictures, when one did.
    */
-  playItem(item: PlayingItem, place: "next" | "end", thumbnail?: EntryThumbnail): void;
+  playItem(item: PlayingItem, place: "next" | "end", pictures?: EntryPictures): void;
   /**
    * Makes the entry a step reaches the playing item, before its session starts: the entry before or after the playing
    * one, or with nothing playing, the entry after the one last played forward, or that entry again back. Returns false
@@ -453,12 +455,11 @@ export interface AppStore {
    */
   stopPlaying(forgetPlace: boolean): void;
   /**
-   * Puts `items` right after the playing entry, or with nothing playing, the entry last played, without playing them,
-   * making room as `playItem` does.
+   * Puts `items` in the queue at `place`, without playing them, making room as `playItem` does first: next, right after
+   * the playing entry, or with nothing playing, the entry last played; at the end; or before an entry, as `placeIndex`
+   * says.
    */
-  playNext(items: readonly QueuedItem[]): void;
-  /** Puts `items` at the queue's end, without playing them, making room as `playItem` does. */
-  addToQueue(items: readonly QueuedItem[]): void;
+  addToQueue(items: readonly QueuedItem[], place: QueuePlace): void;
   /** Takes out the entries with `keys`, but not the playing one, as `removeEntries` says. Returns whether it took any. */
   removeFromQueue(keys: readonly number[]): boolean;
   /** Moves the entries with `keys` together, in their queue order, to `to`, as `moveEntries` says. */
@@ -488,8 +489,8 @@ export interface AppStore {
    * nothing, while nothing plays or `items` don't hold the playing item.
    */
   replaceAroundPlaying(items: readonly QueuedItem[]): boolean;
-  /** Takes what a library read said of each item's thumbnail, by item id, for every entry of the item. */
-  takeThumbnails(thumbnails: ReadonlyMap<string, EntryThumbnail>): void;
+  /** Takes what a library read said of each item's pictures, by item id, for every entry of the item. */
+  takePictures(pictures: ReadonlyMap<string, EntryPictures>): void;
   /**
    * Takes `title`, or null for none, as the title of every entry of the item with `itemId`, and `path`, when given, as
    * its path, as `PlayingDetails` takes them for the playing item.
@@ -933,11 +934,11 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       options.device.write(AUTOPLAY_KEY, on);
     },
 
-    playItem(item, place, thumbnail = { thumbnailVersion: null }) {
+    playItem(item, place, pictures = { thumbnailVersion: null }) {
       batch(() => {
         const queue = makingRoom(leavePlaying(), 1);
         const at = place === "next" ? queue.index + 1 : queue.entries.length;
-        const entry: QueueEntry = { key: nextQueueKey++, item: playbackItemOf(item), ...thumbnail };
+        const entry: QueueEntry = { key: nextQueueKey++, item: playbackItemOf(item), ...pictures };
         queueState.value = { ...insertEntries(queue, at, [entry]), index: at };
         store.current.value = item;
       });
@@ -976,14 +977,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       });
     },
 
-    playNext(items) {
+    addToQueue(items, place) {
       const queue = makingRoom(queueState.peek(), items.length);
-      queueState.value = insertEntries(queue, queue.index + 1, keyed(items));
-    },
-
-    addToQueue(items) {
-      const queue = makingRoom(queueState.peek(), items.length);
-      queueState.value = insertEntries(queue, queue.entries.length, keyed(items));
+      queueState.value = insertEntries(queue, placeIndex(queue, place), keyed(items));
     },
 
     removeFromQueue(keys) {
@@ -1036,16 +1032,16 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       return true;
     },
 
-    takeThumbnails(thumbnails) {
+    takePictures(pictures) {
       const queue = queueState.peek();
       let changed = false;
       const entries = queue.entries.map((entry) => {
-        const thumbnail = thumbnails.get(entry.item.itemId);
-        if (!thumbnail) {
+        const itemPictures = pictures.get(entry.item.itemId);
+        if (!itemPictures) {
           return entry;
         }
         changed = true;
-        return withThumbnail(entry, thumbnail);
+        return withPictures(entry, itemPictures);
       });
       if (changed) {
         queueState.value = { ...queue, entries };

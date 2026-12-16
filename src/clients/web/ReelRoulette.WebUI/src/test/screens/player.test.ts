@@ -7,6 +7,7 @@ import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
 import { SEEK_INDICATOR_MS } from "../../playback/seekIndicator";
 import type { AppStore } from "../../state/appStore";
 import { RELOAD_PLACE_KEY } from "../../state/reloadPlace";
+import { DEFAULT_MENU_HOLD_MS } from "../../settings/settings";
 import { FILE_NOT_IN_LIBRARY, LIBRARY_EMPTY } from "../serverReasons";
 import {
   API_BASE_URL,
@@ -4529,7 +4530,7 @@ describe("the player's menu", () => {
     expect(controlsShown()).toBe(true);
 
     fingerDown(video(), 300, 140);
-    await vi.advanceTimersByTimeAsync(499);
+    await vi.advanceTimersByTimeAsync(DEFAULT_MENU_HOLD_MS - 1);
     expect(contextMenuShown()).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
     await flush();

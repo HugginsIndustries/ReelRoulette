@@ -16,7 +16,7 @@ import {
   PLAYLISTS_LOAD_FAILED,
   replaceQueueQuestion
 } from "../../playlists/playlistWords";
-import { QUEUE_ACTIONS } from "../../queue/queueActions";
+import { ADD_TO_QUEUE } from "../../queue/queueActions";
 import { clearQueueQuestion, QUEUE_ROW_MIN_HEIGHT } from "../../queue/queueTab";
 import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { playlistChangesPopup } from "../../playlists/playlists";
@@ -164,7 +164,7 @@ function queued(services: AppServices): string[] {
 
 /** Adds the items `indexes` to the queue's end. */
 async function addItems(services: AppServices, ...indexes: number[]): Promise<void> {
-  services.store.addToQueue(indexes.map((index) => ({ item: item(index), thumbnailVersion: null })));
+  services.store.addToQueue(indexes.map((index) => ({ item: item(index), thumbnailVersion: null })), "end");
   await flush();
 }
 
@@ -222,7 +222,7 @@ async function answer(message: string, label: string): Promise<void> {
   await settle();
 }
 
-const addedToQueue = (count: number) => QUEUE_ACTIONS.find((action) => action.where === "end")!.done(countText(count, "file"));
+const addedToQueue = (count: number) => ADD_TO_QUEUE.done(countText(count, "file"));
 
 describe("the Queue tab's heading", () => {
   it("reads Unsaved with no playlist loaded, names the playlist played, and stars it once the queue changes, on both subtabs", async () => {
@@ -235,7 +235,7 @@ describe("the Queue tab's heading", () => {
     await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2", "item-1"]));
     expect(heading()).toBe("Playlist: Road");
 
-    services.store.addToQueue([{ item: item(4), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(4), thumbnailVersion: null }], "end");
     await flush();
     expect(heading()).toBe("Playlist: Road*");
     await click(subtab("Queue"));
@@ -262,7 +262,7 @@ describe("the Queue tab's heading", () => {
     await showPlaylists();
     await click(rowButton("Road", "Play"));
     await waitFor(() => expect(heading()).toBe("Playlist: Road"));
-    first.services.store.addToQueue([{ item: item(4), thumbnailVersion: null }]);
+    first.services.store.addToQueue([{ item: item(4), thumbnailVersion: null }], "end");
     first.services.reloadPlace.keep();
 
     resetPageKeepingSession();
@@ -437,7 +437,7 @@ describe("the Playlists subtab", () => {
     expect(byId("queue-add-playlist-btn").disabled).toBe(true);
     expect(byId("queue-add-playlist-btn").title).toBe(QUEUE_EMPTY);
 
-    services.store.addToQueue([2, 5].map((index) => ({ item: item(index), thumbnailVersion: null })));
+    services.store.addToQueue([2, 5].map((index) => ({ item: item(index), thumbnailVersion: null })), "end");
     await waitFor(() => expect(services.store.shownFilterPresets.peek()).toHaveLength(1));
     services.store.pickHeaderPreset("preset-favorites");
     await flush();
@@ -531,7 +531,7 @@ describe("the Playlists subtab", () => {
     await choosePlaylist("trip");
     expect(byId("queue-update-playlist-btn").title).toBe(holdsQueueReason("Trip"));
 
-    services.store.addToQueue([{ item: item(4), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(4), thumbnailVersion: null }], "end");
     await flush();
     await choosePlaylist("road");
     await click(byId("queue-update-playlist-btn"));

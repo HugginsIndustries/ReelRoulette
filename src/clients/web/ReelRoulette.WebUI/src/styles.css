@@ -1312,8 +1312,9 @@ html.theme-light .ambient canvas {
   white-space: pre;
   font-variant-numeric: tabular-nums;
 }
-/* Its padding holds the safe-area insets, which only the stylesheet can read. */
-.dev-safe-probe {
+/* Its padding holds the safe-area insets, which only the stylesheet can read, for script to read: the layout
+   measurements', and the page's own for boxes placed by script (`ui/safeArea.ts`). */
+.safe-area-probe {
   position: fixed;
   top: 0;
   left: 0;
@@ -1379,12 +1380,9 @@ html.theme-light .ambient canvas {
 /* Notifications: the player's bell, the list of recent messages under it, and the popups beside the player. The bell is
    orange while its list is open, and while it has unread messages, as its badge is. */
 .notify-btn.is-open, .notify-btn.has-unread { color: var(--huggins-orange); }
-/* The bell's badge, which the player's rating star shares. It overlays its button, so it never moves an icon. Its ring
-   ends 2 px inside the button's right edge, since Chrome on Android clips a ring that reaches the edge. */
-.notify-badge, .rating-badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
+/* A count badge, as the bell's, the player's rating star's, and a dragged Library tile's copy's: an orange pill with the
+   count, ringed in the page's color. Each place only positions it. */
+.count-badge {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -1397,6 +1395,13 @@ html.theme-light .ambient canvas {
   text-align: center;
   box-shadow: 0 0 0 2px var(--page-bg);
   pointer-events: none;
+}
+/* The bell's and the rating star's badges overlay their buttons, so they never move an icon. The ring ends 2 px inside
+   the button's right edge, since Chrome on Android clips a ring that reaches the edge. */
+.notify-badge, .rating-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
 }
 /* The list sits inside the fullscreen stage, so it shows in fullscreen and pseudo-fullscreen, and the page places it
    under the bell. */
@@ -1960,16 +1965,16 @@ body.sorting * {
   text-align: left;
   cursor: pointer;
 }
-.queue-thumb {
+.queue-picture {
   flex: 0 0 auto;
   width: 72px;
   border-radius: 4px;
   overflow: hidden;
   background: var(--surface-raised);
 }
-.queue-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; -webkit-user-drag: none; }
+.queue-picture img { width: 100%; height: 100%; object-fit: contain; display: block; -webkit-user-drag: none; }
 .queue-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue-row.is-played .queue-thumb,
+.queue-row.is-played .queue-picture,
 .queue-row.is-played .queue-name { opacity: 0.5; }
 .queue-row.is-playing .queue-name { color: var(--huggins-orange); font-weight: 700; }
 .queue-row.is-dragging { z-index: 5; background: var(--surface-raised); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
@@ -2522,15 +2527,21 @@ html.theme-light .panel {
 .panel-tab-divider[hidden] {
   display: none;
 }
-/* A dragged tab: its place in the row stays empty while a copy of its icon follows the pointer, above every panel,
-   lifted once it leaves its row, and the icons it passes slide aside, unless the system asks for reduced motion. */
+/* A dragged tab: its place in the row stays empty while a copy of its icon follows the pointer, lifted once it leaves
+   its row, and the icons it passes slide aside, unless the system asks for reduced motion. */
 .panel-tab.is-drag-source {
   visibility: hidden;
+}
+/* The Queue tab's icon under a dragged Library tile, outlined as where something dragged lands is (`.drop-spot`). */
+.panel-tab.is-drop-target {
+  outline: 2px dashed var(--huggins-orange);
+  outline-offset: -2px;
 }
 .panel-tablist.slides > * {
   transition: transform 0.15s ease;
 }
-.panel-tab-ghost {
+/* A dragged copy, of a tab icon or a Library tile, follows the pointer above every panel, lifted with a shadow. */
+.drag-ghost {
   position: fixed;
   z-index: 1300;
   margin: 0;
@@ -2538,14 +2549,52 @@ html.theme-light .panel {
   background: var(--surface);
   transition: box-shadow 0.15s, transform 0.15s;
 }
-.panel-tab-ghost.is-lifted {
+.drag-ghost.is-lifted {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   transform: scale(1.08);
 }
 @media (prefers-reduced-motion: reduce) {
-  .panel-tab-ghost {
+  .drag-ghost {
     transition: none;
   }
+}
+/* A dragged Library tile's copy: its picture as wide as a queue row's thumbnail, at the tile's shape, with the count of
+   files it carries at its top right. */
+.tile-drag-ghost {
+  width: 72px;
+  border-radius: 4px;
+}
+.tile-drag-picture {
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-raised);
+}
+.tile-drag-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+/* While the queue lacks room for what a tile carries, the copy says why under its picture, in a tooltip's colors, outside
+   the copy's box, so the copy's background and shadow stay the picture's. */
+.tile-drag-reason {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: 200px;
+  margin-top: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 12px;
+}
+.tile-drag-count {
+  position: absolute;
+  top: -8px;
+  right: -8px;
 }
 .panel-page {
   flex: 1;

@@ -8,7 +8,7 @@ import {
   type FieldReveal,
   type SettingFieldOptions
 } from "../validation/fieldValidation";
-import { keepInside, WINDOW_MARGIN } from "./placement";
+import { keepInside, windowRoom, WINDOW_MARGIN } from "./placement";
 import { prefersReducedMotion } from "./reducedMotion";
 
 // The field validation pattern: a field that holds a value that is not valid shows a red icon, whose tooltip says what
@@ -98,7 +98,7 @@ function iconInView(icon: HTMLElement, box: DOMRect): boolean {
 }
 
 /**
- * Places a shown tooltip above its icon, or below it when there is no room, kept inside the window, with its arrow
+ * Places a shown tooltip above its icon, or below it when there is no room, kept inside the window's room, with its arrow
  * on the icon. It is fixed, so a scrolling dialog body doesn't clip it. It hides while the icon is out of view.
  */
 function placeTip(icon: HTMLElement | null, tip: HTMLElement | null): void {
@@ -112,9 +112,10 @@ function placeTip(icon: HTMLElement | null, tip: HTMLElement | null): void {
   }
   tip.dataset.place = "above";
   const tipBox = tip.getBoundingClientRect();
-  const above = iconBox.top - tipBox.height - TIP_GAP >= WINDOW_MARGIN;
+  const room = windowRoom();
+  const above = iconBox.top - tipBox.height - TIP_GAP >= room.top + WINDOW_MARGIN;
   const top = above ? iconBox.top - tipBox.height - TIP_GAP : iconBox.bottom + TIP_GAP;
-  const left = keepInside(iconBox.right + 6 - tipBox.width, tipBox.width, window.innerWidth);
+  const left = keepInside(iconBox.right + 6 - tipBox.width, tipBox.width, room.left, room.right);
   tip.dataset.place = above ? "above" : "below";
   tip.style.top = `${Math.round(top)}px`;
   tip.style.left = `${Math.round(left)}px`;

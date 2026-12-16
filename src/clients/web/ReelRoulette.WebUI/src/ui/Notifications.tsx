@@ -6,7 +6,7 @@ import { useApp } from "./appContext";
 import { useLightDismiss } from "./LightDismiss";
 import { inContextMenu, useMenuSurface } from "./Menu";
 import type { MenuGroups } from "./menuModel";
-import { placeUnder } from "./placement";
+import { placeUnder, windowRoom } from "./placement";
 
 /** How far a swipe on a touch screen has to go, to either side, to close a popup. */
 const SWIPE_CLOSE_PX = 64;
@@ -43,7 +43,7 @@ export function NotifyButton() {
   return (
     <button id="notify-btn" type="button" class={[BELL_CLASS, open ? "is-open" : null, unread > 0 ? "has-unread" : null].filter(Boolean).join(" ")} aria-label={label} title={label} onClick={onClick}>
       <span class="material-symbol-icon">notifications</span>
-      <span class="notify-badge" hidden={unread === 0}>{unread > 9 ? "9+" : String(unread)}</span>
+      <span class="count-badge notify-badge" hidden={unread === 0}>{unread > 9 ? "9+" : String(unread)}</span>
     </button>
   );
 }
@@ -232,7 +232,7 @@ export function NotificationList() {
     if (!anchor || !element) return;
     const width = element.offsetWidth || Math.min(380, window.innerWidth - 16);
     const edge = anchor.left < window.innerWidth / 2 ? "left" : "right";
-    const { left, top, maxHeight } = placeUnder(anchor, width, { width: window.innerWidth, height: window.innerHeight }, edge);
+    const { left, top, maxHeight } = placeUnder(anchor, width, windowRoom(), edge);
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
     element.style.maxHeight = `${maxHeight}px`;

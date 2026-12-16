@@ -5,7 +5,7 @@ import { ratingText } from "../rating/rating";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
-import { ItemThumbnail } from "./ItemThumbnail";
+import { ItemPicture } from "./ItemPicture";
 import { useMenuSurface } from "./Menu";
 
 /**
@@ -89,7 +89,7 @@ function ReviewFileCard({ file, group, index, name }: { file: DuplicateFile; gro
   return (
     <div class={`review-file menu-surface${state}`} ref={card} data-item-id={file.itemId}>
       <div class="review-art">
-        <ItemThumbnail itemId={file.itemId} />
+        <ItemPicture itemId={file.itemId} />
       </div>
       <div class="review-meta">
         <span class="review-name">{fileName}</span>

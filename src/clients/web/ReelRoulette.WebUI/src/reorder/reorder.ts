@@ -1,7 +1,8 @@
 /**
- * Reordering a list by dragging its items along one axis: the tag editor's categories and the filter dialog's presets
- * by their rows' drag handles, down the list, and the side panels' tabs along their rows. Items are counted among the
- * items that can move.
+ * Reordering a list by dragging its items along one axis: down a list by its rows' drag handles, the tag editor's
+ * categories, the Filter, Randomization, and Settings tabs' presets, the Playlists subtab's rows, and the Queue tab's
+ * rows, which a Library tile also drops between; and along a row, the side panels' tabs. Edit Layout's cards scroll the
+ * page near its edges as these lists do. Items are counted among the items that can move.
  */
 
 /** How far the pointer moves on a handle before a drag starts, in pixels, so a tap on the handle changes nothing. */
@@ -101,11 +102,11 @@ export function itemShifts(boxes: readonly Span[], from: number, to: number): nu
 
 /**
  * Where an item dragged in from another list lands among `boxes`, that list's items as laid out: before the first item
- * whose midpoint is past `center`, where the dragged item's center is.
+ * whose midpoint is past `center`, where the dragged item's center is. The midpoints only grow, so a search finds the
+ * place, however long the list.
  */
 export function insertIndex(boxes: readonly Span[], center: number): number {
-  const index = boxes.findIndex((box) => center < midpoint(box));
-  return index < 0 ? boxes.length : index;
+  return firstPast(boxes, 0, boxes.length, (box) => center < midpoint(box));
 }
 
 /** How far each item slides to open `room` for an item dragged in from another list to land at `to`: each one from `to` on. */

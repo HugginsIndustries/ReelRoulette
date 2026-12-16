@@ -4,9 +4,10 @@ import {
   EMPTY_QUEUE,
   keepingIndexEntry,
   moveEntries,
+  placeIndex,
   queuedFromLibrary,
   queueRoom,
-  thumbnailOf,
+  picturesOf,
   withRoom,
   type QueueEntry,
   type QueueState
@@ -30,7 +31,10 @@ describe("queuedFromLibrary", () => {
         hasThumbnail: true,
         thumbnailVersion: "v9",
         thumbnailWidth: 1080,
-        thumbnailHeight: 1920
+        thumbnailHeight: 1920,
+        posterVersion: "p9",
+        posterWidth: 500,
+        posterHeight: 750
       })
     );
 
@@ -51,23 +55,26 @@ describe("queuedFromLibrary", () => {
       },
       thumbnailVersion: "v9",
       hasThumbnail: true,
-      thumbnailSize: { width: 1080, height: 1920 }
+      thumbnailSize: { width: 1080, height: 1920 },
+      poster: { version: "p9", width: 500, height: 750 }
     });
     expect(queuedFromLibrary(projectionItemOf(testItemResponse({ id: "item-8" }))).item).not.toHaveProperty("title");
   });
 });
 
-describe("thumbnailOf", () => {
-  it("keeps a thumbnail's size only for an item that has one and whose size the catalog holds", () => {
-    const read = (fields: Parameters<typeof testItemResponse>[0]) => thumbnailOf(projectionItemOf(testItemResponse(fields)));
+describe("picturesOf", () => {
+  it("keeps a thumbnail's size only for an item that has one and whose size the catalog holds, and a movie's poster or none", () => {
+    const read = (fields: Parameters<typeof testItemResponse>[0]) => picturesOf(projectionItemOf(testItemResponse(fields)));
     expect([
       read({ hasThumbnail: true, thumbnailVersion: "v1", thumbnailWidth: 640, thumbnailHeight: 360 }),
       read({ hasThumbnail: true, thumbnailVersion: "v2" }),
-      read({ hasThumbnail: false, thumbnailWidth: 640, thumbnailHeight: 360 })
+      read({ hasThumbnail: false, thumbnailWidth: 640, thumbnailHeight: 360 }),
+      read({ hasThumbnail: true, thumbnailVersion: "v3", posterVersion: "p3", posterWidth: 500, posterHeight: 750 })
     ]).toEqual([
-      { thumbnailVersion: "v1", hasThumbnail: true, thumbnailSize: { width: 640, height: 360 } },
-      { thumbnailVersion: "v2", hasThumbnail: true },
-      { thumbnailVersion: null, hasThumbnail: false }
+      { thumbnailVersion: "v1", hasThumbnail: true, poster: null, thumbnailSize: { width: 640, height: 360 } },
+      { thumbnailVersion: "v2", hasThumbnail: true, poster: null },
+      { thumbnailVersion: null, hasThumbnail: false, poster: null },
+      { thumbnailVersion: "v3", hasThumbnail: true, poster: { version: "p3", width: 500, height: 750 } }
     ]);
   });
 });
@@ -92,6 +99,23 @@ describe("moveEntries", () => {
     expect(move(queue(["a", "b", "c", "d", "e"], 2), [3, 0], 2)).toEqual([["b", "c", "a", "d", "e"], 1]);
     expect(move(queue(["a", "b", "c", "d", "e"], 2), [4, 1], 0)).toEqual([["b", "e", "a", "c", "d"], 3]);
     expect(move(queue(["a", "b", "c", "d", "e"], 1), [1, 2], 9)).toEqual([["a", "d", "e", "b", "c"], 3]);
+  });
+});
+
+describe("placeIndex", () => {
+  const queue = (keys: number[], index: number): QueueState => ({
+    entries: keys.map((key) => ({ key, item: { itemId: `item-${key}` } }) as unknown as QueueEntry),
+    index
+  });
+
+  it("puts next right after the index, so at the front of a queue that hasn't started, and the end after the last entry", () => {
+    expect([placeIndex(queue([4, 5, 6], 1), "next"), placeIndex(queue([4, 5, 6], -1), "next"), placeIndex(queue([4, 5, 6], 1), "end")]).toEqual([2, 0, 3]);
+    expect([placeIndex(EMPTY_QUEUE, "next"), placeIndex(EMPTY_QUEUE, "end")]).toEqual([0, 0]);
+  });
+
+  it("puts a place before an entry at that entry's index, and before an entry no longer queued at the front, where entries leave", () => {
+    expect([placeIndex(queue([4, 5, 6], 1), { before: 4 }), placeIndex(queue([4, 5, 6], 1), { before: 6 })]).toEqual([0, 2]);
+    expect(placeIndex(queue([4, 5, 6], 1), { before: 3 })).toBe(0);
   });
 });
 

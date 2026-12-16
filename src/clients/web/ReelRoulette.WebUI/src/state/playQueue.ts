@@ -1,9 +1,9 @@
-import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
+import type { LibraryProjectionItem, MoviePoster } from "../library/libraryProjectionModel";
 import type { PlaybackItem, PlayingItem } from "./appStore";
 
 /**
  * One place in the queue: its item, as its latest session's answer, the random pick that found it, or the library read
- * that queued it gave it, and its thumbnail as a library read gave it, when one did. The key, unique within the page,
+ * that queued it gave it, and its pictures as a library read gave them, when one did. The key, unique within the page,
  * tells two entries of one item apart.
  */
 export interface QueueEntry {
@@ -14,11 +14,16 @@ export interface QueueEntry {
   /** Whether the item has a thumbnail, when a library read said, so its row asks for none it hasn't. */
   readonly hasThumbnail?: boolean;
   /** The thumbnail's size in pixels, when a library read gave one, so its row takes its height before it loads. */
-  readonly thumbnailSize?: ThumbnailSize;
+  readonly thumbnailSize?: PictureSize;
+  /**
+   * A movie's poster, which its row shows in place of its thumbnail while Show movie posters is on, or null, when a
+   * library read said.
+   */
+  readonly poster?: MoviePoster | null;
 }
 
-/** A thumbnail's width and height in pixels. */
-export interface ThumbnailSize {
+/** A picture's width and height in pixels. */
+export interface PictureSize {
   readonly width: number;
   readonly height: number;
 }
@@ -26,23 +31,27 @@ export interface ThumbnailSize {
 /** An item to queue, before it has a key. */
 export type QueuedItem = Omit<QueueEntry, "key">;
 
-/** What an entry knows of its item's thumbnail. */
-export type EntryThumbnail = Pick<QueueEntry, "thumbnailVersion" | "hasThumbnail" | "thumbnailSize">;
+/** What an entry knows of its item's pictures: its thumbnail, and a movie's poster. */
+export type EntryPictures = Pick<QueueEntry, "thumbnailVersion" | "hasThumbnail" | "thumbnailSize" | "poster">;
 
-/** What the Library read of an item's thumbnail, as its entry keeps it: its size only while it has one with a size. */
-export function thumbnailOf(item: LibraryProjectionItem): EntryThumbnail {
+/**
+ * What the Library read of an item's pictures, as its entry keeps them: its thumbnail, with its size only while it has
+ * one with a size, and a movie's poster, or null.
+ */
+export function picturesOf(item: LibraryProjectionItem): EntryPictures {
   const { thumbnailWidth: width, thumbnailHeight: height } = item;
   return {
     thumbnailVersion: item.thumbnailVersion,
     hasThumbnail: item.hasThumbnail,
-    ...(item.hasThumbnail && width && height ? { thumbnailSize: { width, height } } : {})
+    ...(item.hasThumbnail && width && height ? { thumbnailSize: { width, height } } : {}),
+    poster: item.poster
   };
 }
 
-/** The entry with `thumbnail` in place of what it knew of its thumbnail. */
-export function withThumbnail(entry: QueueEntry, thumbnail: EntryThumbnail): QueueEntry {
-  const { thumbnailVersion: _version, hasThumbnail: _has, thumbnailSize: _size, ...rest } = entry;
-  return { ...rest, ...thumbnail };
+/** The entry with `pictures` in place of what it knew of its pictures. */
+export function withPictures(entry: QueueEntry, pictures: EntryPictures): QueueEntry {
+  const { thumbnailVersion: _version, hasThumbnail: _has, thumbnailSize: _size, poster: _poster, ...rest } = entry;
+  return { ...rest, ...pictures };
 }
 
 /**
@@ -95,7 +104,7 @@ export function queuedFromLibrary(item: LibraryProjectionItem): QueuedItem {
       rating: item.rating,
       resumePosition: item.resumePosition
     },
-    ...thumbnailOf(item)
+    ...picturesOf(item)
   };
 }
 
@@ -113,6 +122,20 @@ export function playingItemOf(entry: QueueEntry): PlayingItem {
 /** The entry with `key`'s place, or -1 when the queue has none. */
 export function entryIndex(queue: QueueState, key: number): number {
   return queue.entries.findIndex((entry) => entry.key === key);
+}
+
+/** Where entries join the queue: next, right after the index; at the end; or before the entry with a key. */
+export type QueuePlace = "next" | "end" | { readonly before: number };
+
+/**
+ * The index entries joining at `place` go in at: next, right after the index, so at the front of a queue that hasn't
+ * started; after the last entry; or at the entry `before` names, or at the front once it has left, as the oldest entries
+ * leave first, so a place kept while the queue changes still lands where it was.
+ */
+export function placeIndex(queue: QueueState, place: QueuePlace): number {
+  if (place === "next") return queue.index + 1;
+  if (place === "end") return queue.entries.length;
+  return Math.max(0, entryIndex(queue, place.before));
 }
 
 /** `entries` put in at `at`, the index moving with the entry it marks when they go in before it. */

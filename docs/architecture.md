@@ -87,10 +87,10 @@ flowchart LR
   - The panel host (`src/panel/panelHost.ts`) applies the layout to two panel frames, each holding one side's tab pages. A frame's side is its CSS order on the stage, so merging, splitting, and swapping sides show and hide frames and pages without moving a page, and a tab's page renders in the other frame only when the tab moves to the other side.
   - The host shows a page before its tab's `enter` and hides it with its `leave`, so a tab measures itself shown, and two tabs run at once while two panels show; no tab can refuse to hide, so showing and closing are synchronous.
   - Dragging tab icons and panel grips (`src/ui/panelDrag.ts`) measures the rows once as a drag starts, slides icons by transforms, and changes the layout only on the drop, through the host.
-- WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, and the reordered rows. It starts a drag past 5 px, after a hold, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends. The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
+- WebUI drags share one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, the reordered rows, and Library tiles, which drop into the Queue list; the [WebUI README](../src/clients/web/ReelRoulette.WebUI/README.md#drags) has how each starts, and how a tile finds the list and the list answers where it joins.
 - WebUI queue (`src/state/playQueue.ts`): the store's one list of entries, played and to play, with the playing entry's index, which a reload keeps and Stop forgets; the [WebUI README](../src/clients/web/ReelRoulette.WebUI/README.md#playback-state-and-reloads) has its entries and index, which the WebUI alone keeps, and its limit, Admin's Max queue size.
 - WebUI Queue tab (`src/queue/queueTab.ts`, `src/ui/QueueTab.tsx`): its list renders only the rows near its viewport (`src/ui/virtualList.ts`), since a queue grows with every play, each placed after the heights of the rows before it and found by a search over those places.
-  - A row's height follows its thumbnail's shape, from the size its entry carries, so rows lay out before their pictures load (`src/queue/queueThumbnails.ts` reads the size of an entry that joins without one).
+  - A row's height follows its picture's shape, a thumbnail's or a movie's poster's, from the sizes its entry carries, so rows lay out before their pictures load (`src/queue/queuePictures.ts` reads them for an entry that joins without them).
   - Its drag reorders by index from those heights (`Reorder.tsx`'s `rowHeights`), so rows out of view still count, and a selected row's drag gathers the other selected rows into it (`Reorder.tsx`'s `group`), so the list leaves them out and the drop moves them as one block.
   - Its rows are selected by entry key, not item id, since an item can be queued twice, through the selection model the Library and Tags tabs share (`src/selection/selection.ts`).
 - WebUI playlists (`src/playlists/playlists.ts`): the server keeps them and answers each as the active profile shows it, so the WebUI keeps only the loaded playlist's id, beside the queue, and reads the list again, coalesced, on the events that can change what the profile shows. The Queue tab's Playlists subtab shares the preset tabs' parts (`src/ui/SavedSection.tsx`, `src/saved/`).
@@ -341,7 +341,7 @@ Control-plane endpoints under `/control/*` provide:
 - `docs/dev-setup.md`: development setup, every script and command, local workflow, verification, and release details.
 - `docs/domain-inventory.md`: ownership-first implementation map.
 - `src/core/ReelRoulette.Core/Playback/README.md`: playback decisions, keyframe indexes, and remux and transcode streams.
-- `src/clients/web/ReelRoulette.WebUI/README.md`: the WebUI's runtime config, its workflows, and its playback state and reloads.
+- `src/clients/web/ReelRoulette.WebUI/README.md`: the WebUI's runtime config, its workflows, its playback state and reloads, and its drags.
 - `CONTEXT.md`: concise capability and repository context.
 - `MILESTONES.md`: planning, scope tracking, and acceptance evidence.
 - `docs/history.md`: what landed on main, by date, with the decisions made and the numbers worth keeping.

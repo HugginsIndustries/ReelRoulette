@@ -39,7 +39,7 @@ describe("the playing item's details", () => {
   it("follow a title change for the playing item and every queued entry of the item, each a new entry the queue's watchers hear", () => {
     const { store, details, changed } = setup();
     store.playItem(item("a"), "end");
-    store.addToQueue([{ item: playbackItemOf(item("b")), thumbnailVersion: null }, { item: playbackItemOf(item("a")), thumbnailVersion: null }]);
+    store.addToQueue([{ item: playbackItemOf(item("b")), thumbnailVersion: null }, { item: playbackItemOf(item("a")), thumbnailVersion: null }], "end");
     const before = store.queue.value;
 
     changed("a", "Ay");

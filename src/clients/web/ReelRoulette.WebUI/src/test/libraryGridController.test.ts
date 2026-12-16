@@ -882,6 +882,23 @@ describe("grid zoom", () => {
     grid.destroy();
   });
 
+  it("claims one finger's moves while it holds a tile to drag, and leaves them to the scroll otherwise", () => {
+    let holds = false;
+    const { container, grid } = createGrid({ holdsTouch: () => holds });
+    grid.setBrowseContent({ visibleItems: thumbnailItems(400) });
+
+    touchOver(container, "touchstart", [[300, 200]]);
+    const swipe = touchOver(container, "touchmove", [[300, 190]]);
+    holds = true;
+    const drag = touchOver(container, "touchmove", [[300, 150]]);
+    holds = false;
+    const after = touchOver(container, "touchmove", [[300, 100]]);
+
+    expect([swipe.defaultPrevented, drag.defaultPrevented, after.defaultPrevented]).toEqual([false, true, false]);
+    expect(rowsLayer(container).style.transform).toBe("");
+    grid.destroy();
+  });
+
   it("changes nothing in the rows while a gesture lasts, and shows what came during it when it settles, in its one reflow", () => {
     vi.useFakeTimers();
     const { container, grid } = createGrid();

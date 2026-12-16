@@ -3269,6 +3269,24 @@ describe("admin Edit Layout", () => {
     expect((saved() as { columns: string[][] }).columns).toEqual([["web", "server"], ...DEFAULT_COLUMNS.slice(2)]);
   });
 
+  it("lifts no card under a pinch's two fingers, however long they rest", async () => {
+    await mountAdmin();
+    await openForLayout();
+    await edit();
+
+    await press(card("server"), 100, 100, "touch");
+    fireEvent.pointerDown(card("web"), { pointerId: 2, pointerType: "touch", isPrimary: false, button: 0, clientX: 500, clientY: 100 });
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    for (const [x, y] of [[100, 400], [101, 401]]) {
+      fireEvent.pointerMove(document, { pointerId: 2, pointerType: "touch", clientX: x, clientY: y });
+      await nextFrame();
+    }
+    fireEvent.pointerUp(document, { pointerId: 2, pointerType: "touch", clientX: 101, clientY: 401 });
+    await release(100, 100);
+    expect(saved()).toBeNull();
+  });
+
   it("resizes a list card by its bottom edge in steps, no shorter than its other contents with a little of its list", async () => {
     await mountAdmin();
     await openForLayout();

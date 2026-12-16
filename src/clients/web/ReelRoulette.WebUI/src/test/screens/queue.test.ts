@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 import { fireEvent, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QUEUE_ACTIONS } from "../../queue/queueActions";
+import { PLAY_NEXT, ADD_TO_QUEUE, QUEUE_ACTIONS } from "../../queue/queueActions";
 import { QUEUE_FULL, roomReason } from "../../queue/queueFull";
 import { clearQueueQuestion, QUEUE_ROW_MIN_HEIGHT } from "../../queue/queueTab";
 import { formatSelectionCount } from "../../selection/selection";
 import type { AppServices } from "../../state/appServices";
-import { STARTING_QUEUE_LIMIT, type ThumbnailSize } from "../../state/playQueue";
+import { STARTING_QUEUE_LIMIT, type PictureSize } from "../../state/playQueue";
 import { countText } from "../../text/countText";
+import { firstLayout } from "../../panel/panelLayout";
 import { MENU_CHECKED_CLASS, MENU_RING_CLASS } from "../../ui/menuModel";
+import { QUEUE_ICON_HOLD_MS } from "../../ui/tileDrag";
 import { testItemResponse } from "../contractFixtures";
 import {
   API_BASE_URL,
@@ -22,8 +24,10 @@ import {
   json,
   latestStream,
   menuItemIn,
+  keepPanelLayout,
   menuLabels,
   mountWithServices,
+  nextFrame,
   pageReady,
   panelElement,
   pointerDown,
@@ -165,8 +169,8 @@ async function pressOutside(): Promise<void> {
   await flush();
 }
 
-const playNextDone = (count: number) => QUEUE_ACTIONS.find((action) => action.where === "next")!.done(countText(count, "file"));
-const addToQueueDone = (count: number) => QUEUE_ACTIONS.find((action) => action.where === "end")!.done(countText(count, "file"));
+const playNextDone = (count: number) => PLAY_NEXT.done(countText(count, "file"));
+const addToQueueDone = (count: number) => ADD_TO_QUEUE.done(countText(count, "file"));
 
 async function openQueueTab(): Promise<void> {
   await click(document.getElementById("right-panel-btn")!);
@@ -174,9 +178,9 @@ async function openQueueTab(): Promise<void> {
 }
 
 /** Thumbnail sizes: a portrait video's, a widescreen one's, and a square picture's, whose rows are 112, 56, and 88 px tall. */
-const PORTRAIT: ThumbnailSize = { width: 1080, height: 1920 };
-const WIDESCREEN: ThumbnailSize = { width: 1920, height: 1080 };
-const SQUARE: ThumbnailSize = { width: 640, height: 640 };
+const PORTRAIT: PictureSize = { width: 1080, height: 1920 };
+const WIDESCREEN: PictureSize = { width: 1920, height: 1080 };
+const SQUARE: PictureSize = { width: 640, height: 640 };
 
 /**
  * Mounts the page with a queue of `count` items, the first titled, each with its thumbnail's version as a library read
@@ -184,7 +188,7 @@ const SQUARE: ThumbnailSize = { width: 640, height: 640 };
  * size in `sizes` at its index, the sizes repeating, or with none, no size, as the shortest row. With `connect`, the page
  * connects to the server first.
  */
-async function mountQueue(count: number, playing: number | null = null, { connect = false, sizes = [] as ThumbnailSize[] } = {}) {
+async function mountQueue(count: number, playing: number | null = null, { connect = false, sizes = [] as PictureSize[] } = {}) {
   stubLayoutSize(800, VIEWPORT);
   const items = Array.from({ length: count }, (_, index) => item(index + 1, index === 0 ? "Opening night" : undefined));
   const server = new FakeServer().startsSessionsFor(...items);
@@ -248,7 +252,7 @@ describe("the Queue tab", () => {
 
   it("shows no thumbnail for an entry whose library read said it has none, asking for none, or once its image fails to load", async () => {
     const { services } = await mountQueue(2, 0);
-    services.store.addToQueue([{ item: item(5), thumbnailVersion: null, hasThumbnail: false }]);
+    services.store.addToQueue([{ item: item(5), thumbnailVersion: null, hasThumbnail: false }], "end");
     await flush();
     expect(row("clip 5").querySelector("img")).toBeNull();
 
@@ -292,7 +296,7 @@ describe("the Queue tab", () => {
 
   it("takes out the entries of items that leave the library, but not the playing one", async () => {
     const { services } = await mountQueue(4, 1, { connect: true });
-    services.store.addToQueue([{ item: item(3), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(3), thumbnailVersion: null }], "end");
 
     latestStream().emit("itemsRemoved", 1, { itemIds: ["item-2", "item-3"] });
     await flush();
@@ -344,7 +348,7 @@ describe("the Queue tab", () => {
 
     expect(list().scrollTop).toBe(39 * 256 + 112 + 56 + 88 + 112 / 2 - VIEWPORT / 2);
     const playing = row("clip 121");
-    expect([playing.style.top, playing.style.height, playing.querySelector<HTMLElement>(".queue-thumb")!.style.height]).toEqual([
+    expect([playing.style.top, playing.style.height, playing.querySelector<HTMLElement>(".queue-picture")!.style.height]).toEqual([
       `${39 * 256 + 112 + 56 + 88}px`,
       "112px",
       "96px"
@@ -393,6 +397,51 @@ describe("the Queue tab", () => {
     await waitFor(() => expect(row("clip 6").style.height).toBe("112px"));
     expect(server.requests("POST", "/api/library/items").map((call) => call.body)).toEqual([{ itemIds: ["item-6"] }]);
     expect(row("clip 6").querySelector("img")!.src).toBe(`${API_BASE_URL}/api/thumbnail/item-6?v=v-6`);
+  });
+
+  it("shows a movie's poster in its row while Show movie posters is on, as tall as the poster makes it, and its thumbnail while it's off", async () => {
+    const { services, server } = await mountQueue(2, 0);
+    server.on("POST", "/api/random", () => randomAnswer(item(6)));
+    server.on("POST", "/api/library/items", () =>
+      json({
+        items: [
+          testItemResponse({
+            id: "item-6",
+            hasThumbnail: true,
+            thumbnailVersion: "v-6",
+            thumbnailWidth: WIDESCREEN.width,
+            thumbnailHeight: WIDESCREEN.height,
+            posterVersion: "p-6",
+            posterWidth: 500,
+            posterHeight: 750
+          })
+        ]
+      })
+    );
+    void services.player.pickRandom();
+    await waitFor(() => expect(row("clip 6").querySelector("img")?.src).toBe(`${API_BASE_URL}/api/poster/item-6?v=p-6`));
+    expect(row("clip 6").style.height).toBe("112px");
+
+    await flush();
+    const picture = () => [row("clip 6").querySelector("img")!.src, row("clip 6").style.height];
+
+    services.library.setMoviePosters(false);
+    await flush();
+    expect(picture()).toEqual([`${API_BASE_URL}/api/thumbnail/item-6?v=v-6`, "56px"]);
+    services.library.setMoviePosters(true);
+    await flush();
+    expect(picture()).toEqual([`${API_BASE_URL}/api/poster/item-6?v=p-6`, "112px"]);
+  });
+
+  it("shows a movie's poster in its row though the movie has no thumbnail", async () => {
+    const { services, server } = await mountQueue(2, 0);
+    server.on("POST", "/api/random", () => randomAnswer(item(6)));
+    server.on("POST", "/api/library/items", () =>
+      json({ items: [testItemResponse({ id: "item-6", hasThumbnail: false, posterVersion: "p-6", posterWidth: 500, posterHeight: 750 })] })
+    );
+    void services.player.pickRandom();
+    await waitFor(() => expect(row("clip 6").style.height).toBe("112px"));
+    expect(row("clip 6").querySelector("img")?.src).toBe(`${API_BASE_URL}/api/poster/item-6?v=p-6`);
   });
 
   it("moves a row dragged by its handle", async () => {
@@ -445,7 +494,7 @@ describe("the Queue tab", () => {
     // long out of view, stays rendered under the pointer.
     await scrollListTo(40 * QUEUE_ROW_MIN_HEIGHT);
     expect([row("clip 41").style.transform, row("clip 3").classList.contains("is-dragging")]).toEqual([`translateY(-${QUEUE_ROW_MIN_HEIGHT}px)`, true]);
-    services.store.addToQueue([{ item: item(101), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(101), thumbnailVersion: null }], "end");
     await flush();
     // Just past the middle of the list's 46th row, the sixth in view.
     await pointerMove(5 * QUEUE_ROW_MIN_HEIGHT + QUEUE_ROW_MIN_HEIGHT / 2 + 10);
@@ -561,7 +610,7 @@ describe("the queue's limit in the Queue tab", () => {
     expect(queueing(await openActions())).toEqual(reasoned(roomReason(2, 1)));
     await pressOutside();
 
-    services.store.addToQueue([{ item: item(STARTING_QUEUE_LIMIT), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(STARTING_QUEUE_LIMIT), thumbnailVersion: null }], "end");
     await flush();
     expect(queueing(await openActions())).toEqual(reasoned(QUEUE_FULL));
     await pressOutside();
@@ -574,7 +623,7 @@ describe("the queue's limit in the Queue tab", () => {
     const { services } = await mountQueue(4, 1);
     const menu = await rowMenu("clip 3");
 
-    services.store.addToQueue(Array.from({ length: STARTING_QUEUE_LIMIT - 4 }, (_, index) => ({ item: item(index + 5), thumbnailVersion: null })));
+    services.store.addToQueue(Array.from({ length: STARTING_QUEUE_LIMIT - 4 }, (_, index) => ({ item: item(index + 5), thumbnailVersion: null })), "end");
     await flush();
     await click(menuItemIn(menu, "Play next"));
 
@@ -860,7 +909,7 @@ describe("Auto scroll", () => {
     const asked = smoothScrolls();
     await scrollListTo(1000);
 
-    services.store.addToQueue([{ item: item(201), thumbnailVersion: null }]);
+    services.store.addToQueue([{ item: item(201), thumbnailVersion: null }], "end");
     services.store.moveInQueue([services.store.queue.peek()[5]!.key], 0);
     await flush();
     expect([asked, list().scrollTop]).toEqual([[], 1000]);
@@ -936,6 +985,23 @@ describe("Auto scroll", () => {
     expect([asked, list().scrollTop]).toEqual([[centered(200, 201), end - VIEWPORT], end - VIEWPORT]);
   });
 
+  it("centers the playing row again as Show movie posters changes, which changes the heights of the movies' rows before it", async () => {
+    const { services } = await mountQueue(200, 150);
+    services.library.setMoviePosters(false);
+    await flush();
+    const poster = { version: "p", width: 500, height: 750 };
+    services.store.takePictures(
+      new Map(Array.from({ length: 100 }, (_, index) => [`item-${index + 1}`, { thumbnailVersion: `v-item-${index + 1}`, hasThumbnail: true, poster }]))
+    );
+    await flush();
+    const asked = smoothScrolls();
+
+    services.library.setMoviePosters(true);
+    await flush();
+    const playingTop = 100 * 112 + 50 * QUEUE_ROW_MIN_HEIGHT;
+    expect(asked).toEqual([playingTop + QUEUE_ROW_MIN_HEIGHT / 2 - VIEWPORT / 2]);
+  });
+
   it("centers at once the first file to play since the page loaded, as a reload's reopen with the tab showing", async () => {
     const { services } = await mountQueue(200);
     expect(list().scrollTop).toBe(0);
@@ -956,5 +1022,545 @@ describe("Auto scroll", () => {
 
     await play(services, 150);
     expect([asked, list().scrollTop]).toEqual([[], 119 * QUEUE_ROW_MIN_HEIGHT]);
+  });
+});
+
+describe("dragging Library tiles into the queue", () => {
+  /** How far down the window the Queue list starts. */
+  const LIST_TOP = 100;
+  /** A point over the list, `y` pixels down the window. */
+  const overList = (y: number) => ({ x: panelBox("right").left + 120, y });
+  /** A point over the player, between the panels. */
+  const OVER_PLAYER = { x: 700, y: 300 };
+  /** A Library tile's portrait thumbnail, whose row would be 112 px tall. */
+  const TILE_ROW_HEIGHT = 112;
+
+  /** A Library item from 101 on, each a portrait video with its thumbnail. */
+  function libraryRow(index: number) {
+    return testItemResponse({
+      id: `item-${index}`,
+      fileName: `clip ${index}.mp4`,
+      fullPath: `C:\\media\\clip ${index}.mp4`,
+      durationSeconds: 60,
+      hasThumbnail: true,
+      thumbnailVersion: `v-${index}`,
+      thumbnailWidth: PORTRAIT.width,
+      thumbnailHeight: PORTRAIT.height
+    });
+  }
+
+  /**
+   * Mounts the page `width` px wide with the Library in the left panel and the Queue tab in the right, both open, or
+   * `together` in the right panel, as a device starts, showing the Library, with a queue of `count` items as `mountQueue`
+   * makes it, playing the entry at `playing`, and a Library of `tiles` items from 101 on, read in that order.
+   */
+  async function mountBoth(count: number, playing: number | null, tiles = 4, { width = 1400, together = false, row = libraryRow } = {}) {
+    setViewport({ width, height: 900 });
+    stubLayoutSize(800, VIEWPORT);
+    const first = firstLayout();
+    keepPanelLayout(
+      together
+        ? { ...first, right: { ...first.right, open: true } }
+        : {
+            ...first,
+            left: { ...first.left, tabs: ["library"], shown: "library", open: true },
+            right: { ...first.right, tabs: first.right.tabs.filter((tab) => tab !== "library"), shown: "queue", open: true }
+          }
+    );
+    const items = Array.from({ length: count }, (_, index) => item(index + 1));
+    const rows = Array.from({ length: tiles }, (_, index) => row(101 + index));
+    const server = new FakeServer().startsSessionsFor(...items);
+    server.on("POST", "/api/library/query", () => json({ items: rows, totalCount: rows.length, searchBaselineCount: rows.length }));
+    // As the server does: the named items, in the Library's order when a sort is asked for.
+    server.on("POST", "/api/library/items", (call) => {
+      const named = new Set<string>(call.body?.itemIds ?? []);
+      return json({ items: rows.filter((row) => named.has(row.id)) });
+    });
+    const services = await mountWithServices(server, { connect: true });
+    await pageReady(server);
+    services.store.restoreQueue(
+      items.map((entry) => ({ item: entry, thumbnailVersion: `v-${entry.itemId}`, hasThumbnail: true })),
+      -1
+    );
+    if (playing !== null) {
+      services.player.playEntry(services.store.queue.peek()[playing]!.key);
+      await waitFor(() => expect(video().src).toBe(mediaUrl(playing + 1)));
+    }
+    await waitFor(() => expect(tile(101)).not.toBeNull());
+    await flush();
+    layOut();
+    return { services, server };
+  }
+
+  /** Where a panel on `side` sits: across the window as the overlay, or else 420 px wide at that side's edge. */
+  function panelBox(side: string | undefined): DOMRect {
+    if (document.getElementById("fullscreen-stage")!.dataset.panelMode === "overlay") {
+      return new DOMRect(0, 0, window.innerWidth, 900);
+    }
+    return new DOMRect(side === "left" ? 0 : window.innerWidth - 420, 0, 420, 900);
+  }
+
+  /** Where the Queue list sits in its panel while it shows. */
+  function listBox(): DOMRect {
+    const panel = panelBox("right");
+    return new DOMRect(panel.left, LIST_TOP, panel.width, VIEWPORT);
+  }
+
+  /**
+   * Lays out, as happy-dom doesn't, each panel that shows, its tab row 16 px from its top, its 44 px tab icons and the
+   * merged row's 1 px divider 4 px apart from 8 px in, the Queue list and its rows while they show, and each tile 90 px
+   * wide and 160 tall.
+   */
+  function layOut(): void {
+    list().style.overflowY = "auto";
+    const original = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const element = this as HTMLElement;
+      if (element.id === "queue-list") {
+        return element.closest("[hidden]") ? new DOMRect() : listBox();
+      }
+      if (element.classList.contains("queue-row")) {
+        const box = listBox();
+        return new DOMRect(box.left, box.top + parseFloat(element.style.top) - list().scrollTop, box.width, parseFloat(element.style.height));
+      }
+      if (element.classList.contains("library-grid-tile")) {
+        return new DOMRect(20, 100, 90, 160);
+      }
+      const aside = element.closest<HTMLElement>("aside.panel");
+      if (aside && !aside.hidden) {
+        const box = panelBox(aside.dataset.side);
+        if (element === aside) return box;
+        if (element.classList.contains("panel-tablist")) return new DOMRect(box.left + 8, 16, box.width - 16, 44);
+        const row = element.parentElement;
+        if (row?.classList.contains("panel-tablist")) {
+          let x = box.left + 8;
+          for (const item of Array.from(row.children as HTMLCollectionOf<HTMLElement>)) {
+            const width = item.classList.contains("panel-tab-divider") ? 1 : 44;
+            if (item === element) return new DOMRect(x, 16, width, 44);
+            if (!item.hidden) x += width + 4;
+          }
+        }
+      }
+      return original.call(this);
+    });
+    Object.defineProperty(list(), "scrollHeight", { configurable: true, get: () => parseFloat(list().querySelector<HTMLElement>(".queue-rows")!.style.height) });
+  }
+
+  function tile(index: number): HTMLElement | null {
+    return document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="item-${index}"]`);
+  }
+
+  /** The dragged copy of a tile, or null. */
+  function copy(): HTMLElement | null {
+    return document.querySelector<HTMLElement>(".tile-drag-ghost");
+  }
+
+  async function moveTo(at: { x: number; y: number }): Promise<void> {
+    fireEvent.pointerMove(document, { pointerId: 1, pointerType: "mouse", clientX: at.x, clientY: at.y });
+    await flush();
+  }
+
+  /** Presses a mouse on the tile and moves it past the start distance to `to`, without letting go. */
+  async function lift(index: number, to: { x: number; y: number }): Promise<void> {
+    fireEvent.pointerDown(tile(index)!, { pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: 65, clientY: 180 });
+    await moveTo({ x: 75, y: 180 });
+    await moveTo(to);
+  }
+
+  /** Lets go at `at`, with the click a browser sends, and lets the page render. */
+  async function dropAt(index: number, at: { x: number; y: number }): Promise<void> {
+    fireEvent.pointerUp(document, { pointerId: 1, pointerType: "mouse", button: 0, clientX: at.x, clientY: at.y });
+    fireEvent.click(tile(index)!);
+    await flush();
+  }
+
+  /** Each rendered row's slide, by name, in the queue's order. */
+  function slides(): string[] {
+    return rows().map((element) => `${nameOf(element)} ${element.style.transform || "-"}`);
+  }
+
+  it("opens a gap as tall as the row a movie's tile joins as: its poster's while Show movie posters is on, its thumbnail's once it's off", async () => {
+    const movie = (index: number) =>
+      index === 101
+        ? { ...libraryRow(index), thumbnailWidth: WIDESCREEN.width, thumbnailHeight: WIDESCREEN.height, posterVersion: "p-101", posterWidth: 500, posterHeight: 750 }
+        : libraryRow(index);
+    const { services } = await mountBoth(4, 1, 4, { row: movie });
+
+    await lift(101, overList(120));
+    expect(slides()).toEqual([1, 2, 3, 4].map((index) => `clip ${index} translateY(112px)`));
+    await moveTo(OVER_PLAYER);
+    await dropAt(101, OVER_PLAYER);
+
+    services.library.setMoviePosters(false);
+    await flush();
+    layOut();
+    await lift(101, overList(120));
+    expect(slides()).toEqual([1, 2, 3, 4].map((index) => `clip ${index} translateY(56px)`));
+    await moveTo(OVER_PLAYER);
+    await dropAt(101, OVER_PLAYER);
+  });
+
+  // The rows are 56 px tall from the list's top at 100 px, so their middles are at 128, 184, 240, and 296 px.
+  it.each([
+    ["above the playing row", 170, ["item-1", "item-101", "item-2", "item-3", "item-4"]],
+    ["just below the playing row", 200, ["item-1", "item-2", "item-101", "item-3", "item-4"]],
+    ["after the last row", 500, ["item-1", "item-2", "item-3", "item-4", "item-101"]]
+  ])("adds a tile dragged by mouse into the Queue list in the other panel %s, without playing it and with no popup", async (_where, y, order) => {
+    const { services } = await mountBoth(4, 1);
+
+    await lift(101, overList(y));
+    await dropAt(101, overList(y));
+
+    expect(queued(services)).toEqual(order);
+    expect([services.store.current.peek()?.itemId, video().src, popupsShown()]).toEqual(["item-2", mediaUrl(2), []]);
+  });
+
+  it("opens a gap as tall as the tile's row where it would land, following the pointer, and closes it once the tile leaves", async () => {
+    await mountBoth(4, 1);
+
+    await lift(101, overList(200));
+    expect(slides()).toEqual(["clip 1 -", "clip 2 -", `clip 3 translateY(${TILE_ROW_HEIGHT}px)`, `clip 4 translateY(${TILE_ROW_HEIGHT}px)`]);
+    await moveTo(overList(120));
+    expect(slides()).toEqual([1, 2, 3, 4].map((index) => `clip ${index} translateY(${TILE_ROW_HEIGHT}px)`));
+    await moveTo(OVER_PLAYER);
+    expect(slides()).toEqual(["clip 1 -", "clip 2 -", "clip 3 -", "clip 4 -"]);
+    await dropAt(101, OVER_PLAYER);
+  });
+
+  it("follows the pointer with a lifted copy of the tile's picture, scaled to a queue thumbnail's width around the point the pointer took, the tile staying where it is", async () => {
+    await mountBoth(4, 1);
+
+    await lift(101, OVER_PLAYER);
+    const shown = copy()!;
+    expect([shown.classList.contains("drag-ghost"), shown.classList.contains("is-lifted"), shown.querySelector("img")?.src]).toEqual([
+      true,
+      true,
+      `${API_BASE_URL}/api/thumbnail/item-101?v=v-101`
+    ]);
+    // Pressed 45 px into the 90 px tile, half of the copy's 72 px, and 80 px down its 160, half of the copy's 128.
+    expect([shown.style.left, shown.style.top]).toEqual([`${OVER_PLAYER.x - 36}px`, `${OVER_PLAYER.y - 64}px`]);
+    expect([shown.querySelector(".tile-drag-count"), tile(101)!.isConnected]).toEqual([null, true]);
+    await dropAt(101, OVER_PLAYER);
+    expect(copy()).toBeNull();
+  });
+
+  it("changes nothing for a tile dropped anywhere else, playing nothing", async () => {
+    const { services } = await mountBoth(4, 1);
+
+    await lift(101, OVER_PLAYER);
+    await dropAt(101, OVER_PLAYER);
+
+    expect([queued(services), services.store.current.peek()?.itemId, popupsShown()]).toEqual([["item-1", "item-2", "item-3", "item-4"], "item-2", []]);
+  });
+
+  it("adds a selected tile's whole selection in the Library's order, and an unselected tile alone, leaving the selection", async () => {
+    const { services } = await mountBoth(4, 1);
+    await select(103, 101);
+
+    await lift(103, overList(200));
+    expect(copy()!.querySelector(".tile-drag-count")?.textContent).toBe("2");
+    await dropAt(103, overList(200));
+    await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2", "item-101", "item-103", "item-3", "item-4"]));
+
+    // Below the last row: the two portrait rows the selection added are 112 px tall, so the rows end at 548 px.
+    await lift(102, overList(600));
+    expect(copy()!.querySelector(".tile-drag-count")).toBeNull();
+    await dropAt(102, overList(600));
+    expect(queued(services).at(-1)).toBe("item-102");
+    expect([101, 102, 103].map((index) => tile(index)!.classList.contains("is-selected"))).toEqual([true, false, true]);
+    expect(popupsShown()).toEqual([]);
+  });
+
+  it("opens no gap for more files than the queue has room for, the copy saying why, and a drop there changes nothing", async () => {
+    const { services } = await mountBoth(4, 1);
+    services.store.setQueueLimit(5);
+    await select(101, 102);
+
+    await lift(101, overList(200));
+    expect([slides(), copy()!.querySelector(".tile-drag-reason")?.textContent]).toEqual([
+      ["clip 1 -", "clip 2 -", "clip 3 -", "clip 4 -"],
+      roomReason(2, 1)
+    ]);
+    await dropAt(101, overList(200));
+    expect([queued(services), services.queueFull.shown.peek()]).toEqual([["item-1", "item-2", "item-3", "item-4"], false]);
+
+    // One file fits until a pick fills the queue mid-drag, which closes the gap.
+    await lift(103, overList(200));
+    expect([slides()[2], copy()!.querySelector(".tile-drag-reason")]).toEqual([`clip 3 translateY(${TILE_ROW_HEIGHT}px)`, null]);
+    services.store.addToQueue([{ item: item(9), thumbnailVersion: null }], "end");
+    await moveTo(overList(201));
+    expect([slides(), copy()!.querySelector(".tile-drag-reason")?.textContent]).toEqual([
+      ["clip 1 -", "clip 2 -", "clip 3 -", "clip 4 -", "clip 9 -"],
+      QUEUE_FULL
+    ]);
+    await dropAt(103, overList(201));
+    expect(queued(services)).toEqual(["item-1", "item-2", "item-3", "item-4", "item-9"]);
+  });
+
+  it("changes nothing for a tile dropped in the list as a pick fills the queue, opening no dialog", async () => {
+    const { services } = await mountBoth(4, 1);
+    services.store.setQueueLimit(5);
+
+    await lift(101, overList(200));
+    services.store.addToQueue([{ item: item(9), thumbnailVersion: null }], "end");
+    await dropAt(101, overList(200));
+    expect([queued(services), popupsShown(), services.queueFull.shown.peek()]).toEqual([
+      ["item-1", "item-2", "item-3", "item-4", "item-9"],
+      [],
+      false
+    ]);
+  });
+
+  it("lands at its place though a pick joins the end mid-drag", async () => {
+    const { services } = await mountBoth(4, 1);
+
+    await lift(101, overList(200));
+    services.store.addToQueue([{ item: item(9), thumbnailVersion: null }], "end");
+    await flush();
+    await dropAt(101, overList(200));
+
+    expect(queued(services)).toEqual(["item-1", "item-2", "item-101", "item-3", "item-4", "item-9"]);
+  });
+
+  it("lands at its place though the oldest entries drop mid-drag, the rows staying where they were in the list", async () => {
+    const { services } = await mountBoth(40, 30);
+    services.store.setDropOldest(true);
+    services.store.setQueueLimit(40);
+    await scrollListTo(20 * QUEUE_ROW_MIN_HEIGHT);
+    // Just below clip 24's middle, the fourth row in view.
+    const y = LIST_TOP + 3 * QUEUE_ROW_MIN_HEIGHT + QUEUE_ROW_MIN_HEIGHT / 2 + 10;
+
+    await lift(101, overList(y));
+    services.store.addToQueue([{ item: item(41), thumbnailVersion: null }], "end");
+    await flush();
+    expect([queued(services)[0], list().scrollTop]).toEqual(["item-2", 19 * QUEUE_ROW_MIN_HEIGHT]);
+    await moveTo(overList(y + 1));
+    await dropAt(101, overList(y + 1));
+
+    // Its own joining drops one more of the oldest.
+    const at = queued(services).indexOf("item-101");
+    expect([queued(services)[0], queued(services).slice(at - 2, at + 2)]).toEqual(["item-3", ["item-23", "item-24", "item-101", "item-25"]]);
+  });
+
+  /** Selects the tiles of `indexes` with Ctrl+clicks. */
+  async function select(...indexes: number[]): Promise<void> {
+    for (const index of indexes) {
+      fireEvent.click(tile(index)!, { ctrlKey: true });
+    }
+    await flush();
+  }
+
+  it("lands a selection at its place though the oldest entries drop while it's read", async () => {
+    const { services, server } = await mountBoth(6, 4);
+    services.store.setDropOldest(true);
+    services.store.setQueueLimit(7);
+    await select(101, 102);
+
+    // Before clip 6, its middle at 408 px.
+    const release = server.hold("POST", "/api/library/items");
+    await lift(101, overList(400));
+    await dropAt(101, overList(400));
+    services.store.addToQueue([9, 10].map((index) => ({ item: item(index), thumbnailVersion: null })), "end");
+    expect(queued(services)[0]).toBe("item-2");
+    release();
+
+    await waitFor(() => expect(queued(services)).toEqual(["item-4", "item-5", "item-101", "item-102", "item-6", "item-9", "item-10"]));
+  });
+
+  it("lands a selection at the queue's front once the entry after its place drops to make room for it", async () => {
+    const { services } = await mountBoth(4, 2);
+    services.store.setDropOldest(true);
+    services.store.setQueueLimit(5);
+    await select(101, 102);
+
+    // Before clip 1, the first row.
+    await lift(101, overList(110));
+    await dropAt(101, overList(110));
+
+    await waitFor(() => expect(queued(services)).toEqual(["item-101", "item-102", "item-2", "item-3", "item-4"]));
+    expect(services.store.current.peek()?.itemId).toBe("item-3");
+  });
+
+  it("scrolls the list under a pointer near its edges", async () => {
+    await mountBoth(40, null);
+
+    await lift(101, overList(LIST_TOP + VIEWPORT - 10));
+    await nextFrame();
+    expect(list().scrollTop).toBeGreaterThan(0);
+    const scrolled = list().scrollTop;
+    await moveTo(overList(LIST_TOP + 5));
+    await nextFrame();
+    expect(list().scrollTop).toBeLessThan(scrolled);
+    await dropAt(101, OVER_PLAYER);
+  });
+
+  it("adds a tile dropped on an empty queue as its only entry", async () => {
+    const { services } = await mountBoth(0, null);
+
+    await lift(101, overList(200));
+    await dropAt(101, overList(200));
+
+    expect(queued(services)).toEqual(["item-101"]);
+  });
+
+  it("waits for a tile's drop before centering a playing entry that changed while it was dragged", async () => {
+    const { services } = await mountBoth(40, 20);
+    const asked: number[] = [];
+    vi.spyOn(Element.prototype, "scrollTo").mockImplementation(function (this: Element, options?: ScrollToOptions | number) {
+      if (typeof options === "object" && options.behavior === "smooth") {
+        asked.push(options.top ?? 0);
+      }
+    });
+
+    await lift(101, overList(300));
+    services.player.playEntry(services.store.queue.peek()[25]!.key);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(26)));
+    await flush();
+    expect(asked).toEqual([]);
+
+    await dropAt(101, overList(300));
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
+  describe("opening the Queue tab under a held tile", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function tabIcon(tab: string): HTMLElement {
+      return document.getElementById(`panel-tab-${tab}`)!;
+    }
+
+    function centerOf(element: Element): { x: number; y: number } {
+      const box = element.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    }
+
+    /** The tab pages showing, by tab. */
+    function shownPages(): string[] {
+      return Array.from(document.querySelectorAll<HTMLElement>(".panel-page"))
+        .filter((page) => page.closest("[hidden]") === null)
+        .map((page) => page.id.replace("panel-page-", ""))
+        .sort();
+    }
+
+    /** Whether the Queue list shows, as it does on the Queue subtab of a Queue tab that shows. */
+    function listShows(): boolean {
+      return list().closest("[hidden]") === null;
+    }
+
+    /** Whether the Queue tab's icon shows it's the target of the tile held over it. */
+    function targeted(): boolean {
+      return tabIcon("queue").classList.contains("is-drop-target");
+    }
+
+    /** A point under the tab rows, above the list, over no target. */
+    const OVER_NOTHING = { x: 20, y: 80 };
+
+    it.each([
+      ["the merged panel", 1100, true, ["library"]],
+      ["the overlay", 700, true, ["library"]],
+      ["the other panel, showing its Playlists subtab", 1400, false, ["library", "queue"]]
+    ])(
+      "shows the Queue tab on its Queue subtab in %s once a tile is held over its icon for half a second, and keeps it shown after the drop",
+      async (_where, width, together, before) => {
+        const { services } = await mountBoth(4, 1, 4, { width, together });
+        services.queueTab.showSection("playlists");
+        await flush();
+        expect([shownPages(), listShows()]).toEqual([before, false]);
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await lift(101, centerOf(tabIcon("queue")));
+        expect(targeted()).toBe(true);
+        await vi.advanceTimersByTimeAsync(QUEUE_ICON_HOLD_MS - 1);
+        expect([shownPages(), listShows()]).toEqual([before, false]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect([shownPages().includes("queue"), listShows()]).toEqual([true, true]);
+        if (together) {
+          expect(shownPages()).toEqual(["queue"]);
+        }
+
+        await moveTo(OVER_NOTHING);
+        expect(targeted()).toBe(false);
+        await dropAt(101, OVER_NOTHING);
+        expect([shownPages().includes("queue"), listShows(), queued(services)]).toEqual([true, true, ["item-1", "item-2", "item-3", "item-4"]]);
+      }
+    );
+
+    it("adds a tile dropped in the list once the Queue tab opened under it where it was dropped, with no popup, the Queue tab staying shown", async () => {
+      const { services } = await mountBoth(4, 1, 4, { width: 1100, together: true });
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await lift(101, centerOf(tabIcon("queue")));
+      await vi.advanceTimersByTimeAsync(QUEUE_ICON_HOLD_MS);
+      // Just below the playing row, clip 2, whose middle is at 184 px.
+      await moveTo(overList(200));
+      await dropAt(101, overList(200));
+
+      expect([queued(services), popupsShown(), shownPages()]).toEqual([["item-1", "item-2", "item-101", "item-3", "item-4"], [], ["queue"]]);
+      expect(services.store.current.peek()?.itemId).toBe("item-2");
+    });
+
+    it("adds tiles dropped on the Queue tab's icon at the queue's end with Add to queue's popup, and nothing for more files than fit", async () => {
+      const { services } = await mountBoth(4, 1, 4, { width: 1100, together: true });
+      await select(101, 102);
+
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2", "item-3", "item-4", "item-101", "item-102"]));
+      expect([popupsShown(), targeted()]).toEqual([[addToQueueDone(2)], false]);
+
+      services.store.setQueueLimit(7);
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await flush();
+      expect([queued(services).length, popupsShown(), services.queueFull.shown.peek()]).toEqual([6, [addToQueueDone(2)], false]);
+    });
+
+    it("neither marks nor shows the Queue tab under a held tile while the queue has no room for it", async () => {
+      const { services } = await mountBoth(4, 1, 4, { width: 1100, together: true });
+      services.store.setQueueLimit(4);
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await lift(101, centerOf(tabIcon("queue")));
+      expect(targeted()).toBe(false);
+      await vi.advanceTimersByTimeAsync(2 * QUEUE_ICON_HOLD_MS);
+      expect([shownPages(), targeted()]).toEqual([["library"], false]);
+      await moveTo(OVER_NOTHING);
+      await dropAt(101, OVER_NOTHING);
+    });
+
+    it("changes nothing for a tile dropped on the Queue tab's icon as a pick fills the queue, opening no dialog", async () => {
+      const { services } = await mountBoth(4, 1, 4, { width: 1100, together: true });
+      services.store.setQueueLimit(5);
+
+      await lift(101, centerOf(tabIcon("queue")));
+      services.store.addToQueue([{ item: item(9), thumbnailVersion: null }], "end");
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await flush();
+      expect([queued(services), popupsShown(), services.queueFull.shown.peek()]).toEqual([
+        ["item-1", "item-2", "item-3", "item-4", "item-9"],
+        [],
+        false
+      ]);
+    });
+
+    it("opens no other tab under a held tile, nor the Queue tab for a tile that leaves its icon before half a second", async () => {
+      await mountBoth(4, 1, 4, { width: 1100, together: true });
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await lift(101, centerOf(tabIcon("tags")));
+      await vi.advanceTimersByTimeAsync(2 * QUEUE_ICON_HOLD_MS);
+      expect([shownPages(), tabIcon("tags").classList.contains("is-drop-target")]).toEqual([["library"], false]);
+
+      await moveTo(centerOf(tabIcon("queue")));
+      await vi.advanceTimersByTimeAsync(QUEUE_ICON_HOLD_MS - 100);
+      await moveTo(OVER_NOTHING);
+      await vi.advanceTimersByTimeAsync(2 * QUEUE_ICON_HOLD_MS);
+      expect([shownPages(), targeted()]).toEqual([["library"], false]);
+      await dropAt(101, OVER_NOTHING);
+      expect(shownPages()).toEqual(["library"]);
+    });
   });
 });

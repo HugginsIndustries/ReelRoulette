@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import { fireEvent } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LONG_PRESS_MOVE_PX, LONG_PRESS_MS, listenForLongPress, type LongPress } from "../ui/longPress";
+import { LONG_PRESS_MOVE_PX, listenForLongPress, type LongPress } from "../ui/longPress";
+
+/** The hold these tests count long presses after, unless one changes it. */
+const HOLD = 300;
 
 let press: LongPress;
+/** The hold the next press reads. */
+let holdMs: number;
 /** Each long press that counted: what it was on, and where it began. */
 let pressed: string[];
 
@@ -41,7 +46,9 @@ beforeEach(() => {
     <div class="tile" data-item-id="item-2"><img alt=""></div>
     <p class="gap"></p>`;
   pressed = [];
+  holdMs = HOLD;
   press = listenForLongPress(document, {
+    holdMs: () => holdMs,
     pressAt: (target) => target.closest("[data-item-id]")?.getAttribute("data-item-id") ?? null,
     onLongPress: (itemId, point) => pressed.push(`${itemId} at ${point.x},${point.y}`)
   });
@@ -54,9 +61,9 @@ afterEach(() => {
 });
 
 describe("long press", () => {
-  it("counts a finger resting for half a second where it began, and uses up the click it ends with", () => {
+  it("counts a finger resting for the hold where it began, and uses up the click it ends with", () => {
     down(tile("item-1"), { x: 30, y: 40 });
-    vi.advanceTimersByTime(LONG_PRESS_MS - 1);
+    vi.advanceTimersByTime(HOLD - 1);
     expect(pressed).toEqual([]);
     move(tile("item-1"), 32, 41);
     vi.advanceTimersByTime(1);
@@ -67,11 +74,25 @@ describe("long press", () => {
     expect(press.takeClick()).toBe(false);
   });
 
+  it("reads the hold as each press starts, so a change waits for the next press", () => {
+    down(tile("item-1"));
+    holdMs = 800;
+    vi.advanceTimersByTime(HOLD);
+    expect(pressed).toEqual(["item-1 at 10,10"]);
+    fireEvent.pointerUp(tile("item-1"), { pointerType: "touch", pointerId: 1, button: 0, clientX: 10, clientY: 10 });
+
+    down(tile("item-2"));
+    vi.advanceTimersByTime(799);
+    expect(pressed).toEqual(["item-1 at 10,10"]);
+    vi.advanceTimersByTime(1);
+    expect(pressed).toEqual(["item-1 at 10,10", "item-2 at 10,10"]);
+  });
+
   it("leaves a tap's click alone", () => {
     down(tile("item-1"));
     vi.advanceTimersByTime(100);
     fireEvent.pointerUp(tile("item-1"), { pointerType: "touch", pointerId: 1 });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
 
     expect(pressed).toEqual([]);
     expect(press.takeClick()).toBe(false);
@@ -81,26 +102,26 @@ describe("long press", () => {
     expect(press.byMouse()).toBe(true);
     down(tile("item-1"), { pointerType: "pen" });
     expect(press.byMouse()).toBe(false);
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual(["item-1 at 10,10"]);
 
     down(tile("item-1"), { pointerType: "mouse" });
     expect(press.byMouse()).toBe(true);
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     down(tile("item-2"), { pointerType: "pen", button: 2 });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual(["item-1 at 10,10"]);
   });
 
   it("is cancelled by moving as far as a scroll or drag, but not by a finger's tremor", () => {
     down(tile("item-1"), { x: 10, y: 10 });
     move(tile("item-1"), 10 + LONG_PRESS_MOVE_PX - 1, 10);
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual(["item-1 at 10,10"]);
 
     down(tile("item-2"), { x: 10, y: 10 });
     move(tile("item-2"), 10, 10 + LONG_PRESS_MOVE_PX);
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual(["item-1 at 10,10"]);
   });
 
@@ -108,7 +129,7 @@ describe("long press", () => {
     down(tile("item-1"), { pointerId: 1 });
     vi.advanceTimersByTime(200);
     down(tile("item-2"), { pointerId: 2, isPrimary: false });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
   });
 
@@ -116,7 +137,7 @@ describe("long press", () => {
     // The first finger landed where a long press does nothing.
     down(gap(), { pointerId: 1 });
     down(tile("item-1"), { pointerId: 2, isPrimary: false });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
     fireEvent.pointerUp(tile("item-1"), { pointerType: "touch", pointerId: 2 });
     fireEvent.pointerUp(gap(), { pointerType: "touch", pointerId: 1 });
@@ -125,7 +146,7 @@ describe("long press", () => {
     down(tile("item-1"), { pointerId: 3, x: 10, y: 10 });
     move(tile("item-1"), 10, 10 + LONG_PRESS_MOVE_PX, 3);
     down(tile("item-2"), { pointerId: 4, isPrimary: false });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
   });
 
@@ -134,26 +155,26 @@ describe("long press", () => {
     fireEvent.pointerCancel(tile("item-1"), { pointerType: "touch", pointerId: 1 });
     down(tile("item-2"), { pointerId: 2 });
     fireEvent.pointerUp(tile("item-2"), { pointerType: "touch", pointerId: 2 });
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
   });
 
   it("starts only where it does something", () => {
     down(gap());
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
   });
 
   it("hears a press whose events the page stops", () => {
     tile("item-1").addEventListener("pointerdown", (event) => event.stopPropagation());
     down(tile("item-1"));
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual(["item-1 at 10,10"]);
   });
 
   it("forgets a long press that ended without a click, so the next tap's click goes through", () => {
     down(tile("item-1"));
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     // The finger moved off after the press counted, so no click came.
     fireEvent.pointerCancel(tile("item-1"), { pointerType: "touch", pointerId: 1 });
 
@@ -165,9 +186,9 @@ describe("long press", () => {
   it("stops listening when disposed, leaving no press to count", () => {
     down(tile("item-1"));
     press.dispose();
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     down(tile("item-2"));
-    vi.advanceTimersByTime(LONG_PRESS_MS);
+    vi.advanceTimersByTime(HOLD);
     expect(pressed).toEqual([]);
   });
 });

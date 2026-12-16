@@ -3,7 +3,7 @@ import { centeredScrollTop, openingScrollTop, type QueueRow, type QueueSection }
 import { formatSelectionCount, SELECT_CHECK_CLASS, SELECTED_CLASS, type SelectClick } from "../selection/selection";
 import { useApp } from "./appContext";
 import { Icon } from "./Icon";
-import { ItemThumbnail } from "./ItemThumbnail";
+import { ItemPicture } from "./ItemPicture";
 import { MENU_RING_CLASS } from "./menuModel";
 import { DiscardAndSave } from "./DiscardAndSave";
 import { EditPlaylistDialog, PlaylistsSection, SavePlaylistDialog } from "./PlaylistsSection";
@@ -28,21 +28,23 @@ interface ListView {
 
 /**
  * The Queue tab: its heading, naming the loaded playlist, above the Queue and Playlists subtabs. The Queue subtab has the
- * queue's rows, played ones dimmed and the playing one marked, each with its drag handle, its frame thumbnail, as tall as
- * its picture's shape makes it, its name, which a tap plays, and its selection check, and the selection bar at its foot.
- * A right-click or a long press on a row opens its menu. The list renders only the rows near its viewport, each placed
+ * queue's rows, played ones dimmed and the playing one marked, each with its drag handle, its picture, as tall as its shape
+ * makes it, a movie's poster while Show movie posters is on, or else its frame thumbnail, its name, which a tap plays,
+ * and its selection check, and the selection bar at its foot. A right-click or a long press on a row opens its menu. The list renders only the rows near its viewport, each placed
  * after the heights of the rows before it, and opens scrolled to the playing entry. It stays mounted while Playlists
  * shows, so it keeps its place, and measures again as it comes back.
  *
+ * The list is where a dragged Library tile drops, a gap opening where its files would join, as `Reorder.incoming` says.
+ *
  * With Auto scroll on, the list centers the playing row as the tab opens, at once, and as the playing entry changes while
- * it shows, smoothly unless the user prefers less motion or it's the first play since the page loaded, waiting for a drag
- * to end, and again once that row grows or Discard changes puts the playlist back around it; in between, the user
- * scrolls it freely. With nothing playing, or Auto scroll
- * off, a change moves nothing, and the tab opens with the row before the playing entry, or the one last played, at its
- * top.
+ * it shows, smoothly unless the user prefers less motion or it's the first play since the page loaded, waiting for a row's
+ * drag, or a tile's over the list, to end, and again once that row grows, Show movie posters changes the heights of the
+ * movies' rows before it, or Discard changes puts the playlist back around it; in between, the user scrolls it freely.
+ * With nothing playing, or Auto scroll off, a change moves nothing, and the tab opens with the row before the playing
+ * entry, or the one last played, at its top.
  */
 export function QueueTab() {
-  const { queueTab, contextMenu, playlists } = useApp();
+  const { queueTab, contextMenu, playlists, dropTargets, library } = useApp();
   const section = queueTab.section.value;
   const rows = queueTab.rows.value;
   const opened = queueTab.listOpened.value;
@@ -121,10 +123,24 @@ export function QueueTab() {
       open: (key, point) => queueTab.openRowMenu(key, point),
       pressOn: ".queue-row-play"
     });
+    // A dragged Library tile drops between the rows, before the row after the gap, or at the end.
+    const { incoming } = reorder;
+    const removeTarget = dropTargets.add({
+      element,
+      enter: (height, pointer) => incoming.enter(element, height, pointer.y),
+      move: (pointer) => incoming.move(pointer.y),
+      frame: () => incoming.frame(),
+      leave: () => incoming.leave(),
+      drop() {
+        const key = incoming.drop();
+        return key === null ? "end" : { before: Number(key) };
+      }
+    });
     return () => {
       element.removeEventListener("scroll", measure);
       observer?.disconnect();
       removeMenu();
+      removeTarget();
     };
   }, []);
 
@@ -143,9 +159,12 @@ export function QueueTab() {
     }
   }, [opened]);
 
+  /** Whether a row's drag, or a tile's over the list, is going, which centering waits for. */
+  const dragging = reorder.dragging !== null || reorder.receiving;
+
   /** Centers the playing row now, or once a drag ends when one is going. */
   function follow(instant: boolean): void {
-    if (reorder.dragging !== null) {
+    if (dragging) {
       centerAfterDrag.current = true;
     } else {
       centerPlaying(instant);
@@ -171,6 +190,18 @@ export function QueueTab() {
     }
   }, [discarded]);
 
+  // And the playing row once Show movie posters changes, which changes the heights of the movies' rows before it.
+  const showPosters = library.moviePosters.value;
+  const lastShowPosters = useRef(showPosters);
+  useLayoutEffect(() => {
+    if (showPosters !== lastShowPosters.current) {
+      lastShowPosters.current = showPosters;
+      if (follows()) {
+        follow(false);
+      }
+    }
+  }, [showPosters]);
+
   // And the playing row it centered, once that row's height changes.
   useLayoutEffect(() => {
     const last = centered.current;
@@ -180,14 +211,14 @@ export function QueueTab() {
   }, [playingHeight]);
 
   useLayoutEffect(() => {
-    if (reorder.dragging !== null || !centerAfterDrag.current) {
+    if (dragging || !centerAfterDrag.current) {
       return;
     }
     centerAfterDrag.current = false;
     if (follows()) {
       centerPlaying(false);
     }
-  }, [reorder.dragging]);
+  }, [dragging]);
 
   const range = rowRange(offsets, view.top, view.height);
   const shown = shownRows.slice(range.start, range.end).map((row, offset) => ({ row, index: range.start + offset }));
@@ -260,8 +291,8 @@ function QueueRowView({ row, top, reorder, selected, ringed }: QueueRowProps) {
     <div ref={reorder.row(key)} class={classes.join(" ")} style={{ top: `${top}px`, height: `${row.height}px` }} data-key={key} data-item-id={row.itemId}>
       <DragHandle control={reorder.handle(key)} />
       <button type="button" class="queue-row-play" title={row.name} aria-current={row.state === "playing" ? "true" : undefined} onClick={click(false)}>
-        <span class="queue-thumb" style={{ height: `${row.thumbnailHeight}px` }}>
-          <ItemThumbnail itemId={row.itemId} version={row.thumbnailVersion} exists={row.hasThumbnail} />
+        <span class="queue-picture" style={{ height: `${row.pictureHeight}px` }}>
+          <ItemPicture itemId={row.itemId} version={row.thumbnailVersion} exists={row.hasThumbnail} poster={row.posterVersion} />
         </span>
         <span class="queue-name">{row.name}</span>
       </button>

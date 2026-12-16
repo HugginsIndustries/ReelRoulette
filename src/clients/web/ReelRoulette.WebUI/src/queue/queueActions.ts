@@ -3,17 +3,20 @@ import { roomReason } from "./queueFull";
 
 /** Play next and Add to queue: where each puts the files in the queue, its label and icon, and its popup for `files`. */
 export interface QueueAction {
-  where: "next" | "end";
+  place: "next" | "end";
   label: string;
   icon: string;
   done(files: string): string;
 }
 
-/** The menus' queue actions, which play nothing: right after the playing entry, and at the queue's end. */
-export const QUEUE_ACTIONS: readonly QueueAction[] = [
-  { where: "next", label: "Play next", icon: "queue_play_next", done: (files) => `Queued ${files} to play next.` },
-  { where: "end", label: "Add to queue", icon: "add_to_queue", done: (files) => `Added ${files} to the queue.` }
-];
+/** Play next, right after the playing entry. */
+export const PLAY_NEXT: QueueAction = { place: "next", label: "Play next", icon: "queue_play_next", done: (files) => `Queued ${files} to play next.` };
+
+/** Add to queue, at the queue's end, as a playlist's Add to queue and a tile dropped on the Queue tab's icon join too. */
+export const ADD_TO_QUEUE: QueueAction = { place: "end", label: "Add to queue", icon: "add_to_queue", done: (files) => `Added ${files} to the queue.` };
+
+/** The menus' queue actions, which play nothing. */
+export const QUEUE_ACTIONS: readonly QueueAction[] = [PLAY_NEXT, ADD_TO_QUEUE];
 
 /**
  * Play next's and Add to queue's menu items for `count` files, in the Library's menus and the Queue's, each disabled

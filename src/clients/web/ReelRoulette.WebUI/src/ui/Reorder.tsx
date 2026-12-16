@@ -1,12 +1,13 @@
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { autoScrollStep, draggedStart, dropIndex, itemShifts, type Span } from "../reorder/reorder";
+import { autoScrollStep, draggedStart, dropIndex, insertIndex, insertShifts, itemShifts, type Span } from "../reorder/reorder";
 import { trackDrag, type DragPointer, type DragTracking } from "./drag";
 
 // Reordering by drag handle. A row moves only by its handle, so a drag anywhere else on the row still scrolls on a
 // touch screen. The rows stay where they are in the page while one is dragged: the dragged row follows the pointer,
 // the rows it passes slide out of its way, and the new order is set when it is dropped. Moving the rows in the page
-// mid-drag would fight Preact, which draws them.
+// mid-drag would fight Preact, which draws them. A drag from outside the list, as a Library tile's, opens a gap the same
+// way, the rows after it sliding down.
 
 export interface ReorderOptions {
   /** The keys of the rows that can move, in order. */
@@ -40,9 +41,33 @@ export interface DragHandleControl {
   onPointerDown: (event: PointerEvent) => void;
 }
 
+/**
+ * A drag from outside a list that gives `rowHeights`, as a Library tile's into the Queue tab's: over the list, a gap as
+ * tall as the row it would add opens under the pointer, the rows from it on sliding down by it, worked out from the
+ * rows' heights each time the pointer moves or the rows render, so rows joining or leaving mid-drag take their places.
+ * The list scrolls under a pointer near its edges, and keeps its rows where they were as rows leave its front, as the
+ * oldest entries drop from a full queue.
+ */
+export interface IncomingDrag {
+  /** The drag comes over the list, which `scroller` scrolls, at `y` down the window, opening a gap `height` tall. */
+  enter(scroller: HTMLElement, height: number, y: number): void;
+  /** The pointer moved to `y` down the window. */
+  move(y: number): void;
+  /** Each frame while it's over the list: scrolls the list under a pointer near its edges. */
+  frame(): void;
+  /** The drag left the list, or ended away from it: the gap closes. */
+  leave(): void;
+  /** The drag dropped in the list: the gap closes, and it answers the key of the row after it, or null at the end. */
+  drop(): string | null;
+}
+
 export interface Reorder {
   /** The key of the row being dragged, which shows lifted, or null. */
   dragging: string | null;
+  /** Whether a drag from outside the list is over it, with a gap open where it would land. */
+  receiving: boolean;
+  /** Takes in a drag from outside the list. */
+  incoming: IncomingDrag;
   /** The rows gathered into the dragged one, which the list leaves out while it drags. */
   gathered: ReadonlySet<string>;
   /** The ref for the row with this key. */
@@ -81,6 +106,23 @@ interface Drag {
    * into the row as it lifts, or those leaving the list's front. Set as the rows gather, and each time they're placed.
    */
   ownTop: number | null;
+}
+
+/** A drag from outside the list over it, and where its gap is. */
+interface Incoming {
+  scroller: HTMLElement;
+  /** The gap's height: the row the drag would add. */
+  height: number;
+  /** Where the pointer is down the window. */
+  y: number;
+  /** Where the first row's top is in the scroller's content, once a row has rendered to measure it from. */
+  origin: number | null;
+  /** The rows, their heights, and the scroller's scrollTop as last placed, so rows leaving their front can be told. */
+  keys: readonly string[];
+  heights: readonly number[];
+  scrollTop: number;
+  /** The gap's place: the index of the row after it, or the rows' count at the end. */
+  to: number;
 }
 
 /** The row being dragged, and the rows gathered into it. */
@@ -135,9 +177,23 @@ function refsByKey<T extends HTMLElement>(elements: Map<string, T>): (key: strin
   };
 }
 
-function createReorder(latest: RefObject<ReorderOptions>, setDragging: (dragging: Dragging | null) => void) {
+/** How far down from the first row's top the row at `index` starts, by the heights of the rows before it. */
+function offsetOf(heights: readonly number[], index: number): number {
+  let offset = 0;
+  for (let at = 0; at < index; at++) {
+    offset += heights[at] ?? 0;
+  }
+  return offset;
+}
+
+function createReorder(
+  latest: RefObject<ReorderOptions>,
+  setDragging: (dragging: Dragging | null) => void,
+  setReceiving: (receiving: boolean) => void
+) {
   const rows = new Map<string, HTMLElement>();
   let drag: Drag | null = null;
+  let incoming: Incoming | null = null;
   // After a drag, where its list was scrolled to, which it keeps once the rows render in their new order, or back in
   // their old one, however the browser scrolled it as the rows moved.
   let endScroll: { scroller: HTMLElement | null; top: number } | null = null;
@@ -327,8 +383,119 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (dragging
     }
   }
 
+  /**
+   * Where the first row's top is in the scroller's content, measured from a rendered row of `keys` with its slide taken
+   * off, or null while none has rendered.
+   */
+  function originOf(current: Incoming, keys: readonly string[], heights: readonly number[]): number | null {
+    const indexes = new Map(keys.map((key, index) => [key, index]));
+    for (const [key, element] of rows) {
+      const index = indexes.get(key);
+      if (index !== undefined) {
+        element.style.transform = "";
+        return element.getBoundingClientRect().top + current.scroller.scrollTop - offsetOf(heights, index);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * After `left` rows left the rows' front, scrolls the list by as far as its rows moved, so they stay where they were in
+   * the window, measured on a rendered row that stayed, however the browser scrolled the list as they left.
+   */
+  function keepRowsInPlace(current: Incoming, left: number): void {
+    const now = new Set(latest.current.keys);
+    for (let index = left; index < current.keys.length; index++) {
+      const key = current.keys[index]!;
+      const element = rows.get(key);
+      if (element && now.has(key)) {
+        element.style.transform = "";
+        const was = current.origin! + offsetOf(current.heights, index) - current.scrollTop;
+        current.scroller.scrollTop += element.getBoundingClientRect().top - was;
+        return;
+      }
+    }
+  }
+
+  /** Opens the gap under the pointer, sliding the rows from it on down by its height. */
+  function placeIncoming(current: Incoming): void {
+    const { keys, rowHeights = [] } = latest.current;
+    current.origin ??= originOf(current, keys, rowHeights);
+    current.keys = keys;
+    current.heights = rowHeights;
+    current.scrollTop = current.scroller.scrollTop;
+    if (current.origin === null) {
+      current.to = keys.length;
+      return;
+    }
+    let start = current.origin;
+    const boxes = rowHeights.map((height) => {
+      const box = { start, end: start + height };
+      start = box.end;
+      return box;
+    });
+    current.to = insertIndex(boxes, current.y + current.scrollTop);
+    const shifts = insertShifts(boxes, current.to, current.height);
+    const indexes = new Map(keys.map((key, index) => [key, index]));
+    for (const [key, element] of rows) {
+      const index = indexes.get(key);
+      const offset = index === undefined ? 0 : shifts[index]!;
+      element.style.transform = offset ? `translateY(${offset}px)` : "";
+    }
+  }
+
+  /** Closes the gap of a drag from outside. */
+  function endIncoming(unmounting = false): void {
+    if (!incoming) {
+      return;
+    }
+    incoming = null;
+    for (const element of rows.values()) {
+      element.style.transform = "";
+    }
+    if (!unmounting) {
+      setReceiving(false);
+    }
+  }
+
+  const incomingDrag: IncomingDrag = {
+    enter(scroller, height, y) {
+      if (drag || incoming) {
+        return;
+      }
+      incoming = { scroller, height, y, origin: null, keys: [], heights: [], scrollTop: 0, to: 0 };
+      placeIncoming(incoming);
+      setReceiving(true);
+    },
+    move(y) {
+      if (incoming) {
+        incoming.y = y;
+        placeIncoming(incoming);
+      }
+    },
+    frame() {
+      const current = incoming;
+      if (!current) {
+        return;
+      }
+      const box = current.scroller.getBoundingClientRect();
+      const step = autoScrollStep(current.y, box.top, box.bottom);
+      if (step !== 0) {
+        current.scroller.scrollTop += step;
+        placeIncoming(current);
+      }
+    },
+    leave: () => endIncoming(),
+    drop() {
+      const key = incoming ? (incoming.keys[incoming.to] ?? null) : null;
+      endIncoming();
+      return key;
+    }
+  };
+
   return {
     rowRef: refsByKey(rows),
+    incoming: incomingDrag,
 
     pointerDown(key: string, event: PointerEvent): void {
       const row = rows.get(key);
@@ -375,6 +542,15 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (dragging
           ended.scroller.scrollTop = ended.top;
         }
       }
+      const inbound = incoming;
+      if (inbound) {
+        // Rows that left the front, as the oldest entries drop from a full queue, leave the others where they were.
+        const left = leftFront(inbound.keys, latest.current.keys, inbound.keys.length);
+        if (left !== null && left > 0 && inbound.origin !== null) {
+          keepRowsInPlace(inbound, left);
+        }
+        placeIncoming(inbound);
+      }
       const current = drag;
       if (!current) {
         return;
@@ -403,6 +579,7 @@ function createReorder(latest: RefObject<ReorderOptions>, setDragging: (dragging
 
     dispose(): void {
       finish(false, true);
+      endIncoming(true);
     }
   };
 }
@@ -412,13 +589,16 @@ export function useReorder(options: ReorderOptions): Reorder {
   const latest = useRef(options);
   latest.current = options;
   const [dragging, setDragging] = useState<Dragging | null>(null);
-  const [controller] = useState(() => createReorder(latest, setDragging));
+  const [receiving, setReceiving] = useState(false);
+  const [controller] = useState(() => createReorder(latest, setDragging, setReceiving));
   useLayoutEffect(() => {
     controller.afterRender(dragging?.key ?? null);
   });
   useEffect(() => () => controller.dispose(), []);
   return {
     dragging: dragging?.key ?? null,
+    receiving,
+    incoming: controller.incoming,
     gathered: dragging?.gathered ?? NONE_GATHERED,
     row: controller.rowRef,
     handle: (key) => ({

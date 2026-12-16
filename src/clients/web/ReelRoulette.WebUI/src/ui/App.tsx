@@ -27,8 +27,9 @@ export function App({ services }: { services: AppServices }) {
     };
   }, []);
 
-  // The app's own context menus, in place of the browser's, which shows only in text fields.
-  useLayoutEffect(() => listenForMenus(services.contextMenu), []);
+  // The app's own context menus, in place of the browser's, which shows only in text fields, a long press held for the
+  // Touch section's Menu hold.
+  useLayoutEffect(() => listenForMenus(services.contextMenu, () => services.settings.menuHold.peek()), []);
 
   // The theme the Settings tab chooses, on the root element and in the metas the browser and an installed app read.
   // `index.html` has already applied the startup theme while the page loaded.

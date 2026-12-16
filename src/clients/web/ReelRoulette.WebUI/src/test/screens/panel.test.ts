@@ -774,7 +774,7 @@ describe("dragging", () => {
     await mount();
     layOut();
     press(tabButton("library"), { x: 1120, y: 38 });
-    const ghost = () => document.querySelector<HTMLElement>(".panel-tab-ghost");
+    const ghost = () => document.querySelector<HTMLElement>(".drag-ghost");
     expect([ghost()?.classList.contains("is-lifted"), tabButton("library").classList.contains("is-drag-source")]).toEqual([false, true]);
     expect([tabButton("queue").style.transform, tabButton("tags").style.transform, tabButton("info").style.transform]).toEqual(["translateX(-48px)", "translateX(-48px)", ""]);
     expect(tabButton("library").closest(".panel-tablist")!.classList.contains("slides")).toBe(true);
@@ -803,7 +803,7 @@ describe("dragging", () => {
     fireEvent.pointerCancel(document, { pointerId: 1, pointerType: "touch" });
     await settle();
     expect(panels()).toEqual([["right", "library", "queue", "tags*", "info", "filter", "randomization", "settings"]]);
-    expect([document.querySelector(".panel-tab-ghost"), tabButton("info").style.transform]).toEqual([null, ""]);
+    expect([document.querySelector(".drag-ghost"), tabButton("info").style.transform]).toEqual([null, ""]);
   });
 
   it("still switches tabs on a tap", async () => {

@@ -1,6 +1,7 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
 import { shownName } from "../library/itemMetadata";
+import { shownPoster } from "../library/libraryGridLayout";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
@@ -10,32 +11,49 @@ import type { QueueFull } from "./queueFull";
 import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import type { QueueEntry, QueuedItem, ThumbnailSize } from "../state/playQueue";
+import type { EntryPictures, QueueEntry, QueuedItem, PictureSize } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
 
-/** A row's thumbnail's width, which its height follows by the picture's shape, between the least and the most height. */
-export const QUEUE_THUMBNAIL_WIDTH = 72;
-export const QUEUE_THUMBNAIL_MIN_HEIGHT = 40;
-export const QUEUE_THUMBNAIL_MAX_HEIGHT = 96;
+/** A row's picture's width, which its height follows by the picture's shape, between the least and the most height. */
+export const QUEUE_PICTURE_WIDTH = 72;
+export const QUEUE_PICTURE_MIN_HEIGHT = 40;
+export const QUEUE_PICTURE_MAX_HEIGHT = 96;
 
-/** The room a row keeps above and below its thumbnail together. */
+/** The room a row keeps above and below its picture together. */
 const ROW_PADDING = 16;
 
-/** The shortest row's height, a row whose thumbnail is the least height, as one whose size isn't known is. */
-export const QUEUE_ROW_MIN_HEIGHT = QUEUE_THUMBNAIL_MIN_HEIGHT + ROW_PADDING;
+/** The shortest row's height, a row whose picture is the least height, as one whose size isn't known is. */
+export const QUEUE_ROW_MIN_HEIGHT = QUEUE_PICTURE_MIN_HEIGHT + ROW_PADDING;
 
 /**
- * A thumbnail's height in its row: its width's share of the picture's shape, a whole number of pixels, at least the
+ * A picture's height in its row: its width's share of the picture's shape, a whole number of pixels, at least the
  * least height and at most the most, or the least height while its size isn't known. The whole picture shows within it.
  */
-export function queueThumbnailHeight(size: ThumbnailSize | undefined): number {
+export function queuePictureHeight(size: PictureSize | undefined): number {
   if (!size) {
-    return QUEUE_THUMBNAIL_MIN_HEIGHT;
+    return QUEUE_PICTURE_MIN_HEIGHT;
   }
-  const height = Math.floor((QUEUE_THUMBNAIL_WIDTH * size.height) / size.width);
-  return Math.min(QUEUE_THUMBNAIL_MAX_HEIGHT, Math.max(QUEUE_THUMBNAIL_MIN_HEIGHT, height));
+  const height = Math.floor((QUEUE_PICTURE_WIDTH * size.height) / size.width);
+  return Math.min(QUEUE_PICTURE_MAX_HEIGHT, Math.max(QUEUE_PICTURE_MIN_HEIGHT, height));
+}
+
+/** A row's height: its picture's, as `queuePictureHeight` says, and the room around it. */
+export function queueRowHeight(size: PictureSize | undefined): number {
+  return queuePictureHeight(size) + ROW_PADDING;
+}
+
+/**
+ * The size of the picture an entry's row shows: a movie's poster's while it shows one, as `shownPoster` says, though
+ * unknown for a poster without one, or its thumbnail's.
+ */
+export function rowPictureSize(pictures: EntryPictures, showPosters: boolean): PictureSize | undefined {
+  const poster = shownPoster(pictures, showPosters);
+  if (poster) {
+    return poster.width > 0 && poster.height > 0 ? poster : undefined;
+  }
+  return pictures.thumbnailSize;
 }
 
 /** An entry that has played, the playing one, or one still to play. */
@@ -50,8 +68,11 @@ export interface QueueRow {
   thumbnailVersion: string | null;
   /** Whether it has a thumbnail, when a library read said. */
   hasThumbnail?: boolean;
-  thumbnailHeight: number;
-  /** The row's height, which its thumbnail's sets. */
+  /** The version of the poster it shows in place of its thumbnail, as `shownPoster` says, or null. */
+  posterVersion: string | null;
+  /** Its picture's height. */
+  pictureHeight: number;
+  /** The row's height, which its picture's sets. */
   height: number;
   state: QueueRowState;
 }
@@ -71,19 +92,21 @@ export function clearQueueQuestion(count: number): string {
 
 /**
  * The rows of `entries`, the queue's, with `index` the playing entry's, or with nothing playing, the entry last played's:
- * the entries before it have played, and so has it while nothing plays.
+ * the entries before it have played, and so has it while nothing plays. With `showPosters`, Show movie posters, a
+ * movie's row shows its poster.
  */
-export function queueRows(entries: readonly QueueEntry[], index: number, playing: boolean): QueueRow[] {
+export function queueRows(entries: readonly QueueEntry[], index: number, playing: boolean, showPosters: boolean): QueueRow[] {
   return entries.map((entry, at) => {
-    const thumbnailHeight = queueThumbnailHeight(entry.thumbnailSize);
+    const size = rowPictureSize(entry, showPosters);
     return {
       key: entry.key,
       itemId: entry.item.itemId,
       name: shownName(entry.item.title, entry.item.fileName),
       thumbnailVersion: entry.thumbnailVersion,
       hasThumbnail: entry.hasThumbnail,
-      thumbnailHeight,
-      height: thumbnailHeight + ROW_PADDING,
+      posterVersion: shownPoster(entry, showPosters)?.version ?? null,
+      pictureHeight: queuePictureHeight(size),
+      height: queueRowHeight(size),
       state: at < index || (at === index && !playing) ? "played" : at === index ? "playing" : "upcoming"
     };
   });
@@ -172,7 +195,7 @@ export interface QueueTab {
 export interface QueueTabOptions {
   store: Pick<
     AppStore,
-    "queue" | "queueIndex" | "queueRoom" | "current" | "playNext" | "addToQueue" | "removeFromQueue" | "moveInQueue" | "clearQueue"
+    "queue" | "queueIndex" | "queueRoom" | "current" | "addToQueue" | "removeFromQueue" | "moveInQueue" | "clearQueue"
   >;
   player: Pick<Player, "playEntry">;
   /** The queue's limit, which copies check again as they join, since the room can change while their menu is open. */
@@ -187,10 +210,23 @@ export interface QueueTabOptions {
    * say whether the queue is the loaded playlist unchanged.
    */
   playlists: Pick<Playlists, "requestList" | "startChoiceOver" | "queueSaved">;
+  /** Show movie posters, which a movie's row follows, as its Library tile does. */
+  moviePosters: ReadonlySignal<boolean>;
 }
 
-export function createQueueTab({ store, player, queueFull, dialogs, panel, contextMenu, notifications, device, playlists }: QueueTabOptions): QueueTab {
-  const rows = computed(() => queueRows(store.queue.value, store.queueIndex.value, store.current.value !== null));
+export function createQueueTab({
+  store,
+  player,
+  queueFull,
+  dialogs,
+  panel,
+  contextMenu,
+  notifications,
+  device,
+  playlists,
+  moviePosters
+}: QueueTabOptions): QueueTab {
+  const rows = computed(() => queueRows(store.queue.value, store.queueIndex.value, store.current.value !== null, moviePosters.value));
   const selection = createSelection();
   const ringedKey = signal<number | null>(null);
   const actionsOpen = signal(false);
@@ -226,11 +262,7 @@ export function createQueueTab({ store, player, queueFull, dialogs, panel, conte
     if (queueFull.blocks(copies.length)) {
       return;
     }
-    if (action.where === "next") {
-      store.playNext(copies);
-    } else {
-      store.addToQueue(copies);
-    }
+    store.addToQueue(copies, action.place);
     notifications.notify({ kind: "actions", text: action.done(countText(copies.length, "file")), key: ITEMS_POPUP_KEY });
   }
 

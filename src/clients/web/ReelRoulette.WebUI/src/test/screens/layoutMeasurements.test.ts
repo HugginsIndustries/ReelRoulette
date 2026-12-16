@@ -54,7 +54,7 @@ function details(): string[] {
 }
 
 function probe(): HTMLElement {
-  return document.querySelector<HTMLElement>(".dev-safe-probe")!;
+  return document.querySelector<HTMLElement>("#layout-measurements .safe-area-probe")!;
 }
 
 /** Gives the player column a width and a box, which happy-dom doesn't lay out, that the test changes. */
@@ -74,7 +74,7 @@ describe("Show layout measurements", () => {
     const ownObserved = () =>
       observers
         .observed()
-        .map((element) => (element.classList.contains("dev-safe-probe") ? "safe-area probe" : element.classList.contains("panel") ? "panel" : element.id))
+        .map((element) => (element.classList.contains("safe-area-probe") ? "safe-area probe" : element.classList.contains("panel") ? "panel" : element.id))
         .filter((name) => ["panel", "library-controls", "safe-area probe"].includes(name));
     expect(document.getElementById("layout-measurements")).toBeNull();
     expect(ownObserved()).toEqual([]);

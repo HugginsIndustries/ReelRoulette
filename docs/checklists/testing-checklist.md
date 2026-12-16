@@ -59,6 +59,7 @@ These need a person, real devices, or the Windows VM.
 - [ ] In the Windows VM, skipping back and forth between two converted videos plays each.
 - [ ] With two or three devices playing at once on Linux, playback stays stable while transcode capacity is limited.
 - [ ] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
+- [ ] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two rows, while a quick swipe still scrolls the Library.
 
 ## Release Flow
 

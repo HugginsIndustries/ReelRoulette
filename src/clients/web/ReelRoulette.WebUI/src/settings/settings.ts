@@ -19,6 +19,25 @@ export const SHOW_SECONDS_KEY = "appearance.showSeconds";
 export const SEEK_STEP_KEY = "player.seekStep";
 export const LAYOUT_MEASUREMENTS_KEY = "developer.layoutMeasurements";
 
+/** The names the profile keeps the Touch section's Drag hold and Menu hold under. */
+export const DRAG_HOLD_KEY = "touch.dragHold";
+export const MENU_HOLD_KEY = "touch.menuHold";
+
+/**
+ * Drag hold, in ms: how long a finger or a pen rests on a Library tile before moving on drags it rather than scrolls.
+ * Below 20 ms a swipe lifts the tile too often to scroll.
+ */
+export const DRAG_HOLD_RANGE = { min: 20, max: 1000 } as const;
+export const DEFAULT_DRAG_HOLD_MS = 50;
+/** Menu hold, in ms: how long a finger or a pen presses before a long press opens a menu. */
+export const MENU_HOLD_RANGE = { min: 200, max: 2000 } as const;
+export const DEFAULT_MENU_HOLD_MS = 400;
+
+/** A reader of a whole number setting from `range.min` to `range.max`. */
+function readWholeNumber(fallback: number, range: { min: number; max: number }): (kept: unknown) => number {
+  return (kept) => (Number.isInteger(kept) && (kept as number) >= range.min && (kept as number) <= range.max ? (kept as number) : fallback);
+}
+
 /** The seek step's choices, in seconds: the desktop's. */
 export const SEEK_STEPS = [1, 5, 10] as const;
 export type SeekStep = (typeof SEEK_STEPS)[number];
@@ -69,6 +88,21 @@ export function manualTargetProblem(text: string): FieldProblem | null {
   return numberProblem(text, MANUAL_TARGET_RANGE.min, MANUAL_TARGET_RANGE.max, "LUFS");
 }
 
+/** Menu hold's problem: it takes a whole number of ms from 200 to 2000. */
+export function menuHoldProblem(text: string): FieldProblem | null {
+  return wholeNumberProblem(text, MENU_HOLD_RANGE.min, MENU_HOLD_RANGE.max, "ms");
+}
+
+/**
+ * Drag hold's problem: it takes a whole number of ms from 20 to 1000, and no more than `menuHold`, so a finger can always
+ * drag a tile by the time its menu opens. The same as Menu hold is fine: the menu opens, and moving on drags.
+ */
+export function dragHoldProblem(text: string, menuHold: number): FieldProblem | null {
+  const range = wholeNumberProblem(text, DRAG_HOLD_RANGE.min, DRAG_HOLD_RANGE.max, "ms");
+  if (range) return range;
+  return Number(text.trim()) > menuHold ? { message: `Use no more than Menu hold, ${menuHold} ms.` } : null;
+}
+
 /** The boost limit's problem: it takes a whole number of dB from 0 to 24. */
 export function boostLimitProblem(text: string): FieldProblem | null {
   return wholeNumberProblem(text, BOOST_LIMIT_RANGE.min, BOOST_LIMIT_RANGE.max, "dB");
@@ -76,7 +110,8 @@ export function boostLimitProblem(text: string): FieldProblem | null {
 
 /**
  * The Settings tab's settings that no other part of the page keeps: the Auto-Pause mode, the theme, ambient mode and
- * its settings, whether tiles show their file names, Show seconds, the seek step, and Show layout measurements. Each
+ * its settings, whether tiles show their file names, Show seconds, the seek step, Drag hold and Menu hold, and Show
+ * layout measurements. Each
  * previews as it changes, and Apply saves it in the profile. The store keeps Advance after, the autoplay settings, and
  * Don't record plays, the library Show movie posters, the player's controls Hide player controls and its settings, the
  * audio stage Enhanced audio and the volume step, loudness normalization and compression their own settings, and the
@@ -127,6 +162,15 @@ export interface Settings {
    */
   readonly shortcutsRequest: ReadonlySignal<number>;
   revealShortcuts(): void;
+  /**
+   * Drag hold, 50 ms by default: how long a finger or a pen rests on a Library tile before moving on drags it rather than
+   * scrolls the grid. While it's more than Menu hold, its field is flagged, and the long press arms the drag first.
+   */
+  readonly dragHold: ReadonlySignal<number>;
+  setDragHold(ms: number): void;
+  /** Menu hold, 400 ms by default: how long a finger or a pen presses before a long press opens a menu, anywhere. */
+  readonly menuHold: ReadonlySignal<number>;
+  setMenuHold(ms: number): void;
   /** Show layout measurements, off by default: the layout's sizes and details show over the page, live. */
   readonly layoutMeasurements: ReadonlySignal<boolean>;
   setLayoutMeasurements(on: boolean): void;
@@ -152,6 +196,8 @@ export function createSettings(options: SettingsOptions): Settings {
   const playbackSettingsRequest = signal(0);
   const { value: seekStep, set: setSeekStep } = values.setting(SEEK_STEP_KEY, readAccepted(DEFAULT_SEEK_STEP, isSeekStep));
   const shortcutsRequest = signal(0);
+  const { value: dragHold, set: setDragHold } = values.setting(DRAG_HOLD_KEY, readWholeNumber(DEFAULT_DRAG_HOLD_MS, DRAG_HOLD_RANGE));
+  const { value: menuHold, set: setMenuHold } = values.setting(MENU_HOLD_KEY, readWholeNumber(DEFAULT_MENU_HOLD_MS, MENU_HOLD_RANGE));
   const { value: layoutMeasurements, set: setLayoutMeasurements } = values.setting(LAYOUT_MEASUREMENTS_KEY, readBoolean(false));
   // Not a preview, so a reload first paints the theme it then loads.
   followChanges(savedTheme, (choice) => device.write(STARTUP_THEME_KEY, choice));
@@ -187,6 +233,10 @@ export function createSettings(options: SettingsOptions): Settings {
     revealShortcuts() {
       shortcutsRequest.value += 1;
     },
+    dragHold,
+    setDragHold,
+    menuHold,
+    setMenuHold,
     layoutMeasurements,
     setLayoutMeasurements
   };

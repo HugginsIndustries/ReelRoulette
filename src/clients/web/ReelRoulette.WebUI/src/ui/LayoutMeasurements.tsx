@@ -1,5 +1,6 @@
 import { effect } from "@preact/signals";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { readSafeArea, SAFE_AREA_PROBE_CLASS, type Insets } from "./safeArea";
 import { PANEL_MIN_WIDTH, type PanelMode, type PanelSide } from "../panel/panelLayout";
 import { useApp } from "./appContext";
 
@@ -12,12 +13,6 @@ const PLAYER_FIGURE_BELOW = { wide: 40, narrow: 88 };
 /** How far in from the safe areas the box sits. */
 const BOX_MARGIN = 8;
 
-interface Insets {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}
 
 /** A figure's text and where it sits on the screen: its middle, or its left edge, and its top edge. */
 interface Placed {
@@ -61,13 +56,6 @@ function decimal(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
-/** The safe-area insets, from the probe's padding, which holds them, since only the stylesheet can read them. */
-function safeArea(probe: HTMLElement): Insets {
-  const style = getComputedStyle(probe);
-  const read = (value: string) => Math.round(Number.parseFloat(value) || 0);
-  return { top: read(style.paddingTop), right: read(style.paddingRight), bottom: read(style.paddingBottom), left: read(style.paddingLeft) };
-}
-
 /**
  * Show layout measurements, from the Settings tab's Developer section: while it is on, figures over the page show the
  * window's, each panel's, and the player's widths at what they measure, the Library grid's row height and gap during a
@@ -88,7 +76,7 @@ function MeasuredFigures() {
     const installed = window.matchMedia?.("(display-mode: standalone)");
 
     function measure(): Figures {
-      const safe = safeArea(probe.current!);
+      const safe = readSafeArea(probe.current!);
       // The window's size from the page, which a pinch leaves as it is, where Safari and Chrome on Android report what
       // shows as the window's inner size.
       const width = document.documentElement.clientWidth;
@@ -220,7 +208,7 @@ function MeasuredFigures() {
 
   return (
     <div id="layout-measurements" class="dev-figures">
-      <div class="dev-safe-probe" ref={probe}></div>
+      <div class={SAFE_AREA_PROBE_CLASS} ref={probe}></div>
       {figures ? <Shown figures={figures} /> : null}
     </div>
   );

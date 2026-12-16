@@ -14,7 +14,7 @@ import {
   visibilityChange,
   type ShowInChoice
 } from "../profiles/profileVisibility";
-import { QUEUE_ACTIONS } from "../queue/queueActions";
+import { ADD_TO_QUEUE } from "../queue/queueActions";
 import { roomReason, type QueueFull } from "../queue/queueFull";
 import { recordSavedEvent, savedChanges, savedChangesPopup, type SavedChangeKind, type SavedEventRecord } from "../saved/savedEvents";
 import { describeAnchor, savedHeading } from "../saved/savedHeading";
@@ -534,9 +534,8 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     if (!items || items.length === 0 || queueFull.blocks(items.length)) {
       return;
     }
-    store.addToQueue(items);
-    const action = QUEUE_ACTIONS.find((each) => each.where === "end")!;
-    notifications.notify({ kind: "actions", text: action.done(countText(items.length, "file")), key: ITEMS_POPUP_KEY });
+    store.addToQueue(items, ADD_TO_QUEUE.place);
+    notifications.notify({ kind: "actions", text: ADD_TO_QUEUE.done(countText(items.length, "file")), key: ITEMS_POPUP_KEY });
   }
 
   /**

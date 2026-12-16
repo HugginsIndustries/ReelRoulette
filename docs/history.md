@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-15
 
+### M15k - Drag Library Tiles into the Queue
+
+- Library tiles drag into the Queue tab's list by mouse, finger, or pen, joining where they drop without playing, and a tile held over the Queue tab's icon shows the Queue tab after half a second, so a file can be queued at any place straight from the Library.
+- A touch try on the phone and the iPad showed a finger can lift a tile once the long press opens its menu, and the developer then asked for a shorter hold that drags before the menu opens: "make the hold to drag timer lower so you could drag them before the menu opens, but high enough to allow scrolling the list."
+- Trying adjustable holds, the developer made them settings, the Settings tab's Touch section with Drag hold and Menu hold, kept in the profile: "50 ms drag hold and 300 ms menu hold feels much more responsive while still allowing swipes to scroll"; Drag hold starts at 20 ms ("anything below that starts to prevent normal scrolling with swipes"), may equal Menu hold at their word, and Menu hold's default became 400 ms ("i'd increase the default menu hold to 400 ms").
+- Queue rows follow Show movie posters, from the developer's test: "the queue doesn't abide by the "Show movie posters" setting and shows the thumbnail for movies even though the dragging properly shows the movie poster."
+- Menus, lists, and tooltips the page places keep clear of the safe-area insets, from the developer's report of menus under the phone's camera cutout in fullscreen and the iPad's status bar; the iPad installed app's top, hidden under iOS 27's top blur, needed no code, since iPadOS 27.3, released 2026-12-14, fixed it, as the developer confirmed: "27.3 fixed it, the top is clear now."
+- The developer's test also found every pinch on the Library lifting a tile, since an armed drag followed only its own finger; a second finger now ends a drag that hasn't started, on Library tiles and Edit Layout's cards alike.
+- The Queue icon's open delay stays its own half second rather than following Menu hold, and while a drag's files don't fit, the icon neither outlines nor opens, as the list opens no gap.
+- Four review rounds fixed, among others, queue rows keeping a movie's old poster after a TMDB fetch, and the developer's last test passed: "looks and feels good."; the branch servers' logs held only info lines but for one audio-baseline warning while the server restarted.
+
 ### M15j - Playlists
 
 - Saved playlists, kept in the library for every device, are played, loaded, and saved from the Queue tab's new Playlists subtab, each with its own filter preset and hidden per profile as presets are, so a queue worth keeping can be played again anywhere; v0.17.0's 14 to 15 upgrade step adds their tables.
