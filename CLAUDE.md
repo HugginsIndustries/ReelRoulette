@@ -106,8 +106,8 @@ What to know while testing:
 - **Standard test environment:**
   - the CachyOS desktop, running the server, with the WebUI in Firefox;
   - the Pixel 8 Pro, with the WebUI installed from Chrome, over Tailscale;
-  - the iPad Pro, with the WebUI installed from Safari, over Tailscale;
-  - a Windows 11 VM, for the server's Setup.exe install and the in-app update from the previous release. Windows is best effort: one quick VM check per release, and nothing that also works on Linux needs the VM.
+  - the iPad Pro, with the WebUI installed from Safari, over Tailscale.
+- **Windows** is best effort: no manual checks run on Windows, and CI's Windows build and tests cover it.
 - **Publishing:**
   - `release.yml` builds the Windows and Linux servers with Velopack, for the dev and stable channels. It uploads them to B2, and mirrors a stable release to GitHub, where the only attached files are the AppImage and the Setup.exe.
   - After the squash merge, CI must pass on Linux and Windows.
@@ -117,7 +117,6 @@ What to know while testing:
 ## For the advisor
 
 - These areas are risky by default, so a read-only report comes before any change: the OpenAPI contract, Core filtering and randomization, library scanning, fingerprints and path remapping, SSE event flow, auth, logging privacy, audio, and packaging and CI. Changes that cross the server and the WebUI count as wide-reaching.
-- For each change, note whether it needs a Windows VM check at release, and if so, that it's in the testing checklist's Manual checks.
 
 ## Overrides
 
