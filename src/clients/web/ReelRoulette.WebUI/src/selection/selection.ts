@@ -29,7 +29,7 @@ export function selectMenuItem(selection: Selection, id: string): MenuItem {
   };
 }
 
-/** A click on something a list can select, such as a Library tile or a Queue row, and whether it landed on its check. */
+/** A click on something a grid can select, such as a Library tile or a queue tile, and whether it landed on its check. */
 export interface SelectClick {
   onCheck: boolean;
   shiftKey: boolean;

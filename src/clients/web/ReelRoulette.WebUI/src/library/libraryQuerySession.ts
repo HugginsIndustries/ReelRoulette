@@ -10,7 +10,7 @@ import {
   type LibraryBrowseControls,
   type LibrarySortMode
 } from "./libraryBrowseModel";
-import { DEFAULT_GRID_OVERSCAN_PX } from "./libraryGridVirtualizer";
+import { DEFAULT_GRID_OVERSCAN_PX } from "../grid/tileGridVirtualizer";
 import type { LibraryProjectionItem, LibraryQueryPage } from "./libraryProjectionModel";
 import {
   applyItemMetadataChanged,

@@ -449,7 +449,7 @@ html.theme-light .app-dialog {
 .menu-surface {
   -webkit-touch-callout: none;
 }
-/* What a menu acts on alone, in a list that can select, such as a Library tile or a Queue row, rather than on the
+/* What a menu acts on alone, in a grid that can select, such as a Library tile or a queue tile, rather than on the
    selection: an orange ring inside its edge while the menu is open. The selected ones' own checks show what a menu on
    the selection reaches. Its element is positioned. */
 .menu-ring::after {
@@ -461,8 +461,8 @@ html.theme-light .app-dialog {
   pointer-events: none;
 }
 
-/* Selection's check, as Google Photos does it: one icon, a white circle with a check mark, on what a list can select,
-   such as a Library tile or a Queue row, which places it. It shows faded with the pointer over what holds it
+/* Selection's check, as Google Photos does it: one icon, a white circle with a check mark, on what a grid can select,
+   such as a Library tile or a queue tile, which places it. It shows faded with the pointer over what holds it
    (`.select-host`) and on every one while selecting (inside `.is-selecting`), bright with the pointer on it, and filled
    orange when selected. Hidden, it keeps its room. A soft drop shadow keeps it readable on a bright thumbnail; selected,
    the shadow is drawn around the mark as a whole, so none of it falls inside the check mark, and a disc behind the icon
@@ -1397,6 +1397,14 @@ html.theme-light .ambient canvas {
 }
 /* The bell's and the rating star's badges overlay their buttons, so they never move an icon. The ring ends 2 px inside
    the button's right edge, since Chrome on Android clips a ring that reaches the edge. */
+/* A badge that holds an icon in place of a number is a circle, the icon filling it as the number's text does. */
+.count-badge.is-icon {
+  padding: 0 2px;
+}
+.count-badge.is-icon .material-symbol-icon {
+  height: 18px;
+  font-size: 14px;
+}
 .notify-badge, .rating-badge {
   position: absolute;
   top: 4px;
@@ -1926,59 +1934,16 @@ body.sorting * {
   cursor: grabbing !important;
 }
 
-/* The Queue tab's Queue subtab: its list renders only the rows near its viewport, each placed after the rows before it,
-   with the selection bar at the tab's foot. A row's thumbnail is 72 px wide and as tall as its picture's shape makes it,
-   from 40 to 96 px, which the row sets, showing the whole picture with bars on two sides where the shapes differ.
-   Played rows are dimmed and the playing one's name is orange. */
-.queue-list {
+/* The Queue tab's Queue subtab: the queue's tiles in the shared tile grid, as the Library tab's body holds its grid, with
+   the selection bar at the tab's foot. */
+.queue-grid {
   flex: 1;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
-.queue-rows { position: relative; }
+.queue-grid[hidden] { display: none; }
 .queue-empty { margin: 0; color: var(--muted-fg); }
-.queue-row {
-  position: absolute;
-  left: 0;
-  right: 0;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  border-bottom: 1px solid var(--surface-border);
-  background: var(--surface);
-}
-.queue-row-play {
-  flex: 1 1 auto;
-  min-width: 0;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.queue-picture {
-  flex: 0 0 auto;
-  width: 72px;
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--surface-raised);
-}
-.queue-picture img { width: 100%; height: 100%; object-fit: contain; display: block; -webkit-user-drag: none; }
-.queue-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue-row.is-played .queue-picture,
-.queue-row.is-played .queue-name { opacity: 0.5; }
-.queue-row.is-playing .queue-name { color: var(--huggins-orange); font-weight: 700; }
-.queue-row.is-dragging { z-index: 5; background: var(--surface-raised); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
-/* The selection check sits at the row's right, in a 44 px slot, as wide as an icon button. */
-.queue-row .select-check { flex: 0 0 auto; margin: 0 9px; }
 
 /* The Library tab. Its controls and the Filters and Random lines share one height. */
 .library-overlay {
@@ -2012,7 +1977,7 @@ body.sorting * {
   flex-direction: column;
   padding: 0;
 }
-.library-overlay-browse {
+.tile-grid-browse {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -2021,7 +1986,7 @@ body.sorting * {
 /* The grid scrolls with one finger and claims pinches, which zoom its rows rather than the page. A scrollbar that takes
    room always keeps it, in the tab's right margin, where the grid controller places it, so the tiles stay where they
    are as it comes and goes. */
-.library-grid-scroll {
+.tile-grid-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -2033,38 +1998,38 @@ body.sorting * {
 /* The grid's scrollbar is the thin one, which fits inside the tab's 12 px margin: Chrome's and Firefox's own thin
    scrollbar where it takes room, and in Safari, which draws the page's own style, 12 px with a 2 px clear border, an
    8 px thumb. */
-.library-grid-scroll.themed-scrollbar {
+.tile-grid-scroll.themed-scrollbar {
   scrollbar-width: thin;
 }
-.library-grid-scroll.themed-scrollbar::-webkit-scrollbar {
+.tile-grid-scroll.themed-scrollbar::-webkit-scrollbar {
   width: 12px;
 }
-.library-grid-spacer {
+.tile-grid-spacer {
   flex-shrink: 0;
   width: 100%;
 }
 /* While a zoom gesture lasts, the rows scale as one picture. The layer around them clips what scales past the grid, so
    the gesture never adds a scrollbar or resizes the grid. */
-.library-grid-zoom {
+.tile-grid-zoom {
   overflow: clip;
   min-height: 100%;
 }
-.library-grid-rows {
+.tile-grid-rows {
   display: flex;
   flex-direction: column;
   transform-origin: 0 0;
 }
 /* Tiles sit one gap apart, across a row and between rows, which the row height the zoom sets decides and the grid
-   controller sets in whole device pixels (tileGap in libraryGridLayout.ts). */
-.library-grid-row {
+   controller sets in whole device pixels (tileGap in tileGridLayout.ts). */
+.tile-grid-row {
   display: flex;
   flex-direction: row;
-  gap: var(--library-grid-gap);
+  gap: var(--tile-grid-gap);
   flex-shrink: 0;
-  margin-bottom: var(--library-grid-gap);
+  margin-bottom: var(--tile-grid-gap);
 }
 /* Every tile has 4 px corners, as a selected tile's thumbnail does. */
-.library-grid-tile {
+.tile-grid-tile {
   position: relative;
   flex-shrink: 0;
   overflow: hidden;
@@ -2075,22 +2040,22 @@ body.sorting * {
    pressing dims it more; the check icon beside it stays bright. A selected tile's thumbnail is inset by the same margin
    on every side at every zoom, as Google Photos does, so the check icon, which stays put, sits over its top-left corner
    whatever the tile's shape. */
-.library-grid-tile-media {
+.tile-grid-tile-media {
   position: absolute;
   inset: 0;
   overflow: hidden;
   transition: inset 0.15s ease, border-radius 0.15s ease;
 }
 @media (hover: hover) {
-  .library-grid-tile:hover .library-grid-tile-media {
+  .tile-grid-tile:hover .tile-grid-tile-media {
     opacity: 0.79;
   }
 }
-.library-grid-tile:active .library-grid-tile-media {
+.tile-grid-tile:active .tile-grid-tile-media {
   opacity: 0.72;
 }
 /* The selection check sits at the tile's top left. */
-.library-grid-tile .select-check {
+.tile-grid-tile .select-check {
   position: absolute;
   top: 4px;
   left: 4px;
@@ -2098,19 +2063,19 @@ body.sorting * {
 }
 /* A selected tile is grey around its thumbnail, inset 8 px on every side with 4 px corners, whose image covers the inset
    as it covers the tile (object-fit: cover). */
-.library-grid-tile.is-selected {
+.tile-grid-tile.is-selected {
   background: var(--tile-selected-bg);
 }
-.library-grid-tile.is-selected .library-grid-tile-media {
+.tile-grid-tile.is-selected .tile-grid-tile-media {
   inset: 8px;
   border-radius: 4px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .library-grid-tile-media {
+  .tile-grid-tile-media {
     transition: none;
   }
 }
-.library-grid-tile-scrim {
+.tile-grid-tile-scrim {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.133);
@@ -2118,7 +2083,7 @@ body.sorting * {
 }
 /* A thumbnail can't be dragged, so a long press on it opens its tile's menu rather than lifting the picture, as
    Safari's image drag would. */
-.library-grid-tile-image {
+.tile-grid-tile-image {
   display: block;
   width: 100%;
   height: 100%;
@@ -2126,10 +2091,10 @@ body.sorting * {
   -webkit-user-drag: none;
 }
 /* The tiles' icons are filled, with a soft drop shadow so they stay readable on bright thumbnails. */
-.library-grid-tile .material-symbol-icon.is-filled {
+.tile-grid-tile .material-symbol-icon.is-filled {
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
 }
-.library-grid-tile-badge {
+.tile-grid-tile-badge {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -2138,12 +2103,12 @@ body.sorting * {
   gap: 2px;
   z-index: 1;
 }
-.library-grid-tile-badge-icon {
+.tile-grid-tile-badge-icon {
   font-size: 20px;
   color: var(--huggins-orange);
 }
 /* Only the playing tile shows its playing icon, modest and slightly translucent so the thumbnail shows through. */
-.library-grid-tile-playing {
+.tile-grid-tile-playing {
   position: absolute;
   inset: 0;
   display: none;
@@ -2152,10 +2117,10 @@ body.sorting * {
   pointer-events: none;
   z-index: 1;
 }
-.library-grid-tile.is-playing .library-grid-tile-playing {
+.tile-grid-tile.is-playing .tile-grid-tile-playing {
   display: flex;
 }
-.library-grid-tile-playing .material-symbol-icon {
+.tile-grid-tile-playing .material-symbol-icon {
   font-size: 40px;
   color: var(--huggins-orange);
   opacity: 0.8;
@@ -2164,7 +2129,7 @@ body.sorting * {
    far through the video the place is; the tile sets its width. */
 /* A video's resume bar reads as a partly filled progress, as the scrub bar does: a dark gray track the tile's width,
    with the orange fill up to the saved place over it. */
-.library-grid-tile-resume-track {
+.tile-grid-tile-resume-track {
   position: absolute;
   left: 0;
   right: 0;
@@ -2174,14 +2139,25 @@ body.sorting * {
   pointer-events: none;
   z-index: 2;
 }
-.library-grid-tile-resume {
+.tile-grid-tile-resume {
   height: 100%;
   background: var(--huggins-orange);
 }
+/* A queue entry that has played dims its picture and its name. */
+.tile-grid-tile.is-played .tile-grid-tile-scrim,
+.tile-grid-tile.is-played .tile-grid-tile-name {
+  opacity: 0.5;
+}
+
+/* A placeholder tile holds a gap in its row, as where a dragged tile would land, and shows nothing. */
+.tile-grid-tile.is-placeholder {
+  visibility: hidden;
+}
+
 /* Names, each item's title or else its file's name without the extension, show on tiles only with the Settings tab's
-   option; the tile's tooltip names it either way. */
-.library-overlay.show-tile-names .library-grid-tile-name { display: block; }
-.library-grid-tile-name {
+   option, which the Library tab and the Queue tab each take as the class; the tile's tooltip names it either way. */
+.show-tile-names .tile-grid-tile-name { display: block; }
+.tile-grid-tile-name {
   display: none;
   position: absolute;
   left: 0;
@@ -2557,8 +2533,8 @@ html.theme-light .panel {
     transition: none;
   }
 }
-/* A dragged Library tile's copy: its picture as wide as a queue row's thumbnail, at the tile's shape, with the count of
-   files it carries at its top right. */
+/* A dragged tile's copy: its picture `TILE_COPY_WIDTH` wide, at the tile's shape, with its badge at its top right: the
+   count of files it carries, or off the queue's grid, where a drop removes them, a queue tile's remove icon. */
 .tile-drag-ghost {
   width: 72px;
   border-radius: 4px;
@@ -2590,7 +2566,7 @@ html.theme-light .panel {
   color: var(--tip-fg);
   font-size: 12px;
 }
-.tile-drag-count {
+.tile-drag-badge {
   position: absolute;
   top: -8px;
   right: -8px;

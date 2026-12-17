@@ -718,7 +718,7 @@ describe("a file that can't play", () => {
     await pageReady(server);
     await openPanel("Library");
     const tile = await waitFor(() => {
-      const found = document.querySelector('.library-grid-tile[data-item-id="item-mkv"]');
+      const found = document.querySelector('.tile-grid-tile[data-item-id="item-mkv"]');
       expect(found).not.toBeNull();
       return found!;
     });
@@ -3395,7 +3395,7 @@ describe("other screens", () => {
 
     await openPanel("Library");
     const tile = await waitFor(() => {
-      const found = document.querySelector('.library-grid-tile[data-item-id="item-video"]');
+      const found = document.querySelector('.tile-grid-tile[data-item-id="item-video"]');
       expect(found).not.toBeNull();
       return found!;
     });
@@ -3455,7 +3455,7 @@ describe("other screens", () => {
 
     await openPanel("Library");
     const tile = await waitFor(() => {
-      const found = document.querySelector('.library-grid-tile[data-item-id="item-photo"]');
+      const found = document.querySelector('.tile-grid-tile[data-item-id="item-photo"]');
       expect(found).not.toBeNull();
       return found!;
     });
@@ -3552,7 +3552,7 @@ describe("Don't record plays in this profile", () => {
 
       await openPanel("Library");
       const tile = await waitFor(() => {
-        const found = document.querySelector('.library-grid-tile[data-item-id="item-video"]');
+        const found = document.querySelector('.tile-grid-tile[data-item-id="item-video"]');
         expect(found).not.toBeNull();
         return found!;
       });
@@ -4929,7 +4929,7 @@ describe("the player's menu", () => {
     }
 
     function tile(itemId: string): HTMLElement | null {
-      return overlay("library-overlay").querySelector(`.library-grid-tile[data-item-id="${itemId}"]`);
+      return overlay("library-overlay").querySelector(`.tile-grid-tile[data-item-id="${itemId}"]`);
     }
 
     async function deleteFromTileMenu(itemId: string): Promise<void> {

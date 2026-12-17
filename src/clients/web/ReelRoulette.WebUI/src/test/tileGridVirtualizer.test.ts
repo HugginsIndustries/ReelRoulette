@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_METADATA } from "../library/itemMetadata";
-import { buildRows } from "../library/libraryGridLayout";
+import { buildRows } from "../grid/tileGridLayout";
+import { buildItemAspectRatios } from "./libraryTiles";
 import {
   createVirtualizerState,
   findRowIndexForItem,
@@ -8,7 +9,7 @@ import {
   measureTrailingItemsHeight,
   rebuildOffsetIndex,
   type VisibleGridWindow
-} from "../library/libraryGridVirtualizer";
+} from "../grid/tileGridVirtualizer";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 
 function visibleRowCount(window: VisibleGridWindow): number {
@@ -45,10 +46,10 @@ function makeItem(index: number): LibraryProjectionItem {
   };
 }
 
-describe("libraryGridVirtualizer", () => {
+describe("tileGridVirtualizer", () => {
   it("bounds visible row count for large libraries at mid-scroll", () => {
     const items = Array.from({ length: 1200 }, (_, i) => makeItem(i));
-    const state = createVirtualizerState(items, 920, 160, 1, false);
+    const state = createVirtualizerState(buildItemAspectRatios(items, false), 920, 160, 1);
     expect(state.rows.length).toBeGreaterThan(200);
 
     const midScroll = Math.floor(state.offsetIndex.totalExtentHeight / 2);
@@ -80,7 +81,7 @@ describe("libraryGridVirtualizer", () => {
 
   it("puts every row's top on a whole device pixel at a fractional device pixel ratio", () => {
     const items = Array.from({ length: 300 }, (_, i) => makeItem(i));
-    const state = createVirtualizerState(items, 919.7, 243, 1.25, false);
+    const state = createVirtualizerState(buildItemAspectRatios(items, false), 919.7, 243, 1.25);
 
     expect(state.rows.length).toBeGreaterThan(20);
     for (const top of [...state.offsetIndex.rowTopOffsets, state.offsetIndex.totalExtentHeight]) {
@@ -89,7 +90,7 @@ describe("libraryGridVirtualizer", () => {
   });
 
   it("returns empty window when there are no rows", () => {
-    const state = createVirtualizerState([], 920, 160, 1, false);
+    const state = createVirtualizerState([], 920, 160, 1);
     const window = findVisibleRowRange(state.offsetIndex, 0, 600);
     expect(window.firstVisibleRow).toBe(0);
     expect(window.endExclusive).toBe(0);
@@ -108,12 +109,12 @@ describe("libraryGridVirtualizer", () => {
     expect(measureTrailingItemsHeight(state, 11)).toBe(totalExtentHeight - rowTopOffsets[14]!);
     expect(measureTrailingItemsHeight(state, 40)).toBe(totalExtentHeight);
     expect(measureTrailingItemsHeight(state, 200)).toBe(totalExtentHeight);
-    expect(measureTrailingItemsHeight(createVirtualizerState([], 480, 160, 1, false), 200)).toBe(0);
+    expect(measureTrailingItemsHeight(createVirtualizerState([], 480, 160, 1), 200)).toBe(0);
   });
 
   it("finds the row holding an item", () => {
     const items = Array.from({ length: 300 }, (_, i) => makeItem(i));
-    const { rows } = createVirtualizerState(items, 920, 160, 1, false);
+    const { rows } = createVirtualizerState(buildItemAspectRatios(items, false), 920, 160, 1);
 
     for (const index of [0, 1, 57, 150, 299]) {
       const row = rows[findRowIndexForItem(rows, index)]!;
@@ -125,7 +126,7 @@ describe("libraryGridVirtualizer", () => {
 
   it("includes single row for small libraries", () => {
     const items = [makeItem(0), makeItem(1)];
-    const state = createVirtualizerState(items, 920, 160, 1, false);
+    const state = createVirtualizerState(buildItemAspectRatios(items, false), 920, 160, 1);
     const window = findVisibleRowRange(state.offsetIndex, 0, 800);
     expect(visibleRowCount(window)).toBeGreaterThanOrEqual(1);
     expect(visibleRowCount(window)).toBeLessThanOrEqual(state.rows.length);

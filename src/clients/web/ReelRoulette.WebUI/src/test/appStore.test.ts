@@ -650,6 +650,31 @@ describe("the queue", () => {
     expect(store.queueIndex.value).toBe(1);
   });
 
+  it("takes an item event's favorite, blacklist, and saved place for every entry of its item, leaving the others, and changes nothing when each holds them already", () => {
+    const { store } = playing(["a", "b", "a"], 1);
+    const place = { positionSeconds: 15, durationSeconds: 60 };
+    const states = new Map([["a", { isFavorite: true, isBlacklisted: true, resumePosition: place }]]);
+    store.takeItemStates(states);
+    expect(store.queue.value.map(({ item }) => [item.itemId, item.isFavorite, item.isBlacklisted, item.resumePosition])).toEqual([
+      ["a", true, true, place],
+      ["b", false, false, null],
+      ["a", true, true, place]
+    ]);
+
+    const queue = store.queue.value;
+    store.takeItemStates(new Map([["a", { isFavorite: true, resumePosition: { ...place } }]]));
+    expect(store.queue.value).toBe(queue);
+  });
+
+  it("keeps the playing entry's own saved place as it leaves, not the one its session started from", () => {
+    const { store } = playing(["a", "b"], 0);
+    const place = { positionSeconds: 30, durationSeconds: 60 };
+    store.takeItemStates(new Map([["a", { resumePosition: place }]]));
+
+    expect(store.stepQueue(1)).toBe(true);
+    expect(store.queue.value[0]!.item.resumePosition).toEqual(place);
+  });
+
   it("does not step before anything has played, and then plays the first entry forward", () => {
     const { store } = setup();
     expect([store.stepQueue(1), store.stepQueue(-1), store.current.value]).toEqual([false, false, null]);

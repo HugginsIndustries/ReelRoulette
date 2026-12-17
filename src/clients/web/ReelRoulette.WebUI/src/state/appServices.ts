@@ -13,7 +13,7 @@ import { createQueueAdds } from "../queue/queueAdds";
 import { createQueueFull, type QueueFull } from "../queue/queueFull";
 import { followQueueLimit } from "../queue/queueLimit";
 import { createQueueTab, type QueueTab } from "../queue/queueTab";
-import { followQueuePictures } from "../queue/queuePictures";
+import { followQueuedItems } from "../queue/queuedItems";
 import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
@@ -386,8 +386,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     panel,
     contextMenu,
     device,
-    playlists,
-    moviePosters: library.moviePosters
+    playlists
   });
   const profiles = createProfiles({
     store,
@@ -408,7 +407,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   // An item that leaves the library leaves the queue.
   connection.on("itemsRemoved", (payload) => store.dropFromQueue(payload.itemIds));
-  followQueuePictures({ store, api, connection });
+  followQueuedItems({ store, api, connection });
   const infoTab = createInfoTab({
     store,
     api,

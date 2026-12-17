@@ -337,15 +337,15 @@ function body(): HTMLElement {
 }
 
 function tile(itemId: string): HTMLElement | null {
-  return overlay().querySelector(`.library-grid-tile[data-item-id="${itemId}"]`);
+  return overlay().querySelector(`.tile-grid-tile[data-item-id="${itemId}"]`);
 }
 
 function tileNames(): string[] {
-  return Array.from(overlay().querySelectorAll(".library-grid-tile-name")).map((node) => node.textContent ?? "");
+  return Array.from(overlay().querySelectorAll(".tile-grid-tile-name")).map((node) => node.textContent ?? "");
 }
 
 function gridScroll(): HTMLElement {
-  return overlay().querySelector(".library-grid-scroll") as HTMLElement;
+  return overlay().querySelector(".tile-grid-scroll") as HTMLElement;
 }
 
 /**
@@ -1046,13 +1046,13 @@ describe("live updates", () => {
 
     page.stream().emit("itemStateChanged", 2, { itemId: "item-1", isFavorite: true, isBlacklisted: false });
     await flush();
-    expect(tile("item-1")?.querySelector(".library-grid-tile-badge")?.textContent).toBe("favorite");
+    expect(tile("item-1")?.querySelector(".tile-grid-tile-badge")?.textContent).toBe("favorite");
 
     await closeLibrary();
     page.stream().emit("itemStateChanged", 3, { itemId: "item-2", isFavorite: true, isBlacklisted: false });
     await flush();
     await openLibrary();
-    expect(tile("item-2")?.querySelector(".library-grid-tile-badge")?.textContent).toBe("favorite");
+    expect(tile("item-2")?.querySelector(".tile-grid-tile-badge")?.textContent).toBe("favorite");
     expect(library.queries()).toHaveLength(1);
   });
 
@@ -1204,7 +1204,7 @@ describe("live updates", () => {
     await flush();
 
     expect(library.queries()).toHaveLength(1);
-    expect(["item-1", "item-2", "item-3"].map((id) => tile(id)?.querySelector(".library-grid-tile-badge")?.textContent ?? null)).toEqual([
+    expect(["item-1", "item-2", "item-3"].map((id) => tile(id)?.querySelector(".tile-grid-tile-badge")?.textContent ?? null)).toEqual([
       "favorite",
       null,
       "favorite"
@@ -1278,7 +1278,7 @@ describe("tile patching", () => {
   async function gridChangesBy(emit: () => void): Promise<MutationRecord[]> {
     const records: MutationRecord[] = [];
     const observer = new MutationObserver((list) => records.push(...list));
-    observer.observe(overlay().querySelector(".library-grid-rows")!, { subtree: true, childList: true, attributes: true, characterData: true });
+    observer.observe(overlay().querySelector(".tile-grid-rows")!, { subtree: true, childList: true, attributes: true, characterData: true });
     emit();
     await flush();
     records.push(...observer.takeRecords());
@@ -1301,7 +1301,7 @@ describe("tile patching", () => {
     await pickPreset("preset-everything");
     await openLibrary();
     const queries = library.queries().length;
-    const tiles = Array.from(overlay().querySelectorAll<HTMLElement>(".library-grid-tile"));
+    const tiles = Array.from(overlay().querySelectorAll<HTMLElement>(".tile-grid-tile"));
     expect(tiles.length).toBe(30);
     const onlyIn = (records: MutationRecord[], itemId: string) =>
       records.length > 0 && records.every((record) => tile(itemId)!.contains(record.target));
@@ -1310,13 +1310,13 @@ describe("tile patching", () => {
       page.stream().emit("itemStateChanged", 2, { itemId: "item-3", isFavorite: true, isBlacklisted: false })
     );
     expect(onlyIn(favorited, "item-3")).toBe(true);
-    expect(tile("item-3")!.querySelector(".library-grid-tile-badge")?.textContent).toBe("favorite");
+    expect(tile("item-3")!.querySelector(".tile-grid-tile-badge")?.textContent).toBe("favorite");
 
     const blacklisted = await gridChangesBy(() =>
       page.stream().emit("itemStateChanged", 3, { itemId: "item-4", isFavorite: false, isBlacklisted: true })
     );
     expect(onlyIn(blacklisted, "item-4")).toBe(true);
-    expect(tile("item-4")!.querySelector(".library-grid-tile-badge")?.textContent).toBe("thumb_down");
+    expect(tile("item-4")!.querySelector(".tile-grid-tile-badge")?.textContent).toBe("thumb_down");
 
     const played = await gridChangesBy(() =>
       page.stream().emit("playbackRecorded", 4, { itemId: "item-5", playCount: 4, lastPlayedUtc: "2026-10-07T00:00:00Z" })
@@ -1332,7 +1332,7 @@ describe("tile patching", () => {
     expect(rated).toHaveLength(0);
 
     expect(library.queries()).toHaveLength(queries);
-    const after = Array.from(overlay().querySelectorAll<HTMLElement>(".library-grid-tile"));
+    const after = Array.from(overlay().querySelectorAll<HTMLElement>(".tile-grid-tile"));
     expect(after).toHaveLength(tiles.length);
     after.forEach((element, index) => expect(element).toBe(tiles[index]));
   });
@@ -1345,7 +1345,7 @@ describe("tile patching", () => {
     ]);
     await openLibrary();
     const queries = library.queries().length;
-    const barWidth = (itemId: string) => tile(itemId)!.querySelector<HTMLElement>(".library-grid-tile-resume")?.style.width ?? null;
+    const barWidth = (itemId: string) => tile(itemId)!.querySelector<HTMLElement>(".tile-grid-tile-resume")?.style.width ?? null;
     expect([barWidth("item-1"), barWidth("item-2"), barWidth("item-3")]).toEqual(["25%", null, null]);
     const onlyIn = (records: MutationRecord[], itemId: string) =>
       records.length > 0 && records.every((record) => tile(itemId)!.contains(record.target));
@@ -1377,7 +1377,7 @@ describe("tile patching", () => {
     ]);
     await openLibrary();
     const queries = library.queries().length;
-    const bars = () => ["item-1", "item-2", "item-3"].map((itemId) => tile(itemId)!.querySelector(".library-grid-tile-resume") !== null);
+    const bars = () => ["item-1", "item-2", "item-3"].map((itemId) => tile(itemId)!.querySelector(".tile-grid-tile-resume") !== null);
 
     page.stream().emit("resumePositionsCleared", 2, { itemIds: ["item-1", "item-3", "item-9"] });
     await flush();
@@ -1781,8 +1781,8 @@ describe("tiles", () => {
     expect(body().querySelector("b")).toBeNull();
     expect(tile("item-1")?.querySelector("img")).toBeNull();
     expect(tile("item-2")?.querySelector("img")?.getAttribute("src")).toBe(`${API_BASE_URL}/api/thumbnail/item-2?v=v7`);
-    expect(tile("item-2")?.querySelector(".library-grid-tile-badge")).toBeNull();
-    expect(tile("item-3")?.querySelector(".library-grid-tile-badge")?.textContent).toBe("favoritethumb_down");
+    expect(tile("item-2")?.querySelector(".tile-grid-tile-badge")).toBeNull();
+    expect(tile("item-3")?.querySelector(".tile-grid-tile-badge")?.textContent).toBe("favoritethumb_down");
   });
 
   it("add no browser storage keys while browsing and playing, besides the device's own, and not the search", async () => {
@@ -1835,14 +1835,14 @@ function collapseButton(): HTMLButtonElement {
 
 /** The gap the grid set between its tiles, across a row and between rows. */
 function tileGapShown(): number {
-  return Number.parseFloat(overlay().querySelector<HTMLElement>(".library-grid-rows")!.style.getPropertyValue("--library-grid-gap"));
+  return Number.parseFloat(overlay().querySelector<HTMLElement>(".tile-grid-rows")!.style.getPropertyValue("--tile-grid-gap"));
 }
 
 /** The tiles' row heights and widths as the grid laid them out, gaps included. */
 function rowLayout(): Array<{ height: number; width: number }> {
   const gap = tileGapShown();
-  return Array.from(overlay().querySelectorAll<HTMLElement>(".library-grid-row")).map((row) => {
-    const tiles = Array.from(row.querySelectorAll<HTMLElement>(".library-grid-tile"));
+  return Array.from(overlay().querySelectorAll<HTMLElement>(".tile-grid-row")).map((row) => {
+    const tiles = Array.from(row.querySelectorAll<HTMLElement>(".tile-grid-tile"));
     const width = tiles.reduce((sum, tile) => sum + Number.parseFloat(tile.style.width), 0) + gap * (tiles.length - 1);
     return { height: Number.parseFloat(row.style.height), width };
   });
@@ -2281,7 +2281,7 @@ describe("tile icons and tooltip", () => {
     await openLibrary();
     const ids = ["item-1", "item-2", "item-3"];
     // Restyling changes the page, which would wake waitFor again, so it waits for the class and reads styles after.
-    const playingShown = () => ids.filter((id) => currentStyle(tile(id)!.querySelector(".library-grid-tile-playing")!).display === "flex");
+    const playingShown = () => ids.filter((id) => currentStyle(tile(id)!.querySelector(".tile-grid-tile-playing")!).display === "flex");
     const playingMarked = () => ids.filter((id) => tile(id)!.classList.contains("is-playing"));
     expect(playingShown()).toEqual([]);
 
@@ -2306,7 +2306,7 @@ describe("tile icons and tooltip", () => {
     await mountLibrary(libraryItems(2));
     await openLibrary();
     expect(tile("item-1")!.title).toBe("clip 1");
-    expect(tile("item-1")!.querySelector(".library-grid-tile-name")!.textContent).toBe("clip 1");
+    expect(tile("item-1")!.querySelector(".tile-grid-tile-name")!.textContent).toBe("clip 1");
   });
 });
 
@@ -2342,7 +2342,7 @@ function selectionMenu(): HTMLElement {
 
 /** The ids of the tiles shown selected, in grid order. */
 function selectedTiles(): string[] {
-  return Array.from(overlay().querySelectorAll<HTMLElement>(".library-grid-tile.is-selected")).map((tile) => tile.dataset.itemId!);
+  return Array.from(overlay().querySelectorAll<HTMLElement>(".tile-grid-tile.is-selected")).map((tile) => tile.dataset.itemId!);
 }
 
 function selecting(): boolean {
@@ -2401,7 +2401,7 @@ describe("selection", () => {
     expect(selected.opacity).not.toBe(unselected.opacity);
     expect(selected.color).toBe(currentStyle(document.documentElement).getPropertyValue("--huggins-orange").trim());
     expect(unselected.color).not.toBe(selected.color);
-    const media = (id: string) => currentStyle(tile(id)!.querySelector(".library-grid-tile-media")!);
+    const media = (id: string) => currentStyle(tile(id)!.querySelector(".tile-grid-tile-media")!);
     expect(media("item-2").getPropertyValue("inset")).not.toBe(media("item-1").getPropertyValue("inset"));
 
     expect(new Set(barParts())).toEqual(new Set(["Select all", "Clear selection", "1 / 3 selected", "Selection actions"]));
@@ -2430,12 +2430,12 @@ describe("selection", () => {
     const hover = mediaBlocks(css, "(hover: hover)").join("\n").replace(/\s+/g, " ");
     expect(hover).toContain(".select-host:hover .select-check { visibility: visible; }");
     expect(hover).toContain(".select-check:hover {");
-    expect(hover).toContain(".library-grid-tile:hover .library-grid-tile-media {");
-    expect(outsideMedia(css, "(hover: hover)")).not.toMatch(/(library-grid-tile|select)[\w-]*:hover/);
+    expect(hover).toContain(".tile-grid-tile:hover .tile-grid-tile-media {");
+    expect(outsideMedia(css, "(hover: hover)")).not.toMatch(/(tile-grid-tile|select)[\w-]*:hover/);
   });
 
   it("keeps a thumbnail from being dragged, so a long press opens its tile's menu rather than lifting the picture", () => {
-    const rule = /\.library-grid-tile-image \{([^}]*)\}/.exec(stylesheetText())?.[1] ?? "";
+    const rule = /\.tile-grid-tile-image \{([^}]*)\}/.exec(stylesheetText())?.[1] ?? "";
     expect(rule).toContain("-webkit-user-drag: none;");
   });
 
@@ -2498,7 +2498,7 @@ describe("selection", () => {
 
     expect(server.requests("POST", "/api/library/query-ids")).toHaveLength(1);
     expect(selectedCountText()).toBe(`${(1234).toLocaleString()} / ${(1234).toLocaleString()} selected`);
-    expect(selectedTiles()).toEqual(Array.from(overlay().querySelectorAll<HTMLElement>(".library-grid-tile")).map((tile) => tile.dataset.itemId!));
+    expect(selectedTiles()).toEqual(Array.from(overlay().querySelectorAll<HTMLElement>(".tile-grid-tile")).map((tile) => tile.dataset.itemId!));
     expect([barButton("Select all").disabled, barButton("Select all").title]).toEqual([true, "Everything is already selected"]);
 
     await click(tile("item-2")!);
@@ -3168,7 +3168,7 @@ describe("bulk actions", () => {
     const items = libraryItems(MATCHING);
     items[0] = { ...items[0]!, isFavorite: true };
     const { page, library } = await selectAllItems(undefined, items);
-    const badges = () => Array.from(tile("item-1")!.querySelectorAll(".library-grid-tile-badge-icon")).map((icon) => icon.textContent);
+    const badges = () => Array.from(tile("item-1")!.querySelectorAll(".tile-grid-tile-badge-icon")).map((icon) => icon.textContent);
     expect(badges()).toEqual(["favorite"]);
     await pickAction("Add to blacklist");
     // The server's library, which a reload reads, as the change left it.
@@ -3197,7 +3197,7 @@ describe("bulk actions", () => {
     const items = libraryItems(MATCHING);
     items[1] = { ...items[1]!, isBlacklisted: true };
     const { page, library } = await selectAllItems(undefined, items);
-    const badges = () => Array.from(tile("item-2")!.querySelectorAll(".library-grid-tile-badge-icon")).map((icon) => icon.textContent);
+    const badges = () => Array.from(tile("item-2")!.querySelectorAll(".tile-grid-tile-badge-icon")).map((icon) => icon.textContent);
     expect(badges()).toEqual(["thumb_down"]);
     await pickAction("Add to favorites");
     // The server's library, which a reload reads, as the change left it.

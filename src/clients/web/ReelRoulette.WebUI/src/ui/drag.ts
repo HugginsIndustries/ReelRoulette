@@ -52,7 +52,7 @@ export interface DragTracking {
 
 /**
  * Follows one pointer from `start` through a drag, from its start to its drop or its cancel, as the panels' tabs and
- * grips, admin's cards, reordered rows, and Library tiles are dragged. Once the drag starts, the `capture` element takes the pointer,
+ * grips, admin's cards, reordered rows, and the Library's and the queue's tiles are dragged. Once the drag starts, the `capture` element takes the pointer,
  * and the click that ends a drag is used up before anything hears it, so a drag never also presses what it lands on.
  */
 export function trackDrag(start: PointerEvent, options: DragOptions): DragTracking {

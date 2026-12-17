@@ -251,7 +251,7 @@ export interface BulkActions {
    * Play next, Add to queue, and a tile's drop in the queue: puts `item`, the one item a menu read or a tile loaded, or
    * else the items `target` names, read in the Library's sort, in the queue at `place`, playing nothing, as
    * `QueueAdds.addFiles` does, asking first about files already in the queue, and pops up how many it queued in `done`'s
-   * words, unless null, as for a drop, whose rows show where they landed. A read that fails shows in the notice.
+   * words, unless null, as for a drop in the queue's grid, whose tiles show where they landed. A read that fails shows in the notice.
    */
   queue(place: QueuePlace, target: BulkTarget, item: LibraryProjectionItem | null, done: ((files: string) => string) | null): Promise<void>;
   /**

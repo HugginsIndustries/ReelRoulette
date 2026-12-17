@@ -6,185 +6,10 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose how each video plays per session, count a play once enough is watched, keep every play, and queue and save playlists.
 
-### M15m - Queue Tile Grid
-
-- **Status**: ⏳ Planned
-- **Goal**: The Queue subtab shows the queue as the Library's justified tile grid, which zooms, drags, and drags off to remove as the developer described.
-- **Design**: The queue is a tile grid, The queue's grid zooms on its own, Queue tiles have a menu, Queue tiles select as Library tiles do, Auto scroll follows the playing file, Library tiles drag into the queue, Queue tiles drag to move, The queue's tiles glide apart where a drag lands, and Dragging a tile off the grid removes it.
-
-#### Decisions
-
-- The developer's words: "redesign queue to match the library panel justified tile grid layout. keep the autoscroll, center the row that has the playing item. allow zooming the same way. allow dragging tiles to move and remove from queue by dragging off it."
-- The developer, on the zoom The queue's grid zooms on its own describes: "it has the same zoom level range and default".
-- The developer, on the gap The queue's tiles glide apart where a drag lands describes: "i think i'd prefer option b if we can get it to work smoothly. it would be the most intuitive to use."
-- An orange bar between two tiles, the tiles staying put, is the gap's fallback, compared on the devices only if the glide feels busy there.
-- The grid shares the Library grid's parts rather than copying them, keyed by the entry's key, since an item can be queued twice: the layout maths, the zoom gesture, and the wheel handling as they are, the virtualizer taking aspect ratios, and the tile, the rows, and the controller taking a tile key.
-- `ui/virtualList.ts` and `Reorder.tsx`'s drag from outside, which only the queue's list uses, are removed with the list.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Grid | ⏳ Planned | The queue as the Library's tiles in a justified grid, with tap, the menu, selection, and auto scroll. |
-| Zoom | ⏳ Planned | Ctrl+wheel and a pinch zoom the queue grid's own row height. |
-| Drag and the gap | ⏳ Planned | Queue tiles drag within the grid and Library tiles drop in, the tiles gliding apart where they'll land. |
-| Drag off | ⏳ Planned | A drop outside the grid removes the dragged entries. |
-
-#### Grid slice
-
-**Scope**
-
-- The Library grid's parts become shared, keyed by a tile key, as this milestone's Decisions say:
-  - `libraryGridLayout.ts` gains an aspect function for a queue entry's pictures.
-  - `libraryGridVirtualizer.ts`'s builders take aspect ratios rather than Library items.
-  - `libraryGridTile.ts` takes a key attribute and a played state.
-  - `libraryGridRows.ts` takes a key function and a view function, and marks the playing tile, the menu's ring, and the selection by key.
-  - `libraryGridController.ts` takes a tile key and an item view, with paging optional, and its zoom-settle tile move moves to a module of its own; or the queue gets a thin controller of its own on the shared parts, whichever reads better.
-- The Queue subtab's list becomes the grid (`ui/QueueTab.tsx`, `queue/queueTab.ts`): one tile per entry, played tiles dimmed, the play icon on the playing entry's tile alone, tap to play, the menu on a right-click or a long press on a tile, selection by entry key, and "Nothing is queued." while it's empty.
-- Auto scroll keys on the playing entry's key and centers the grid row holding its tile, as the tab opens and as another entry plays, and again once that row's layout changes: a picture's size arriving, Show movie posters changing, Discard changes, or a zoom settling.
-- The queue's own changes glide, as The queue's tiles glide apart where a drag lands says, from each tile's box on screen.
-- A store method patches every entry of an item from `itemStateChanged`, `bulkItemStateChanged`, `resumePositionChanged`, and `resumePositionsCleared`, so a tile's badges and saved-place bar stay current.
-- The queue reads its entries' items again for a bulk event that lists no items, and on `resyncRequired`.
-- Show names on tiles shows the names through a class both grids take, in place of the Library overlay's.
-- The drag handle and the row drag go, with `ui/virtualList.ts` and `Reorder.tsx`'s drag from outside; moving entries comes back in the Drag and the gap slice.
-- `CONTEXT.md`, `docs/architecture.md`, and the WebUI README's queue parts describe the grid.
-
-**Traps**
-
-- The rows reuse tile elements by item id, in order (`Map<itemId, GridTile[]>` with `shift()` in `libraryGridRows.ts`), so two entries of one item can swap elements, and the tile move then flies a tile from the other copy's place (inferred).
-- The controller finds anchors with `findIndex(item.id)` (`libraryGridController.ts`), which lands on the wrong copy of an item queued twice (inferred).
-- The playing tile's icon is set by item id (`setPlayingItemId`), which would mark every copy of the playing item, while the queue marks one entry (`playingKey` in `queue/queueTab.ts`).
-- Only the Library (`library/library.ts`), the Info tab, and the playing item's flags (`rating/itemFlags.ts`) follow the four item events.
-- The store refreshes only the playing entry from what plays (`withPlayingKept` in `state/appStore.ts`).
-- `hasThumbnail` is optional on an entry: the Library's `imageUrlOf` shows no image while it's undefined, where the queue's `ItemPicture` tries to load the thumbnail.
-- An entry that joins without a library read's pictures, as a random pick at the queue's end does, lays out at the fallback shape, 16:9 for a video and 4:3 for a photo, until `queue/queuePictures.ts` reads its size, and its rows re-justify then.
-- Removing entries from the queue's front, as Drop oldest files automatically does as files join a full queue, re-breaks every row from the top, so the view stays anchored on an entry by key (inferred).
-- Played rows dim their picture and name to 0.5 (`.queue-row.is-played` in `src/styles.css`).
-- Show names on tiles' selector is `.library-overlay.show-tile-names` (`src/styles.css`).
-- The Queue subtab's list stays rendered while Playlists shows, so the grid mustn't lay out at zero width while it's hidden.
-- `docs/architecture.md` is 49,974 characters, 26 under its 50,000 limit, so anything added there first moves detail into code comments or the WebUI README (measured).
-
-**Acceptance**
-
-- Two entries of one item keep their own tile elements, playing mark, ring, and selection, in `libraryGridRows.test.ts`.
-- The Queue subtab shows one tile per entry, played tiles in their played state, and the playing mark on the playing entry's tile alone, in `screens/queue.test.ts`.
-- A tap plays its entry, the menu opens on a right-click and on a long press, and selection works by entry, in `screens/queue.test.ts`.
-- Auto scroll centers the row holding the playing tile as another entry plays and once that row's layout changes, in `screens/queue.test.ts`.
-- A queue change moves tiles from where they showed, and at once under reduced motion, in `screens/queue.test.ts`.
-- A tile's badges and saved-place bar follow the four item events, a bulk event that lists no items, and `resyncRequired`, in `appStore.test.ts` and `screens/queue.test.ts`.
-- The Library grid behaves as before, in its existing tests.
-- `npm run verify` passes, and a spot check that the queue's tiles look as the Library's do.
-
-#### Zoom slice
-
-**Scope**
-
-- Ctrl+wheel and a two-finger pinch over the queue's grid zoom the row height its rows aim for, through the shared zoom gesture, its settle, and its tile move.
-- Each device keeps the queue's row height as `queue.rowHeight`, apart from the Library's `library.rowHeight`, with the Library's range and default.
-- `CONTEXT.md` describes the queue grid's zoom.
-
-**Traps**
-
-- The zoom gesture works through a host with begin, show, and settle (`GridZoomHost` in `libraryGridZoom.ts`), and knows nothing of the scroller, the rows, or storage.
-- The range, 120 to 300 px, and the default, 160 px, are in `libraryGridLayout.ts`.
-- The controller adds the wheel, touch, and `gesturestart` listeners to its own scroller, which claims pinches with `touch-action: pan-y`.
-- A device's values are kept as `rr_device.` followed by their key (`state/deviceStore.ts`), as `queue.autoScroll` is.
-- Show layout measurements reads only the Library's zoom (`LayoutMeasurements.tsx`).
-
-**Acceptance**
-
-- Ctrl+wheel and a pinch over the queue's grid change its row height within the range, in `libraryGridZoom.test.ts` with the queue's grid.
-- The queue's row height is kept across a reload, apart from the Library's, in `screens/queue.test.ts`.
-- `npm run verify` passes.
-
-#### Drag and the gap slice
-
-**Scope**
-
-- `dragTiles` (`ui/tileDrag.ts`) splits into a core, which lifts the tile, draws the copy, and scrolls near the edges, and hooks for the Library's rules and the queue's.
-- Queue tiles lift as Library tiles do: a mouse once it moves 5 px, and a finger or a pen after Drag hold, or once the tile's menu opened, then an 8 px move.
-- A selected tile drags the selection as one block, landing in queue order, and an unselected tile drags alone.
-- The grid finds the landing place on its layout without the gap: the row under the pointer, then the slot by the tiles' midpoints along it, with a dead zone of about a tenth of a tile's width past each midpoint, so the gap can't chase the pointer.
-- The grid is laid out again with an empty placeholder at the gap, the dragged tile's width at its row's height, only when the slot changes, and one tile wide whatever the count.
-- Each tile's move starts from its box on screen, a move still running included, and a tile that scrolls into view mid-drag starts from its place in the layout before.
-- The landing place is kept as the entry after the gap, or the end, so entries joining the end or leaving the front can't move it.
-- Zoom is refused while a drag is under way.
-- Library tiles drop into the grid as they drop into the list, through `addFiles` in `queue/queueAdds.ts`, with the Queue tab icon's hold, the room checks, and the question Files already queued ask first describes.
-- `QUEUE_PICTURE_WIDTH`, `DropTarget.enter(height)`, and the drag's `rowHeight` are renamed for what they hold now: the copy's width and an aspect ratio.
-- `CONTEXT.md`, `docs/architecture.md`, and the WebUI README's Drags describe the grid's drags.
-
-**Traps**
-
-- `buildRows` is one greedy pass, so a placeholder at an index never changes a row before the row holding it, in 0 of 1,000 insertions in each of three setups (measured).
-- The placeholder always lands in the row of the tile before it or after it, in 998 of 998 insertions (measured).
-- Rows after it re-break: entering the grid moves a median of 7 tiles in view to another row, p90 12 to 17 by width (measured).
-- Moving the gap one slot moves a median of 0 tiles in view to another row, p90 1 to 4 (measured).
-- About 46% of the gap's steps across a row's edge re-break a later row, and 5 to 31% of its steps within a row (measured).
-- `buildRows` takes 0.065 ms for 1,000 tiles and 0.5 to 0.9 ms for 10,000, in Node 24 on the developer's desktop on 2026-12-16 (measured).
-- A phone's browser is likely a few times slower (inferred).
-- Hit-testing the shown layout, gap included, makes a loop: the gap moves, a tile slides under the pointer, and the gap moves back (inferred).
-- Laying out only the gap's row again shrinks it to a median 0.78 of the target height on the desktop but 0.51 on a phone, below the row minimum in 64 to 88% of positions, which is why the whole grid is laid out again (measured).
-- The zoom's tile move (`moveTiles` in `libraryGridController.ts`) starts from the old layout's boxes, and the next gesture finishes the moves still running, which would snap tiles mid-move during a drag (inferred).
-- The tile move fades tiles new to the view in from transparent, which would blink during a drag (inferred).
-- A tile's move starts after the rows have placed their elements, since `show()` moves elements between rows with `insertBefore`.
-- A Ctrl+wheel today finishes the tile moves at once and scales the rows.
-- The list finds its slot over the rows' unshifted spans (`placeIncoming` in `ui/Reorder.tsx`) and answers it as the key of the entry after the gap, or the end.
-- The grid's scroller cancels `touchmove` while a tile's drag is armed or under way (`holdsTouch`).
-- A drop of Library tiles joins through `addFiles` (`queue/queueAdds.ts`), which checks the room again, asks about files already queued, and pops up unless its `done` is null, as it is for a drop in the list.
-- The layout measurements' scripts and output are in the main checkout's `artifacts/scratch/queue-grid-plan/experiments/`.
-
-**Acceptance**
-
-- A pointer maps to the slot of the layout without the gap, and a pointer within the dead zone keeps its slot, in unit tests of the landing place.
-- A drag moves an entry, a selection moves as one block in queue order, and the dragged tiles' places close up while the gap opens one tile wide, in `screens/queue.test.ts`.
-- A Library tile dropped on the grid joins at the gap, and the place holds while entries leave the queue's front, in `screens/queue.test.ts`.
-- A Library tile already queued, dropped on the grid, asks first, and Cancel leaves the queue as it was, in `screens/queue.test.ts`.
-- Under reduced motion, tiles take their places with no move, in `screens/queue.test.ts`.
-- A zoom during a drag changes nothing, in `libraryGridZoom.test.ts` with the queue's grid.
-- `npm run verify` passes, and a spot check dragging tiles on the phone and the iPad that judges the glide.
-
-#### Drag off slice
-
-**Scope**
-
-- A queue tile's drop anywhere outside the grid's scroller removes the dragged entries through the player's `removeFromQueue` (`playback/player.ts`), as Remove from queue does.
-- A queue tile dropped on the Queue tab's icon is outside the grid, so it removes.
-- The copy shows its remove icon while the pointer is outside the grid, as Dragging a tile off the grid removes it describes, as a first pass for the developer to judge on the devices.
-- A cancelled pointer, as from a system gesture, a second finger, or the page hiding, never removes, and the tiles go back to their places.
-- `CONTEXT.md` describes dragging off.
-
-**Traps**
-
-- `trackDrag` (`ui/drag.ts`) puts the dragged thing back on a cancelled pointer and uses up the click a drop sends.
-- The player's `removeFromQueue` stops the playing entry, and the store's removal leaves the index on the nearest entry before it that stays (`keptPlace` in `state/playQueue.ts`), so Play goes on with the entry that followed.
-- A Library tile's drop anywhere but the queue changes nothing.
-- On the phone the grid fills the overlay, so dragging off means dragging onto the heading or the bar, past the band where the grid scrolls (inferred).
-- Edge scrolling works within a 40 px band (`autoScrollStep` in `reorder/reorder.ts`).
-
-**Acceptance**
-
-- A drop outside the grid removes the dragged entries, a selection's included, in `screens/queue.test.ts`.
-- Dropping the playing tile outside the grid stops it and keeps the queue's place, in `screens/queue.test.ts`.
-- A cancelled pointer removes nothing, in `screens/queue.test.ts`.
-- The copy shows the remove icon only while the pointer is outside the grid, in `screens/queue.test.ts`.
-- `npm run verify` passes, and a spot check dragging a tile off the grid on the phone.
-
-#### Release checks
-
-- Manual: On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
-- Manual: On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
-
-#### Not included
-
-- Pick ahead's marked tail, which is Pick Ahead.
-- Ratings on tiles, which is WebUI Ratings on Tiles.
-- Show layout measurements for the queue's zoom.
-
 ### M15n - Pick Ahead
 
 - **Status**: ⏳ Planned
 - **Goal**: With Autoplay on, random picks fill the queue's end ahead of time as a marked tail, so they show in the grid and can be removed before they play.
-- **Depends on**: Queue Tile Grid, whose tiles show the picks' mark and whose drags carry them.
 - **Design**: Picks fill the queue ahead, Pick ahead counts from the playing file, Picks are edited like queue entries, Picks give way to the user's files, Files already queued ask first, and Duplicates can be removed.
 
 #### Decisions
@@ -218,7 +43,7 @@ Let the server choose how each video plays per session, count a play once enough
 - A filler module (`queue/pickAhead.ts`) wants Pick ahead's count less the entries after the playing one, while picks may fill as Picks fill the queue ahead says, the queue has room for picks, no drag is under way, the server is ready with a library, and the profile's values have been read.
   - It follows the device's own Autoplay and Repeat (`store.autoplay`, `store.repeat`), not the Repeat in effect.
   - It sends one `POST /api/random` at a time, with the body `currentRandomPickRequest` builds today, and sets `store.randomCycle` from each answer, as `pick()` does.
-  - It reads each pick's pictures through `queue/queuePictures.ts` unless an earlier entry of the item kept them, and only then adds the pick to the tail.
+  - It reads each pick's pictures through `queue/queuedItems.ts` unless an earlier entry of the item kept them, and only then adds the pick to the tail.
   - It fills again as a pick plays or leaves, Autoplay goes on, Pick ahead is raised, a playlist plays, a reload's queue comes back, the server is ready or asks for a resync, and a drag ends.
   - It drops every pick and picks again when the JSON of `currentRandomPickRequest(store)` changes.
   - Its generation counter drops an answer on its way on a re-pick, Autoplay going off, Repeat all going on, Pick ahead lowered, a profile switch, Clear queue, and a playlist's Play, Load, or Discard changes.
@@ -306,7 +131,7 @@ Let the server choose how each video plays per session, count a play once enough
 **Traps**
 
 - The queue's own Play next and Add to queue queue copies of entries (`entryItems` in `queue/queueTab.ts`) through `addCopies` (`queue/queueAdds.ts`), which asks nothing, so a pick's move asks nothing either.
-- The list today keeps a drag going while a pick joins its end (`ui/Reorder.tsx`).
+- The queue's grid keeps a drag going while entries join or leave, holding the gap before the same entry (`queue/queueGrid.ts`), and nothing outside the grid knows a drag is under way.
 
 **Acceptance**
 
@@ -1757,7 +1582,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Tooltips are `title` attributes, which a phone or tablet doesn't show, so the blocked Apply shows its reason in a notice when pressed instead (`blockedReason` on `HeldButton` in `src/ui/FieldValidation.tsx`).
 - `HeldButton` gives a disabled or held action's reason as its `title`.
-- The app's tooltips are `title` attributes in most of the components under `src/ui/`, and two the library grid sets itself: a tile's file name and its check icon's "Select" or "Deselect" (`libraryGridTile.ts`).
+- The app's tooltips are `title` attributes in most of the components under `src/ui/`, and two the tile grid sets itself, on the Library's tiles and the queue's: a tile's file name and its check icon's "Select" or "Deselect" (`grid/tileGridTile.ts`).
 - `title` is also a heading's text on `Section` and `NameDialog`, and a choice's name on `Choice` (`SettingControls.tsx`), so a search for `title` finds more than tooltips.
 - A `title` is also an element's accessible name when it has no other, and the UI rules keep controls' accessible names, so an element named only by its `title` needs its name kept another way.
 - Tests read tooltips through `title` in many files under `src/test/`, most in `screens/`, with Testing Library's `getByTitle` and its variants, `getAttribute("title")`, `.title`, and `[title='…']` selectors.
@@ -1887,14 +1712,15 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Each tile shows its item's rating, and an unrated item's tile shows none.
 - How a tile shows its rating is settled in this milestone's plan, such as a badge beside the favorite and blacklist badges or the rating in the name bar.
 - A rating change updates the tile in place when the tile effect rule says patch.
+- Queue tiles show the rating too, since each is a Library tile, as The queue is a tile grid says.
 
 #### Traps
 
-- Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.library-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
-- The name bar, which shows a file's title or else its file name, shows only while the Settings tab's Show names on tiles is on, through a class on the Library tab, without rendering the tiles again.
+- Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.tile-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
+- The name bar, which shows a file's title or else its file name, shows only while the Settings tab's Show names on tiles is on, through a class (`show-tile-names`) on the Library tab and the Queue tab, without rendering the tiles again.
 - Query pages carry each item's `rating` from Item Ratings.
-- The queue's tiles are the Library's tiles, as Queue Tile Grid builds them, so a rating on tiles shows on the queue's too.
-- A queue entry follows an item's changes only through the store's patch of entries by item, which Queue Tile Grid builds for the favorite, blacklist, and saved-place events.
+- The queue's tiles are the Library's tiles, as `docs/architecture.md` describes, so a rating on tiles shows on the queue's too.
+- A queue entry follows an item's changes only through the store's patch of entries by item, which follows the favorite, blacklist, and saved-place events.
 
 #### Acceptance
 
@@ -1991,7 +1817,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - The WebUI's query session holds one contiguous window from the first page. It reloads that window in one request for up to 10,000 tiles, fill-on-scroll appends to it, the patch-or-reload rule (`library-tile-effect.json`) decides for the tiles in it, and `resyncRequired` reloads it. Pages loaded at the scroll position break each of these.
 - The row layout depends on each item's thumbnail aspect ratio, so placeholder tiles for items not loaded yet use fallback ratios, and rows can change when their page arrives and shift what is on screen (inferred).
-- The queue's grid shares the Library grid's layout, virtualizer, rows, and controller, as Queue Tile Grid builds them, so a change to them keeps the queue's grid working.
+- The queue's grid shares the Library grid's layout, virtualizer, rows, and controller, as `docs/architecture.md` describes, so a change to them keeps the queue's grid working.
 
 **Acceptance**
 

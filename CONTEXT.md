@@ -1342,7 +1342,7 @@ ReelRoulette is a thin-client, API-first system:
     - Update rate (1 per second, from 0.25 to 4), Fade time (2 s, from 0.25 to 4 s), Blur (64 px, from 10 to 80 px), Strength in the dark theme (50%) and Strength in the light theme (75%), each from 0 to 100%, and Saturation (100%, from 0 to 200%), kept together as `appearance.ambientSettings`, each one outside its range read as its default.
     - Then Reset to defaults.
   - Show names on tiles, off by default and kept as `appearance.tileNames`, with the hint "Hovering a tile shows its name either way."
-  - Show movie posters, on by default and kept as `appearance.moviePosters`, which the Library keeps and the Queue tab's rows follow, with the hint "Movie tiles show their TMDB poster in place of a frame of the video."
+  - Show movie posters, on by default and kept as `appearance.moviePosters`, which the Library keeps and the Queue tab's tiles follow, with the hint "Movie tiles show their TMDB poster in place of a frame of the video."
   - Show seconds, off by default and kept as `appearance.showSeconds`, with the hint "Adds seconds where times are shown."
     - It adds them to the bell's list and, in admin, the Library refresh line, the import line, the backups, Connected clients, and Playback sessions, Copy included.
     - API events, the Log Viewer, and the Info tab's exact times always show seconds.
@@ -1588,12 +1588,11 @@ ReelRoulette is a thin-client, API-first system:
 
 #### Drag reordering
 
-- Tag categories, presets, playlists, and the Queue tab's entries reorder by the drag handle at the start of each row.
+- Tag categories, presets, and playlists reorder by the drag handle at the start of each row.
   - The handle is the only place a drag starts, so a drag elsewhere on a row scrolls on a touch screen.
   - A drag starts once the pointer has moved a few pixels, the dragged row follows it within the list, the rows it passes slide out of its way, the list scrolls near its edges, and a dragged category hides its tags until it is dropped.
   - A drop leaves the list where it was scrolled to, and a cancelled pointer leaves the order as it was.
-  - Uncategorized stays last, and a new order of categories or presets stays pending until Save or Apply, while the queue's and the playlists' apply at once.
-  - A drag on a selected Queue row's handle moves every selected row: they gather into the dragged row as it lifts, the list scrolling so it stays under the pointer, and land as one block in their queue order, even dropped where the dragged row started, the list scrolling so the dragged row stays where it was dropped. A cancelled pointer shows them back in their places, the list scrolling back where it was.
+  - Uncategorized stays last, and a new order of categories or presets stays pending until Save or Apply, while the playlists' applies at once.
   - In a profile, only the dragged one moves, and the ones it hides keep their order, as Profile visibility describes.
 
 #### Context menus (`src/ui/menuOpener.ts`, started by the app's root)
@@ -1766,12 +1765,12 @@ ReelRoulette is a thin-client, API-first system:
 - The WebUI has one event stream client.
   - It reconnects after an error, when the page regains focus, visibility, or network, and after 45 seconds with nothing on the stream, no event or ping, always with the last event ID.
   - `resyncRequired` reloads the loaded window and does not fetch the full catalog.
-- The grid is a virtualized justified thumbnail layout on the tab itself, with no border, corners, or background of its own (`libraryGridLayout`):
+- The grid is a virtualized justified thumbnail layout on the tab itself, with no border, corners, or background of its own, which the Queue tab's grid shares (`src/grid/`):
   - Rows aiming for the device's row height, 160 px until a zoom sets another, each from 0.625 to 1.5 times it high, 100 to 240 px at 160.
   - Tiles with 4 px corners, 2 px apart across a row and between rows while the rows aim for 120 to 179 px, 3 px for 180 to 239 px, and 4 px for 240 to 300 px, with the gap, each row's height, and each tile's edges on whole device pixels, laid out again on the new ones after a browser zoom.
   - The browser's thin scrollbar centered in the tab's right margin, which the scroller reaches into, keeping its room (`scrollbar-gutter: stable`) and a right padding so the tiles keep their width whether a scrollbar takes room or not.
   - Row spacers + 900px overscan.
-  - Tiles with their name, the item's title or else its file name without the extension, as a hover tooltip, and in a bar only while the Settings tab's Show names on tiles is on, which a class on the Library tab shows without rendering the tiles again.
+  - Tiles with their name, the item's title or else its file name without the extension, as a hover tooltip, and in a bar only while the Settings tab's Show names on tiles is on, which a class on the Library tab and the Queue tab shows without rendering the tiles again.
   - Favorite and blacklist badges as filled icons (`FILL` 1, weight 700, optical size 20) with a soft drop shadow and no dark rectangle.
   - A filled translucent `play_circle` in the middle of the playing tile only, moved as another item plays without rendering the tiles again.
   - `GET /api/thumbnail/{itemId}` with the page's thumbnail version when `hasThumbnail`, so the browser keeps a thumbnail until it changes.
@@ -1781,7 +1780,7 @@ ReelRoulette is a thin-client, API-first system:
   - Scrolling adds and removes only the rows that come into or leave view.
   - A patch, a further page, a reload, or a width change keeps each tile's element and image by item, moving it into its new row.
   - A tile changes in place only where it differs, so a thumbnail already showing is never requested again.
-- Ctrl+scroll over the grid, which a laptop trackpad pinch also sends, and a two-finger pinch zoom the row height the rows aim for, a whole number of pixels from 120 to 300 (`libraryGridZoom.ts`):
+- Ctrl+scroll over the grid, which a laptop trackpad pinch also sends, and a two-finger pinch zoom the row height the rows aim for, a whole number of pixels from 120 to 300 (`src/grid/tileGridZoom.ts`):
   - While the gesture lasts, the rows scale as one picture around the pointer or the pinch's center, a wheel notch 10% eased over a few frames and a trackpad's small deltas about 1% a pixel as they come, the pinch's center moving pans them.
   - The gesture starts by rendering the rows that fill the view at the smallest scale it can reach.
   - Scrolling, patches, further pages, and width changes during the gesture wait for it to settle, 200 ms after the wheel stops or as a finger lifts, when the rows reflow once at the new row height, the tile under the pointer or the pinch's center keeps its vertical place, and each tile in view moves from where it showed to its new place over 220 ms while tiles new to the view fade in, or with reduced motion they take their places at once.
@@ -1857,53 +1856,69 @@ ReelRoulette is a thin-client, API-first system:
   - Items selected while the answer is on its way stay.
   - A selection ending drops the answer.
   - A check that fails only logs.
-- A tile drags into the Queue tab's list, as `docs/design.md`'s Library tiles drag into the queue says (`src/ui/tileDrag.ts`).
+- A tile drags into the queue's grid or onto the Queue tab's icon, as `docs/design.md`'s Library tiles drag into the queue says (`src/ui/tileDrag.ts`).
   - A mouse lifts it once the pointer moves 5 px with its button held, so a click that slides less still plays or selects it, and the click a drop sends is used up.
   - A finger or a pen arms it once it rests on the tile for the Touch section's Drag hold, 50 ms by default, or once a long press opens the tile's menu, and a move 8 px from where it went down then lifts it, the same drift that ends the long press, so the menu never opens, or closes, or its read under way is dropped. Another finger going down before it lifts, as a pinch's, whether before or after Drag hold, ends it, as it ends a long press. A move before then is a swipe, which scrolls, and the grid's scroll gives way while it's armed or dragging (`holdsTouch`). A second finger, which pinches, drags nothing.
   - A selected tile carries the selection, counted from its ids, and an unselected tile carries itself, leaving the selection as it is.
   - A copy of the tile's picture, 72 px wide at the tile's shape, with the lifted shadow a dragged tab icon's copy has (`.drag-ghost.is-lifted`) and the count of files it carries for more than one in the badge the bell and the rating star share (`.count-badge`), follows the pointer above both panels, keeping the point of the picture it took. The tile stays as it is, and a press that moves on also closes the tile's menu, or drops its read under way.
-  - Over the Queue list, the rows from where it would land on slide apart by the row its item would have, the gap following the pointer, and the list scrolls near its edges.
-  - A drop there adds the files at the gap, playing nothing and with no popup: one tile's item from its loaded tile, and a selection's from `POST /api/library/items` in the Library's sort, checked against the queue's room again once read, and asking first about files already queued, as the menus' Play next is, Cancel adding nothing. A drop anywhere else changes nothing.
-  - The place is kept as the entry after the gap, so a pick joining the queue's end, or the oldest entries dropping, mid-drag or during a selection's read, can't move it, and once that entry has left the queue the files join at its front.
-  - Over the Queue tab's icon, on any tab row, the icon shows a dashed orange outline (`.panel-tab.is-drop-target`), and held there for `QUEUE_ICON_HOLD_MS`, 500 ms, by mouse or by touch, apart from the long press's time, the tile shows the Queue tab on its Queue subtab in the panel that holds it, as `panel.showTab` shows a tab, so it reaches the list in the merged panel and the overlay too, where the Queue tab shares the Library's panel. No other tab's icon opens, and the Queue tab stays shown after the drop.
+  - Over the Queue tab's icon, on any tab row, the icon shows a dashed orange outline (`.panel-tab.is-drop-target`), and held there for `QUEUE_ICON_HOLD_MS`, 500 ms, by mouse or by touch, apart from the long press's time, the tile shows the Queue tab on its Queue subtab in the panel that holds it, as `panel.showTab` shows a tab, so it reaches the grid in the merged panel and the overlay too, where the Queue tab shares the Library's panel. No other tab's icon opens, and the Queue tab stays shown after the drop.
+  - Over the queue's grid, a gap opens where the files would join, as Dragging tiles in the queue's grid below describes, and a drop there adds them in the gap, with no popup.
   - A drop on the icon adds the files at the queue's end, as the menus' Add to queue does, with its popup.
-  - While the files don't fit the queue's room, a line under the copy, outside its box, so its background and shadow stay the picture's, shows "Queue is full" or "Only {n} more files fit", no gap opens, the Queue tab's icon neither shows it's the target nor opens the tab, and a drop changes nothing, the room checked again as it drops, so a pick filling the queue under a tile resting still opens no Queue is full dialog.
+  - Either drop reads one tile's item from its loaded tile, and a selection's from `POST /api/library/items` in the Library's sort, checks the queue's room again once read, and asks first about files already queued, as the menus' Play next and Add to queue do, Cancel adding nothing. A drop anywhere else changes nothing.
+  - While the files don't fit the queue's room, a line under the copy, outside its box, so its background and shadow stay the picture's, shows "Queue is full" or "Only {n} more files fit", no gap opens in the queue's grid, the Queue tab's icon neither shows it's the target nor opens the tab, and a drop changes nothing, the room checked again as it drops, so a pick filling the queue under a tile resting still opens no Queue is full dialog.
 
 #### Queue tab (the panel's, `src/queue/queueTab.ts`, `src/ui/QueueTab.tsx`)
 
 - The tab's heading names the loaded playlist, "Playlist: {name}", starred while the queue's item ids, in order, differ from the playlist's entries the profile shows, or "Playlist: Unsaved" with none, before the playlist list has loaded, and while the profile hides the loaded playlist.
 - Under it, the Queue and Playlists subtabs, text tabs as the preset tabs' sections are (`src/ui/TabHeading.tsx`, which they share). The tab opens on the subtab it last showed, until the page reloads.
-  - The Queue subtab's list stays rendered while Playlists shows, keeping its place, and opens on the playing entry again as it comes back.
+  - The Queue subtab's grid stays rendered while Playlists shows, keeping its place, and opens on the playing entry again as it comes back.
   - The selection bar shows on the Queue subtab only.
-- The Queue subtab lists the queue in order: the entries that have played dimmed, the playing entry with its name orange and bold, and the entries queued after it.
-  - With nothing playing, the entry last played shows as played too, and after Stop none does.
-  - Each row has its drag handle, its picture, the frame thumbnail at the version its entry holds or, while Show movie posters is on, a movie's poster (`GET /api/poster/{itemId}` at its version), as its Library tile does, its title or else its file name without the extension, and at its right the selection check, a Library tile's, as Selection below describes.
-  - The thumbnail is left out, and not asked for, when the entry's library read said the item has none, and a picture once its image fails to load (`src/ui/ItemPicture.tsx`, which duplicate review's cards share for the thumbnail).
-  - The picture is 72 px wide and as tall as its shape makes it, from 40 px for a widescreen video to 96 px, so a poster's row is 112 px, and shows the whole picture, with bars above and below a wider one or at the sides of a taller one. The row is 16 px taller than its picture.
-  - A picture whose size isn't known, or a thumbnail that's missing, takes the least height. Its size comes with the entry from a library read, so rows lay out before their pictures load, and a row follows Show movie posters as it changes.
-  - An entry that joins without a library read's pictures, as a random pick's or a reopened item's does, takes it from `POST /api/library/items` (`src/queue/queuePictures.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails writes `queue=pictures-failed` to `last.log`, its items asked for again when the queue next changes.
-  - A TMDB fetch that saves or removes a movie's poster (`itemPostersChanged`) drops the movie's kept answer and reads the pictures of its entries in the queue again, whatever gave them, so their rows show the new poster, or the thumbnail once the poster is gone.
-  - With nothing queued, it says "Nothing is queued.".
-- Each time the Queue subtab shows, the list opens on the playing entry, or with nothing playing on the entry last played, or at its top after Stop: centered with Auto scroll on while something plays, and otherwise with the row before it at the top.
+- The Queue subtab shows the queue in order as the Library's justified grid of tiles, a Library tile for each entry, as `docs/design.md`'s The queue is a tile grid says (`src/queue/queueGrid.ts`, on the shared grid in `src/grid/`).
+  - Its rows, gaps, scrollbar, names, badges, saved-place bars, posters, and playing mark are the Library grid's, as the Library tab's grid describes, and like it the grid renders only the rows near its view.
+  - Ctrl+scroll and a two-finger pinch over it zoom the row height its rows aim for, as they zoom the Library's grid, with the same range and default, kept on the device as `queue.rowHeight`, apart from the Library's.
+  - Its tiles are told apart by entry, since an item can be queued twice, so each copy keeps its own tile, menu ring, and selection, and the play mark shows on the playing entry's tile alone.
+  - The entries that have played dim their picture and name bar to half. With nothing playing, the entry last played shows as played too, and after Stop none does.
+  - Each tile shows the frame thumbnail at the version its entry holds or, while Show movie posters is on, a movie's poster (`GET /api/poster/{itemId}` at its version), at its shape, as its Library tile does, and at its top left the selection check, as Selection below describes.
+  - The thumbnail is left out, and not asked for, when the entry's library read said the item has none.
+  - A tile whose picture's size isn't known takes a video's shape, 16:9, or a photo's, 4:3. The size comes with the entry from a library read, so tiles lay out before their pictures load, and they follow Show movie posters as it changes.
+  - An entry that joins without a library read's pictures, as a random pick's or a reopened item's does, takes them from `POST /api/library/items` (`src/queue/queuedItems.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails writes `queue=items-failed` to `last.log`, its items asked for again when the queue next changes.
+  - A TMDB fetch that saves or removes a movie's poster (`itemPostersChanged`) drops the movie's kept answer and reads the pictures of its entries in the queue again, whatever gave them, so their tiles show the new poster, or the thumbnail once the poster is gone.
+  - Every entry of an item follows `itemStateChanged`, `bulkItemStateChanged`, `resumePositionChanged`, and `resumePositionsCleared`, so its tile's badges and saved-place bar stay current. The playing entry keeps its own saved place as it stops playing.
+  - On `resyncRequired` the queue reads all its entries' items again through `POST /api/library/items`, in the same one read at a time.
+  - Each read gives the entries of its items both their states and their pictures.
+  - With nothing queued, it says "Nothing is queued.". A drag that carries every entry off the grid leaves it blank instead, and a tile dragged over an empty grid opens the gap there.
+- The queue's changes glide: each tile that stays moves from where it showed to its new place over 220 ms, a tile coming into view from its place before, and a new entry's tile fades in, or with reduced motion they take their places at once.
+  - The first tile in view that stays keeps its place on screen, so entries joining or leaving above it, as the oldest do, never move the tiles in view.
+- Dragging tiles in the queue's grid, as `docs/design.md`'s Queue tiles drag to move, The queue's tiles glide apart where a drag lands, and Dragging a tile off the grid removes it say (`src/queue/queueGrid.ts`, `src/queue/queueLanding.ts`):
+  - A tile lifts as a Library tile does, by mouse, finger, or pen, its menu closing and the grid's scroll giving way, and its copy is a Library tile's. A selected tile carries the selection, in queue order, and an unselected tile carries itself, leaving the selection as it is.
+  - The tiles it carries leave the grid while it lasts, their places closing up.
+  - Over the grid, a dragged tile, a queue tile or a Library tile, opens a gap where it would land: a hidden tile of the dragged tile's shape at its row's height (`.tile-grid-tile.is-placeholder`), the tiles gliding apart to make it as the queue's changes glide. Off the grid, the gap closes.
+  - Where it lands is found on the layout of the tiles that stay, without the gap, so the gap's slide never moves it: in the row whose band, from its top to the next row's top, holds the pointer, the first row above them and the last below, past each tile whose midpoint the pointer has crossed. It moves within a row only once the pointer passes a midpoint by a tenth of that tile's width, so the gap never flickers between two places.
+  - The landing is kept as the entry after the gap, so it holds while the queue changes under a pointer held still, as when the oldest entries leave. Once that entry leaves the queue, the gap opens again under the pointer.
+  - Near the grid's top or bottom edge, the grid scrolls each frame, as a reordered list does, and the gap follows what scrolls under the pointer.
+  - A drop lands the tiles in the gap, as one block in queue order, a landed tile taking the gap's place without a move, and with no popup.
+  - While the pointer is off the grid, the copy's badge at its top right shows the `remove_from_queue` icon, 14 px, in place of a selection's count, which comes back over the grid, and a drop there, the Queue tab's icon included, takes the tiles out of the queue as Remove from queue does, with no popup: the playing one stops as Stop stops it, the queue keeping its place. A queue tile's drag opens no tab under it.
+  - A cancelled pointer removes nothing and puts the tiles back.
+  - The grid doesn't zoom while a tile drags over it.
+- Each time the Queue subtab shows, the grid opens on the playing entry, or with nothing playing on the entry last played, or at its top after Stop: centered with Auto scroll on while something plays, and otherwise with the row before its row at the top.
 - Auto scroll, in Queue actions' menu (`vertical_align_center`), shows a check at its right while it's on, the menu's shared way of showing an option's state. It's on until turned off, kept on the device as `queue.autoScroll`.
-  - While it's on, the list centers the playing row in its visible height, as near as its ends let it, each time a different entry starts playing while the tab shows, and as the tab opens. A play that passes through nothing playing as its session starts centers once, and a play of the entry that last played, as Play after Stop's while the first entry played, moves nothing, whether or not the list followed that entry.
-  - It centers the playing row again once the row grows, as a random pick's does when its thumbnail's size arrives, once Show movie posters changes the heights of the movies' rows before it, and after Discard changes keeps it playing, since the playlist put back around it can move it.
-  - A change scrolls smoothly, or at once under `prefers-reduced-motion` or for the first play since the page loaded, as a reload's reopen, and one during a row's drag, or a Library tile's over the list, centers once the drag ends. The user scrolls freely in between, and the queue changing moves nothing.
-- The list renders only the rows near its viewport, each placed after the heights of the rows before it (`src/ui/virtualList.ts`), so a long queue stays quick.
+  - While it's on, the grid centers the row holding the playing tile in its visible height, as near as its ends let it, each time a different entry starts playing while the tab shows, and as the tab opens. A play that passes through nothing playing as its session starts centers once, and a play of the entry that last played, as Play after Stop's while the first entry played, moves nothing, whether or not the grid followed that entry.
+  - It centers that row again once the row moves or changes height while the entries stay, as a random pick's does when its thumbnail's size arrives, once Show movie posters changes the movies' tiles or a zoom settles, and after Discard changes keeps it playing, since the playlist put back around it can move it.
+  - A change scrolls smoothly, or at once under `prefers-reduced-motion` or for the first play since the page loaded, as a reload's reopen. The user scrolls freely in between, and entries joining, leaving, or moving move nothing.
+  - A different entry starting, or its row moving, during a tile's drag centers once the drag ends, so the grid holds still under it.
 - Its edits apply at once, so the tab holds no unsaved changes, and its icon takes no dot.
-  - A tap on a row plays its entry as a step through Next does, closing the overlay as a Library tile's play does, while a tap on the playing row leaves it playing.
-  - A drag by its handle moves the entry, as Drag reordering describes, rendering the rows it passes as the list scrolls, and a random pick joining the queue's end mid-drag leaves the drag going, as do the oldest rows dropping from its top to make room, the list scrolling so the rest stay where they were. Only a row the drag moves leaving the queue, or rows joining or leaving elsewhere, ends it without a move.
-- A right-click on a row, or a long press with a finger or a pen on its thumbnail or name, opens its menu at the pointer, as a Library tile's does, through the shared context menu.
-  - It acts on the selection when the row is selected, in queue order, and otherwise on that row alone, which shows the Library tile's 2 px orange ring while the menu is open, leaving the selection.
-  - On a row alone it starts with Select (`check_circle`), which starts selection with the row or adds it.
+  - A tap on a tile plays its entry as a step through Next does, closing the overlay as a Library tile's play does, while a tap on the playing tile leaves it playing.
+- A right-click on a tile, or a long press on it with a finger or a pen, opens its menu at the pointer, as a Library tile's does, through the shared context menu.
+  - It acts on the selection when the tile is selected, in queue order, and otherwise on that tile alone, which shows the Library tile's 2 px orange ring while the menu is open, leaving the selection.
+  - On a tile alone it starts with Select (`check_circle`), which starts selection with the tile or adds it.
   - Play next (`queue_play_next`) and Add to queue (`add_to_queue`) queue copies of the entries, right after the playing entry, or the entry last played with nothing playing, or at the queue's end, with the Library menus' popups, "Queued {n} files to play next." and "Added {n} files to the queue.", asking nothing about files already queued.
   - Both are disabled for more entries than the queue has room for, with the Library menus' reasons.
   - Remove from queue (`remove_from_queue`) takes the entries out, the playing one included, which stops as Stop stops it, though the queue keeps its place: its index goes to the nearest entry before the playing one that stays, or to not started with none, so Play and Next play the entry that followed it.
-  - The menu closes once its row leaves the queue, as when the oldest entries drop to make room.
+  - The menu closes once its entry leaves the queue, as when the oldest entries drop to make room.
 - Selection, by entry, since an item can be queued twice, works as the Library's does, through the shared `src/selection/selection.ts`:
-  - The row's check shows faded while a mouse is over the row, on a device that can hover, bright with the pointer on it, on every row while selecting, and orange when selected, its tooltip "Select" or "Deselect".
-  - Clicking it, a Shift, Ctrl, or Cmd+click on a row, or Select in a row's menu starts selection.
-  - While selecting, a tap or click on a row, or a Ctrl or Cmd+click, adds or removes it rather than playing it, Shift+click adds every row from the last one chosen to the one clicked, and deselecting the last row ends selection.
+  - The tile's check shows faded while a mouse is over the tile, on a device that can hover, bright with the pointer on it, on every tile while selecting, and orange when selected, its tooltip "Select" or "Deselect".
+  - Clicking it, a Shift, Ctrl, or Cmd+click on a tile, or Select in a tile's menu starts selection.
+  - While selecting, a tap or click on a tile, or a Ctrl or Cmd+click, adds or removes it rather than playing it, Shift+click adds every tile from the last one chosen to the one clicked, and deselecting the last tile ends selection.
   - It lasts while the panel shows another tab or is closed, and ends on Clear selection, on Clear queue, and when its last entries leave the queue.
 - The bar at the tab's foot always shows "{n} / {queued} selected", both numbers grouped as the Library's count groups them, and at its right Queue actions (`more_vert`), whose menu opens above the bar and closes on a press outside it, a pick, or the tab hiding.
   - With a selection, its menu holds Play next, Add to queue, and Remove from queue for the selection, then Clear selection (`deselect`), then Remove duplicates… (`layers_clear`), while a file is queued twice, and Clear queue (`clear_all`); with none, those two alone; and last, always, Auto scroll, so Queue actions is never disabled.

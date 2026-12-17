@@ -1,86 +1,32 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
-import { shownName } from "../library/itemMetadata";
-import { shownPoster } from "../library/libraryGridLayout";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
 import type { Playlists } from "../playlists/playlists";
+import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "../grid/tileGridLayout";
 import { queueActionItems, REMOVE_DUPLICATES, removeDuplicatesQuestion, type QueueAction } from "./queueActions";
 import type { QueueAdds } from "./queueAdds";
 import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { duplicateKeys, type EntryPictures, type QueueEntry, type QueuedItem, type PictureSize } from "../state/playQueue";
+import { duplicateKeys, type QueueEntry, type QueuedItem } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
 
-/** A row's picture's width, which its height follows by the picture's shape, between the least and the most height. */
-export const QUEUE_PICTURE_WIDTH = 72;
-export const QUEUE_PICTURE_MIN_HEIGHT = 40;
-export const QUEUE_PICTURE_MAX_HEIGHT = 96;
-
-/** The room a row keeps above and below its picture together. */
-const ROW_PADDING = 16;
-
-/** The shortest row's height, a row whose picture is the least height, as one whose size isn't known is. */
-export const QUEUE_ROW_MIN_HEIGHT = QUEUE_PICTURE_MIN_HEIGHT + ROW_PADDING;
-
-/**
- * A picture's height in its row: its width's share of the picture's shape, a whole number of pixels, at least the
- * least height and at most the most, or the least height while its size isn't known. The whole picture shows within it.
- */
-export function queuePictureHeight(size: PictureSize | undefined): number {
-  if (!size) {
-    return QUEUE_PICTURE_MIN_HEIGHT;
-  }
-  const height = Math.floor((QUEUE_PICTURE_WIDTH * size.height) / size.width);
-  return Math.min(QUEUE_PICTURE_MAX_HEIGHT, Math.max(QUEUE_PICTURE_MIN_HEIGHT, height));
+/** One entry of the queue as its tile shows it: the entry, and whether it has played. */
+export interface QueueTile {
+  entry: QueueEntry;
+  played: boolean;
 }
 
-/** A row's height: its picture's, as `queuePictureHeight` says, and the room around it. */
-export function queueRowHeight(size: PictureSize | undefined): number {
-  return queuePictureHeight(size) + ROW_PADDING;
-}
-
-/**
- * The size of the picture an entry's row shows: a movie's poster's while it shows one, as `shownPoster` says, though
- * unknown for a poster without one, or its thumbnail's.
- */
-export function rowPictureSize(pictures: EntryPictures, showPosters: boolean): PictureSize | undefined {
-  const poster = shownPoster(pictures, showPosters);
-  if (poster) {
-    return poster.width > 0 && poster.height > 0 ? poster : undefined;
-  }
-  return pictures.thumbnailSize;
-}
-
-/** An entry that has played, the playing one, or one still to play. */
-export type QueueRowState = "played" | "playing" | "upcoming";
-
-/** One entry of the queue as its row shows it. */
-export interface QueueRow {
-  key: number;
-  itemId: string;
-  /** Its title, or else its file name without the extension. */
-  name: string;
-  thumbnailVersion: string | null;
-  /** Whether it has a thumbnail, when a library read said. */
-  hasThumbnail?: boolean;
-  /** The version of the poster it shows in place of its thumbnail, as `shownPoster` says, or null. */
-  posterVersion: string | null;
-  /** Its picture's height. */
-  pictureHeight: number;
-  /** The row's height, which its picture's sets. */
-  height: number;
-  state: QueueRowState;
-}
-
-/** The Queue tab's subtabs: the queue's list, and the saved playlists. */
+/** The Queue tab's subtabs: the queue's grid, and the saved playlists. */
 export type QueueSection = "queue" | "playlists";
 
 /** Where this device keeps Auto scroll. */
 const AUTO_SCROLL_KEY = "queue.autoScroll";
+/** Where this device keeps the row height a zoom over the queue's grid aims its rows at, apart from the Library's. */
+const ROW_HEIGHT_KEY = "queue.rowHeight";
 
 /** Clear queue's question, when it would throw away `count` entries that haven't played. */
 export function clearQueueQuestion(count: number): string {
@@ -90,92 +36,77 @@ export function clearQueueQuestion(count: number): string {
 }
 
 /**
- * The rows of `entries`, the queue's, with `index` the playing entry's, or with nothing playing, the entry last played's:
- * the entries before it have played, and so has it while nothing plays. With `showPosters`, Show movie posters, a
- * movie's row shows its poster.
+ * The tiles of `entries`, the queue's, with `index` the playing entry's, or with nothing playing, the entry last
+ * played's: the entries before it have played, and so has it while nothing plays.
  */
-export function queueRows(entries: readonly QueueEntry[], index: number, playing: boolean, showPosters: boolean): QueueRow[] {
-  return entries.map((entry, at) => {
-    const size = rowPictureSize(entry, showPosters);
-    return {
-      key: entry.key,
-      itemId: entry.item.itemId,
-      name: shownName(entry.item.title, entry.item.fileName),
-      thumbnailVersion: entry.thumbnailVersion,
-      hasThumbnail: entry.hasThumbnail,
-      posterVersion: shownPoster(entry, showPosters)?.version ?? null,
-      pictureHeight: queuePictureHeight(size),
-      height: queueRowHeight(size),
-      state: at < index || (at === index && !playing) ? "played" : at === index ? "playing" : "upcoming"
-    };
-  });
+export function queueTiles(entries: readonly QueueEntry[], index: number, playing: boolean): QueueTile[] {
+  return entries.map((entry, at) => ({ entry, played: at < index || (at === index && !playing) }));
 }
 
 /**
- * Where the list, whose rows sit at `offsets`, opens scrolled to: the row before the playing one at its top, so the tab
- * opens on the playing entry.
- */
-export function openingScrollTop(offsets: readonly number[], index: number): number {
-  return offsets[Math.max(0, index - 1)] ?? 0;
-}
-
-/**
- * Where the list, whose rows sit at `offsets`, the last being its whole height, scrolls to center the row at `index` in
- * its visible `height`: the row's middle at the view's middle, as near as the list's ends let it.
- */
-export function centeredScrollTop(offsets: readonly number[], index: number, height: number): number {
-  const top = offsets[index] ?? 0;
-  const bottom = offsets[index + 1] ?? top;
-  const end = offsets[offsets.length - 1] ?? 0;
-  return Math.max(0, Math.min(end - height, Math.round((top + bottom - height) / 2)));
-}
-
-/**
- * The Queue tab: the queue's rows, and its edits, each applied at once, so it holds no unsaved changes.
- * - A tap on a row plays it as the user's play, closing the overlay as a Library tile's play does, and a drag moves it.
- * - Its rows are selected as Library tiles are, by entry, since an item can be queued twice, and a drag on a selected
- *   row moves every selected row, as one block in their queue order. The selection lasts while the tab hides, and ends
- *   when its last entries leave the queue.
- * - A row's menu acts on the selection when the row is selected, and otherwise on the row alone, which shows the ring.
- *   It closes once its row leaves the queue. Its Remove from queue takes the playing entry too, which stops, as the
+ * The Queue tab: the queue's tiles, and its edits, each applied at once, so it holds no unsaved changes.
+ * - A tap on a tile plays its entry as the user's play, closing the overlay as a Library tile's play does.
+ * - Its tiles are selected as Library tiles are, by entry, since an item can be queued twice. The selection lasts while
+ *   the tab hides, and ends when its last entries leave the queue.
+ * - A tile's menu acts on the selection when the tile is selected, and otherwise on the tile alone, which shows the ring.
+ *   It closes once its entry leaves the queue. Its Remove from queue takes the playing entry too, which stops, as the
  *   player's `removeFromQueue` says.
  * - Queue actions' menu acts on the selection, clears it, removes the whole queue's duplicates while it holds a file
  *   twice, asking first, as `duplicateKeys` says which, and clears the whole queue, stopping what plays, asking first
  *   when that would throw away entries that haven't played, and turns Auto scroll on and off, so it always offers
  *   something.
- * - Auto scroll, on until this device turns it off, centers the playing row as the playing entry changes and as the tab
- *   opens, which the list does, as `centeredScrollTop` says.
+ * - Auto scroll, on until this device turns it off, centers the playing tile's row as the playing entry changes and as
+ *   the tab opens, which the grid does, as `attachQueueGrid` says.
  * - Play next and Add to queue are disabled for more files than the queue has room for, as `roomReason` says.
  */
 export interface QueueTab {
-  readonly rows: ReadonlySignal<QueueRow[]>;
-  /** The selected rows, by their entries' keys as text. */
+  readonly tiles: ReadonlySignal<QueueTile[]>;
+  /** How many entries are queued, which changes only as entries join or leave, not as their tiles change. */
+  readonly count: ReadonlySignal<number>;
+  /** The selected tiles, by their entries' keys as text. */
   readonly selection: Selection;
-  /** The row whose menu is open on it alone, which shows the ring, or null. */
+  /** The entry whose tile's menu is open on it alone, which shows the ring, or null. */
   readonly ringedKey: ReadonlySignal<number | null>;
   readonly actionsOpen: ReadonlySignal<boolean>;
   readonly actionsGroups: ReadonlySignal<MenuGroups>;
   /** The subtab showing, which the tab opens on again until the page reloads. Change it with `showSection`. */
   readonly section: ReadonlySignal<QueueSection>;
   showSection(section: QueueSection): void;
-  /** Counts each time the Queue subtab comes into view, as the tab opens on it or it's chosen, so its list scrolls to the playing entry then. */
-  readonly listOpened: ReadonlySignal<number>;
+  /** Counts each time the Queue subtab comes into view, as the tab opens on it or it's chosen, so its grid scrolls to the playing entry then. */
+  readonly gridOpened: ReadonlySignal<number>;
   /** Whether the Queue subtab shows: the tab is open, between `open` and `close`, on it. */
-  readonly listShown: ReadonlySignal<boolean>;
+  readonly gridShown: ReadonlySignal<boolean>;
   /** The playing entry's key, or null with nothing playing. */
   readonly playingKey: ReadonlySignal<number | null>;
   /** Auto scroll, kept on this device, on until turned off. Change it with `setAutoScroll`. */
   readonly autoScroll: ReadonlySignal<boolean>;
   setAutoScroll(on: boolean): void;
-  /** The index the list opens on: the playing entry's, or the entry last played's. */
-  openingIndex(): number;
+  /**
+   * The row height the grid's rows aim for, kept on this device apart from the Library's, with its range and default.
+   * A zoom over the grid changes it through `setRowHeight`.
+   */
+  rowHeight(): number;
+  setRowHeight(height: number): void;
+  /** The entry the grid opens on: the playing entry's key, or the entry last played's, or null with nothing queued. */
+  openingKey(): number | null;
   /** The tab shows, on the subtab it last showed, and the playlists are read the first time. */
   open(): void;
   /** The tab hides: its menus close, and the selection stays. */
   close(): void;
-  /** A click on the row with `key`: it selects as `selectOnClick` says, and otherwise plays the row. */
+  /** A click on the tile of the entry `key`: it selects as `selectOnClick` says, and otherwise plays the entry. */
   click(key: number, click: SelectClick): void;
-  openRowMenu(key: number, point: WindowPoint): void;
+  openTileMenu(key: number, point: WindowPoint): void;
+  /** A tile lifted to drag: a tile menu open closes. */
+  closeTileMenu(): void;
+  /**
+   * The entries a drag of the tile of the entry `key` carries: the selection, in queue order, when the tile is selected,
+   * and otherwise the tile alone, leaving the selection as it is.
+   */
+  dragKeys(key: number): number[];
+  /** Moves the entries `keys`, as one block in their queue order, to `to`, counted among the entries that stay. */
+  moveEntries(keys: readonly number[], to: number): void;
+  /** Takes the entries `keys` out of the queue, as Remove from queue does, the playing one included, which stops. */
+  removeEntries(keys: readonly number[]): void;
   toggleActions(): void;
   closeActions(): void;
   /**
@@ -188,10 +119,6 @@ export interface QueueTab {
    * loaded playlist unchanged, for Clear queue and a profile switch. Says whether to go on, as it does without asking.
    */
   confirmClear(): Promise<boolean>;
-  /** The rows that move with the row `key` when it's dragged: the selected ones, in queue order, when it's selected. */
-  group(key: string): readonly string[];
-  /** Moves the rows `moved` names, as one block in their queue order, to `to`, counted among the rows that stay. */
-  move(to: number, moved: readonly string[]): void;
 }
 
 export interface QueueTabOptions {
@@ -199,7 +126,7 @@ export interface QueueTabOptions {
     AppStore,
     "queue" | "queueIndex" | "queueRoom" | "current" | "moveInQueue"
   >;
-  /** Plays a row, and removes entries and clears the queue, stopping what plays when it goes. */
+  /** Plays an entry, and removes entries and clears the queue, stopping what plays when it goes. */
   player: Pick<Player, "playEntry" | "removeFromQueue" | "clearQueue">;
   /** Puts copies of entries in the queue, checking its room again, since it can change while their menu is open. */
   queueAdds: Pick<QueueAdds, "addCopies">;
@@ -212,8 +139,6 @@ export interface QueueTabOptions {
    * say whether the queue is the loaded playlist unchanged.
    */
   playlists: Pick<Playlists, "requestList" | "startChoiceOver" | "queueSaved">;
-  /** Show movie posters, which a movie's row follows, as its Library tile does. */
-  moviePosters: ReadonlySignal<boolean>;
 }
 
 export function createQueueTab({
@@ -224,20 +149,21 @@ export function createQueueTab({
   panel,
   contextMenu,
   device,
-  playlists,
-  moviePosters
+  playlists
 }: QueueTabOptions): QueueTab {
-  const rows = computed(() => queueRows(store.queue.value, store.queueIndex.value, store.current.value !== null, moviePosters.value));
+  const playingNow = computed(() => store.current.value !== null);
+  const tiles = computed(() => queueTiles(store.queue.value, store.queueIndex.value, playingNow.value));
   const selection = createSelection();
   const ringedKey = signal<number | null>(null);
   const actionsOpen = signal(false);
   const section = signal<QueueSection>("queue");
-  const listOpened = signal(0);
+  const gridOpened = signal(0);
   const shown = signal(false);
   const autoScroll = signal(device.read(AUTO_SCROLL_KEY, true, isBoolean));
+  let rowHeight = device.read(ROW_HEIGHT_KEY, DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight);
   const playing = computed(() => (store.current.value === null ? null : (store.queue.value[store.queueIndex.value]?.key ?? null)));
-  /** The row menu showing, by the key of the row it opened on, or null. */
-  let rowMenu: { key: number } | null = null;
+  /** The tile menu showing, by the key of the entry it opened on, or null. */
+  let tileMenu: { key: number } | null = null;
 
   /** The selected entries' keys, in queue order. */
   function selectedKeys(): number[] {
@@ -307,15 +233,15 @@ export function createQueueTab({
   /** The Queue subtab's menus close as it hides. */
   function closeMenus(): void {
     actionsOpen.value = false;
-    if (rowMenu) {
+    if (tileMenu) {
       contextMenu.close();
     }
   }
 
-  /** A subtab comes into view: the Queue list scrolls to the playing entry, and Choose Playlist starts on the loaded playlist. */
+  /** A subtab comes into view: the Queue grid scrolls to the playing entry, and Choose Playlist starts on the loaded playlist. */
   function showing(next: QueueSection): void {
     if (next === "queue") {
-      listOpened.value++;
+      gridOpened.value++;
     } else {
       playlists.startChoiceOver();
     }
@@ -327,27 +253,33 @@ export function createQueueTab({
     selection.remove(selection.ids().filter((id) => !queued.has(id)));
   });
 
-  // A row's menu closes once its row leaves the queue, as when the oldest entries drop to make room. One on the selection
-  // closes so too, since its row is one of the selected.
+  // A tile's menu closes once its entry leaves the queue, as when the oldest entries drop to make room. One on the
+  // selection closes so too, since its entry is one of the selected.
   store.queue.subscribe((queue) => {
-    if (rowMenu && !queue.some((entry) => entry.key === rowMenu!.key)) {
+    if (tileMenu && !queue.some((entry) => entry.key === tileMenu!.key)) {
       contextMenu.close();
     }
   });
 
   return {
-    rows,
+    tiles,
+    count: computed(() => tiles.value.length),
     selection,
     ringedKey,
     actionsOpen,
     actionsGroups,
     section,
-    listOpened,
-    listShown: computed(() => shown.value && section.value === "queue"),
+    gridOpened,
+    gridShown: computed(() => shown.value && section.value === "queue"),
     playingKey: playing,
     autoScroll,
     setAutoScroll,
-    openingIndex: () => Math.max(0, store.queueIndex.peek()),
+    rowHeight: () => rowHeight,
+    setRowHeight(height) {
+      rowHeight = height;
+      device.write(ROW_HEIGHT_KEY, height);
+    },
+    openingKey: () => store.queue.peek()[Math.max(0, store.queueIndex.peek())]?.key ?? null,
 
     open() {
       shown.value = true;
@@ -376,13 +308,13 @@ export function createQueueTab({
       if (selectOnClick(selection, String(key), click, order)) {
         return;
       }
-      // A tap on the playing row leaves it playing.
+      // A tap on the playing tile leaves it playing.
       if (key !== playing.peek() && player.playEntry(key)) {
         panel.closeIfOverlay();
       }
     },
 
-    openRowMenu(key, point) {
+    openTileMenu(key, point) {
       const onSelection = selection.has(String(key));
       const keys = onSelection ? selectedKeys() : [key];
       const groups = entryItems(keys);
@@ -391,14 +323,30 @@ export function createQueueTab({
         point,
         groups: onSelection ? groups : [[selectMenuItem(selection, String(key))], ...groups],
         onClose() {
-          if (rowMenu === shown) {
-            rowMenu = null;
+          if (tileMenu === shown) {
+            tileMenu = null;
             ringedKey.value = null;
           }
         }
       });
-      rowMenu = shown;
+      tileMenu = shown;
       ringedKey.value = onSelection ? null : key;
+    },
+
+    closeTileMenu() {
+      if (tileMenu) {
+        contextMenu.close();
+      }
+    },
+
+    dragKeys: (key) => (selection.has(String(key)) ? selectedKeys() : [key]),
+
+    moveEntries(keys, to) {
+      store.moveInQueue(keys, to);
+    },
+
+    removeEntries(keys) {
+      player.removeFromQueue(keys);
     },
 
     toggleActions() {
@@ -410,14 +358,6 @@ export function createQueueTab({
     },
 
     clearQueue,
-    confirmClear,
-
-    group(key) {
-      return selection.has(key) ? selectedKeys().map(String) : [key];
-    },
-
-    move(to, moved) {
-      store.moveInQueue(moved.map(Number), to);
-    }
+    confirmClear
   };
 }

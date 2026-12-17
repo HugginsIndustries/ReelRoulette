@@ -48,12 +48,12 @@ import {
 } from "./libraryBrowseModel";
 import {
   createLibraryGridController,
-  type GridZoomFigures,
   type LibraryGridController,
   type LibraryGridCoverage,
   type LibraryGridOptions
 } from "./libraryGridController";
-import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "./libraryGridLayout";
+import type { GridZoomFigures } from "../grid/tileGridController";
+import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "../grid/tileGridLayout";
 import { readLibraryItem } from "./libraryItemRead";
 import { libraryOverlayMessage, type LibraryOverlayMessage } from "./libraryOverlayModel";
 import { playRefusalFailure } from "./libraryPlayModel";

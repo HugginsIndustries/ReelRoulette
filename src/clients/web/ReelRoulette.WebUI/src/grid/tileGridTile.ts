@@ -1,6 +1,6 @@
 import { SELECT_CHECK_CLASS, SELECTED_CLASS } from "../selection/selection";
 import { MENU_RING_CLASS } from "../ui/menuModel";
-import type { ResumePosition } from "./libraryProjectionModel";
+import type { ResumePosition } from "../library/libraryProjectionModel";
 
 export function buildThumbnailUrl(apiBaseUrl: string, itemId: string, version: string | null = null): string {
   return buildItemImageUrl(apiBaseUrl, "thumbnail", itemId, version);
@@ -8,6 +8,24 @@ export function buildThumbnailUrl(apiBaseUrl: string, itemId: string, version: s
 
 export function buildPosterUrl(apiBaseUrl: string, itemId: string, version: string): string {
   return buildItemImageUrl(apiBaseUrl, "poster", itemId, version);
+}
+
+/**
+ * The picture an item's tile shows: `poster`, the poster it shows, if any, or else its thumbnail at `thumbnailVersion`,
+ * unless the item is known to have none, `hasThumbnail` false. A thumbnail not yet known to exist is asked for, as a
+ * random pick's is before its pictures are read.
+ */
+export function tileImageUrl(
+  apiBaseUrl: string,
+  itemId: string,
+  poster: { readonly version: string } | null,
+  hasThumbnail: boolean | undefined,
+  thumbnailVersion: string | null
+): string | null {
+  if (poster) {
+    return buildPosterUrl(apiBaseUrl, itemId, poster.version);
+  }
+  return hasThumbnail === false ? null : buildThumbnailUrl(apiBaseUrl, itemId, thumbnailVersion);
 }
 
 function buildItemImageUrl(apiBaseUrl: string, route: "thumbnail" | "poster", itemId: string, version: string | null): string {
@@ -21,8 +39,18 @@ function buildItemImageUrl(apiBaseUrl: string, route: "thumbnail" | "poster", it
   return url.toString();
 }
 
-/** The class that marks the playing item's tile. */
+/** The class that marks the playing tile. */
 const PLAYING_TILE_CLASS = "is-playing";
+/** The class that dims a queue entry's tile once it has played. */
+const PLAYED_TILE_CLASS = "is-played";
+/** The class that hides a placeholder tile, which holds a gap in its row, as where a dragged tile would land. */
+const PLACEHOLDER_TILE_CLASS = "is-placeholder";
+
+/**
+ * The data attribute a tile keeps its key in, which tells it apart in its grid: the Library's item id, or a queue
+ * entry's key, since an item can be queued twice.
+ */
+export type GridKeyAttribute = "itemId" | "key";
 
 /** What a tile shows. */
 export interface GridTileView {
@@ -36,6 +64,10 @@ export interface GridTileView {
   isBlacklisted: boolean;
   /** How far through the video its saved place is, from 0 to 1, or null for an item without one. */
   resumeShare: number | null;
+  /** Whether it's a queue entry that has played, which dims its picture and name. */
+  played?: boolean;
+  /** Whether it only holds a gap in its row, showing nothing, as where a dragged tile would land. */
+  placeholder?: boolean;
 }
 
 /** How far through the video `position` is, from 0 to 1, or null without a place or a duration to measure it by. */
@@ -46,7 +78,7 @@ export function resumeShareOf(position: ResumePosition | null): number | null {
   return Math.min(1, Math.max(0, position.positionSeconds / position.durationSeconds));
 }
 
-/** One item's tile, kept while it stays in view and changed in place. */
+/** One tile, kept while it stays in view and changed in place. */
 export interface GridTile {
   readonly element: HTMLElement;
   /** Changes only what differs from what the tile shows, so an image already showing is never requested again. */
@@ -72,7 +104,7 @@ function filledIcon(name: string, className = "material-symbol-icon is-filled"):
 
 function tileImage(url: string): HTMLImageElement {
   const image = document.createElement("img");
-  image.className = "library-grid-tile-image";
+  image.className = "tile-grid-tile-image";
   image.alt = "";
   // A tile's image can't be dragged in any browser, so a long press opens its tile's menu; the stylesheet's
   // `-webkit-user-drag: none` covers Safari's own image drag too.
@@ -90,16 +122,23 @@ function tileImage(url: string): HTMLImageElement {
  * tab's option. The check icon sits beside the image rather than on it, so a selected tile's image is inset
  * and dims on its own while the icon stays put; the stylesheet shows it while selecting or with the pointer over the
  * tile. A video with a saved place has its resume bar along the bottom, a dark gray track with the orange fill as long as
- * its share of the video, on the playing tile too.
+ * its share of the video, on the playing tile too. A played queue entry's tile is dimmed. The tile keeps `key` in its
+ * `keyAttribute`, which its grid finds it by.
  */
-export function createGridTile(itemId: string, view: GridTileView, playing: boolean, selected = false): GridTile {
-  const element = block("library-grid-tile menu-surface select-host");
-  element.dataset.itemId = itemId;
-  const media = block("library-grid-tile-media");
-  const scrim = block("library-grid-tile-scrim");
-  const playingIcon = block("library-grid-tile-playing");
+export function createGridTile(
+  key: string,
+  view: GridTileView,
+  playing: boolean,
+  selected = false,
+  keyAttribute: GridKeyAttribute = "itemId"
+): GridTile {
+  const element = block("tile-grid-tile menu-surface select-host");
+  element.dataset[keyAttribute] = key;
+  const media = block("tile-grid-tile-media");
+  const scrim = block("tile-grid-tile-scrim");
+  const playingIcon = block("tile-grid-tile-playing");
   playingIcon.append(filledIcon("play_circle"));
-  const nameBar = block("library-grid-tile-name");
+  const nameBar = block("tile-grid-tile-name");
   media.append(scrim, playingIcon, nameBar);
   const check = document.createElement("span");
   check.className = SELECT_CHECK_CLASS;
@@ -120,16 +159,16 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     }
     const icons: HTMLSpanElement[] = [];
     if (isFavorite) {
-      icons.push(filledIcon("favorite", "material-symbol-icon is-filled library-grid-tile-badge-icon"));
+      icons.push(filledIcon("favorite", "material-symbol-icon is-filled tile-grid-tile-badge-icon"));
     }
     if (isBlacklisted) {
-      icons.push(filledIcon("thumb_down", "material-symbol-icon is-filled library-grid-tile-badge-icon"));
+      icons.push(filledIcon("thumb_down", "material-symbol-icon is-filled tile-grid-tile-badge-icon"));
     }
     if (badge) {
       badge.replaceChildren(...icons);
       return;
     }
-    badge = block("library-grid-tile-badge");
+    badge = block("tile-grid-tile-badge");
     badge.append(...icons);
     media.insertBefore(badge, playingIcon);
   }
@@ -142,8 +181,8 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
       return;
     }
     if (!resumeBar) {
-      const track = block("library-grid-tile-resume-track");
-      resumeBar = block("library-grid-tile-resume");
+      const track = block("tile-grid-tile-resume-track");
+      resumeBar = block("tile-grid-tile-resume");
       track.append(resumeBar);
       media.append(track);
     }
@@ -181,6 +220,12 @@ export function createGridTile(itemId: string, view: GridTileView, playing: bool
     }
     if (shown?.resumeShare !== next.resumeShare) {
       showResumeBar(next.resumeShare);
+    }
+    if ((shown?.played ?? false) !== (next.played ?? false)) {
+      element.classList.toggle(PLAYED_TILE_CLASS, next.played ?? false);
+    }
+    if ((shown?.placeholder ?? false) !== (next.placeholder ?? false)) {
+      element.classList.toggle(PLACEHOLDER_TILE_CLASS, next.placeholder ?? false);
     }
     shown = { ...next };
   }

@@ -13,11 +13,12 @@ import {
 import {
   createVirtualizerState,
   findRowIndexForItem,
-  type LibraryGridVirtualizerState
-} from "../library/libraryGridVirtualizer";
-import { TILE_MOVE_EASING, TILE_MOVE_MS } from "../library/libraryGridZoom";
+  type TileGridVirtualizerState
+} from "../grid/tileGridVirtualizer";
+import { TILE_MOVE_EASING, TILE_MOVE_MS } from "../grid/tileGridZoom";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
 import { LIBRARY_QUERY_WINDOW_SIZE } from "../library/libraryQuerySession";
+import { buildItemAspectRatios } from "./libraryTiles";
 import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResizeObservers, type Restores } from "./stubs";
 
 const VIEWPORT_HEIGHT = 600;
@@ -56,7 +57,7 @@ function boxWidth(element: HTMLElement): number {
   if (!hasBox(element)) {
     return 0;
   }
-  if (!element.classList.contains("library-grid-scroll")) {
+  if (!element.classList.contains("tile-grid-scroll")) {
     return panelWidth;
   }
   return panelWidth - (Number.parseFloat(element.style.marginRight) || 0);
@@ -76,7 +77,7 @@ function stubLayout(): void {
   stubProperty(restores, HTMLElement.prototype, "clientWidth", {
     get(this: HTMLElement) {
       const width = boxWidth(this);
-      return width > 0 && this.classList.contains("library-grid-scroll") ? width - scrollbarWidth : width;
+      return width > 0 && this.classList.contains("tile-grid-scroll") ? width - scrollbarWidth : width;
     }
   });
   stubProperty(restores, HTMLElement.prototype, "clientHeight", {
@@ -154,7 +155,7 @@ function createGrid(options?: LibraryGridOptions): { container: HTMLElement; gri
 }
 
 function scroller(container: HTMLElement): HTMLElement {
-  return container.querySelector<HTMLElement>(".library-grid-scroll")!;
+  return container.querySelector<HTMLElement>(".tile-grid-scroll")!;
 }
 
 function scrollTo(container: HTMLElement, top: number): void {
@@ -171,21 +172,21 @@ function resizeTo(width: number): void {
 }
 
 function rows(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(".library-grid-row"));
+  return Array.from(container.querySelectorAll<HTMLElement>(".tile-grid-row"));
 }
 
 function rowsLayer(container: HTMLElement): HTMLElement {
-  return container.querySelector<HTMLElement>(".library-grid-rows")!;
+  return container.querySelector<HTMLElement>(".tile-grid-rows")!;
 }
 
 /** The gap between tiles, which the grid sets on the rows' layer for the stylesheet. */
 function tileGapOf(container: HTMLElement): number {
-  return Number.parseFloat(rowsLayer(container).style.getPropertyValue("--library-grid-gap"));
+  return Number.parseFloat(rowsLayer(container).style.getPropertyValue("--tile-grid-gap"));
 }
 
 function tilesById(container: HTMLElement): Map<string, HTMLElement> {
   return new Map(
-    Array.from(container.querySelectorAll<HTMLElement>(".library-grid-tile")).map((tile) => [tile.dataset.itemId!, tile])
+    Array.from(container.querySelectorAll<HTMLElement>(".tile-grid-tile")).map((tile) => [tile.dataset.itemId!, tile])
   );
 }
 
@@ -265,7 +266,7 @@ describe("libraryGridController movie posters", () => {
     const items = movieItems(400);
     const switched = createGrid({ showPosters: true });
     switched.grid.setBrowseContent({ visibleItems: items });
-    const before = createVirtualizerState(items, 800, 160, 1, true);
+    const before = createVirtualizerState(buildItemAspectRatios(items, true), 800, 160, 1);
     // A third of the way down a deep row, so the same pixel offset would land elsewhere in the new layout.
     const row = 60;
     scrollTo(switched.container, before.offsetIndex.rowTopOffsets[row]! + before.rows[row]!.rowHeight / 3);
@@ -280,7 +281,7 @@ describe("libraryGridController movie posters", () => {
       switched.grid.flushDeferredLayout();
     }
 
-    const after = createVirtualizerState(items, 800, 160, 1, false);
+    const after = createVirtualizerState(buildItemAspectRatios(items, false), 800, 160, 1);
     const anchorRow = findRowIndexForItem(after.rows, anchor);
     const scrollTop = after.offsetIndex.rowTopOffsets[anchorRow]! + after.rows[anchorRow]!.rowHeight / 3;
     expect(scroller(switched.container).scrollTop).toBeCloseTo(scrollTop, 6);
@@ -375,7 +376,7 @@ describe("layout width", () => {
   /** The width of each row shown, its tiles' widths and the gaps between them. */
   function rowWidths(container: HTMLElement): number[] {
     return rows(container).map((row) => {
-      const tiles = Array.from(row.querySelectorAll<HTMLElement>(".library-grid-tile"));
+      const tiles = Array.from(row.querySelectorAll<HTMLElement>(".tile-grid-tile"));
       return tiles.reduce((sum, tile) => sum + Number.parseFloat(tile.style.width), 0) + tileGapOf(container) * (tiles.length - 1);
     });
   }
@@ -408,7 +409,7 @@ describe("layout width", () => {
 
   it("keeps the scrollbar's room whether or not the rows fill the grid, so its place doesn't change as it comes and goes", () => {
     const stylesheet = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../styles.css"), "utf8");
-    expect(stylesheet).toMatch(/\.library-grid-scroll \{[^}]*\bscrollbar-gutter: stable;/);
+    expect(stylesheet).toMatch(/\.tile-grid-scroll \{[^}]*\bscrollbar-gutter: stable;/);
   });
 });
 
@@ -443,7 +444,7 @@ describe("row reuse", () => {
     grid.setBrowseContent({ visibleItems: thumbnailItems(400) });
     const before = rows(container);
     const observer = new MutationObserver(() => {});
-    observer.observe(container.querySelector(".library-grid-rows")!, { childList: true });
+    observer.observe(container.querySelector(".tile-grid-rows")!, { childList: true });
 
     scrollTo(container, 1500);
 
@@ -577,14 +578,14 @@ describe("row reuse", () => {
     items.splice(9, 0, items[1]!);
 
     grid.setBrowseContent({ visibleItems: items });
-    const twice = () => Array.from(container.querySelectorAll<HTMLElement>('.library-grid-tile[data-item-id="item-1"]'));
+    const twice = () => Array.from(container.querySelectorAll<HTMLElement>('.tile-grid-tile[data-item-id="item-1"]'));
     const tiles = twice();
     grid.setBrowseContent({ visibleItems: items.slice(), resetScroll: false });
 
     expect(tiles).toHaveLength(2);
     expect(tiles[0]!.parentElement).not.toBe(tiles[1]!.parentElement);
     expectSameElements(twice(), tiles);
-    expect(container.querySelectorAll(".library-grid-tile")).toHaveLength(13);
+    expect(container.querySelectorAll(".tile-grid-tile")).toHaveLength(13);
     grid.destroy();
   });
 });
@@ -630,7 +631,7 @@ function layerView(container: HTMLElement): { x: number; y: number; scale: numbe
 }
 
 function spacerHeight(container: HTMLElement, which: "top" | "bottom"): number {
-  return Number.parseFloat(container.querySelector<HTMLElement>(`.library-grid-spacer-${which}`)!.style.height);
+  return Number.parseFloat(container.querySelector<HTMLElement>(`.tile-grid-spacer-${which}`)!.style.height);
 }
 
 /** Where a point in the window falls in the rows' layer, at the scale and move it shows. */
@@ -644,7 +645,7 @@ function layerPoint(container: HTMLElement, clientX: number, clientY: number): [
 function expectShownRows(
   container: HTMLElement,
   items: readonly LibraryProjectionItem[],
-  layout: LibraryGridVirtualizerState
+  layout: TileGridVirtualizerState
 ): void {
   const first = layout.offsetIndex.rowTopOffsets.findIndex((top) => Math.abs(top - spacerHeight(container, "top")) < 1e-6);
   expect(first).toBeGreaterThanOrEqual(0);
@@ -659,7 +660,7 @@ function expectShownRows(
 
 function tileMoves(container: HTMLElement): Map<string, Animation[]> {
   return new Map(
-    Array.from(container.querySelectorAll<HTMLElement>(".library-grid-tile"))
+    Array.from(container.querySelectorAll<HTMLElement>(".tile-grid-tile"))
       .map((tile) => [tile.dataset.itemId!, tile.getAnimations()] as const)
       .filter(([, animations]) => animations.length > 0)
   );
@@ -706,7 +707,7 @@ describe("grid zoom", () => {
     zoomBy(container, 3, 300, 200);
     expect(onRowHeightChange.mock.calls).toEqual([[213]]);
     expect(rowsLayer(container).style.transform).toBe("");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 213, 1, false));
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 213, 1));
     // Within the shortest and tallest a row can be at 213 px, on whole device pixels.
     for (const row of rows(container)) {
       expect(Number.parseFloat(row.style.height)).toBeGreaterThanOrEqual(Math.round(213 * 0.625));
@@ -715,11 +716,11 @@ describe("grid zoom", () => {
 
     zoomBy(container, -20, 300, 200);
     expect(onRowHeightChange).toHaveBeenLastCalledWith(120);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 120, 1, false));
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 120, 1));
 
     zoomBy(container, 20, 300, 200);
     expect(onRowHeightChange).toHaveBeenLastCalledWith(300);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 300, 1, false));
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 300, 1));
     grid.destroy();
   });
 
@@ -727,7 +728,7 @@ describe("grid zoom", () => {
     vi.useFakeTimers();
     const { container, grid } = createGrid();
     grid.setBrowseContent({ visibleItems: thumbnailItems(400) });
-    const gap = () => rowsLayer(container).style.getPropertyValue("--library-grid-gap");
+    const gap = () => rowsLayer(container).style.getPropertyValue("--tile-grid-gap");
     const first = gap();
     expect(first).not.toBe("");
 
@@ -780,8 +781,8 @@ describe("grid zoom", () => {
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
 
-    expect(rowsLayer(container).style.getPropertyValue("--library-grid-gap")).toBe("4px");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 243, 1.25, false));
+    expect(rowsLayer(container).style.getPropertyValue("--tile-grid-gap")).toBe("4px");
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 243, 1.25));
     const shown = rows(container);
     expect(shown.length).toBeGreaterThan(3);
     for (const row of shown) {
@@ -796,15 +797,15 @@ describe("grid zoom", () => {
     const { container, grid } = createGrid();
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
-    expect(rowsLayer(container).style.getPropertyValue("--library-grid-gap")).toBe("2px");
+    expect(rowsLayer(container).style.getPropertyValue("--tile-grid-gap")).toBe("2px");
 
     // Zooming the page to 125% keeps the panel's width in CSS pixels; the grid's height changes, which the resize
     // observer reports.
     stubProperty(restores, window, "devicePixelRatio", { value: 1.25 });
     resizeTo(800);
 
-    expect(rowsLayer(container).style.getPropertyValue("--library-grid-gap")).toBe("2.4px");
-    expectShownRows(container, items, createVirtualizerState(items, 800, 160, 1.25, false));
+    expect(rowsLayer(container).style.getPropertyValue("--tile-grid-gap")).toBe("2.4px");
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 160, 1.25));
     grid.destroy();
   });
 
@@ -814,7 +815,7 @@ describe("grid zoom", () => {
     const { container, grid } = createGrid({ rowHeight: 220, onRowHeightChange });
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
-    expectShownRows(container, items, createVirtualizerState(items, 800, 220, 1, false));
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 220, 1));
 
     const event = wheelOver(container, { deltaY: -100, clientX: 300, clientY: 200, ctrlKey: false });
     vi.advanceTimersByTime(1000);
@@ -906,10 +907,10 @@ describe("grid zoom", () => {
     grid.setBrowseContent({ visibleItems: items });
     scrollTo(container, 1500);
     // A tile at the top of where the grid scrolls to during the gesture, which the pointer is over when it settles.
-    const layout = createVirtualizerState(items, 800, 160, 1, false);
+    const layout = createVirtualizerState(buildItemAspectRatios(items, false), 800, 160, 1);
     const row = layout.offsetIndex.rowTopOffsets.findIndex((top) => top >= 2500);
     const patchedId = items[layout.rows[row]!.tiles[0]!.itemIndex]!.id;
-    const badge = () => tilesById(container).get(patchedId)!.querySelector(".library-grid-tile-badge");
+    const badge = () => tilesById(container).get(patchedId)!.querySelector(".tile-grid-tile-badge");
     wheelOver(container, { deltaY: -100, clientX: 5, clientY: layout.offsetIndex.rowTopOffsets[row]! - 2500 + 5 });
     vi.advanceTimersByTime(20);
     const observer = new MutationObserver(() => {});
@@ -933,7 +934,7 @@ describe("grid zoom", () => {
 
     vi.advanceTimersByTime(1000);
     expect(badge()).not.toBeNull();
-    expectShownRows(container, patched, createVirtualizerState(patched, 560, 176, 1, false));
+    expectShownRows(container, patched, createVirtualizerState(buildItemAspectRatios(patched, false), 560, 176, 1));
     grid.destroy();
   });
 
@@ -949,7 +950,7 @@ describe("grid zoom", () => {
     vi.advanceTimersByTime(1000);
 
     expect(scroller(container).scrollTop).toBe(0);
-    expectShownRows(container, other, createVirtualizerState(other, 800, 176, 1, false));
+    expectShownRows(container, other, createVirtualizerState(buildItemAspectRatios(other, false), 800, 176, 1));
     grid.destroy();
   });
 
@@ -960,14 +961,14 @@ describe("grid zoom", () => {
     grid.setBrowseContent({ visibleItems: items });
     scrollTo(container, 1500);
     // The pointer over a row's first tile, a quarter of the way down it.
-    const before = createVirtualizerState(items, 800, 160, 1, false);
+    const before = createVirtualizerState(buildItemAspectRatios(items, false), 800, 160, 1);
     const row = before.offsetIndex.rowTopOffsets.findIndex((top) => top >= 1700);
     const anchorItem = before.rows[row]!.tiles[0]!.itemIndex;
     const clientY = before.offsetIndex.rowTopOffsets[row]! - 1500 + before.rows[row]!.rowHeight / 4;
 
     zoomBy(container, 3, 5, clientY);
 
-    const after = createVirtualizerState(items, 800, 213, 1, false);
+    const after = createVirtualizerState(buildItemAspectRatios(items, false), 800, 213, 1);
     const afterRow = findRowIndexForItem(after.rows, anchorItem);
     const top = after.offsetIndex.rowTopOffsets[afterRow]! - scroller(container).scrollTop;
     expect(top + after.rows[afterRow]!.rowHeight / 4).toBeCloseTo(clientY, 6);
@@ -980,12 +981,12 @@ describe("grid zoom", () => {
     const { container, grid } = createGrid({ rowHeight: 300 });
     const items = thumbnailItems(400);
     grid.setBrowseContent({ visibleItems: items });
-    const before = createVirtualizerState(items, 800, 300, 1, false);
+    const before = createVirtualizerState(buildItemAspectRatios(items, false), 800, 300, 1);
 
     zoomBy(container, -3, 10, 10);
 
     // In view now: the tiles of the rows that start above the view's bottom.
-    const after = createVirtualizerState(items, 800, 225, 1, false);
+    const after = createVirtualizerState(buildItemAspectRatios(items, false), 800, 225, 1);
     const inView = after.rows
       .filter((row, index) => after.offsetIndex.rowTopOffsets[index]! < VIEWPORT_HEIGHT)
       .flatMap((row) => row.tiles.map((tile) => `item-${tile.itemIndex}`));
@@ -1027,7 +1028,7 @@ describe("grid zoom", () => {
     zoomBy(container, -2, 10, 10);
 
     expect(onRowHeightChange.mock.calls).toEqual([[132]]);
-    expectShownRows(container, items, createVirtualizerState(items, 800, 132, 1, false));
+    expectShownRows(container, items, createVirtualizerState(buildItemAspectRatios(items, false), 800, 132, 1));
     expect(tileMoves(container).size).toBe(0);
     grid.destroy();
   });

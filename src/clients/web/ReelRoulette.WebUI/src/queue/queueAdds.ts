@@ -42,7 +42,7 @@ function answerWord(choice: DuplicateChoice | null): string {
 export interface QueueAdds {
   /**
    * Puts Library files, `items`, in the queue at `place`, as Play next, Add to queue, a drop of tiles, and a playlist's
-   * Add to queue do, popping up unless `done` is null, as for a drop in the list, whose rows show where they landed.
+   * Add to queue do, popping up unless `done` is null, as for a drop in the queue's grid, whose tiles show where they landed.
    * While any of them are files already in the queue, it asks first, with `duplicatesQuestion` and `duplicateChoices`,
    * unless the queue has no room for them all: Cancel adds nothing, and Add without adds only the files not in
    * the queue once it's answered.

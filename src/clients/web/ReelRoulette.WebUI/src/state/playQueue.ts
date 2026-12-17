@@ -11,12 +11,12 @@ export interface QueueEntry {
   readonly item: PlaybackItem;
   /** The thumbnail's version, which its URL carries, when known. */
   readonly thumbnailVersion: string | null;
-  /** Whether the item has a thumbnail, when a library read said, so its row asks for none it hasn't. */
+  /** Whether the item has a thumbnail, when a library read said, so its tile asks for none it hasn't. */
   readonly hasThumbnail?: boolean;
-  /** The thumbnail's size in pixels, when a library read gave one, so its row takes its height before it loads. */
+  /** The thumbnail's size in pixels, when a library read gave one, so its tile takes its shape before it loads. */
   readonly thumbnailSize?: PictureSize;
   /**
-   * A movie's poster, which its row shows in place of its thumbnail while Show movie posters is on, or null, when a
+   * A movie's poster, which its tile shows in place of its thumbnail while Show movie posters is on, or null, when a
    * library read said.
    */
   readonly poster?: MoviePoster | null;

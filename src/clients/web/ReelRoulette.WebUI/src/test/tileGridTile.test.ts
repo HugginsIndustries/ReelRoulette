@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
-import { buildThumbnailUrl, createGridTile, resumeShareOf, type GridTileView } from "../library/libraryGridTile";
+import { buildThumbnailUrl, createGridTile, resumeShareOf, type GridTileView } from "../grid/tileGridTile";
 
 const THUMBNAIL = "http://localhost:51301/api/thumbnail/item-1?v=1a-2b";
 
@@ -16,14 +16,14 @@ const view: GridTileView = {
 };
 
 function badgeIcons(element: HTMLElement): string[] {
-  return Array.from(element.querySelectorAll(".library-grid-tile-badge .library-grid-tile-badge-icon")).map(
+  return Array.from(element.querySelectorAll(".tile-grid-tile-badge .tile-grid-tile-badge-icon")).map(
     (icon) => icon.textContent ?? ""
   );
 }
 
 /** The width the tile gives its resume bar, or null without one. */
 function resumeBarWidth(element: HTMLElement): string | null {
-  return element.querySelector<HTMLElement>(".library-grid-tile-resume")?.style.width ?? null;
+  return element.querySelector<HTMLElement>(".tile-grid-tile-resume")?.style.width ?? null;
 }
 
 /** What changing a tile wrote to its elements. */
@@ -65,7 +65,7 @@ describe("resumeShareOf", () => {
 describe("grid tile", () => {
   it("shows the thumbnail loading lazily, its item id, and its size", () => {
     const { element } = createGridTile("item-1", view, false);
-    const image = element.querySelector<HTMLImageElement>(".library-grid-tile-scrim > img.library-grid-tile-image")!;
+    const image = element.querySelector<HTMLImageElement>(".tile-grid-tile-scrim > img.tile-grid-tile-image")!;
 
     expect(image.getAttribute("src")).toBe(THUMBNAIL);
     expect(image.getAttribute("alt")).toBe("");
@@ -85,7 +85,7 @@ describe("grid tile", () => {
     const { element } = createGridTile("item-1", { ...view, imageUrl: null }, false);
 
     expect(element.querySelector("img")).toBeNull();
-    expect(element.querySelector(".library-grid-tile-scrim")).not.toBeNull();
+    expect(element.querySelector(".tile-grid-tile-scrim")).not.toBeNull();
   });
 
   it("shows favorite and blacklist as badge icons, and no badge without either", () => {
@@ -93,7 +93,7 @@ describe("grid tile", () => {
     expect(badgeIcons(createGridTile("item-1", { ...view, isBlacklisted: true }, false).element)).toEqual(["thumb_down"]);
     const both = createGridTile("item-1", { ...view, isFavorite: true, isBlacklisted: true }, false).element;
     expect(badgeIcons(both)).toEqual(["favorite", "thumb_down"]);
-    expect(createGridTile("item-1", view, false).element.querySelector(".library-grid-tile-badge")).toBeNull();
+    expect(createGridTile("item-1", view, false).element.querySelector(".tile-grid-tile-badge")).toBeNull();
   });
 
   it("shows a saved place as a bar as long as its share of the video, on the playing tile too, and none without one", () => {
@@ -134,7 +134,7 @@ describe("grid tile", () => {
 
   it("makes the file name the whole tile's tooltip and the name bar's text, as text", () => {
     const { element } = createGridTile("item-1", { ...view, name: 'a<b>"c"' }, false);
-    const bar = element.querySelector(".library-grid-tile-name")!;
+    const bar = element.querySelector(".tile-grid-tile-name")!;
 
     expect(element.title).toBe('a<b>"c"');
     expect(bar.textContent).toBe('a<b>"c"');
@@ -170,7 +170,7 @@ describe("grid tile update", () => {
 
     const favorited = changesBy(tile.element, () => tile.update({ ...view, isFavorite: true }));
     expect(badgeIcons(tile.element)).toEqual(["favorite"]);
-    const badge = tile.element.querySelector(".library-grid-tile-badge")!;
+    const badge = tile.element.querySelector(".tile-grid-tile-badge")!;
     expect(favorited.map((record) => Array.from(record.addedNodes))).toEqual([[badge]]);
 
     const blacklisted = changesBy(tile.element, () => tile.update({ ...view, isFavorite: true, isBlacklisted: true }));
@@ -179,7 +179,7 @@ describe("grid tile update", () => {
     expect(blacklisted.every((record) => record.target === badge)).toBe(true);
 
     const cleared = changesBy(tile.element, () => tile.update(view));
-    expect(tile.element.querySelector(".library-grid-tile-badge")).toBeNull();
+    expect(tile.element.querySelector(".tile-grid-tile-badge")).toBeNull();
     expect(cleared.map((record) => Array.from(record.removedNodes))).toEqual([[badge]]);
     expect(tile.element.querySelector("img")).toBe(image);
   });
@@ -189,7 +189,7 @@ describe("grid tile update", () => {
     const image = tile.element.querySelector("img");
 
     tile.update({ ...view, resumeShare: 0.25 });
-    const bar = tile.element.querySelector(".library-grid-tile-resume");
+    const bar = tile.element.querySelector(".tile-grid-tile-resume");
     expect(resumeBarWidth(tile.element)).toBe("25%");
 
     const moved = changesBy(tile.element, () => tile.update({ ...view, resumeShare: 0.5 }));
@@ -199,7 +199,7 @@ describe("grid tile update", () => {
     tile.update(view);
     expect(resumeBarWidth(tile.element)).toBeNull();
     // Its track goes with it, so a tile without a place shows no empty bar.
-    expect(tile.element.querySelector(".library-grid-tile-resume-track")).toBeNull();
+    expect(tile.element.querySelector(".tile-grid-tile-resume-track")).toBeNull();
     expect(tile.element.querySelector("img")).toBe(image);
   });
 
@@ -230,6 +230,6 @@ describe("grid tile update", () => {
     expect(tile.element.style.width).toBe("210.5px");
     expect(tile.element.style.height).toBe("120px");
     expect(tile.element.title).toBe("renamed.mp4");
-    expect(tile.element.querySelector(".library-grid-tile-name")!.textContent).toBe("renamed.mp4");
+    expect(tile.element.querySelector(".tile-grid-tile-name")!.textContent).toBe("renamed.mp4");
   });
 });

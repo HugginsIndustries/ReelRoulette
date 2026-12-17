@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### M15m - Queue Tile Grid
+
+- The Queue subtab shows the queue as the Library's justified tile grid, zooming on its own row height, with queue tiles dragging to move through a gap that glides open where they'll land, Library tiles dropping in at the gap, and a drop off the grid removing tiles.
+- The developer chose to build all four slices on one branch for one test at the end ("1 - b"), over a look after the Grid and Zoom slices.
+- The Library grid's parts moved to `src/grid/` as `tileGrid*`, shared by both grids, and the queue-only parts of `Reorder.tsx` and `ItemPicture.tsx` went with the queue's list; the Drag hold hint says "a tile", since queue tiles take it too.
+- Review found Auto scroll centering again after a change that moved entries, the gap anchoring the glide so it ran ahead of the pointer, a wheel scroll leaving the landing behind, and every queue change laying out the whole grid and cutting running glides short; a second review found a drag carrying every entry couldn't land back on the grid.
+- The developer's test on their devices passed the glide, so the orange bar fallback wasn't needed: "otherwise it feels pretty good. the consistency between the two tabs — especially when you have both open with two panels — is really nice."
+- The drag-off remove icon moved from the copy's middle into its orange badge at the top right, at the developer's word ("the current middle of tile version is usually hidden when dragging the tile."), and they approved it: "Looks good".
+- Three manual checks join v0.17.0's testing checklist: the glide and drag off on the phone and the iPad, the queue's own zoom on the desktop, and a Library tile dropped from the Queue tab's icon between two tiles, in place of the old list's.
+
 ### Docs: Plan the queue as a tile grid and random picks ahead for v0.17.0, and giving unplayed picks back for v0.18.0
 
 - The developer asked for both from using the queue during the v0.17.0 release pass, to land before the release ships: "redesign queue to match the library panel justified tile grid layout. keep the autoscroll, center the row that has the playing item. allow zooming the same way. allow dragging tiles to move and remove from queue by dragging off it." and "pre-pick randoms towards the end of the queue when autoplay is enabled so they fill out the queue grid and you can remove them before they play. probably have a setting to set how many it can pick ahead."

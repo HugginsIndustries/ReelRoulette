@@ -1,10 +1,4 @@
-import {
-  buildItemAspectRatios,
-  buildRows,
-  getGridRowMeasuredHeight,
-  type LibraryGridRowLayout
-} from "./libraryGridLayout";
-import type { LibraryProjectionItem } from "./libraryProjectionModel";
+import { buildRows, getGridRowMeasuredHeight, type TileGridRowLayout } from "./tileGridLayout";
 
 export const DEFAULT_GRID_OVERSCAN_PX = 900;
 
@@ -21,27 +15,25 @@ export interface VisibleGridWindow {
   bottomSpacerHeight: number;
 }
 
-export interface LibraryGridVirtualizerState {
-  rows: LibraryGridRowLayout[];
+export interface TileGridVirtualizerState {
+  rows: TileGridRowLayout[];
   offsetIndex: GridOffsetIndex;
 }
 
-/** The items' rows, each tile at the shape of what it shows: a movie's poster while `showPosters` is on, or its thumbnail. */
-export function buildGridRowsFromItems(
-  items: readonly LibraryProjectionItem[],
+/** The rows of tiles whose shapes, each its width over its height, are `aspects`. */
+export function buildGridRows(
+  aspects: readonly number[],
   layoutWidth: number,
   targetRowHeight: number,
-  devicePixelRatio: number,
-  showPosters: boolean
-): LibraryGridRowLayout[] {
-  if (items.length === 0) {
+  devicePixelRatio: number
+): TileGridRowLayout[] {
+  if (aspects.length === 0) {
     return [];
   }
-  const aspects = buildItemAspectRatios(items, showPosters);
   return buildRows(aspects, 0, aspects.length, layoutWidth, targetRowHeight, devicePixelRatio);
 }
 
-export function rebuildOffsetIndex(rows: readonly LibraryGridRowLayout[]): GridOffsetIndex {
+export function rebuildOffsetIndex(rows: readonly TileGridRowLayout[]): GridOffsetIndex {
   const rowTopOffsets: number[] = [];
   const rowBottomOffsets: number[] = [];
   let runningTop = 0;
@@ -147,13 +139,12 @@ export function findVisibleRowRange(
 }
 
 export function createVirtualizerState(
-  items: readonly LibraryProjectionItem[],
+  aspects: readonly number[],
   layoutWidth: number,
   targetRowHeight: number,
-  devicePixelRatio: number,
-  showPosters: boolean
-): LibraryGridVirtualizerState {
-  const rows = buildGridRowsFromItems(items, layoutWidth, targetRowHeight, devicePixelRatio, showPosters);
+  devicePixelRatio: number
+): TileGridVirtualizerState {
+  const rows = buildGridRows(aspects, layoutWidth, targetRowHeight, devicePixelRatio);
   return {
     rows,
     offsetIndex: rebuildOffsetIndex(rows)
@@ -161,7 +152,7 @@ export function createVirtualizerState(
 }
 
 /** The index of the row holding the item at `itemIndex`, or -1 when no row holds it. */
-export function findRowIndexForItem(rows: readonly LibraryGridRowLayout[], itemIndex: number): number {
+export function findRowIndexForItem(rows: readonly TileGridRowLayout[], itemIndex: number): number {
   let low = 0;
   let high = rows.length - 1;
   while (low <= high) {
@@ -179,7 +170,7 @@ export function findRowIndexForItem(rows: readonly LibraryGridRowLayout[], itemI
 }
 
 /** Height from the top of the row holding the first of the last `itemCount` items to the end of the grid. */
-export function measureTrailingItemsHeight(state: LibraryGridVirtualizerState, itemCount: number): number {
+export function measureTrailingItemsHeight(state: TileGridVirtualizerState, itemCount: number): number {
   const { rows, offsetIndex } = state;
   if (rows.length === 0 || itemCount <= 0) {
     return 0;

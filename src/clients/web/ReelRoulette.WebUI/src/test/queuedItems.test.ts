@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followQueuePictures } from "../queue/queuePictures";
+import { followQueuedItems } from "../queue/queuedItems";
 import { createAppStore, type AppStore, type PlayingItem } from "../state/appStore";
 import type { EntryPictures } from "../state/playQueue";
 import { createDeviceStore } from "../state/deviceStore";
@@ -21,7 +21,10 @@ function pick(itemId: string): PlayingItem {
   };
 }
 
-/** The store, following its queue's pictures from a server whose items read answers, once let go, the items `library` holds. */
+/**
+ * The store, following its queue's items from a server whose items read answers, once let go, the items `library` holds,
+ * those in `favorites` favorites.
+ */
 function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
@@ -36,7 +39,8 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
   let failing = false;
   /** Each movie's poster version, as the server keeps it. */
   const posters = new Map<string, string>();
-  const postersListeners: Array<(payload: { itemIds: string[] }) => void> = [];
+  const favorites = new Set<string>();
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
   const api = {
     async postJson(_path: string, body: { itemIds: string[] }) {
       reads.push(body.itemIds);
@@ -53,6 +57,7 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
             thumbnailVersion: `v-${id}`,
             thumbnailWidth: 640,
             thumbnailHeight: 640,
+            isFavorite: favorites.has(id),
             ...(posters.has(id) ? { posterVersion: posters.get(id), posterWidth: 342, posterHeight: 513 } : {})
           })
         );
@@ -63,22 +68,24 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
     }
   };
   const connection = {
-    on(event: string, listener: (payload: { itemIds: string[] }) => void) {
-      if (event === "itemPostersChanged") {
-        postersListeners.push(listener);
-      }
+    on(event: string, listener: (payload: unknown) => void) {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
     }
   };
-  const stop = followQueuePictures({
+  const stop = followQueuedItems({
     store,
-    api: api as unknown as Parameters<typeof followQueuePictures>[0]["api"],
-    connection: connection as unknown as Parameters<typeof followQueuePictures>[0]["connection"]
+    api: api as unknown as Parameters<typeof followQueuedItems>[0]["api"],
+    connection: connection as unknown as Parameters<typeof followQueuedItems>[0]["connection"]
   });
+  /** The server sends `event` with `payload`. */
+  function emit(event: string, payload: unknown): void {
+    for (const listener of listeners.get(event) ?? []) {
+      listener(payload);
+    }
+  }
   /** A TMDB fetch saving or removing the posters of `itemIds`, as the server publishes it. */
   function postersChanged(itemIds: string[]): void {
-    for (const listener of postersListeners) {
-      listener({ itemIds });
-    }
+    emit("itemPostersChanged", { itemIds });
   }
   /** Lets the read in flight answer, and waits for its answer to land. */
   async function answer(): Promise<void> {
@@ -87,7 +94,7 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
       await Promise.resolve();
     }
   }
-  return { store, reads, relayed, answer, stop, posters, postersChanged, fail: (fails: boolean) => (failing = fails) };
+  return { store, reads, relayed, answer, stop, posters, favorites, emit, postersChanged, fail: (fails: boolean) => (failing = fails) };
 }
 
 function pictures(store: AppStore): Array<EntryPictures & { itemId: string }> {
@@ -157,7 +164,7 @@ describe("the queue's pictures", () => {
     store.playItem(pick("a"), "end");
     await answer();
     expect(relayed).toHaveLength(1);
-    expect(relayed[0]).toContain("queue=pictures-failed");
+    expect(relayed[0]).toContain("queue=items-failed");
 
     fail(false);
     store.playItem(pick("b"), "end");
@@ -188,5 +195,27 @@ describe("the queue's pictures", () => {
 
     store.playItem(pick("c"), "end");
     expect(reads).toEqual([["c"], ["a"], ["a", "b"], ["c"]]);
+  });
+});
+
+describe("the queue's items' states", () => {
+  it("are read again for every queued item on a resync, one read at a time, each read giving their entries both their states and their pictures", async () => {
+    const { store, reads, answer, emit, favorites } = setup();
+    const old = { thumbnailVersion: "old", hasThumbnail: true, thumbnailSize: { width: 1920, height: 1080 } };
+    store.addToQueue([{ item: pick("a"), ...old }, { item: pick("b"), ...old }, { item: pick("a"), ...old }], "end");
+    expect(reads).toEqual([]);
+
+    favorites.add("b");
+    emit("resyncRequired", { reason: "gap" });
+    emit("resyncRequired", { reason: "gap" });
+    expect(reads).toEqual([["a", "b"]]);
+    await answer();
+    expect(reads).toEqual([["a", "b"], ["a", "b"]]);
+    await answer();
+    expect(store.queue.peek().map(({ item, thumbnailVersion, thumbnailSize }) => [item.itemId, item.isFavorite, thumbnailVersion, thumbnailSize])).toEqual([
+      ["a", false, "v-a", { width: 640, height: 640 }],
+      ["b", true, "v-b", { width: 640, height: 640 }],
+      ["a", false, "v-a", { width: 640, height: 640 }]
+    ]);
   });
 });

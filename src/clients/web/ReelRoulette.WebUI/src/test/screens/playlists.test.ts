@@ -19,7 +19,7 @@ import {
 } from "../../playlists/playlistWords";
 import { ADD_TO_QUEUE, REMOVE_DUPLICATES } from "../../queue/queueActions";
 import { ADD_ANYWAY, ADD_WITHOUT_DUPLICATES, duplicatesQuestion } from "../../queue/queueAdds";
-import { clearQueueQuestion, QUEUE_ROW_MIN_HEIGHT } from "../../queue/queueTab";
+import { clearQueueQuestion } from "../../queue/queueTab";
 import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { playlistChangesPopup } from "../../playlists/playlists";
 import { roomReason } from "../../queue/queueFull";
@@ -245,13 +245,13 @@ describe("the Queue tab's heading", () => {
     expect(heading()).toBe("Playlist: Road*");
   });
 
-  it("shows the queue's list and its bar only on the Queue subtab, and opens again on the subtab it last showed", async () => {
+  it("shows the queue's grid and its bar only on the Queue subtab, and opens again on the subtab it last showed", async () => {
     await mountPlaylists([ROAD]);
-    expect(document.getElementById("queue-list")!.closest("[hidden]")).toBeNull();
+    expect(document.getElementById("queue-grid")!.closest("[hidden]")).toBeNull();
     expect(document.getElementById("queue-selection-bar")).not.toBeNull();
 
     await showPlaylists();
-    expect(document.getElementById("queue-list")!.closest("[hidden]")).not.toBeNull();
+    expect(document.getElementById("queue-grid")!.closest("[hidden]")).not.toBeNull();
     expect(document.getElementById("queue-selection-bar")).toBeNull();
     expect(playlistRows()).toEqual(["Road"]);
 
@@ -968,10 +968,16 @@ describe("the Queue subtab's Discard changes and Save playlist", () => {
     expect(byId("queue-update-playlist-btn").disabled).toBe(false);
   });
 
-  it("Discard changes centers the playing row again with Auto scroll on, where the playlist put back around it moved it", async () => {
+  it("Discard changes centers the playing tile's row again with Auto scroll on, where the playlist put back around it moved it", async () => {
     const long = (playingAt: number) => Array.from({ length: 40 }, (_, index) => (index === playingAt ? "item-6" : `item-${(index % 5) + 1}`));
     const { services, fake } = await mountPlaylists([{ ...ROAD, itemIds: long(30) }]);
-    const centered = (index: number) => index * QUEUE_ROW_MIN_HEIGHT + QUEUE_ROW_MIN_HEIGHT / 2 - 600 / 2;
+    const queueGrid = () => document.getElementById("queue-grid")!;
+    /**
+     * Where the queue's grid centers the row of the entry at `index`, three videos to a row 149 px tall and 2 px apart, so
+     * the Nth row's top is 151 × N px: the row's middle at the 600 px view's middle, rounded. Row 6: 906 + 74.5 - 300, and
+     * row 10: 1,510 + 74.5 - 300.
+     */
+    const centered = (index: 20 | 30) => ({ 20: 681, 30: 1285 })[index];
     const asked: number[] = [];
     vi.spyOn(Element.prototype, "scrollTo").mockImplementation(function (this: Element, options?: ScrollToOptions | number) {
       const top = typeof options === "object" ? (options.top ?? 0) : 0;
@@ -991,7 +997,7 @@ describe("the Queue subtab's Discard changes and Save playlist", () => {
     await click(discardButton());
     await waitFor(() => expect(services.store.queueIndex.peek()).toBe(20));
     await flush();
-    expect([asked.at(-1), document.getElementById("queue-list")!.scrollTop]).toEqual([centered(20), centered(20)]);
+    expect([asked.at(-1), queueGrid().querySelector(".tile-grid-scroll")!.scrollTop]).toEqual([centered(20), centered(20)]);
   });
 
   it("Discard changes puts the loaded playlist back as the server has it now, what's playing playing on in its place with no new session, keeping the filter", async () => {

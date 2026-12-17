@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { getProjectionItemAspectRatio } from "../library/libraryGridController";
 import {
-  buildItemAspectRatios,
   buildRows,
   clampTargetRowHeight,
   computeAvailableLayoutWidth,
@@ -8,14 +8,13 @@ import {
   FALLBACK_VIDEO_ASPECT_RATIO,
   getAspectRatio,
   getGridRowMeasuredHeight,
-  getProjectionItemAspectRatio,
   getTileLeftOffsets,
   isTargetRowHeight,
   MAX_ASPECT_RATIO,
   MIN_ASPECT_RATIO,
   tileGap,
-  type LibraryGridRowLayout
-} from "../library/libraryGridLayout";
+  type TileGridRowLayout
+} from "../grid/tileGridLayout";
 import { projectionItemOf } from "../library/libraryProjectionModel";
 import { testItemResponse } from "./contractFixtures";
 
@@ -32,12 +31,12 @@ function expectWholeDevicePixels(value: number, devicePixelRatio: number): void 
 }
 
 /** How far each tile's left edge is from the right edge of the tile before it. */
-function gapsBetweenTiles(row: LibraryGridRowLayout): number[] {
+function gapsBetweenTiles(row: TileGridRowLayout): number[] {
   const lefts = getTileLeftOffsets(row);
   return lefts.slice(1).map((left, index) => left - lefts[index]! - row.tiles[index]!.tileWidth);
 }
 
-describe("libraryGridLayout", () => {
+describe("tileGridLayout", () => {
   it("getAspectRatio uses thumbnail dimensions when present", () => {
     const aspect = getAspectRatio(480, 270, "video");
     expect(aspect).toBeCloseTo(16 / 9, 3);
@@ -52,7 +51,6 @@ describe("libraryGridLayout", () => {
     expect(getProjectionItemAspectRatio(movie, true)).toBeCloseTo(342 / 513);
     expect(getProjectionItemAspectRatio(movie, false)).toBeCloseTo(1920 / 1080);
     expect(getProjectionItemAspectRatio(clip, true)).toBeCloseTo(1920 / 1080);
-    expect(buildItemAspectRatios([movie, clip], true)).toEqual([getProjectionItemAspectRatio(movie, true), 1920 / 1080]);
   });
 
   it("getAspectRatio clamps extreme values", () => {

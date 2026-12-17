@@ -8,7 +8,7 @@ Small work that isn't a bug and is too small to be a milestone, and continuing w
 
 ## Library
 
-- Add an option, such as in Appearance, that shows a video's length on its Library tile (`src/clients/web/ReelRoulette.WebUI/src/library/libraryGridTile.ts`).
+- Add an option, such as in Appearance, that shows a video's length on its Library tile (`src/clients/web/ReelRoulette.WebUI/src/grid/tileGridTile.ts`).
 - Revisit the Browser-Playable Filter (`src/core/ReelRoulette.Core/Filtering/BrowserPlayableContainers.cs`), since the server converts what a browser can't play: see the open question What Only files this browser can play means in [the design doc](docs/design.md#open-questions).
 
 ## Playback

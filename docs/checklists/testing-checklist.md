@@ -67,8 +67,9 @@ These need a person or real devices.
 - [ ] Two devices playing converted videos at once both play smoothly.
 - [x] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
   - Covered: in normal use (the developer, 2026-12-16).
-- [x] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two rows, while a quick swipe still scrolls the Library.
-  - Covered: in normal use (the developer, 2026-12-16).
+- [ ] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two tiles of the queue's grid, while a quick swipe still scrolls the Library.
+- [ ] On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
+- [ ] On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
 
 ## Release Flow
 

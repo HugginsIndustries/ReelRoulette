@@ -24,7 +24,7 @@ export const DRAG_HOLD_KEY = "touch.dragHold";
 export const MENU_HOLD_KEY = "touch.menuHold";
 
 /**
- * Drag hold, in ms: how long a finger or a pen rests on a Library tile before moving on drags it rather than scrolls.
+ * Drag hold, in ms: how long a finger or a pen rests on a tile before moving on drags it rather than scrolls.
  * Below 20 ms a swipe lifts the tile too often to scroll.
  */
 export const DRAG_HOLD_RANGE = { min: 20, max: 1000 } as const;
@@ -163,7 +163,7 @@ export interface Settings {
   readonly shortcutsRequest: ReadonlySignal<number>;
   revealShortcuts(): void;
   /**
-   * Drag hold, 50 ms by default: how long a finger or a pen rests on a Library tile before moving on drags it rather than
+   * Drag hold, 50 ms by default: how long a finger or a pen rests on a tile before moving on drags it rather than
    * scrolls the grid. While it's more than Menu hold, its field is flagged, and the long press arms the drag first.
    */
   readonly dragHold: ReadonlySignal<number>;

@@ -810,7 +810,7 @@ function TouchSettings() {
           />
           <span>ms</span>
         </div>
-        <p class="setting-hint">How long a finger rests on a Library tile before moving it drags the tile, rather than scrolling. Up to Menu hold.</p>
+        <p class="setting-hint">How long a finger rests on a tile before moving it drags the tile, rather than scrolling. Up to Menu hold.</p>
       </div>
       <div class="setting">
         <label class="setting-label" for="settings-menu-hold">Menu hold</label>

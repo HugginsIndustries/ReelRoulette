@@ -81,6 +81,21 @@ export const NO_LIBRARY_TEXT = "Running without a library";
 /** An item to play, as a session's start or a random pick describes it. */
 export type PlaybackItem = components["schemas"]["PlaybackItemResponse"];
 
+/** An item's favorite and blacklist, and its saved place, any of which an item event can change on its entries. */
+export type QueuedItemState = Partial<Pick<PlaybackItem, "isFavorite" | "isBlacklisted" | "resumePosition">>;
+
+/** Whether `item` already holds `state`, its saved place compared by value. */
+function holdsState(item: PlaybackItem, state: QueuedItemState): boolean {
+  const place = state.resumePosition;
+  const held = item.resumePosition;
+  return (
+    (state.isFavorite === undefined || state.isFavorite === item.isFavorite) &&
+    (state.isBlacklisted === undefined || state.isBlacklisted === item.isBlacklisted) &&
+    (place === undefined ||
+      (place === null ? held === null : held !== null && held.positionSeconds === place.positionSeconds && held.durationSeconds === place.durationSeconds))
+  );
+}
+
 /** A playback session's stream: its URL, whether it is one file or an HLS playlist, and whether it encodes the video. */
 export type PlaybackStream = Pick<components["schemas"]["PlaybackSessionResponse"], "streamUrl" | "delivery" | "encodesVideo">;
 
@@ -524,6 +539,11 @@ export interface AppStore {
   /** Takes what a library read said of each item's pictures, by item id, for every entry of the item. */
   takePictures(pictures: ReadonlyMap<string, EntryPictures>): void;
   /**
+   * Takes each item's favorite and blacklist, or its saved place, by item id, as an item event or a library read gives
+   * them, for every entry of the item, so its tiles' badges and bars stay current.
+   */
+  takeItemStates(states: ReadonlyMap<string, QueuedItemState>): void;
+  /**
    * Takes `title`, or null for none, as the title of every entry of the item with `itemId`, and `path`, when given, as
    * its path, as `PlayingDetails` takes them for the playing item.
    */
@@ -674,7 +694,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
 
   /**
    * The queue with the playing entry holding the playing item's details as they are now, which its favorite, blacklist,
-   * rating, title, and path may have changed since its session's answer, so a step back to it shows them.
+   * rating, title, and path may have changed since its session's answer, so a step back to it shows them. Its saved
+   * place stays the entry's own, which the item events keep current, since the playing item's is the one its session
+   * started from.
    */
   function withPlayingKept(queue: QueueState): QueueState {
     const playing = store.current.peek();
@@ -683,7 +705,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       return queue;
     }
     const entries = [...queue.entries];
-    entries[queue.index] = { ...entry, item: playbackItemOf(playing) };
+    entries[queue.index] = { ...entry, item: { ...playbackItemOf(playing), resumePosition: entry.item.resumePosition } };
     return { ...queue, entries };
   }
 
@@ -1083,6 +1105,22 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         }
         changed = true;
         return withPictures(entry, itemPictures);
+      });
+      if (changed) {
+        queueState.value = { ...queue, entries };
+      }
+    },
+
+    takeItemStates(states) {
+      const queue = queueState.peek();
+      let changed = false;
+      const entries = queue.entries.map((entry) => {
+        const state = states.get(entry.item.itemId);
+        if (!state || holdsState(entry.item, state)) {
+          return entry;
+        }
+        changed = true;
+        return { ...entry, item: { ...entry.item, ...state } };
       });
       if (changed) {
         queueState.value = { ...queue, entries };

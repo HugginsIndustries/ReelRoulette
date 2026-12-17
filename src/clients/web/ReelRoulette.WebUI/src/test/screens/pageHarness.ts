@@ -877,6 +877,39 @@ export function stubLayoutSize(width = 800, height = 600): void {
   });
 }
 
+/** A tile grid's row shown, with its top in the grid's content and its height. */
+export interface ShownGridRow {
+  element: HTMLElement;
+  top: number;
+  height: number;
+}
+
+/**
+ * The rows a tile grid in `container` shows, each with its top in the grid's content, from the spacer above them, their
+ * heights, and the gap the grid sets, since happy-dom lays nothing out.
+ */
+export function gridRows(container: HTMLElement): ShownGridRow[] {
+  let top = parseFloat(container.querySelector<HTMLElement>(".tile-grid-spacer-top")!.style.height);
+  return Array.from(container.querySelectorAll<HTMLElement>(".tile-grid-row")).map((element) => {
+    const height = parseFloat(element.style.height);
+    const row = { element, top, height };
+    top += height + gridGap(container);
+    return row;
+  });
+}
+
+/** How far apart the tile grid in `container` sets its tiles and rows. */
+export function gridGap(container: HTMLElement): number {
+  return parseFloat(container.querySelector<HTMLElement>(".tile-grid-rows")!.style.getPropertyValue("--tile-grid-gap"));
+}
+
+/** Where the row holding `tile` sits in its grid's content, its height, and the top of the row before it, or 0. */
+export function gridRowOf(container: HTMLElement, tile: HTMLElement): { top: number; height: number; previousTop: number } {
+  const rows = gridRows(container);
+  const at = rows.findIndex((row) => row.element.contains(tile));
+  return { top: rows[at]!.top, height: rows[at]!.height, previousTop: rows[at - 1]?.top ?? 0 };
+}
+
 /**
  * Lays out the rows that match `selector` one under another, as happy-dom does not: each `height(row)` pixels tall
  * and `gap` pixels apart, in page order, from the top of the window. Other elements keep happy-dom's empty box.

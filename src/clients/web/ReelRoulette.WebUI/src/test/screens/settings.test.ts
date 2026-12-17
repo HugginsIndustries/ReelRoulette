@@ -1876,11 +1876,11 @@ describe("Show names on tiles", () => {
     await mount(server);
     await click(tab("Library"));
     const tile = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>('.library-grid-tile[data-item-id="item-1"]');
+      const found = document.querySelector<HTMLElement>('.tile-grid-tile[data-item-id="item-1"]');
       expect(found).not.toBeNull();
       return found!;
     });
-    const name = tile.querySelector(".library-grid-tile-name")!;
+    const name = tile.querySelector(".tile-grid-tile-name")!;
     expect(name.textContent).toBe("clip 1");
     expect(tile.title).toBe("clip 1");
     expect(currentStyle(name).display).toBe("none");
@@ -1893,7 +1893,7 @@ describe("Show names on tiles", () => {
     expect(keptSetting("appearance.tileNames")).toBe(true);
     await click(tab("Library"));
     // The same tile, not rendered again.
-    expect(document.querySelector('.library-grid-tile[data-item-id="item-1"]')).toBe(tile);
+    expect(document.querySelector('.tile-grid-tile[data-item-id="item-1"]')).toBe(tile);
     expect(currentStyle(name).display).toBe("block");
     expect(tile.title).toBe("clip 1");
 
@@ -1911,7 +1911,7 @@ describe("Show movie posters", () => {
   /** Each tile's image's source, by its item id. */
   function tileImages(): Record<string, string | null> {
     return Object.fromEntries(
-      Array.from(document.querySelectorAll<HTMLElement>(".library-grid-tile")).map((tile) => [tile.dataset.itemId!, tile.querySelector("img")?.getAttribute("src") ?? null])
+      Array.from(document.querySelectorAll<HTMLElement>(".tile-grid-tile")).map((tile) => [tile.dataset.itemId!, tile.querySelector("img")?.getAttribute("src") ?? null])
     );
   }
 
@@ -2222,7 +2222,7 @@ describe("kept in the profile", () => {
     expect(radio("3 seconds").checked).toBe(true);
   });
 
-  it("keeps the theme and Show names on tiles after a page refresh", async () => {
+  it("keeps the theme and Show names on tiles after a page refresh, for the Library's tiles and the queue's", async () => {
     const page = await mount();
     await openSettings();
     await click(themeRadio("Light"));
@@ -2232,7 +2232,8 @@ describe("kept in the profile", () => {
 
     await mount();
     expect(pageTheme()).toEqual(LIGHT);
-    expect(document.getElementById("library-overlay")!.classList.contains("show-tile-names")).toBe(true);
+    // The Library's tiles and the queue's.
+    expect(["library-overlay", "queue-tab"].map((id) => document.getElementById(id)!.classList.contains("show-tile-names"))).toEqual([true, true]);
     await openSettings();
     expect(themeRadio("Light").checked).toBe(true);
     expect(tileNamesBox().checked).toBe(true);

@@ -1,84 +1,75 @@
 import { describe, expect, it } from "vitest";
+import type { TileGridRowPlace } from "../grid/tileGridController";
 import type { PlaybackItem } from "../state/appStore";
-import { centeredScrollTop, openingScrollTop, queueRows } from "../queue/queueTab";
-import type { QueueEntry, PictureSize } from "../state/playQueue";
-import { rowOffsets } from "../ui/virtualList";
+import { centeredScrollTop, entryImageUrl, openingScrollTop, queueTileModel } from "../queue/queueGrid";
+import { queueTiles } from "../queue/queueTab";
+import type { QueueEntry } from "../state/playQueue";
+
+const API = "http://server";
 
 function entries(count: number): QueueEntry[] {
   return Array.from({ length: count }, (_, index) => ({
     key: index + 10,
-    item: { itemId: `item-${index}`, fileName: `clip ${index}.mp4` } as PlaybackItem,
+    item: { itemId: `item-${index}`, fileName: `clip ${index}.mp4`, mediaType: "video" } as PlaybackItem,
     thumbnailVersion: null
   }));
 }
 
-const states = (index: number, playing: boolean) => queueRows(entries(4), index, playing, false).map((row) => row.state);
+const played = (index: number, playing: boolean) => queueTiles(entries(4), index, playing).map((tile) => tile.played);
 
-describe("the Queue tab's rows", () => {
-  it("mark the entries before the playing one played, and those after it still to play", () => {
-    expect(states(1, true)).toEqual(["played", "playing", "upcoming", "upcoming"]);
-  });
-
-  it("with nothing playing, mark the entry last played played too, or every entry still to play before any has played", () => {
-    expect(states(1, false)).toEqual(["played", "played", "upcoming", "upcoming"]);
-    expect(states(-1, false)).toEqual(["upcoming", "upcoming", "upcoming", "upcoming"]);
-  });
-
-  it("show a movie's poster in place of its thumbnail while Show movie posters is on, as tall as the poster's shape makes them", () => {
-    const widescreen = { ...entries(1)[0]!, thumbnailVersion: "t1", thumbnailSize: { width: 1920, height: 1080 } };
-    const shown = (entry: QueueEntry, showPosters: boolean) => {
-      const [row] = queueRows([entry], -1, false, showPosters);
-      return [row!.posterVersion, row!.pictureHeight, row!.height];
-    };
-    const movie = { ...widescreen, poster: { version: "p1", width: 500, height: 750 } };
-    const unsized = { ...widescreen, poster: { version: "p2", width: 0, height: 0 } };
-    expect({
-      on: shown(movie, true),
-      off: shown(movie, false),
-      noPoster: shown({ ...widescreen, poster: null }, true),
-      unread: shown(widescreen, true),
-      posterWithoutSize: shown(unsized, true)
-    }).toEqual({
-      on: ["p1", 96, 112],
-      off: [null, 40, 56],
-      noPoster: [null, 40, 56],
-      unread: [null, 40, 56],
-      posterWithoutSize: ["p2", 40, 56]
-    });
-  });
-
-  it("open with the row before the playing one at the list's top, or the first row at the top", () => {
-    const offsets = rowOffsets([56, 112, 88, 56, 56, 56]);
-    expect([openingScrollTop(offsets, 5), openingScrollTop(offsets, 1), openingScrollTop(offsets, 0)]).toEqual([312, 0, 0]);
-  });
-
-  it("center the playing row in the list's visible height, as near as the list's ends let it", () => {
-    // Rows at 0, 56, 168, 256, 312, and 368, 424 px in all.
-    const offsets = rowOffsets([56, 112, 88, 56, 56, 56]);
-    expect([centeredScrollTop(offsets, 2, 100), centeredScrollTop(offsets, 0, 100), centeredScrollTop(offsets, 5, 100), centeredScrollTop(offsets, 3, 600)]).toEqual([
-      162, 0, 324, 0
+describe("the Queue tab's tiles", () => {
+  it("mark the entries before the playing one played, and with nothing playing, the entry last played too", () => {
+    expect([played(1, true), played(1, false), played(-1, false)]).toEqual([
+      [true, false, false, false],
+      [true, true, false, false],
+      [false, false, false, false]
     ]);
   });
 
-  it("are as tall as their pictures, each 72 px wide and as tall as its picture's shape makes it, from 40 px to 96 px", () => {
-    const sized = (size: PictureSize | undefined) => {
-      const [row] = queueRows([{ ...entries(1)[0]!, ...(size ? { thumbnailSize: size } : {}) }], -1, false, false);
-      return [row!.pictureHeight, row!.height];
+  it("are keyed by their entry, so an item queued twice gets two tiles", () => {
+    const [first] = entries(1);
+    const model = queueTileModel(API, () => false);
+    const keys = queueTiles([first!, { ...first!, key: 99 }], -1, false).map((tile) => model.keyOf(tile));
+    expect(keys).toEqual(["10", "99"]);
+  });
+
+  it("show a movie's poster in place of its thumbnail while Show movie posters is on, shaped by the poster, and else its thumbnail, shaped by it", () => {
+    const widescreen = { ...entries(1)[0]!, thumbnailVersion: "t1", thumbnailSize: { width: 1920, height: 1080 } };
+    const shown = (entry: QueueEntry, showPosters: boolean) => {
+      const [tile] = queueTiles([entry], -1, false);
+      const model = queueTileModel(API, () => showPosters);
+      return [entryImageUrl(API, entry, showPosters), Math.round(model.aspectOf(tile!) * 100) / 100];
     };
+    const movie = { ...widescreen, poster: { version: "p1", width: 500, height: 750 } };
     expect({
-      portrait: sized({ width: 1080, height: 1920 }),
-      square: sized({ width: 640, height: 640 }),
-      widescreen: sized({ width: 1920, height: 1080 }),
-      tallerThanWidescreen: sized({ width: 1440, height: 1080 }),
-      widerThanWidescreen: sized({ width: 2560, height: 1080 }),
-      unknown: sized(undefined)
+      on: shown(movie, true),
+      off: shown(movie, false),
+      noPoster: shown({ ...widescreen, poster: null }, true)
     }).toEqual({
-      portrait: [96, 112],
-      square: [72, 88],
-      widescreen: [40, 56],
-      tallerThanWidescreen: [54, 70],
-      widerThanWidescreen: [40, 56],
-      unknown: [40, 56]
+      on: [`${API}/api/poster/item-0?v=p1`, 0.67],
+      off: [`${API}/api/thumbnail/item-0?v=t1`, 1.78],
+      noPoster: [`${API}/api/thumbnail/item-0?v=t1`, 1.78]
     });
+  });
+
+  it("ask for no thumbnail an entry's library read said it has none of, and for one not yet known to exist", () => {
+    const [entry] = entries(1);
+    expect([entryImageUrl(API, { ...entry!, hasThumbnail: false }, false), entryImageUrl(API, entry!, false)]).toEqual([
+      null,
+      `${API}/api/thumbnail/item-0`
+    ]);
+  });
+});
+
+describe("the Queue tab's grid", () => {
+  const place = (top: number, height: number, previousTop: number): TileGridRowPlace => ({ top, height, previousTop, extent: 1000, viewHeight: 300 });
+
+  it("centers a row's middle in the view, as near as the grid's ends let it", () => {
+    expect([centeredScrollTop(place(400, 160, 238)), centeredScrollTop(place(0, 160, 0)), centeredScrollTop(place(900, 100, 738))]).toEqual([330, 0, 700]);
+    expect(centeredScrollTop({ ...place(100, 160, 0), extent: 200 })).toBe(0);
+  });
+
+  it("opens with the row before the playing one at the top", () => {
+    expect([openingScrollTop(place(400, 160, 238)), openingScrollTop(place(0, 160, 0))]).toEqual([238, 0]);
   });
 });

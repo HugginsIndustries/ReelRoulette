@@ -952,14 +952,14 @@ describe("choosing a tile", () => {
     stubLayoutSize();
     const page = await mount();
     await click(panelButton());
-    await waitFor(() => expect(document.querySelector(".library-grid-tile[data-item-id='item-1']")).not.toBeNull());
+    await waitFor(() => expect(document.querySelector(".tile-grid-tile[data-item-id='item-1']")).not.toBeNull());
     return page;
   }
 
   it("plays it in the player beside the panel, which stays open", async () => {
     const page = await openLibraryWithTile();
 
-    await click(document.querySelector(".library-grid-tile[data-item-id='item-1']")!);
+    await click(document.querySelector(".tile-grid-tile[data-item-id='item-1']")!);
 
     expect(page.server.sessionStarts("item-1")).toHaveLength(1);
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));
@@ -972,7 +972,7 @@ describe("choosing a tile", () => {
     const page = await openLibraryWithTile();
     within(panel()).getByRole("searchbox", { name: "Search library", hidden: true }).focus();
 
-    await click(document.querySelector(".library-grid-tile[data-item-id='item-1']")!);
+    await click(document.querySelector(".tile-grid-tile[data-item-id='item-1']")!);
 
     expect(page.server.sessionStarts("item-1")).toHaveLength(1);
     await waitFor(() => expect(videoSrc()).toContain("/api/media/item-1"));

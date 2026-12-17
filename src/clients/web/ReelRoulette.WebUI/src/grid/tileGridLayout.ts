@@ -1,8 +1,8 @@
-import type { LibraryMediaType, LibraryProjectionItem, MoviePoster } from "./libraryProjectionModel";
+import type { MoviePoster } from "../library/libraryProjectionModel";
 
-export type LibraryGridMediaType = "video" | "photo";
+export type TileGridMediaType = "video" | "photo";
 
-/** The row height the Library tab's justified rows aim for until a zoom over the grid sets this device's own. */
+/** The row height a grid's justified rows aim for until a zoom over it sets this device's own for that grid. */
 export const DEFAULT_TARGET_ROW_HEIGHT = 160;
 /** Ctrl+scroll or a pinch over the grid zooms the row height the rows aim for within these, in whole pixels. */
 export const MIN_TARGET_ROW_HEIGHT = 120;
@@ -16,14 +16,14 @@ export const MAX_ASPECT_RATIO = 4.0;
 export const FALLBACK_PHOTO_ASPECT_RATIO = 4 / 3;
 export const FALLBACK_VIDEO_ASPECT_RATIO = 16 / 9;
 
-export interface LibraryGridTileLayout {
+export interface TileGridTileLayout {
   tileWidth: number;
   tileHeight: number;
   itemIndex: number;
 }
 
-export interface LibraryGridRowLayout {
-  tiles: LibraryGridTileLayout[];
+export interface TileGridRowLayout {
+  tiles: TileGridTileLayout[];
   startItemIndex: number;
   endItemIndexExclusive: number;
   rowHeight: number;
@@ -63,7 +63,7 @@ export function computeAvailableLayoutWidth(measuredViewportWidth: number): numb
 export function getAspectRatio(
   thumbnailWidth: number,
   thumbnailHeight: number,
-  mediaType: LibraryGridMediaType
+  mediaType: TileGridMediaType
 ): number {
   if (thumbnailWidth > 0 && thumbnailHeight > 0) {
     return Math.min(
@@ -75,29 +75,25 @@ export function getAspectRatio(
   return mediaType === "photo" ? FALLBACK_PHOTO_ASPECT_RATIO : FALLBACK_VIDEO_ASPECT_RATIO;
 }
 
-export function projectionMediaTypeToGridMediaType(mediaType: LibraryMediaType): LibraryGridMediaType {
-  return mediaType === "photo" ? "photo" : "video";
-}
-
 /**
- * The poster an item's Library tile, or its queue entry's row, shows in place of its thumbnail: a movie's, while Show
+ * The poster an item's Library tile, or its queue entry's tile, shows in place of its thumbnail: a movie's, while Show
  * movie posters is on, or null, so a movie without a poster shows its thumbnail either way.
  */
 export function shownPoster(item: { readonly poster?: MoviePoster | null }, showPosters: boolean): MoviePoster | null {
   return showPosters ? (item.poster ?? null) : null;
 }
 
-/** The shape of the item's tile: its poster's while it shows one, and its thumbnail's otherwise. */
-export function getProjectionItemAspectRatio(item: LibraryProjectionItem, showPosters: boolean): number {
-  const gridMediaType = projectionMediaTypeToGridMediaType(item.mediaType);
-  const poster = shownPoster(item, showPosters);
-  return poster
-    ? getAspectRatio(poster.width, poster.height, gridMediaType)
-    : getAspectRatio(item.thumbnailWidth ?? 0, item.thumbnailHeight ?? 0, gridMediaType);
-}
-
-export function buildItemAspectRatios(items: readonly LibraryProjectionItem[], showPosters: boolean): number[] {
-  return items.map((item) => getProjectionItemAspectRatio(item, showPosters));
+/**
+ * The shape of an item's tile: that of `poster`, the poster it shows, if any, and else its thumbnail's, `thumbnailWidth`
+ * by `thumbnailHeight`, or its kind's shape while that size isn't known, as 0.
+ */
+export function tileAspectRatio(
+  mediaType: TileGridMediaType,
+  poster: { readonly width: number; readonly height: number } | null,
+  thumbnailWidth: number,
+  thumbnailHeight: number
+): number {
+  return poster ? getAspectRatio(poster.width, poster.height, mediaType) : getAspectRatio(thumbnailWidth, thumbnailHeight, mediaType);
 }
 
 /**
@@ -113,8 +109,8 @@ export function buildRows(
   layoutWidth: number,
   targetRowHeight: number,
   devicePixelRatio: number
-): LibraryGridRowLayout[] {
-  const rows: LibraryGridRowLayout[] = [];
+): TileGridRowLayout[] {
+  const rows: TileGridRowLayout[] = [];
   const shortestRow = targetRowHeight * SHORTEST_ROW_RATIO;
   const tallestRow = targetRowHeight * TALLEST_ROW_RATIO;
   const gap = tileGap(targetRowHeight, devicePixelRatio);
@@ -149,7 +145,7 @@ export function buildRows(
       edge = next;
     }
 
-    const tiles: LibraryGridTileLayout[] = [];
+    const tiles: TileGridTileLayout[] = [];
     for (let i = 0; i < pendingAspects.length; i++) {
       tiles.push({
         tileWidth: widths[i]!,
@@ -189,13 +185,13 @@ export function buildRows(
   return rows;
 }
 
-export function getGridRowMeasuredHeight(row: LibraryGridRowLayout): number {
+export function getGridRowMeasuredHeight(row: TileGridRowLayout): number {
   const rowHeight = row.rowHeight > 0 ? row.rowHeight : row.tiles.length > 0 ? row.tiles[0]!.tileHeight : 0;
   return Math.max(1, rowHeight) + row.gap;
 }
 
 /** How far each of the row's tiles sits from the row's left edge. */
-export function getTileLeftOffsets(row: LibraryGridRowLayout): number[] {
+export function getTileLeftOffsets(row: TileGridRowLayout): number[] {
   const lefts: number[] = [];
   let left = 0;
   for (const tile of row.tiles) {

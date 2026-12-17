@@ -1698,7 +1698,7 @@ describe("Info tab's metadata editor", () => {
   it("drops both editors on a profile switch, after asking about their changes", async () => {
     const { current } = await editCurrent((server) => server.on("GET", "/api/profiles", () => json(profileList([MAIN_PROFILE, TRAVEL_PROFILE]))));
     fireEvent.click(document.getElementById("panel-tab-library")!);
-    const tile = () => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
+    const tile = () => document.querySelector<HTMLElement>(`.tile-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
     await waitFor(() => expect(tile()).not.toBeNull());
     await pickOn(tile()!, "Edit metadata…");
     const selected = section("Selected file");
@@ -1714,7 +1714,7 @@ describe("Info tab's metadata editor", () => {
     await mountInfo({ items: [itemRow(VIDEO), itemRow(OTHER_VIDEO), itemRow(THIRD_VIDEO)] });
     fireEvent.click(document.getElementById("right-panel-btn")!);
     await settle();
-    const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`);
+    const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.tile-grid-tile[data-item-id="${file.itemId}"]`);
     const onTile = async (file: typeof VIDEO, label: string) => {
       fireEvent.click(document.getElementById("panel-tab-library")!);
       await waitFor(() => expect(tile(file)).not.toBeNull());
@@ -1747,7 +1747,7 @@ describe("Info tab's metadata editor", () => {
     fireEvent.click(document.getElementById("right-panel-btn")!);
     await settle();
     fireEvent.click(document.getElementById("panel-tab-library")!);
-    const tile = () => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
+    const tile = () => document.querySelector<HTMLElement>(`.tile-grid-tile[data-item-id="${OTHER_VIDEO.itemId}"]`);
     await waitFor(() => expect(tile()).not.toBeNull());
     await pickOn(tile()!, "Edit metadata…");
     const selected = section("Selected file");
@@ -1769,7 +1769,7 @@ describe("Info tab's selected file", () => {
 
   const current = () => section("Current file");
   const selected = () => section("Selected file");
-  const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.library-grid-tile[data-item-id="${file.itemId}"]`)!;
+  const tile = (file: typeof VIDEO) => document.querySelector<HTMLElement>(`.tile-grid-tile[data-item-id="${file.itemId}"]`)!;
 
   async function openLibraryTab(): Promise<void> {
     fireEvent.click(document.getElementById("panel-tab-library")!);

@@ -37,7 +37,7 @@ The app and the API share one origin, so the browser sends the pairing cookie wi
 ## Playback state and reloads
 
 - The queue (`src/state/playQueue.ts`, held by `src/state/appStore.ts` as `queue` and `queueIndex`): one list of entries, played and to play, with the index of the playing entry, or with nothing playing, of the entry last played, or -1 while the queue counts as not started, as Stop and a playlist's Load leave it, and a reload's reopen that fails keeps the entry it reopened.
-  - Each entry has a key unique within the page, since an item can be queued twice, and its own copy of its item: the playing item is a copy, a session's answer replaces it and refreshes its entry, and the entry takes the playing item's details as it's left, so a favorite or rating set while it played shows when it plays again.
+  - Each entry has a key unique within the page, since an item can be queued twice, and its own copy of its item: the playing item is a copy, a session's answer replaces it and refreshes its entry, and the entry takes the playing item's details as it's left, so a favorite or rating set while it played shows when it plays again, all but its saved place, which the item events keep current on every entry (`src/queue/queuedItems.ts`).
   - The list and the index change together, in one `batch`, through the store's methods, each by entry key; the list operations and their index arithmetic are pure functions in `playQueue.ts`.
   - The list holds at most the store's `queueLimit` entries, Admin's Max queue size, which `src/queue/queueLimit.ts` reads at start and after a resync and takes from each `playbackSettingsChanged`, `STARTING_QUEUE_LIMIT` until then. A queue past a lowered limit keeps its entries and has no room, unless Drop oldest files automatically drops played entries down to the limit as files join. The store's `queueRoom` counts what fits, and its additions drop the oldest played entries first while Drop oldest files automatically is on, but refuse nothing: each caller checks the room first, a control through `roomReason` and an action through `queueFull.blocks` (`src/queue/queueFull.ts`), which opens the Queue is full dialog in place of adding, so an addition the user meets as a refusal says why.
     - Files that join without playing, from the Library, a playlist, or the Queue tab's copies, join through `src/queue/queueAdds.ts`, which checks the room as they join.
@@ -56,15 +56,16 @@ The app and the API share one origin, so the browser sends the pairing cookie wi
 
 ## Drags
 
-- Every drag goes through one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, the reordered rows, and Library tiles.
-  - It starts a drag past 5 px, after a hold, once armed by a hold or `arm` and moved 8 px, as a finger drags a Library tile, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends.
+- Every drag goes through one pointer controller (`src/ui/drag.ts`): the panels' tabs, grips, and handles, admin's Edit Layout, the reordered rows, and Library and queue tiles.
+  - It starts a drag past 5 px, after a hold, once armed by a hold or `arm` and moved 8 px, as a finger drags a tile, or at once, captures the pointer, puts the dragged thing back on a cancelled pointer, and uses up the click a drop sends.
   - The reorder geometry (`src/reorder/reorder.ts`) works on spans along either axis.
-- A Library tile's drag (`src/ui/tileDrag.ts`) finds the Queue list under the pointer through the drop targets the Queue tab registers (`dropTargets`, as menu surfaces are registered), so neither tab imports the other.
+- A tile's drag lifts it through one core (`liftTile` in `src/ui/tileDrag.ts`), which makes the copy that follows the pointer, and the Library's rules (`dragLibraryTiles`) and the queue grid's (`src/queue/queueGrid.ts`) say what it does.
   - Its pointer is captured by the stage, which never hides, while a panel's pages hide under it.
   - A finger's press is armed by the Touch section's Drag hold, or by the tile's menu opening (`TileDrag.arm`), and the grid cancels its own `touchmove` while one is armed or dragging (`holdsTouch`), as the scroll would otherwise take the finger. The lifting move is the same 8 px that ends a long press, so a press either opens the menu or lifts.
+- A Library tile's drag finds a drop target under the pointer through the targets other tabs register (`dropTargets`, as menu surfaces are registered), so no tab imports another. The queue's grid registers one, which opens the gap for it as for its own tiles.
   - It finds the Queue tab's icon as the tab drag finds its rows (`tabIconAt` in `src/ui/panelDrag.ts`), and the Library shows the Queue tab for a tile held there through the panel host, as a tap on the icon does.
-- The Queue list takes a tile through `Reorder.tsx`'s drag from outside, which opens a gap from the rows' heights on each move and render, so rows joining mid-drag take their places, and as rows leave its front, it scrolls by as far as a rendered row that stayed moved, however the browser's own scroll anchoring moved it.
-  - It answers where the tile joins as the key of the entry after the gap, or the end, never an index, since the queue can change before the files join.
+- In the queue's grid, the landing is found on a layout the grid makes without showing it (`plan` in `src/grid/tileGridController.ts`), of the tiles that stay without the gap, so the gap's own slide can't move it, by `src/queue/queueLanding.ts`; the grid lays out again, gliding, only when the landing changes.
+  - It's found again as the pointer moves, and on each frame the grid has scrolled under it, by its edge scroll or the wheel.
 
 ## Web Workflows
 

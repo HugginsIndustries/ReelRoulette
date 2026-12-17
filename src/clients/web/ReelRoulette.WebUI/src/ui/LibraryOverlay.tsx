@@ -3,11 +3,11 @@ import { FILTER_SUMMARY_LABEL, FILTER_SUMMARY_SEPARATOR } from "../filter/filter
 import { CHOOSE_RATING_REASON, type RateDialogView } from "../library/bulkActions";
 import { ALL_SELECTED_REASON } from "../library/library";
 import { getSortLabel, LIBRARY_SORT_MODES } from "../library/libraryBrowseModel";
-import { queueRowHeight, rowPictureSize } from "../queue/queueTab";
+import { FALLBACK_VIDEO_ASPECT_RATIO } from "../grid/tileGridLayout";
+import { getProjectionItemAspectRatio } from "../library/libraryGridController";
 import { CLEAR_SELECTION, formatSelectionCount, SELECT_CHECK_CLASS } from "../selection/selection";
 import type { LibraryOverlayMessage } from "../library/libraryOverlayModel";
 import { RANDOM_LINE_LABEL } from "../random/randomOptions";
-import { picturesOf } from "../state/playQueue";
 import { ratingText } from "../rating/rating";
 import { countText } from "../text/countText";
 import { useApp } from "./appContext";
@@ -15,11 +15,11 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { RatingStars } from "./RatingStars";
 import { SelectionActions } from "./SelectionActions";
-import { dragTiles, type TileDrag } from "./tileDrag";
+import { dragLibraryTiles, type TileDrag } from "./tileDrag";
 
 /** The tile an event landed on, if any. */
 function tileOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>(".library-grid-tile[data-item-id]") : null;
+  return target instanceof Element ? target.closest<HTMLElement>(".tile-grid-tile[data-item-id]") : null;
 }
 
 /** The item id of the tile an event landed on, if any. */
@@ -294,7 +294,7 @@ function PresetSelect() {
 /**
  * The body while tiles show. The grid controller renders into it, so it has no children here, and it stays the
  * same element while the tiles change, so the scroll position stays. A click on a tile plays it or selects it, a
- * right-click or a long press opens its menu, and a drag carries it, or the selection it's in, as `dragTiles` says.
+ * right-click or a long press opens its menu, and a drag carries it, or the selection it's in, as `dragLibraryTiles` says.
  */
 function LibraryGrid() {
   const { library, contextMenu, store, dropTargets, panel, queueTab, settings } = useApp();
@@ -341,10 +341,10 @@ function LibraryGrid() {
     const target = library.tileTarget(itemId);
     // The tile's file as the grid loaded it, which joins as it is, and sizes the gap the queue opens for it.
     const item = library.loadedItem(itemId);
-    press.current = dragTiles(event, {
+    press.current = dragLibraryTiles(event, {
       tile,
       count: library.bulk.targetIds(target).length,
-      rowHeight: queueRowHeight(item ? rowPictureSize(picturesOf(item), library.moviePosters.peek()) : undefined),
+      aspect: item ? getProjectionItemAspectRatio(item, library.moviePosters.peek()) : FALLBACK_VIDEO_ASPECT_RATIO,
       room: () => store.queueRoom.peek(),
       dragHold: settings.dragHold.peek(),
       targets: dropTargets,

@@ -1,6 +1,6 @@
 import type { TouchPoint } from "../ui/touch";
 import { isWheelNotch, type WheelDelta } from "../ui/wheel";
-import { DEFAULT_GRID_OVERSCAN_PX } from "./libraryGridVirtualizer";
+import { DEFAULT_GRID_OVERSCAN_PX } from "./tileGridVirtualizer";
 
 /** A wheel notch zooms the grid by this much, eased over a few frames. */
 const ZOOM_NOTCH = 1.1;
