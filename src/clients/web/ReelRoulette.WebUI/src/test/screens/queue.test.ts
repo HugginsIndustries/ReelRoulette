@@ -38,6 +38,7 @@ import {
   nextFrame,
   pageReady,
   panelElement,
+  picksAheadAnswer,
   pointerDown,
   pointerMove,
   pointerUp,
@@ -116,6 +117,13 @@ function shownTiles(): string[] {
 /** The queue's item ids, in order. */
 function queued(services: AppServices): string[] {
   return services.store.queue.peek().map((entry) => entry.item.itemId);
+}
+
+/** The tiles showing the dice, as picks do, by name. */
+function withDice(): string[] {
+  return tiles()
+    .filter((element) => element.querySelector(".tile-grid-tile-pick") !== null)
+    .map((element) => element.title);
 }
 
 function nameOf(element: HTMLElement): string {
@@ -208,7 +216,11 @@ const SQUARE: PictureSize = { width: 640, height: 640 };
  * size in `sizes` at its index, the sizes repeating, or with none, no size, so its tile takes a video's shape. With
  * `connect`, the page connects to the server first.
  */
-async function mountQueue(count: number, playing: number | null = null, { connect = false, sizes = [] as PictureSize[] } = {}) {
+/**
+ * Mounts the page with `count` entries queued, `picks` of them the picks at its end, playing the entry at `playing`, and
+ * the Queue tab open.
+ */
+async function mountQueue(count: number, playing: number | null = null, { connect = false, sizes = [] as PictureSize[], picks = 0 } = {}) {
   stubLayoutSize(800, VIEWPORT);
   const items = Array.from({ length: count }, (_, index) => item(index + 1, index === 0 ? "Opening night" : undefined));
   const server = new FakeServer().startsSessionsFor(...items);
@@ -223,7 +235,8 @@ async function mountQueue(count: number, playing: number | null = null, { connec
       hasThumbnail: true,
       ...(sizes.length > 0 ? { thumbnailSize: sizes[index % sizes.length]! } : {})
     })),
-    -1
+    -1,
+    picks
   );
   if (playing !== null) {
     services.player.playEntry(services.store.queue.peek()[playing]!.key);
@@ -369,6 +382,18 @@ describe("the Queue tab", () => {
     expect(image("clip 3")!.src).toBe(`${API_BASE_URL}/api/thumbnail/item-3?v=v-item-3`);
   });
 
+  it("shows the dice on each pick's tile, and not once the pick plays", async () => {
+    const { services, server } = await mountQueue(2, 0);
+    server.startsSessionsFor(item(3), item(4));
+    services.store.addPicks([3, 4].map((index) => ({ item: item(index), thumbnailVersion: `v-item-${index}`, hasThumbnail: true })));
+    await flush();
+
+    expect(withDice()).toEqual(["clip 3", "clip 4"]);
+    services.player.playEntry(services.store.queue.peek()[2]!.key);
+    await flush();
+    expect(withDice()).toEqual(["clip 4"]);
+  });
+
   it("marks only the playing entry's tile of an item queued twice, and selects each copy on its own", async () => {
     const { services } = await mountQueue(3, 1);
     services.store.addToQueue([{ item: item(2), thumbnailVersion: "v-item-2", hasThumbnail: true }], "end");
@@ -472,6 +497,32 @@ describe("the Queue tab", () => {
     expect([shownTiles(), selectedTiles(), video().src]).toEqual([["Opening night (played)", "clip 2 (played)", "clip 4 (played)", "clip 3 (playing)"], ["clip 2"], mediaUrl(3)]);
     expect(server.sessionStarts("item-3")).toHaveLength(1);
     expect(menuLabels(await openActions())).toEqual(new Set(["Play next", "Add to queue", "Remove from queue", "Clear selection", "Clear queue", "Auto scroll"]));
+  });
+
+  it("clears the picks with the rest, asking nothing while only picks follow the playing entry, and picks a new tail to show with nothing playing", async () => {
+    keepSetting("playback.pickAhead", 2);
+    const { services, server } = await mountQueue(1, null, { connect: true });
+    let picked = 10;
+    server.on("POST", "/api/random/ahead", (call) => picksAheadAnswer(Array.from({ length: call.body.count }, () => item(picked++))));
+    services.store.setAutoplay(true);
+    services.player.playEntry(services.store.queue.peek()[0]!.key);
+    await waitFor(() => expect(withDice()).toEqual(["clip 10", "clip 11"]));
+
+    await click(menuItemIn(await openActions(), "Clear queue"));
+    expect([document.querySelector("dialog[open]"), services.store.current.peek()]).toEqual([null, null]);
+    await waitFor(() => expect([queued(services), withDice()]).toEqual([["item-12", "item-13"], ["clip 12", "clip 13"]]));
+  });
+
+  it("counts a pick of a file already queued as a later copy, which Remove duplicates removes, offered while one is queued", async () => {
+    const { services } = await mountQueue(3, 0);
+    services.store.addPicks([2, 4].map((index) => ({ item: item(index), thumbnailVersion: `v-item-${index}`, hasThumbnail: true })));
+    await flush();
+
+    const menu = await openActions();
+    expect(menuLabels(menu)).toEqual(new Set([REMOVE_DUPLICATES.label, "Clear queue", "Auto scroll"]));
+    await click(menuItemIn(menu, REMOVE_DUPLICATES.label));
+    await click(buttonIn(dialogWith(removeDuplicatesQuestion(1, "the queue")), "Remove"));
+    expect([queued(services), withDice()]).toEqual([["item-1", "item-2", "item-3", "item-4"], ["clip 4"]]);
   });
 
   it("clears played entries and the playing one without asking", async () => {
@@ -865,6 +916,73 @@ describe("dragging the queue's tiles", () => {
     expect([queued(services).slice(0, 4), selecting()]).toEqual([["item-1", "item-3", "item-5", "item-7"], false]);
   });
 
+  it("lands a pick dragged up into the queue there, as an ordinary entry", async () => {
+    const { services } = await mountQueue(12, null, { sizes: [SQUARE], picks: 4 });
+    layOutTiles();
+
+    await lift("clip 11");
+    const over = pointOver("clip 3", "right");
+    await moveTo(over);
+    await dropAt(over);
+    expect([queued(services).slice(0, 5), withDice()]).toEqual([["item-1", "item-2", "item-3", "item-11", "item-4"], ["clip 9", "clip 10", "clip 12"]]);
+  });
+
+  it("opens the gap over the picks at the queue's end, just before them, and lands a tile dropped there", async () => {
+    const { services } = await mountQueue(12, null, { sizes: [SQUARE], picks: 4 });
+    layOutTiles();
+
+    await lift("clip 2");
+    const over = pointOver("clip 11", "right");
+    await moveTo(over);
+    expect(gridOrder().slice(6, 9)).toEqual(["clip 8", "gap", "clip 9"]);
+    await dropAt(over);
+    expect([queued(services).slice(6, 9), withDice()]).toEqual([["item-8", "item-2", "item-9"], ["clip 9", "clip 10", "clip 11", "clip 12"]]);
+  });
+
+  it("adds no pick while a tile drags, and the pick answered meanwhile joins once it drops", async () => {
+    // Twelve entries, the first playing, leave one pick to make.
+    keepSetting("playback.pickAhead", 12);
+    const { services, server } = await mountQueue(12, 0, { sizes: [SQUARE], connect: true });
+    layOutTiles();
+    server.on("POST", "/api/random/ahead", () => picksAheadAnswer([item(20)]));
+    const release = server.hold("POST", "/api/random/ahead");
+    services.store.setAutoplay(true);
+    await flush();
+
+    await lift("clip 2");
+    const over = pointOver("clip 5", "right");
+    await moveTo(over);
+    release();
+    await flush();
+    await flush();
+    expect([server.requests("POST", "/api/random/ahead").length, queued(services).length]).toEqual([1, 12]);
+
+    await dropAt(over);
+    await waitFor(() => expect(withDice()).toEqual(["clip 20"]));
+  });
+
+  it("fills picks again once the browser cancels a tile's drag", async () => {
+    keepSetting("playback.pickAhead", 12);
+    const { services, server } = await mountQueue(12, 0, { sizes: [SQUARE], connect: true });
+    layOutTiles();
+    server.on("POST", "/api/random/ahead", () => picksAheadAnswer([item(20)]));
+
+    await lift("clip 4");
+    fireEvent.pointerCancel(document, { pointerId: 1, pointerType: "mouse" });
+    await flush();
+    services.store.setAutoplay(true);
+    await waitFor(() => expect(withDice()).toEqual(["clip 20"]));
+  });
+
+  it("takes a pick dragged off the grid out of the queue", async () => {
+    const { services } = await mountQueue(12, null, { sizes: [SQUARE], picks: 4 });
+    layOutTiles();
+
+    await lift("clip 10");
+    await dropAt(OFF_GRID);
+    expect([queued(services).includes("item-10"), withDice()]).toEqual([false, ["clip 9", "clip 11", "clip 12"]]);
+  });
+
   it("lands a lone entry dragged off the grid and back where it was, the gap opening in the grid it left empty, which says nothing meanwhile", async () => {
     const { services } = await mountQueue(1, null, { sizes: [SQUARE] });
     layOutTiles();
@@ -1112,6 +1230,30 @@ describe("the Queue tab's tile menu", () => {
     expect(new Set(services.store.queue.peek().map((entry) => entry.key)).size).toBe(6);
   });
 
+  it("moves a pick out of the picks with Play next, right after the playing entry, and with Add to queue, to the end before the other picks, asking nothing, and takes it out with Remove from queue", async () => {
+    const { services } = await mountQueue(5, 0, { picks: 3 });
+    expect(menuLabels(await tileMenu("clip 4"))).toEqual(new Set(["Select", "Play next", "Add to queue", "Remove from queue"]));
+
+    await click(menuItemIn(contextMenuShown()!, "Play next"));
+    expect([queued(services), withDice(), document.querySelector("dialog[open]")]).toEqual([["item-1", "item-4", "item-2", "item-3", "item-5"], ["clip 3", "clip 5"], null]);
+    expect(popupsShown()).toContain(playNextDone(1));
+
+    await click(menuItemIn(await tileMenu("clip 5"), "Add to queue"));
+    expect([queued(services), withDice()]).toEqual([["item-1", "item-4", "item-2", "item-5", "item-3"], ["clip 3"]]);
+    expect(popupsShown()).toContain(addToQueueDone(1));
+
+    await click(menuItemIn(await tileMenu("clip 3"), "Remove from queue"));
+    expect([queued(services), withDice()]).toEqual([["item-1", "item-4", "item-2", "item-5"], []]);
+  });
+
+  it("plays a tapped pick where it is, the picks before it becoming ordinary", async () => {
+    const { services } = await mountQueue(5, 0, { picks: 3 });
+
+    await click(tile("clip 4"));
+    await waitFor(() => expect(video().src).toBe(mediaUrl(4)));
+    expect([queued(services), withDice(), services.store.queueIndex.peek()]).toEqual([["item-1", "item-2", "item-3", "item-4", "item-5"], ["clip 5"], 3]);
+  });
+
   it("closes once its entry leaves the queue", async () => {
     await mountQueue(4, 1, { connect: true });
     await tileMenu("clip 4");
@@ -1227,6 +1369,20 @@ describe("the Queue tab's selection", () => {
     expect([queued(services), services.store.current.peek()]).toEqual([["item-1", "item-2", "item-5", "item-3", "item-4"], null]);
     // Nothing before the playing entry stays, so the queue counts as not started.
     expect([selecting(), services.store.queueIndex.peek()]).toEqual([false, -1]);
+  });
+
+  it("copies the selection's ordinary entries and moves its picks with Play next, as one block in queue order", async () => {
+    const { services } = await mountQueue(6, 0, { picks: 3 });
+    await click(check("clip 5"));
+    await click(check("clip 2"));
+
+    await click(menuItemIn(await tileMenu("clip 5"), "Play next"));
+    expect([queued(services), withDice(), document.querySelector("dialog[open]")]).toEqual([
+      ["item-1", "item-2", "item-5", "item-2", "item-3", "item-4", "item-6"],
+      ["clip 4", "clip 6"],
+      null
+    ]);
+    expect(popupsShown()).toContain(playNextDone(2));
   });
 
   it("counts the selected tiles out of those queued in the bar, whose Queue actions acts on the selection, clears it, and clears the queue", async () => {
@@ -1548,7 +1704,7 @@ describe("dragging Library tiles into the queue", () => {
    * `together` in the right panel, as a device starts, showing the Library, with a queue of `count` items as `mountQueue`
    * makes it, playing the entry at `playing`, and a Library of `tiles` items from 101 on, read in that order.
    */
-  async function mountBoth(count: number, playing: number | null, tiles = 4, { width = 1400, together = false, row = libraryRow } = {}) {
+  async function mountBoth(count: number, playing: number | null, tiles = 4, { width = 1400, together = false, row = libraryRow, picks = 0 } = {}) {
     setViewport({ width, height: 900 });
     stubLayoutSize(800, VIEWPORT);
     const first = firstLayout();
@@ -1574,7 +1730,8 @@ describe("dragging Library tiles into the queue", () => {
     await pageReady(server);
     services.store.restoreQueue(
       items.map((entry) => ({ item: entry, thumbnailVersion: `v-${entry.itemId}`, hasThumbnail: true })),
-      -1
+      -1,
+      picks
     );
     if (playing !== null) {
       services.player.playEntry(services.store.queue.peek()[playing]!.key);
@@ -1749,6 +1906,30 @@ describe("dragging Library tiles into the queue", () => {
     await dropAt(101, pointOver("clip 1", "right"));
     await click(buttonIn(dialogWith(duplicatesQuestion(1, 1)), ADD_ANYWAY));
     expect([queued(services), popupsShown()]).toEqual([["item-1", "item-101", "item-2", "item-3", "item-4", "item-101"], []]);
+  });
+
+  it("lands a tile dropped over the picks at the queue's end, before the picks, though the first pick joins or leaves while its question waits", async () => {
+    const { services } = await mountBoth(6, 1, 4, { picks: 3 });
+    services.store.addToQueue([{ item: item(101), thumbnailVersion: null }], "end");
+    await flush();
+    const keyOf = (itemId: string) => services.store.queue.peek().find((entry) => entry.item.itemId === itemId)!.key;
+
+    await lift(101, pointOver("clip 4", "left"));
+    expect(gridOrder().slice(3, 6)).toEqual(["clip 101", "gap", "clip 4"]);
+    await dropAt(101, pointOver("clip 4", "left"));
+    await waitFor(() => expect(findDialog(duplicatesQuestion(1, 1))).not.toBeNull());
+    services.player.playEntry(keyOf("item-4"));
+    await waitFor(() => expect(video().src).toBe(mediaUrl(4)));
+    await click(buttonIn(dialogWith(duplicatesQuestion(1, 1)), ADD_ANYWAY));
+    expect([queued(services), services.store.queuePicks.peek()]).toEqual([["item-1", "item-2", "item-3", "item-101", "item-4", "item-101", "item-5", "item-6"], 2]);
+
+    await lift(101, pointOver("clip 5", "left"));
+    expect(gridOrder().slice(5, 8)).toEqual(["clip 101", "gap", "clip 5"]);
+    await dropAt(101, pointOver("clip 5", "left"));
+    await waitFor(() => expect(findDialog(duplicatesQuestion(1, 1))).not.toBeNull());
+    services.store.removeFromQueue([keyOf("item-5")]);
+    await click(buttonIn(dialogWith(duplicatesQuestion(1, 1)), ADD_ANYWAY));
+    expect([queued(services), services.store.queuePicks.peek()]).toEqual([["item-1", "item-2", "item-3", "item-101", "item-4", "item-101", "item-101", "item-6"], 1]);
   });
 
   it("opens no gap for a tile carrying more files than fit, its copy saying why, and adds nothing on a drop there", async () => {
@@ -1973,6 +2154,25 @@ describe("dragging Library tiles into the queue", () => {
       expect(buttonsIn(dialogWith(duplicatesQuestion(2, 2)))).toEqual(new Set(["Cancel", ADD_ANYWAY]));
       await click(buttonIn(dialogWith(duplicatesQuestion(2, 2)), ADD_ANYWAY));
       expect(queued(services)).toEqual(["item-1", "item-2", "item-101", "item-3", "item-4", "item-102", "item-101", "item-102"]);
+    });
+
+    it("takes out the pick of a file dropped on the Queue tab's icon, asking nothing for it, and counts no pick in the question", async () => {
+      const { services } = await mountBoth(4, 1, 4, { width: 1100, together: true });
+      services.store.addPicks([101, 103].map((index) => ({ item: item(index), thumbnailVersion: null })));
+      await flush();
+
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2", "item-3", "item-4", "item-101", "item-103"]));
+      expect([findDialog(duplicatesQuestion(1, 1)), services.store.queuePicks.peek()]).toEqual([null, 1]);
+
+      // item-101 is queued now, and item-103 only a pick.
+      await select(101, 103);
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await waitFor(() => expect(findDialog(duplicatesQuestion(1, 2))).not.toBeNull());
+      await click(buttonIn(dialogWith(duplicatesQuestion(1, 2)), ADD_WITHOUT_DUPLICATES));
+      expect([queued(services), services.store.queuePicks.peek()]).toEqual([["item-1", "item-2", "item-3", "item-4", "item-101", "item-103"], 0]);
     });
 
     it("neither marks nor shows the Queue tab under a held tile while the queue has no room for it", async () => {

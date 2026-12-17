@@ -3,7 +3,7 @@ import { AMBIENT_KEY, AMBIENT_TUNING_KEY, DEFAULT_AMBIENT_TUNING, readAmbientTun
 import { DEFAULT_AUTO_PAUSE_MODE, isAutoPauseMode, type AutoPauseMode } from "../playback/autoPause";
 import { BOOST_LIMIT_RANGE, MANUAL_TARGET_RANGE } from "../playback/loudnessNormalization";
 import { HIDE_AFTER_RANGE } from "../playback/playerControls";
-import { MAX_ADVANCE_AFTER_SECONDS, MIN_ADVANCE_AFTER_SECONDS } from "../state/appStore";
+import { MAX_ADVANCE_AFTER_SECONDS, MIN_ADVANCE_AFTER_SECONDS, PICK_AHEAD_RANGE } from "../state/appStore";
 import type { DeviceStore } from "../state/deviceStore";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "../state/profileValues";
 import type { FieldProblem } from "../validation/fieldValidation";
@@ -76,6 +76,11 @@ export function numberProblem(text: string, min: number, max: number, unit: stri
 /** Advance after's problem: it takes a whole number of seconds from 1 to 3600. */
 export function advanceAfterProblem(text: string): FieldProblem | null {
   return wholeNumberProblem(text, MIN_ADVANCE_AFTER_SECONDS, MAX_ADVANCE_AFTER_SECONDS, "seconds");
+}
+
+/** Pick ahead's problem: it takes a whole number of files from 0 to 50, with no unit in its message. */
+export function pickAheadProblem(text: string): FieldProblem | null {
+  return wholeNumberProblem(text, PICK_AHEAD_RANGE.min, PICK_AHEAD_RANGE.max, "");
 }
 
 /** Hide after's problem: it takes a whole number of seconds from 1 to 30. */

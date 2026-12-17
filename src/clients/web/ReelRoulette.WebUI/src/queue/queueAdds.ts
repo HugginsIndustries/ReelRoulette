@@ -43,20 +43,21 @@ export interface QueueAdds {
   /**
    * Puts Library files, `items`, in the queue at `place`, as Play next, Add to queue, a drop of tiles, and a playlist's
    * Add to queue do, popping up unless `done` is null, as for a drop in the queue's grid, whose tiles show where they landed.
-   * While any of them are files already in the queue, it asks first, with `duplicatesQuestion` and `duplicateChoices`,
-   * unless the queue has no room for them all: Cancel adds nothing, and Add without adds only the files not in
-   * the queue once it's answered.
+   * While any of them are files already in the queue, picks not counted, since a file that joins takes out its own pick,
+   * it asks first, with `duplicatesQuestion` and `duplicateChoices`, unless the queue has no room for them all: Cancel
+   * adds nothing, and Add without adds only the files not in the queue once it's answered.
    */
   addFiles(items: readonly QueuedItem[], place: QueuePlace, done: ((files: string) => string) | null): Promise<void>;
   /**
-   * Puts copies of the queue's own entries in it at `place`, as its Play next and Add to queue do, asking nothing, since
-   * they're always copies.
+   * Puts the queue's own entries with `keys` at `place`, as its Play next and Add to queue do: copies of the ordinary
+   * ones, and the picks moved, as the store's `requeueEntries` says. It asks nothing, since each is in the queue already,
+   * and checks the room for them all, since a moved pick joins the user's files, whose room leaves picks out.
    */
-  addCopies(items: readonly QueuedItem[], place: QueuePlace, done: (files: string) => string): void;
+  requeueEntries(keys: readonly number[], place: "next" | "end", done: (files: string) => string): void;
 }
 
 export interface QueueAddsOptions {
-  store: Pick<AppStore, "queue" | "addToQueue">;
+  store: Pick<AppStore, "ordinaryEntries" | "addToQueue" | "requeueEntries">;
   /** The queue's limit, checked again as files join, since the room can change while a menu or the question is open. */
   queueFull: Pick<QueueFull, "blocks">;
   dialogs: Pick<Dialogs, "choose">;
@@ -66,6 +67,11 @@ export interface QueueAddsOptions {
 }
 
 export function createQueueAdds({ store, queueFull, dialogs, notifications, relay }: QueueAddsOptions): QueueAdds {
+  /** Pops up how many files joined, in `done`'s words. */
+  function popUp(count: number, done: (files: string) => string): void {
+    notifications.notify({ kind: "actions", text: done(countText(count, "file")), key: ITEMS_POPUP_KEY });
+  }
+
   /** Puts `items` in the queue at `place`, unless it has no room for them, and pops up how many joined. */
   function add(items: readonly QueuedItem[], place: QueuePlace, done: ((files: string) => string) | null): void {
     if (items.length === 0 || queueFull.blocks(items.length)) {
@@ -73,14 +79,14 @@ export function createQueueAdds({ store, queueFull, dialogs, notifications, rela
     }
     store.addToQueue(items, place);
     if (done) {
-      notifications.notify({ kind: "actions", text: done(countText(items.length, "file")), key: ITEMS_POPUP_KEY });
+      popUp(items.length, done);
     }
   }
 
   return {
     async addFiles(items, place, done) {
       let joining = items;
-      const count = splitQueued(store.queue.peek(), items).queued.length;
+      const count = splitQueued(store.ordinaryEntries.peek(), items).queued.length;
       if (count > 0) {
         // A queue without room says so in place of the question.
         if (queueFull.blocks(items.length)) {
@@ -93,12 +99,20 @@ export function createQueueAdds({ store, queueFull, dialogs, notifications, rela
         }
         // The queue can change while the question shows, so the files left out are those in it now.
         if (choice === ADD_WITHOUT_DUPLICATES) {
-          joining = splitQueued(store.queue.peek(), items).unqueued;
+          joining = splitQueued(store.ordinaryEntries.peek(), items).unqueued;
         }
       }
       add(joining, place, done);
     },
 
-    addCopies: add
+    requeueEntries(keys, place, done) {
+      if (keys.length === 0 || queueFull.blocks(keys.length)) {
+        return;
+      }
+      const count = store.requeueEntries(keys, place);
+      if (count > 0) {
+        popUp(count, done);
+      }
+    }
   };
 }

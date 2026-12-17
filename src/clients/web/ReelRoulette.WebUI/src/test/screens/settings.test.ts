@@ -743,6 +743,8 @@ describe("Autoplay mode and Repeat one stops autoplay", () => {
 
   it("apply at once: Timer advances a playing video after Advance after, and with Repeat one stops autoplay off a photo with Loop on advances", async () => {
     fakeTimers();
+    // The player's own pick at the queue's end plays next, so Pick ahead is off.
+    keepSetting("playback.pickAhead", 0);
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(VIDEO_ITEM));
     mountPage({ server });
@@ -778,6 +780,47 @@ describe("Autoplay mode and Repeat one stops autoplay", () => {
     await flush();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(server.requests("POST", "/api/random")).toHaveLength(4);
+  });
+});
+
+describe("Pick ahead", () => {
+  function pickAhead(): HTMLInputElement {
+    return within(settingsPage()).getByRole("textbox", { name: "Pick ahead", hidden: true }) as HTMLInputElement;
+  }
+
+  it("starts at 13, or as the profile keeps it", async () => {
+    await mount();
+    await openSettings();
+    expect(pickAhead().value).toBe("13");
+
+    resetPage();
+    keepSetting("playback.pickAhead", 4);
+    await mount();
+    await openSettings();
+    expect(pickAhead().value).toBe("4");
+  });
+
+  it("flags a value that isn't a whole number from 0 to 50 and keeps none of them, and keeps 0 and 50", async () => {
+    await mount();
+    await openSettings();
+    fakeTimers();
+    const input = pickAhead();
+    input.focus();
+
+    for (const text of ["-1", "51", "abc", "1.5", ""]) {
+      type(input, text);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([text, problemOf(input)]).toEqual([text, "Use a whole number from 0 to 50."]);
+      fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      expect([text, applyButton().disabled]).toEqual([text, true]);
+    }
+    for (const text of ["0", "50"]) {
+      type(input, text);
+      fireEvent.keyDown(input, { key: "Enter" });
+      await apply();
+      expect([text, problemOf(input), keptSetting("playback.pickAhead")]).toEqual([text, null, Number(text)]);
+    }
   });
 });
 
@@ -1122,6 +1165,8 @@ describe("Advance after", () => {
 
   it("changes only the length of a photo showing beside the player, and how long it shows before its play counts, keeping the time it has shown", async () => {
     fakeTimers();
+    // The player's own pick at the queue's end plays next, so Pick ahead is off.
+    keepSetting("playback.pickAhead", 0);
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(PHOTO_ITEM));
     mountPage({ server });
@@ -1159,6 +1204,8 @@ describe("Advance after", () => {
   it("keeps a photo Auto-Pause holds on a phone held, with the time it has shown and its play uncounted, when Advance after changes", async () => {
     setViewport(PHONE_VIEWPORT);
     fakeTimers();
+    // The player's own pick at the queue's end plays next, so Pick ahead is off.
+    keepSetting("playback.pickAhead", 0);
     const server = new FakeServer();
     server.on("POST", "/api/random", () => randomAnswer(PHOTO_ITEM));
     mountPage({ server });
@@ -2314,6 +2361,9 @@ describe("kept in the profile", () => {
   });
 
   it("sends nothing until Apply, which saves only what changed, at once, and keeps only what belongs to the device in this browser's storage", async () => {
+    // Autoplay turned on would pick ahead, which sends picks of its own.
+    const pickAheadOff = { "playback.pickAhead": 0 };
+    keepSetting("playback.pickAhead", 0);
     const page = await mount();
     await openSettings();
     // The page's first tap starts the gain stage, which relays a line of its own.
@@ -2341,7 +2391,7 @@ describe("kept in the profile", () => {
     await click(radio("10%"));
     const ownKeys = () => storageKeys().filter((key) => !keysBefore.includes(key));
     const deviceKeys = ["rr_device.player.autoplay", "rr_device.player.muted", "rr_device.player.repeat", "rr_device.player.volume"];
-    expect([page.server.calls.length - requestsBefore, keptState().settings.values, ownKeys()]).toEqual([0, {}, deviceKeys]);
+    expect([page.server.calls.length - requestsBefore, keptState().settings.values, ownKeys()]).toEqual([0, pickAheadOff, deviceKeys]);
 
     await apply();
     const changes = {
@@ -2362,7 +2412,7 @@ describe("kept in the profile", () => {
     expect(requests.map(({ method, path, body }) => ({ method, path, body }))).toEqual([
       { method: "POST", path: "/api/profiles/default/values", body: { kind: "settings", values: changes } }
     ]);
-    expect(keptState().settings.values).toEqual(changes);
+    expect(keptState().settings.values).toEqual({ ...pickAheadOff, ...changes });
     // The startup theme, which is the saved one, and the message that says the settings were applied.
     expect(ownKeys()).toEqual([...deviceKeys, "rr_device.notifications.recent", "rr_device.startup.theme"].sort());
   });

@@ -64,3 +64,12 @@ public sealed record RandomPickResult(RandomizationItem Item, RandomPickCycle Cy
 /// which can be one of them, with its time and folder.
 /// </summary>
 public sealed record RandomPickChange(IReadOnlyList<string> DroppedIds, string PickedId, DateTime PickedUtc, string FolderKey);
+
+/// <summary>Files picked ahead of time, in order, and the cycle numbers as they stand, which picking ahead doesn't move.</summary>
+public sealed record RandomAheadResult(IReadOnlyList<RandomizationItem> Items, RandomPickCycle Cycle);
+
+/// <summary>A file that joined a device's queue, by its id and its full path, whose folder Spread by folder keeps.</summary>
+public readonly record struct JoinedFile(string Id, string FullPath);
+
+/// <summary>What recording the files that joined a queue changed in the memory, in order, and the cycle numbers after it.</summary>
+public sealed record RandomRecordResult(IReadOnlyList<RandomPickChange> Changes, RandomPickCycle Cycle);

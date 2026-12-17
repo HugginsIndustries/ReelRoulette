@@ -15,7 +15,7 @@ function entries(count: number): QueueEntry[] {
   }));
 }
 
-const played = (index: number, playing: boolean) => queueTiles(entries(4), index, playing).map((tile) => tile.played);
+const played = (index: number, playing: boolean) => queueTiles(entries(4), index, playing, 0).map((tile) => tile.played);
 
 describe("the Queue tab's tiles", () => {
   it("mark the entries before the playing one played, and with nothing playing, the entry last played too", () => {
@@ -29,14 +29,14 @@ describe("the Queue tab's tiles", () => {
   it("are keyed by their entry, so an item queued twice gets two tiles", () => {
     const [first] = entries(1);
     const model = queueTileModel(API, () => false);
-    const keys = queueTiles([first!, { ...first!, key: 99 }], -1, false).map((tile) => model.keyOf(tile));
+    const keys = queueTiles([first!, { ...first!, key: 99 }], -1, false, 0).map((tile) => model.keyOf(tile));
     expect(keys).toEqual(["10", "99"]);
   });
 
   it("show a movie's poster in place of its thumbnail while Show movie posters is on, shaped by the poster, and else its thumbnail, shaped by it", () => {
     const widescreen = { ...entries(1)[0]!, thumbnailVersion: "t1", thumbnailSize: { width: 1920, height: 1080 } };
     const shown = (entry: QueueEntry, showPosters: boolean) => {
-      const [tile] = queueTiles([entry], -1, false);
+      const [tile] = queueTiles([entry], -1, false, 0);
       const model = queueTileModel(API, () => showPosters);
       return [entryImageUrl(API, entry, showPosters), Math.round(model.aspectOf(tile!) * 100) / 100];
     };

@@ -27,6 +27,7 @@ const STORE_SETTINGS = {
   "playback.advanceAfter": 10,
   "playback.autoplayMode": "normal",
   "playback.dropOldest": false,
+  "playback.pickAhead": 13,
   "playback.repeatOneStopsAutoplay": true,
   "playback.playBehavior": "insert"
 };

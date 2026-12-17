@@ -36,13 +36,13 @@ export function entryAspectRatio(entry: QueueEntry, showPosters: boolean): numbe
 
 /**
  * A queue entry's tile: a Library tile of its item, keyed by the entry's key, since an item can be queued twice, shaped
- * by the pictures its entry knows, and dimmed once it has played.
+ * by the pictures its entry knows, dimmed once it has played, and marked with the dice while it's a pick.
  */
 export function queueTileModel(apiBaseUrl: string, showPosters: () => boolean): TileGridModel<QueueTile> {
   return {
     keyOf: (tile) => String(tile.entry.key),
     aspectOf: (tile) => entryAspectRatio(tile.entry, showPosters()),
-    viewOf: ({ entry, played }, tileWidth, tileHeight) => ({
+    viewOf: ({ entry, played, pick }, tileWidth, tileHeight) => ({
       tileWidth,
       tileHeight,
       name: shownName(entry.item.title, entry.item.fileName),
@@ -50,7 +50,8 @@ export function queueTileModel(apiBaseUrl: string, showPosters: () => boolean): 
       isFavorite: entry.item.isFavorite,
       isBlacklisted: entry.item.isBlacklisted,
       resumeShare: resumeShareOf(entry.item.resumePosition),
-      played
+      played,
+      pick
     }),
     keyAttribute: "key"
   };
@@ -116,6 +117,7 @@ export interface QueueGridOptions {
     | "moveEntries"
     | "removeEntries"
     | "closeTileMenu"
+    | "setDragging"
   >;
   /** Show movie posters, which movies' tiles follow, as their Library tiles do. */
   moviePosters: ReadonlySignal<boolean>;
@@ -155,9 +157,21 @@ interface DragPlan {
   rows: TileGridPlanRow[] | null;
 }
 
-/** Where `landing` is among `staying`, whose places `slots` holds: the end for none after it, or -1 once its entry left. */
+/**
+ * `slot`, a landing's place among `staying`, but no further than the first pick that stays, so a tile over the picks
+ * lands at the queue's end, just before them, as Picks are edited like queue entries says.
+ */
+export function beforePicks(staying: readonly QueueTile[], slot: number): number {
+  const firstPick = staying.findIndex((tile) => tile.pick);
+  return firstPick < 0 ? slot : Math.min(slot, firstPick);
+}
+
+/**
+ * Where `landing` is among `staying`, whose places `slots` holds: the queue's end, just before the first pick that stays,
+ * for none after it, or -1 once its entry left.
+ */
 function slotOf(landing: { before: number | null }, staying: readonly QueueTile[], slots: ReadonlyMap<number, number>): number {
-  return landing.before === null ? staying.length : (slots.get(landing.before) ?? -1);
+  return landing.before === null ? beforePicks(staying, staying.length) : (slots.get(landing.before) ?? -1);
 }
 
 /** A tile's drag over the grid, a queue tile's or a Library tile's. */
@@ -171,8 +185,9 @@ interface GridDrag {
   /** Where in the grid's content the landing was last found, or null off the grid, so a scroll under the pointer finds it again. */
   point: TileGridPoint | null;
   /**
-   * Where the dragged tiles would land: before the entry `before`, or at the end for null, or nowhere off the grid. It's
-   * kept by the entry, so it holds as the queue changes under a pointer that stays still.
+   * Where the dragged tiles would land: before the entry `before`, or at the queue's end, just before the picks, for null,
+   * or nowhere off the grid. It's kept by the entry, so it holds as the queue changes under a pointer that stays still,
+   * and a landing at the picks is the end, so it holds as a pick joins the queue or leaves it before the files join.
    */
   landing: { before: number | null } | null;
 }
@@ -192,8 +207,9 @@ interface GridDrag {
  *
  * A press on a tile may become its drag, which moves its entries within the grid or, dropped off it, removes them, and a
  * Library tile's drag drops in through the drop target the grid registers. Over the grid, either opens one gap where it
- * would land, the tiles gliding apart to make it. The grid holds still under a drag: it doesn't zoom, and Auto scroll
- * centers once the drag ends.
+ * would land, the tiles gliding apart to make it, but no further than the picks, which a drop lands just before. The
+ * grid holds still under a drag: it doesn't zoom, no pick joins, as it tells the Queue tab, and Auto scroll centers
+ * once the drag ends.
  */
 export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): QueueGrid {
   const { queueTab, moviePosters } = options;
@@ -318,11 +334,12 @@ export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): Q
     const found = dragPlan(dragged, tiles);
     found.rows ??= grid.plan(found.staying);
     const previous = dragged.landing ? slotOf(dragged.landing, found.staying, found.slots) : -1;
-    const slot = landingSlot(found.rows, point, previous < 0 ? null : previous);
+    const slot = beforePicks(found.staying, landingSlot(found.rows, point, previous < 0 ? null : previous));
     if (slot === previous) {
       return false;
     }
-    dragged.landing = { before: found.staying[slot]?.entry.key ?? null };
+    const atEnd = slot === beforePicks(found.staying, found.staying.length);
+    dragged.landing = { before: atEnd ? null : found.staying[slot]!.entry.key };
     return true;
   }
 
@@ -358,6 +375,7 @@ export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): Q
     const started: GridDrag = { aspect, carried: new Set(carried), pointer, point: null, landing: null };
     drag = started;
     plan = null;
+    queueTab.setDragging(true);
     const tiles = queueTab.tiles.peek();
     if (findLanding(started, tiles, grid.contentPoint(pointer)) || carried.length > 0) {
       show(tiles);
@@ -369,6 +387,7 @@ export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): Q
     drag = null;
     plan = null;
     show(queueTab.tiles.peek());
+    queueTab.setDragging(false);
     afterDrag();
   }
 
@@ -444,6 +463,7 @@ export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): Q
           show(tiles);
         }
         landed = null;
+        queueTab.setDragging(false);
         afterDrag();
       },
       onCancel: endDrag
@@ -540,6 +560,9 @@ export function attachQueueGrid(host: HTMLElement, options: QueueGridOptions): Q
     destroy() {
       for (const dispose of disposers) {
         dispose();
+      }
+      if (drag) {
+        queueTab.setDragging(false);
       }
       grid.destroy();
     }

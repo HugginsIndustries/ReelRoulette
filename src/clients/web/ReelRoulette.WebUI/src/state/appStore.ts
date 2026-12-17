@@ -28,12 +28,17 @@ import { reviseCategoryIds, reviseFilter, type TagCatalogChange } from "../tags/
 import type { components } from "../types/openapi.generated";
 import { isBoolean, isRecord, type DeviceStore } from "./deviceStore";
 import {
+  appendPicks,
   dropItems,
+  dropPicksOf,
   EMPTY_QUEUE,
   entryIndex,
   insertEntries,
   keepingIndexEntry,
   moveEntries,
+  pickRoom,
+  pickStart,
+  picksJoining,
   placeIndex,
   playbackItemOf,
   playingItemOf,
@@ -41,6 +46,9 @@ import {
   removeEntries,
   STARTING_QUEUE_LIMIT,
   stepTarget,
+  tailPlace,
+  trimPicks,
+  withPickRule,
   withRoom,
   withPictures,
   type EntryPictures,
@@ -60,6 +68,7 @@ const AUTOPLAY_MODE_KEY = "playback.autoplayMode";
 const REPEAT_ONE_STOPS_AUTOPLAY_KEY = "playback.repeatOneStopsAutoplay";
 const PLAY_BEHAVIOR_KEY = "playback.playBehavior";
 const DROP_OLDEST_KEY = "playback.dropOldest";
+const PICK_AHEAD_KEY = "playback.pickAhead";
 const DONT_RECORD_PLAYS_KEY = "developer.dontRecordPlays";
 /** The player's Repeat and Autoplay, in the per-device store. */
 const REPEAT_KEY = "player.repeat";
@@ -67,6 +76,9 @@ const AUTOPLAY_KEY = "player.autoplay";
 const DEFAULT_ADVANCE_AFTER_SECONDS = 10;
 export const MIN_ADVANCE_AFTER_SECONDS = 1;
 export const MAX_ADVANCE_AFTER_SECONDS = 3600;
+/** Pick ahead's range, in files, 0 turning picking ahead off, as Pick ahead counts from the playing file says. */
+export const PICK_AHEAD_RANGE = { min: 0, max: 50 } as const;
+const DEFAULT_PICK_AHEAD = 13;
 /** This device's active profile. */
 const ACTIVE_PROFILE_KEY = "profiles.active";
 /** A repeated message is relayed to the server log at most once in this window. */
@@ -207,6 +219,16 @@ export interface AppStoreEvents {
   autoplaySettingsChanged: () => void;
   /** The Repeat in effect changed, as the device's Repeat changed or the queue went to or from one file. */
   repeatChanged: () => void;
+  /**
+   * The queue's entries are replaced as a whole, its picks with them, heard just before the new queue arrives: Clear queue,
+   * a playlist's Play, Load, or Discard changes, and a profile switch, which clears it.
+   */
+  queueReplaced: () => void;
+  /**
+   * Picks became ordinary entries, as `picksJoining` finds them, in queue order, heard once the queue holds them, so their
+   * files count in the profile's shuffle cycle, as A pick counts when it joins the queue says.
+   */
+  picksJoined: (entries: readonly QueueEntry[]) => void;
 }
 
 /** State several screens use, and the actions that cross screens. */
@@ -230,6 +252,15 @@ export interface AppStore {
    * queue counts as not started, as `QueueState` says.
    */
   readonly queueIndex: ReadonlySignal<number>;
+  /** How many of `queue`'s last entries are picks, as `QueueState` says. */
+  readonly queuePicks: ReadonlySignal<number>;
+  /** `queue`'s ordinary entries: those the user queued, or a pick that played, before the picks. */
+  readonly ordinaryEntries: ReadonlySignal<readonly QueueEntry[]>;
+  /**
+   * How many ordinary entries follow the playing one, or with nothing playing, the one last played: those that haven't
+   * played, picks not counted, which the questions about throwing them away count, as Picks give way to the user's files says.
+   */
+  readonly ordinaryUnplayed: ReadonlySignal<number>;
   /**
    * The id of the playlist the queue was loaded from or last saved as, which the Queue tab's heading names, or null for
    * none, Unsaved. It stays as the queue changes, which the heading's star shows, and through a reload, beside the queue.
@@ -237,7 +268,7 @@ export interface AppStore {
   readonly loadedPlaylistId: Signal<string | null>;
   /** The player's Repeat, off until set, kept on this device. Change it with `setRepeat`. */
   readonly repeat: ReadonlySignal<Repeat>;
-  /** The Repeats the button steps through for the queue as it is, as `repeatStates` says. */
+  /** The Repeats the button steps through for the queue's ordinary entries, picks not counted, as `repeatStates` says. */
   readonly repeatStates: ReadonlySignal<readonly Repeat[]>;
   /** The Repeat that acts and shows for the queue as it is: `repeat`, but Repeat one for Repeat all with one file queued. */
   readonly repeatInEffect: ReadonlySignal<Repeat>;
@@ -305,8 +336,16 @@ export interface AppStore {
    * it's read. Change it with `setQueueLimit`.
    */
   readonly queueLimit: ReadonlySignal<number>;
-  /** How many more files the queue takes, as `queueRoom` says. */
+  /** How many more of the user's files the queue takes, picks left out, as `queueRoom` says. */
   readonly queueRoom: ReadonlySignal<number>;
+  /** How many more picks the queue takes, picks counted toward Max queue size, as `pickRoom` says. */
+  readonly pickRoom: ReadonlySignal<number>;
+  /**
+   * The Settings tab's Pick ahead, 13 until set, kept in the profile: how many entries picks fill the queue to after the
+   * playing one while Autoplay is on, or 0 for none, as Pick ahead counts from the playing file says. Change it with
+   * `setPickAhead`.
+   */
+  readonly pickAhead: ReadonlySignal<number>;
   /**
    * The Settings tab's Don't record plays in this profile, off until set, kept in the profile: while it is on, no play
    * in it counts. Change it with `setDontRecordPlays`.
@@ -469,6 +508,8 @@ export interface AppStore {
   setRepeatOneStopsAutoplay(on: boolean): void;
   setPlayBehavior(behavior: PlayBehavior): void;
   setDropOldest(on: boolean): void;
+  /** Sets Pick ahead, as its tab's Apply saves it. Anything but a whole number in `PICK_AHEAD_RANGE` is ignored. */
+  setPickAhead(count: number): void;
   setQueueLimit(limit: number): void;
   setDontRecordPlays(on: boolean): void;
   /** Sets and keeps this device's Repeat. The player follows the Repeat in effect through `repeatChanged`. */
@@ -476,9 +517,10 @@ export interface AppStore {
   setAutoplay(on: boolean): void;
   /**
    * Makes `item` the playing item, in a new entry: with "next", right after the playing entry, or with nothing playing,
-   * the entry last played, as Insert puts a Random pick or a file played from the library; with "end", at the queue's
-   * end, as Jump puts them and as a pick at the end goes. Only the oldest played entries are dropped, to make room in a
-   * full queue while Drop oldest files automatically is on; a caller checks `queueRoom` first. `pictures` is what a
+   * the entry last played, as Insert puts a Random pick or a file played from the library; with "end", at the queue's end
+   * before the picks, as Jump puts them and as a pick at the end goes, which then passes the picks before it. It takes out
+   * the item's own pick, and makes room in a full queue by dropping picks from the tail's end first, then, while Drop
+   * oldest files automatically is on, the oldest played entries; a caller checks `queueRoom` first. `pictures` is what a
    * library read said of its pictures, when one did.
    */
   playItem(item: PlayingItem, place: "next" | "end", pictures?: EntryPictures): void;
@@ -499,9 +541,9 @@ export interface AppStore {
    */
   stopPlaying(forgetPlace: boolean): void;
   /**
-   * Puts `items` in the queue at `place`, without playing them, making room as `playItem` does first: next, right after
-   * the playing entry, or with nothing playing, the entry last played; at the end; or before an entry, as `placeIndex`
-   * says.
+   * Puts `items` in the queue at `place`, without playing them, taking out their items' picks and making room as
+   * `playItem` does first: next, right after the playing entry, or with nothing playing, the entry last played; at the
+   * end, before the picks; or before an entry, as `placeIndex` says.
    */
   addToQueue(items: readonly QueuedItem[], place: QueuePlace): void;
   /**
@@ -511,15 +553,22 @@ export interface AppStore {
   removeFromQueue(keys: readonly number[]): boolean;
   /** Moves the entries with `keys` together, in their queue order, to `to`, as `moveEntries` says. */
   moveInQueue(keys: readonly number[], to: number): void;
+  /**
+   * Puts the queue's own entries with `keys` at `place`, as one block in their queue order: copies of the ordinary ones,
+   * and the picks themselves, moved out of the tail as ordinary entries, as Picks are edited like queue entries says.
+   * Makes room for them all as `addToQueue` does, since the moved picks join the user's files too, and returns how many
+   * entries it put there, none for keys that left.
+   */
+  requeueEntries(keys: readonly number[], place: "next" | "end"): number;
   /** Empties the queue, once nothing plays: the player's Clear queue stops what plays first. */
   clearQueue(): void;
   /** Takes out every entry of the items `itemIds` names, as items leaving the library do, but not the playing one. */
   dropFromQueue(itemIds: readonly string[]): void;
   /**
-   * A reload's queue: `items`, with `index` marking the entry that played, while the queue is still empty and nothing
-   * plays, so a play the user started meanwhile stands. Returns whether it took them.
+   * A reload's queue: `items`, with `index` marking the entry that played and their last `picks` picks, while the queue
+   * is still empty and nothing plays, so a play the user started meanwhile stands. Returns whether it took them.
    */
-  restoreQueue(items: readonly QueuedItem[], index: number): boolean;
+  restoreQueue(items: readonly QueuedItem[], index: number, picks: number): boolean;
   /**
    * Makes `items` the queue, in place of every entry, the playing one included, and the first of them the playing item,
    * before its session starts, as a playlist's Play does. `items` holds at least one.
@@ -536,6 +585,16 @@ export interface AppStore {
    * nothing, while nothing plays or `items` don't hold the playing item.
    */
   replaceAroundPlaying(items: readonly QueuedItem[]): boolean;
+  /**
+   * Puts `items` at the queue's end as picks, after the picks there, making room in a full queue only by dropping the
+   * oldest played entries while Drop oldest files automatically is on, since picks count toward Max queue size. A caller
+   * checks `pickRoom` first.
+   */
+  addPicks(items: readonly QueuedItem[]): void;
+  /** Keeps the queue's first `keep` picks, dropping those after them from the tail's end. */
+  trimPicks(keep: number): void;
+  /** Drops the picks of the items with `itemIds`, leaving their ordinary entries. */
+  dropPicks(itemIds: readonly string[]): void;
   /** Takes what a library read said of each item's pictures, by item id, for every entry of the item. */
   takePictures(pictures: ReadonlyMap<string, EntryPictures>): void;
   /**
@@ -572,6 +631,10 @@ function isAutoplayMode(value: unknown): value is AutoplayMode {
 
 function isPlayBehavior(value: unknown): value is PlayBehavior {
   return value === "insert" || value === "jump";
+}
+
+function isPickAhead(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= PICK_AHEAD_RANGE.min && (value as number) <= PICK_AHEAD_RANGE.max;
 }
 
 function isRepeat(value: unknown): value is Repeat {
@@ -611,7 +674,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     profileViewChanged: [],
     advanceAfterChanged: [],
     autoplaySettingsChanged: [],
-    repeatChanged: []
+    repeatChanged: [],
+    queueReplaced: [],
+    picksJoined: []
   };
   let lastRelayedStatus = "";
   let lastRelayedStatusAtMs = 0;
@@ -665,18 +730,51 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   const repeatOneStopsAutoplay = values.setting(REPEAT_ONE_STOPS_AUTOPLAY_KEY, readBoolean(true));
   const playBehavior = values.setting(PLAY_BEHAVIOR_KEY, readAccepted<PlayBehavior>("insert", isPlayBehavior));
   const dropOldest = values.setting(DROP_OLDEST_KEY, readBoolean(false));
+  const pickAhead = values.setting(PICK_AHEAD_KEY, readAccepted(DEFAULT_PICK_AHEAD, isPickAhead));
   const queueLimit = signal(STARTING_QUEUE_LIMIT);
   const dontRecordPlays = values.setting(DONT_RECORD_PLAYS_KEY, readBoolean(false));
   const randomOptions = values.randomOptions(readRandomOptions);
   const profileReady = computed(() => entered.value && (profiles.value?.some((profile) => profile.id === activeProfileId.value) ?? false));
   const noLibrary = computed(() => libraryState.value !== "ready");
   const queueState = signal<QueueState>(EMPTY_QUEUE);
-  const repeatStatesNow = computed(() => repeatStates(queueState.value.entries.length));
+  const repeatStatesNow = computed(() => repeatStates(pickStart(queueState.value)));
   const repeatNow = computed(() => repeatInEffect(repeat.value, repeatStatesNow.value));
   let nextQueueKey = 1;
 
-  /** The queue with room for `count` more files, made with its oldest played entries while Drop oldest is on. */
+  /**
+   * Makes `queue` the queue, with picks never reaching its index, as `withPickRule` keeps them. Every change to the queue
+   * goes through here.
+   */
+  function setQueue(queue: QueueState): void {
+    const before = queueState.peek();
+    const after = withPickRule(queue);
+    queueState.value = after;
+    const joined = picksJoining(before, after);
+    if (joined.length > 0) {
+      emit("picksJoined", joined);
+    }
+  }
+
+  /**
+   * Makes `queue` the queue in place of every entry, which a pick on its way to the old one joins none of. Listeners hear
+   * it first, so a pick asked for as the new queue arrives is the new queue's.
+   */
+  function replaceWith(queue: QueueState): void {
+    emit("queueReplaced");
+    setQueue(queue);
+  }
+
+  /**
+   * The queue with room for `count` more of the user's files: picks drop from the tail's end first, as Picks give way to
+   * the user's files says, then the oldest played entries, as `makingPickRoom` drops them.
+   */
   function makingRoom(queue: QueueState, count: number): QueueState {
+    const over = queue.entries.length + count - queueLimit.peek();
+    return makingPickRoom(trimPicks(queue, queue.picks - over), count);
+  }
+
+  /** The queue with room for `count` more picks, made with its oldest played entries while Drop oldest is on. */
+  function makingPickRoom(queue: QueueState, count: number): QueueState {
     if (!dropOldest.value.peek()) {
       return queue;
     }
@@ -718,7 +816,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   function playAt(at: number): void {
     batch(() => {
       const queue = leavePlaying();
-      queueState.value = { ...queue, index: at };
+      setQueue({ ...queue, index: at });
       store.current.value = playingItemOf(queue.entries[at]!);
     });
   }
@@ -731,6 +829,12 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     playAttemptId: signal(0),
     queue: computed(() => queueState.value.entries),
     queueIndex: computed(() => queueState.value.index),
+    queuePicks: computed(() => queueState.value.picks),
+    ordinaryEntries: computed(() => {
+      const queue = queueState.value;
+      return queue.picks === 0 ? queue.entries : queue.entries.slice(0, pickStart(queue));
+    }),
+    ordinaryUnplayed: computed(() => pickStart(queueState.value) - queueState.value.index - 1),
     loadedPlaylistId: signal(null),
     repeat,
     repeatStates: repeatStatesNow,
@@ -755,6 +859,8 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     dropOldest: dropOldest.value,
     queueLimit,
     queueRoom: computed(() => queueRoom(queueState.value, dropOldest.value.value, queueLimit.value)),
+    pickRoom: computed(() => pickRoom(queueState.value, dropOldest.value.value, queueLimit.value)),
+    pickAhead: pickAhead.value,
     dontRecordPlays: dontRecordPlays.value,
     recordsPlays: computed(() => profileReady.value && !dontRecordPlays.value.value),
     sources: signal<FilterSource[] | null>(null),
@@ -982,6 +1088,12 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     setPlayBehavior: playBehavior.set,
     setDropOldest: dropOldest.set,
 
+    setPickAhead(count) {
+      if (isPickAhead(count)) {
+        pickAhead.set(count);
+      }
+    },
+
     setQueueLimit(limit) {
       queueLimit.value = limit;
     },
@@ -999,10 +1111,10 @@ export function createAppStore(options: AppStoreOptions): AppStore {
 
     playItem(item, place, pictures = { thumbnailVersion: null }) {
       batch(() => {
-        const queue = makingRoom(leavePlaying(), 1);
-        const at = place === "next" ? queue.index + 1 : queue.entries.length;
+        const queue = makingRoom(dropPicksOf(leavePlaying(), new Set([item.itemId])), 1);
+        const at = place === "next" ? queue.index + 1 : pickStart(queue);
         const entry: QueueEntry = { key: nextQueueKey++, item: playbackItemOf(item), ...pictures };
-        queueState.value = { ...insertEntries(queue, at, [entry]), index: at };
+        setQueue({ ...insertEntries(queue, at, [entry]), index: at });
         store.current.value = item;
       });
     },
@@ -1028,21 +1140,23 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     takePlaying(item) {
       batch(() => {
         store.current.value = item;
-        queueState.value = withPlayingKept(queueState.peek());
+        setQueue(withPlayingKept(queueState.peek()));
       });
     },
 
     stopPlaying(forgetPlace) {
       batch(() => {
         const queue = leavePlaying();
-        queueState.value = forgetPlace ? { ...queue, index: -1 } : queue;
+        setQueue(forgetPlace ? { ...queue, index: -1 } : queue);
         store.current.value = null;
       });
     },
 
     addToQueue(items, place) {
-      const queue = makingRoom(queueState.peek(), items.length);
-      queueState.value = insertEntries(queue, placeIndex(queue, place), keyed(items));
+      const before = queueState.peek();
+      const settled = tailPlace(before, place);
+      const queue = makingRoom(dropPicksOf(before, new Set(items.map((queued) => queued.item.itemId))), items.length);
+      setQueue(insertEntries(queue, placeIndex(queue, settled), keyed(items)));
     },
 
     removeFromQueue(keys) {
@@ -1050,40 +1164,64 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       if (!queue) {
         return false;
       }
-      queueState.value = queue;
+      setQueue(queue);
       return true;
     },
 
     moveInQueue(keys, to) {
-      queueState.value = moveEntries(queueState.peek(), new Set(keys), to);
+      setQueue(moveEntries(queueState.peek(), new Set(keys), to));
+    },
+
+    requeueEntries(keys, place) {
+      const before = queueState.peek();
+      const start = pickStart(before);
+      const wanted = new Set(keys);
+      const moved = new Set<number>();
+      const block = before.entries.flatMap((entry, at) => {
+        if (!wanted.has(entry.key)) {
+          return [];
+        }
+        if (at >= start) {
+          moved.add(entry.key);
+          return [entry];
+        }
+        return [{ ...entry, key: nextQueueKey++ }];
+      });
+      if (block.length === 0) {
+        return 0;
+      }
+      // The moved picks leave the tail first, so only the picks that stay drop for room.
+      const queue = makingRoom(removeEntries(before, moved, store.current.peek() !== null) ?? before, block.length);
+      setQueue(insertEntries(queue, placeIndex(queue, place), block));
+      return block.length;
     },
 
     clearQueue() {
-      queueState.value = EMPTY_QUEUE;
+      replaceWith(EMPTY_QUEUE);
     },
 
     dropFromQueue(itemIds) {
-      queueState.value = dropItems(queueState.peek(), new Set(itemIds), store.current.peek() !== null);
+      setQueue(dropItems(queueState.peek(), new Set(itemIds), store.current.peek() !== null));
     },
 
-    restoreQueue(items, index) {
+    restoreQueue(items, index, picks) {
       if (queueState.peek().entries.length > 0 || store.current.peek()) {
         return false;
       }
-      queueState.value = { entries: keyed(items), index: Math.max(-1, Math.min(index, items.length - 1)) };
+      setQueue({ entries: keyed(items), index: Math.max(-1, Math.min(index, items.length - 1)), picks });
       return true;
     },
 
     replaceQueue(items) {
       batch(() => {
         const entries = keyed(items);
-        queueState.value = { entries, index: 0 };
+        replaceWith({ entries, index: 0, picks: 0 });
         store.current.value = playingItemOf(entries[0]!);
       });
     },
 
     loadQueue(items) {
-      queueState.value = { entries: keyed(items), index: -1 };
+      replaceWith({ entries: keyed(items), index: -1, picks: 0 });
     },
 
     replaceAroundPlaying(items) {
@@ -1091,8 +1229,20 @@ export function createAppStore(options: AppStoreOptions): AppStore {
       if (!queue) {
         return false;
       }
-      queueState.value = queue;
+      replaceWith(queue);
       return true;
+    },
+
+    addPicks(items) {
+      setQueue(appendPicks(makingPickRoom(queueState.peek(), items.length), keyed(items)));
+    },
+
+    dropPicks(itemIds) {
+      setQueue(dropPicksOf(queueState.peek(), new Set(itemIds)));
+    },
+
+    trimPicks(keep) {
+      setQueue(trimPicks(queueState.peek(), keep));
     },
 
     takePictures(pictures) {
@@ -1107,7 +1257,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         return withPictures(entry, itemPictures);
       });
       if (changed) {
-        queueState.value = { ...queue, entries };
+        setQueue({ ...queue, entries });
       }
     },
 
@@ -1123,7 +1273,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         return { ...entry, item: { ...entry.item, ...state } };
       });
       if (changed) {
-        queueState.value = { ...queue, entries };
+        setQueue({ ...queue, entries });
       }
     },
 
@@ -1144,7 +1294,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
         return { ...entry, item: { ...untitled, ...(title === null ? {} : { title }), id: moved ? path : item.id } };
       });
       if (changed) {
-        queueState.value = { ...queueState.peek(), entries };
+        setQueue({ ...queueState.peek(), entries });
       }
     },
 

@@ -4,20 +4,21 @@ import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
 import type { Playlists } from "../playlists/playlists";
 import { DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight } from "../grid/tileGridLayout";
-import { queueActionItems, REMOVE_DUPLICATES, removeDuplicatesQuestion, type QueueAction } from "./queueActions";
+import { queueActionItems, REMOVE_DUPLICATES, removeDuplicatesQuestion } from "./queueActions";
 import type { QueueAdds } from "./queueAdds";
 import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import { duplicateKeys, type QueueEntry, type QueuedItem } from "../state/playQueue";
+import { duplicateKeys, type QueueEntry } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
 
-/** One entry of the queue as its tile shows it: the entry, and whether it has played. */
+/** One entry of the queue as its tile shows it: the entry, whether it has played, and whether it's a pick. */
 export interface QueueTile {
   entry: QueueEntry;
   played: boolean;
+  pick: boolean;
 }
 
 /** The Queue tab's subtabs: the queue's grid, and the saved playlists. */
@@ -37,10 +38,11 @@ export function clearQueueQuestion(count: number): string {
 
 /**
  * The tiles of `entries`, the queue's, with `index` the playing entry's, or with nothing playing, the entry last
- * played's: the entries before it have played, and so has it while nothing plays.
+ * played's: the entries before it have played, and so has it while nothing plays. The last `picks` are picks.
  */
-export function queueTiles(entries: readonly QueueEntry[], index: number, playing: boolean): QueueTile[] {
-  return entries.map((entry, at) => ({ entry, played: at < index || (at === index && !playing) }));
+export function queueTiles(entries: readonly QueueEntry[], index: number, playing: boolean, picks: number): QueueTile[] {
+  const pickStart = entries.length - picks;
+  return entries.map((entry, at) => ({ entry, played: at < index || (at === index && !playing), pick: at >= pickStart }));
 }
 
 /**
@@ -49,15 +51,18 @@ export function queueTiles(entries: readonly QueueEntry[], index: number, playin
  * - Its tiles are selected as Library tiles are, by entry, since an item can be queued twice. The selection lasts while
  *   the tab hides, and ends when its last entries leave the queue.
  * - A tile's menu acts on the selection when the tile is selected, and otherwise on the tile alone, which shows the ring.
- *   It closes once its entry leaves the queue. Its Remove from queue takes the playing entry too, which stops, as the
- *   player's `removeFromQueue` says.
+ *   It closes once its entry leaves the queue. Its Play next and Add to queue copy the ordinary entries and move the
+ *   picks, as one block, and its Remove from queue takes the playing entry too, which stops, as the player's
+ *   `removeFromQueue` says. A tap on a pick plays it where it is, the picks before it becoming ordinary.
  * - Queue actions' menu acts on the selection, clears it, removes the whole queue's duplicates while it holds a file
  *   twice, asking first, as `duplicateKeys` says which, and clears the whole queue, stopping what plays, asking first
  *   when that would throw away entries that haven't played, and turns Auto scroll on and off, so it always offers
  *   something.
  * - Auto scroll, on until this device turns it off, centers the playing tile's row as the playing entry changes and as
  *   the tab opens, which the grid does, as `attachQueueGrid` says.
- * - Play next and Add to queue are disabled for more files than the queue has room for, as `roomReason` says.
+ * - Play next and Add to queue are disabled for more files than the queue has room for, as `roomReason` says, a pick they
+ *   move counted too, since it joins the user's files, whose room leaves picks out.
+ * - It says while a tile drags over the queue's grid, which the grid tells it, so no pick joins under the drag.
  */
 export interface QueueTab {
   readonly tiles: ReadonlySignal<QueueTile[]>;
@@ -107,6 +112,9 @@ export interface QueueTab {
   moveEntries(keys: readonly number[], to: number): void;
   /** Takes the entries `keys` out of the queue, as Remove from queue does, the playing one included, which stops. */
   removeEntries(keys: readonly number[]): void;
+  /** Whether a tile drags over the queue's grid, which holds still under it. The grid sets it with `setDragging`. */
+  readonly dragging: ReadonlySignal<boolean>;
+  setDragging(on: boolean): void;
   toggleActions(): void;
   closeActions(): void;
   /**
@@ -115,8 +123,8 @@ export interface QueueTab {
    */
   clearQueue(): Promise<boolean>;
   /**
-   * Asks Clear queue's question while clearing would throw away entries that haven't played and the queue isn't the
-   * loaded playlist unchanged, for Clear queue and a profile switch. Says whether to go on, as it does without asking.
+   * Asks Clear queue's question while clearing would throw away ordinary entries that haven't played, picks not counted,
+   * and the queue isn't the loaded playlist unchanged, for Clear queue and a profile switch. Says whether to go on, as it does without asking.
    */
   confirmClear(): Promise<boolean>;
 }
@@ -124,12 +132,12 @@ export interface QueueTab {
 export interface QueueTabOptions {
   store: Pick<
     AppStore,
-    "queue" | "queueIndex" | "queueRoom" | "current" | "moveInQueue"
+    "queue" | "queueIndex" | "queuePicks" | "ordinaryUnplayed" | "queueRoom" | "current" | "moveInQueue"
   >;
   /** Plays an entry, and removes entries and clears the queue, stopping what plays when it goes. */
   player: Pick<Player, "playEntry" | "removeFromQueue" | "clearQueue">;
-  /** Puts copies of entries in the queue, checking its room again, since it can change while their menu is open. */
-  queueAdds: Pick<QueueAdds, "addCopies">;
+  /** Puts entries in the queue again, checking its room again, since it can change while their menu is open. */
+  queueAdds: Pick<QueueAdds, "requeueEntries">;
   dialogs: Pick<Dialogs, "confirm">;
   panel: Pick<PanelHost, "closeIfOverlay">;
   contextMenu: Pick<ContextMenu, "open" | "close">;
@@ -152,7 +160,7 @@ export function createQueueTab({
   playlists
 }: QueueTabOptions): QueueTab {
   const playingNow = computed(() => store.current.value !== null);
-  const tiles = computed(() => queueTiles(store.queue.value, store.queueIndex.value, playingNow.value));
+  const tiles = computed(() => queueTiles(store.queue.value, store.queueIndex.value, playingNow.value, store.queuePicks.value));
   const selection = createSelection();
   const ringedKey = signal<number | null>(null);
   const actionsOpen = signal(false);
@@ -160,6 +168,7 @@ export function createQueueTab({
   const gridOpened = signal(0);
   const shown = signal(false);
   const autoScroll = signal(device.read(AUTO_SCROLL_KEY, true, isBoolean));
+  const dragging = signal(false);
   let rowHeight = device.read(ROW_HEIGHT_KEY, DEFAULT_TARGET_ROW_HEIGHT, isTargetRowHeight);
   const playing = computed(() => (store.current.value === null ? null : (store.queue.value[store.queueIndex.value]?.key ?? null)));
   /** The tile menu showing, by the key of the entry it opened on, or null. */
@@ -170,22 +179,18 @@ export function createQueueTab({
     return store.queue.peek().flatMap((entry) => (selection.has(String(entry.key)) ? [entry.key] : []));
   }
 
-  /** Copies of the entries `keys`, in queue order, right after the playing entry or at the end, as `action` says. */
-  function queueCopies(action: QueueAction, keys: readonly number[]): void {
-    const wanted = new Set(keys);
-    const copies: QueuedItem[] = store.queue.peek().flatMap(({ key, ...copy }) => (wanted.has(key) ? [copy] : []));
-    queueAdds.addCopies(copies, action.place, action.done);
-  }
-
-  /** What acts on the entries `keys`: copies of them played next or added at the end, and Remove from queue. */
+  /**
+   * What acts on the entries `keys`: Play next and Add to queue, which copy the ordinary ones and move the picks, right
+   * after the playing entry or at the end, and Remove from queue.
+   */
   function entryItems(keys: readonly number[]): MenuGroups {
-    const queueing = queueActionItems(keys.length, store.queueRoom.peek(), (action) => queueCopies(action, keys));
+    const queueing = queueActionItems(keys.length, store.queueRoom.peek(), (action) => queueAdds.requeueEntries(keys, action.place, action.done));
     const removing: MenuItem[] = [{ label: "Remove from queue", icon: "remove_from_queue", onPick: () => void player.removeFromQueue(keys) }];
     return [queueing, removing];
   }
 
   async function confirmClear(): Promise<boolean> {
-    const unplayed = store.queue.peek().length - store.queueIndex.peek() - 1;
+    const unplayed = store.ordinaryUnplayed.peek();
     return unplayed === 0 || playlists.queueSaved() || dialogs.confirm({ message: clearQueueQuestion(unplayed), confirmLabel: "Clear", danger: true });
   }
 
@@ -347,6 +352,12 @@ export function createQueueTab({
 
     removeEntries(keys) {
       player.removeFromQueue(keys);
+    },
+
+    dragging,
+
+    setDragging(on) {
+      dragging.value = on;
     },
 
     toggleActions() {

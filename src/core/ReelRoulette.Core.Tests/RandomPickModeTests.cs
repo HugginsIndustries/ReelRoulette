@@ -34,7 +34,7 @@ public sealed class RandomPickModeTests
     [InlineData(0.9999, "d")]
     public void AllOptionsOff_OneRollPicksByPosition(double roll, string expected)
     {
-        var picked = RandomSelectionEngineCore.SelectItem(new RandomPickMemory(), MixedItems, AllOff, Now, new ScriptedRandom(roll));
+        var picked = RandomSelectionEngineCore.SelectItem(new RandomPickMemory(), MixedItems, AllOff, [], Now, new ScriptedRandom(roll));
 
         Assert.Equal(expected, picked!.Item.Id);
     }
@@ -45,7 +45,7 @@ public sealed class RandomPickModeTests
         var memory = new RandomPickMemory();
         PickId(memory, MixedItems, RandomPickOptions.Default, "a");
 
-        Assert.Null(RandomSelectionEngineCore.SelectItem(memory, [], RandomPickOptions.Default, Now, new ScriptedRandom()));
+        Assert.Null(RandomSelectionEngineCore.SelectItem(memory, [], RandomPickOptions.Default, [], Now, new ScriptedRandom()));
         Assert.Single(memory.Picks);
         Assert.Single(memory.RecentPicks);
         Assert.Equal("a", memory.LastPickId);
@@ -64,7 +64,7 @@ public sealed class RandomPickModeTests
             var picked = new List<string>();
             for (var i = 0; i < items.Count; i++)
             {
-                picked.Add(RandomSelectionEngineCore.SelectItem(memory, items, ShuffleOnly, Now.AddMinutes((cycle * 25) + i), random)!.Item.Id);
+                picked.Add(RandomSelectionEngineCore.SelectItem(memory, items, ShuffleOnly, [], Now.AddMinutes((cycle * 25) + i), random)!.Item.Id);
             }
 
             Assert.Equal(items.Select(item => item.Id), picked.Order(StringComparer.Ordinal));
@@ -93,7 +93,7 @@ public sealed class RandomPickModeTests
             ("half", 0.7 / 2.34),
             ("recent", 0.19 / 2.34),
             ("heavy", 0.05 / 2.34));
-        Assert.Equal("half", RandomSelectionEngineCore.SelectItem(new RandomPickMemory(), items, options, Now, new ScriptedRandom(0.6))!.Item.Id);
+        Assert.Equal("half", RandomSelectionEngineCore.SelectItem(new RandomPickMemory(), items, options, [], Now, new ScriptedRandom(0.6))!.Item.Id);
     }
 
     [Fact]

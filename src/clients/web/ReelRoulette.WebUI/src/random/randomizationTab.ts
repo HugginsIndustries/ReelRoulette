@@ -3,7 +3,7 @@ import { requestFailure, requestWithNotice, UnauthorizedError } from "../api/ser
 import type { Dialogs } from "../dialogs/dialogs";
 import type { StatsCard } from "../info/infoModel";
 import type { Notifications } from "../notifications/notifications";
-import { currentRandomPickRequest } from "../playback/randomPick";
+import { currentRandomCycleRequest } from "../playback/randomPick";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, RandomCycle } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
@@ -148,7 +148,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
     }
     const read = ++cycleReads;
     try {
-      const cycle = await api.postJson("/api/random/cycle", currentRandomPickRequest(store));
+      const cycle = await api.postJson("/api/random/cycle", currentRandomCycleRequest(store));
       if (read === cycleReads) {
         store.randomCycle.value = cycle;
       }

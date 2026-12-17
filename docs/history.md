@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### M15n - Pick Ahead
+
+- With Autoplay on, random picks fill the queue's end ahead of time as a tail marked with the dice, up to Pick ahead, 13 by default and 0 for off, counted from the playing file, so they can be removed, moved, or played before their turn; they give way to the files the user queues, and a file the user adds or plays takes out its own pick, R's and the Random button's picks included ("2 - a").
+- The developer widened it so picks fill with nothing playing too, previewing the filter and randomization as they change: "then the picks (when enabled) could always show in the queue so you could preview your filter/randomize options as you change them."
+- Counting picks in the shuffle cycle moved in from v0.18.0, whose milestone for giving unplayed picks back was dropped: "maybe it would be best to just handle that now. it interacts badly with the shuffle queue and wouldn't be fixed until v0.18.0 is released." Of giving dropped picks back, counting a pick when it plays, and working the cycle out from the playback history, the developer chose a fourth: "how about b, but every way of moving into the queue counts as a pick? essentially the same thing as a without counting ahead of time. so it's not when it's played, but when it transitions into the queue." and "it avoids the problems of option a and the change to how the shuffle cycle works of option c."
+- Working the cycle out from the plays, the developer's own idea, was set aside: it changed how the shuffle works and needed a catalog change, while the developer's library already ran v0.17.0's 14 to 15 step from the release pass's dev build. Its counts measured 0.5 to 0.7 ms per pick in a 30-day window over a year of rebuilt plays, on 2026-12-16 on the developer's desktop.
+- Every random pick avoids the files already queued, repeating one only when the filter leaves nothing else: "random picks should still avoid playing any duplicates (already in the queue) unless it runs out of files to play on a narrow filter." A file another device on the profile counts leaves this device's waiting picks ("3 - a").
+- With only picks queued, Save playlist and the playlist actions still say "The queue is empty.": "i'd leave the tooltip since the picks aren't really part of the queue."
+- Review found a Library drop at the queue's end landing among played entries or at the queue's front once the first pick joined or left, picks not following an edit to the profile's sources or hidden tags, and a record saving each pick in its own commit under the lock every profile shares. Working the folders and tags out once per look-ahead cut 13 picks over 49,693 synthetic items from 148.6 ms to 39.6 ms, and from 318.9 ms to 54.4 ms with Spread by tags, on 2026-12-16 on the developer's desktop.
+- The developer's test on their devices, picks filling while the cycle card held still and the card moving as a pick joined, passed: "looks good". One manual check joins v0.17.0's testing checklist: picks filling before and while a file plays, on the desktop, the phone, and the iPad.
+
 ### M15m - Queue Tile Grid
 
 - The Queue subtab shows the queue as the Library's justified tile grid, zooming on its own row height, with queue tiles dragging to move through a gap that glides open where they'll land, Library tiles dropping in at the gap, and a drop off the grid removing tiles.

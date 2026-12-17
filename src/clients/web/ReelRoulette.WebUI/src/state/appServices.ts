@@ -14,6 +14,7 @@ import { createQueueFull, type QueueFull } from "../queue/queueFull";
 import { followQueueLimit } from "../queue/queueLimit";
 import { createQueueTab, type QueueTab } from "../queue/queueTab";
 import { followQueuedItems } from "../queue/queuedItems";
+import { followPickAhead } from "../queue/pickAhead";
 import { createMetadataEditor, type MetadataEditor } from "../info/metadataEditor";
 import { createFileLocation, type FileLocation } from "../library/fileLocation";
 import { createLibrary, type Library } from "../library/library";
@@ -407,7 +408,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   // An item that leaves the library leaves the queue.
   connection.on("itemsRemoved", (payload) => store.dropFromQueue(payload.itemIds));
-  followQueuedItems({ store, api, connection });
+  const queuedItems = followQueuedItems({ store, api, connection });
   const infoTab = createInfoTab({
     store,
     api,
@@ -441,6 +442,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   // Auto-Pause, created after it, says whether a reopened item it held waits for its resume.
   const reloadPlace = createReloadPlace({ player, store, api, admin, connection, autoPauseWants: () => autoPause.wants.peek() });
+  // With Autoplay on, random picks fill the queue's end ahead of time.
+  followPickAhead({ store, api, connection, queuedItems, dragging: queueTab.dragging, restoringQueue: reloadPlace.restoringQueue, relay });
   const tagSelection = createTagSelection({ store, tagEditor, connection });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
   /**

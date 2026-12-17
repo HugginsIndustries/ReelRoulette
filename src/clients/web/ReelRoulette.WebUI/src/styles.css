@@ -2143,6 +2143,22 @@ body.sorting * {
   height: 100%;
   background: var(--huggins-orange);
 }
+/* A pick's tile shows the Randomization tab's dice, centered and faint so the picture shows through, white with the
+   badges' drop shadow. A pick is never the playing tile, so it never meets the playing icon. */
+.tile-grid-tile-pick {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+.tile-grid-tile-pick .material-symbol-icon {
+  font-size: 40px;
+  color: #fff;
+  opacity: 0.5;
+}
 /* A queue entry that has played dims its picture and its name. */
 .tile-grid-tile.is-played .tile-grid-tile-scrim,
 .tile-grid-tile.is-played .tile-grid-tile-name {

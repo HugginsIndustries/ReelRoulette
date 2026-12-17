@@ -1242,8 +1242,61 @@ export interface paths {
          *     profile its `profileId` names, which every device on the profile shares and a server restart keeps. `item` is
          *     null when nothing is eligible, and `cycle` holds the profile's Shuffle cycle numbers after the pick. A pick
          *     publishes `randomCycleChanged`. One the catalog doesn't save still plays, but isn't kept.
+         *
+         *     The pick avoids the items in `queueItemIds`, whatever Shuffle says. When that leaves nothing, it takes the
+         *     eligible items not queued, setting Shuffle aside, and repeats a queued item only when every eligible item is
+         *     queued.
          */
         post: operations["postRandom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/random/ahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pick random media items ahead of time
+         * @description Picks `count` eligible items, in order, as `POST /api/random` would one after another, and keeps none of them:
+         *     a pick made ahead counts in the profile's shuffle cycle only once it joins the device's queue, which the WebUI
+         *     sends `POST /api/random/record` for. The picks see the last `waitingPicks` entries of `queueItemIds`, the
+         *     device's earlier picks ahead still waiting, as picked, and each avoids the queued items and the picks before
+         *     it, repeating one only when nothing else is eligible. An item that leaves the library during the request is
+         *     left out of `items`. Changes nothing and publishes nothing.
+         */
+        post: operations["postRandomAhead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/random/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count picks made ahead that joined the queue
+         * @description Counts the items of `itemIds`, picks made with `POST /api/random/ahead` that joined the device's queue, in the
+         *     shuffle cycle of the profile its `profileId` names, in order, each as `POST /api/random` counts its pick. An
+         *     item that is no longer in the library is skipped, and one the filter no longer leaves still counts. Publishes
+         *     `randomCycleChanged` once, with the ids it counted, when it counted any. One the catalog doesn't save isn't
+         *     kept.
+         */
+        post: operations["postRandomRecord"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1262,7 +1315,7 @@ export interface paths {
         /**
          * Read a profile's Shuffle cycle numbers
          * @description The cycle numbers a pick with the same body would start from: the eligible items picked in the profile
-         *     within the window, the eligible items, and those left. Takes the same body as `POST /api/random` and
+         *     within the window, the eligible items, and those left. Takes `POST /api/random`'s body without the queue, and
          *     changes nothing.
          */
         post: operations["postRandomCycle"];
@@ -2940,7 +2993,11 @@ export interface components {
             /** @description Where the video was left, present while it has a saved place and resume is on. */
             resumePosition?: components["schemas"]["ResumePosition"];
         };
-        RandomRequest: {
+        /**
+         * @description What a random pick and its Shuffle cycle keep to. `POST /api/random/cycle`'s body, which `RandomRequest` and
+         *     `RandomRecordRequest` extend.
+         */
+        RandomCycleRequest: {
             /**
              * @description The filter to pick with. Omitted or null, it is the built-in default filter, not the profile's own, so
              *     blacklisted items are left out.
@@ -2954,6 +3011,75 @@ export interface components {
             options?: components["schemas"]["RandomPickOptionsRequest"] | null;
             /** @description The device's active profile, whose sources the pick and the cycle numbers keep to and whose shuffle cycle they use. Omitted, null, or an id the library doesn't have is the default profile, which shows every source. */
             profileId?: string | null;
+        };
+        /**
+         * @description `POST /api/random`'s body: `RandomCycleRequest`'s fields, which mean what they mean there, with the device's
+         *     queue.
+         */
+        RandomRequest: {
+            /** @description As in `RandomCycleRequest`. */
+            filterState?: components["schemas"]["FilterState"] | null;
+            /** @default true */
+            includeVideos: boolean;
+            /** @default true */
+            includePhotos: boolean;
+            /** @description As in `RandomCycleRequest`. */
+            options?: components["schemas"]["RandomPickOptionsRequest"] | null;
+            /** @description As in `RandomCycleRequest`. */
+            profileId?: string | null;
+            /**
+             * @description The item ids in the device's queue, in order: played entries, the rest, and picks made ahead still waiting.
+             *     The pick avoids them. Omitted or null, nothing is queued.
+             */
+            queueItemIds?: string[] | null;
+        };
+        /**
+         * @description `POST /api/random`'s body, whose fields mean what they mean there, with how many to pick and how many of the
+         *     queue's last entries are picks made ahead still waiting.
+         */
+        RandomAheadRequest: {
+            /** @description As in `RandomCycleRequest`. */
+            filterState?: components["schemas"]["FilterState"] | null;
+            /** @default true */
+            includeVideos: boolean;
+            /** @default true */
+            includePhotos: boolean;
+            /** @description As in `RandomCycleRequest`. */
+            options?: components["schemas"]["RandomPickOptionsRequest"] | null;
+            /** @description As in `RandomCycleRequest`. */
+            profileId?: string | null;
+            /** @description As in `RandomRequest`; every pick avoids them. */
+            queueItemIds?: string[] | null;
+            /**
+             * Format: int32
+             * @description How many items to pick. A number below 1 reads as 1, and one above 50 as 50.
+             */
+            count: number;
+            /**
+             * Format: int32
+             * @description How many of `queueItemIds`' last entries are picks made ahead that haven't joined the queue yet, which the
+             *     picks see as picked. A number past the queue's length reads as all of them.
+             * @default 0
+             */
+            waitingPicks: number;
+        };
+        /**
+         * @description `RandomCycleRequest`'s fields, which mean what they mean there, with the ids of the picks made ahead that joined
+         *     the queue. The eligible items it reads only decide when a new cycle starts and the cycle numbers.
+         */
+        RandomRecordRequest: {
+            /** @description As in `RandomCycleRequest`. */
+            filterState?: components["schemas"]["FilterState"] | null;
+            /** @default true */
+            includeVideos: boolean;
+            /** @default true */
+            includePhotos: boolean;
+            /** @description As in `RandomCycleRequest`. */
+            options?: components["schemas"]["RandomPickOptionsRequest"] | null;
+            /** @description As in `RandomCycleRequest`; the profile whose shuffle cycle counts the picks. */
+            profileId?: string | null;
+            /** @description The ids of the items that joined the queue, in queue order. Empty, nothing is counted. */
+            itemIds: string[];
         };
         /**
          * @description The options a random pick combines. A missing option takes its default, a `rememberPlaysForDays` other than
@@ -3000,6 +3126,12 @@ export interface components {
         RandomPickResponse: {
             /** @description The picked item, or null when nothing is eligible. */
             item: components["schemas"]["PlaybackItemResponse"] | null;
+            cycle: components["schemas"]["RandomPickCycleResponse"];
+        };
+        RandomAheadResponse: {
+            /** @description The picked items, in order, none when nothing is eligible. */
+            items: components["schemas"]["PlaybackItemResponse"][];
+            /** @description The profile's Shuffle cycle numbers as they stand, which picks made ahead don't move. */
             cycle: components["schemas"]["RandomPickCycleResponse"];
         };
         RandomPickCycleResponse: {
@@ -4572,10 +4704,12 @@ export interface components {
         PlaybackSettingsChangedPayload: {
             settings: components["schemas"]["PlaybackSettingsSnapshot"];
         };
-        /** @description Published by each random pick and each reset of a shuffle cycle. It has no cycle numbers, since they depend on each page's own filter and options, so a page on the profile reads its own again with `POST /api/random/cycle`. */
+        /** @description Published by each random pick, each record of picks made ahead, and each reset of a shuffle cycle. It has no cycle numbers, since they depend on each page's own filter and options, so a page on the profile reads its own again with `POST /api/random/cycle`. */
         RandomCycleChangedPayload: {
             /** @description The profile whose shuffle cycle changed, the default profile's id for a request without one. */
             profileId: string;
+            /** @description The ids of the items the change counted, in order: a pick's item, or a record's items. Empty for a reset. */
+            itemIds: string[];
         };
         SourceStateChangedPayload: {
             sourceId: string;
@@ -7523,6 +7657,108 @@ export interface operations {
             };
         };
     };
+    postRandomAhead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RandomAheadRequest"];
+            };
+        };
+        responses: {
+            /** @description The picked items, none when nothing is eligible, and the cycle numbers as they stand */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RandomAheadResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server is running without a library, with a `code` as the LibraryUnavailable response describes; or, without a `code`, the library has no items or the server couldn't read it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postRandomRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RandomRecordRequest"];
+            };
+        };
+        responses: {
+            /** @description The cycle numbers after the picks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RandomPickCycleResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized when auth is required and request is not paired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server is running without a library, with a `code` as the LibraryUnavailable response describes; or, without a `code`, the library has no items or the server couldn't read it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     postRandomCycle: {
         parameters: {
             query?: never;
@@ -7532,7 +7768,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RandomRequest"];
+                "application/json": components["schemas"]["RandomCycleRequest"];
             };
         };
         responses: {

@@ -4,8 +4,9 @@ namespace ReelRoulette.Core.Randomization;
 
 /// <summary>
 /// Picks a random file for a profile. The filter decides the eligible files, Shuffle leaves out the files picked within
-/// its window, Spread by folder leaves out the files of recently used folders, the Favor options and tag spread weigh
-/// the rest, and one weighted roll picks.
+/// its window, the pick avoids the files in the device's queue, Spread by folder leaves out the files of recently used
+/// folders, the Favor options and tag spread weigh the rest, and one weighted roll picks. Picks made ahead of time count
+/// only once they join the queue (<see cref="SelectAhead"/>, <see cref="RecordPicks"/>).
 /// </summary>
 public static class RandomSelectionEngineCore
 {
@@ -17,32 +18,163 @@ public static class RandomSelectionEngineCore
     private static readonly TimeSpan NewFileAge = TimeSpan.FromDays(14);
 
     /// <summary>
-    /// Picks one of the eligible files, records the pick in the memory, and answers what that changed. Returns null,
-    /// leaving the memory unchanged, when there are no eligible files.
+    /// Picks one of the eligible files, avoiding the queued files (<see cref="ComputeOdds"/>), records the pick in the
+    /// memory, and answers what that changed. Returns null, leaving the memory unchanged, when there are no eligible files.
     /// </summary>
     public static RandomPickResult? SelectItem(
         RandomPickMemory memory,
         IReadOnlyList<RandomizationItem> eligibleItems,
         RandomPickOptions options,
+        IReadOnlyCollection<string> queuedIds,
         DateTime nowUtc,
         Random random)
     {
         ArgumentNullException.ThrowIfNull(memory);
         ArgumentNullException.ThrowIfNull(eligibleItems);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(queuedIds);
         ArgumentNullException.ThrowIfNull(random);
         if (eligibleItems.Count == 0)
         {
             return null;
         }
 
-        var odds = ComputeOdds(memory, eligibleItems, options, nowUtc);
+        var queued = new HashSet<string>(queuedIds, StringComparer.Ordinal);
+        return Pick(memory, eligibleItems, options, queued, DescribeSpreads(eligibleItems, options), nowUtc, random);
+    }
+
+    /// <summary>
+    /// Picks <paramref name="count"/> files ahead, in order, as <see cref="SelectItem"/> would one after another, without
+    /// changing the memory. The picks see the waiting picks, the device's picks ahead still in its queue, in order, as if
+    /// they had been picked, leaving out one no longer eligible. Each pick avoids the queued files and the picks before
+    /// it. The cycle numbers are the memory's own, which a look-ahead doesn't move. Nothing eligible answers no files. The
+    /// eligible files' folders and tags are worked out once for every pick.
+    /// </summary>
+    public static RandomAheadResult SelectAhead(
+        RandomPickMemory memory,
+        IReadOnlyList<RandomizationItem> eligibleItems,
+        RandomPickOptions options,
+        IReadOnlyCollection<string> queuedIds,
+        IReadOnlyList<string> waitingIds,
+        int count,
+        DateTime nowUtc,
+        Random random)
+    {
+        ArgumentNullException.ThrowIfNull(memory);
+        ArgumentNullException.ThrowIfNull(eligibleItems);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(queuedIds);
+        ArgumentNullException.ThrowIfNull(waitingIds);
+        ArgumentNullException.ThrowIfNull(random);
+        var cycle = GetCycle(memory, eligibleItems, options, nowUtc);
+        if (eligibleItems.Count == 0 || count <= 0)
+        {
+            return new RandomAheadResult([], cycle);
+        }
+
+        var ahead = memory.Copy();
+        var waiting = new HashSet<string>(waitingIds, StringComparer.Ordinal);
+        var waitingPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in eligibleItems)
+        {
+            if (waiting.Contains(item.Id))
+            {
+                waitingPaths[item.Id] = item.FullPath;
+            }
+        }
+
+        foreach (var id in waitingIds)
+        {
+            if (waitingPaths.TryGetValue(id, out var path))
+            {
+                ahead.Picks[id] = nowUtc;
+                ahead.AddRecentPick(id, GetFolderKey(path));
+            }
+        }
+
+        var avoided = new HashSet<string>(queuedIds, StringComparer.Ordinal);
+        var spreads = DescribeSpreads(eligibleItems, options);
+        var picked = new List<RandomizationItem>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var item = Pick(ahead, eligibleItems, options, avoided, spreads, nowUtc, random).Item;
+            picked.Add(item);
+            avoided.Add(item.Id);
+        }
+
+        return new RandomAheadResult(picked, cycle);
+    }
+
+    /// <summary>
+    /// Records the files that joined the device's queue, in order, each as <see cref="SelectItem"/> records its pick, and
+    /// answers what each changed and the cycle numbers after them. A file outside the eligible files is still recorded, as
+    /// a pick of a file the filter later leaves out stays, outside the cycle numbers (<see cref="CountPick"/>).
+    /// </summary>
+    public static RandomRecordResult RecordPicks(
+        RandomPickMemory memory,
+        IReadOnlyList<RandomizationItem> eligibleItems,
+        RandomPickOptions options,
+        IReadOnlyList<JoinedFile> joined,
+        DateTime nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(memory);
+        ArgumentNullException.ThrowIfNull(eligibleItems);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(joined);
+
+        var windowStart = WindowStart(options.RememberPlaysForDays, nowUtc);
+        var eligibleIds = new HashSet<string>(eligibleItems.Select(item => item.Id), StringComparer.Ordinal);
+        var picked = GetCycle(memory, eligibleItems, options, nowUtc).Picked;
+        var changes = new List<RandomPickChange>(joined.Count);
+        foreach (var file in joined)
+        {
+            (picked, var change) = CountPick(memory, eligibleItems, eligibleIds.Contains(file.Id), picked, file.Id, file.FullPath, windowStart, nowUtc);
+            changes.Add(change);
+        }
+
+        return new RandomRecordResult(changes, new RandomPickCycle(picked, eligibleItems.Count));
+    }
+
+    /// <summary>One roll over the odds, counted and recorded in the memory, from a non-empty eligible set.</summary>
+    private static RandomPickResult Pick(
+        RandomPickMemory memory,
+        IReadOnlyList<RandomizationItem> eligibleItems,
+        RandomPickOptions options,
+        IReadOnlySet<string> queuedIds,
+        EligibleSpreads spreads,
+        DateTime nowUtc,
+        Random random)
+    {
+        var odds = ComputeOdds(memory, eligibleItems, options, queuedIds, spreads, nowUtc);
         var item = eligibleItems[Roll(odds.Odds, random)];
+        var windowStart = WindowStart(options.RememberPlaysForDays, nowUtc);
+        var (picked, change) = CountPick(memory, eligibleItems, true, odds.Picked, item.Id, item.FullPath, windowStart, nowUtc);
+        return new RandomPickResult(item, new RandomPickCycle(picked, eligibleItems.Count), change);
+    }
+
+    /// <summary>
+    /// Counts a pick of the file <paramref name="id"/> in the cycle of the eligible files, <paramref name="picked"/> of
+    /// which are picked within the window, records it in the memory, and answers the picked count after it and what it
+    /// changed. An eligible file picked once every eligible file has been starts a new cycle, which first drops the
+    /// eligible files' picks, and counts; otherwise it counts unless it was picked within the window already. A file the
+    /// filter leaves out, which only a record brings, is recorded but neither counts nor starts a new cycle.
+    /// </summary>
+    private static (int Picked, RandomPickChange Change) CountPick(
+        RandomPickMemory memory,
+        IReadOnlyList<RandomizationItem> eligibleItems,
+        bool isEligible,
+        int picked,
+        string id,
+        string fullPath,
+        DateTime? windowStart,
+        DateTime nowUtc)
+    {
+        var startsNewCycle = isEligible && picked == eligibleItems.Count;
+        var counts = isEligible && (startsNewCycle || !IsPickedWithinWindow(memory, id, windowStart));
 
         // Only a new cycle drops picks. One past this request's window stays, for a device with a longer one.
         var dropped = new List<string>();
-        var picked = odds.Picked;
-        if (odds.StartsNewCycle)
+        if (startsNewCycle)
         {
             foreach (var eligible in eligibleItems)
             {
@@ -51,22 +183,12 @@ public static class RandomSelectionEngineCore
                     dropped.Add(eligible.Id);
                 }
             }
-
-            picked = 0;
         }
 
-        if (!IsPickedWithinWindow(memory, item.Id, WindowStart(options.RememberPlaysForDays, nowUtc)))
-        {
-            picked++;
-        }
-
-        memory.Picks[item.Id] = nowUtc;
-        var folderKey = GetFolderKey(item.FullPath);
-        memory.AddRecentPick(item.Id, folderKey);
-        return new RandomPickResult(
-            item,
-            new RandomPickCycle(picked, eligibleItems.Count),
-            new RandomPickChange(dropped, item.Id, nowUtc, folderKey));
+        memory.Picks[id] = nowUtc;
+        var folderKey = GetFolderKey(fullPath);
+        memory.AddRecentPick(id, folderKey);
+        return ((startsNewCycle ? 0 : picked) + (counts ? 1 : 0), new RandomPickChange(dropped, id, nowUtc, folderKey));
     }
 
     /// <summary>The cycle numbers for the eligible files, counting only picks within the window. Changes nothing.</summary>
@@ -93,11 +215,25 @@ public static class RandomSelectionEngineCore
         return new RandomPickCycle(picked, eligibleItems.Count);
     }
 
-    /// <summary>Each eligible file's odds for the next pick, without rolling or changing the picks memory.</summary>
+    /// <summary>
+    /// Each eligible file's odds for the next pick, without rolling or changing the picks memory. The pick avoids the
+    /// queued files whatever Shuffle says (<see cref="LeaveOutQueued"/>); the cycle numbers don't look at the queue.
+    /// </summary>
     internal static RandomPickOdds ComputeOdds(
         RandomPickMemory memory,
         IReadOnlyList<RandomizationItem> items,
         RandomPickOptions options,
+        IReadOnlySet<string> queuedIds,
+        DateTime nowUtc) =>
+        ComputeOdds(memory, items, options, queuedIds, DescribeSpreads(items, options), nowUtc);
+
+    /// <summary>The odds, from the eligible files' folders and tags worked out already (<see cref="DescribeSpreads"/>).</summary>
+    private static RandomPickOdds ComputeOdds(
+        RandomPickMemory memory,
+        IReadOnlyList<RandomizationItem> items,
+        RandomPickOptions options,
+        IReadOnlySet<string> queuedIds,
+        EligibleSpreads spreads,
         DateTime nowUtc)
     {
         var count = items.Count;
@@ -124,12 +260,17 @@ public static class RandomSelectionEngineCore
                 : !(options.Shuffle && inMemory[i]);
         }
 
-        if (options.SpreadByFolder)
+        if (queuedIds.Count > 0)
         {
-            LeaveOutRecentFolders(memory, items, candidates);
+            LeaveOutQueued(items, queuedIds, candidates);
         }
 
-        var tags = options.SpreadByTags == TagSpreadValue.Off ? null : BuildTags(items, options);
+        if (spreads.Folders is { } folders)
+        {
+            LeaveOutRecentFolders(memory, folders, candidates);
+        }
+
+        var tags = spreads.Tags;
         var tagWeights = tags == null ? null : TagPenaltyWeights(memory, items, tags);
         var weights = new double[count];
         var totalWeight = 0.0;
@@ -239,25 +380,42 @@ public static class RandomSelectionEngineCore
     }
 
     /// <summary>
+    /// Leaves out the queued files. When that leaves nothing to pick, the candidates are the eligible files not queued,
+    /// setting Shuffle's leave-out aside, and when every eligible file is queued, nothing is left out, so a file repeats.
+    /// </summary>
+    private static void LeaveOutQueued(IReadOnlyList<RandomizationItem> items, IReadOnlySet<string> queuedIds, bool[] candidates)
+    {
+        var queued = new bool[items.Count];
+        var anyCandidateLeft = false;
+        var anyNotQueued = false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            queued[i] = queuedIds.Contains(items[i].Id);
+            if (!queued[i])
+            {
+                anyNotQueued = true;
+                anyCandidateLeft |= candidates[i];
+            }
+        }
+
+        if (!anyNotQueued)
+        {
+            return;
+        }
+
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            candidates[i] = !queued[i] && (candidates[i] || !anyCandidateLeft);
+        }
+    }
+
+    /// <summary>
     /// Leaves out the files whose folder is among the folders of the last picks: 16 of them, or half the eligible set's
     /// folder count when that is smaller. When that would leave nothing to pick, nothing is left out.
     /// </summary>
-    private static void LeaveOutRecentFolders(RandomPickMemory memory, IReadOnlyList<RandomizationItem> items, bool[] candidates)
+    private static void LeaveOutRecentFolders(RandomPickMemory memory, FolderIndex folders, bool[] candidates)
     {
-        var folderIndex = new int[items.Count];
-        var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < items.Count; i++)
-        {
-            var key = GetFolderKey(items[i].FullPath);
-            if (!indexByKey.TryGetValue(key, out var folder))
-            {
-                folder = indexByKey.Count;
-                indexByKey[key] = folder;
-            }
-
-            folderIndex[i] = folder;
-        }
-
+        var (folderIndex, indexByKey) = folders;
         var lookBack = Math.Min(RecentPickLimit, indexByKey.Count / 2);
         if (lookBack == 0)
         {
@@ -292,6 +450,30 @@ public static class RandomSelectionEngineCore
                 candidates[i] = false;
             }
         }
+    }
+
+    /// <summary>What the odds read from the eligible files that a pick doesn't change, for the options that read them.</summary>
+    private static EligibleSpreads DescribeSpreads(IReadOnlyList<RandomizationItem> items, RandomPickOptions options) =>
+        new(options.SpreadByFolder ? IndexFolders(items) : null, options.SpreadByTags == TagSpreadValue.Off ? null : BuildTags(items, options));
+
+    /// <summary>Each file's folder, as <see cref="GetFolderKey"/> gives it, numbered in the order they first appear.</summary>
+    private static FolderIndex IndexFolders(IReadOnlyList<RandomizationItem> items)
+    {
+        var folderIndex = new int[items.Count];
+        var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var key = GetFolderKey(items[i].FullPath);
+            if (!indexByKey.TryGetValue(key, out var folder))
+            {
+                folder = indexByKey.Count;
+                indexByKey[key] = folder;
+            }
+
+            folderIndex[i] = folder;
+        }
+
+        return new FolderIndex(folderIndex, indexByKey);
     }
 
     /// <summary>
@@ -492,6 +674,15 @@ public static class RandomSelectionEngineCore
 
 /// <summary>Each eligible file's odds for the next pick, by index, whether it starts a new cycle, and the files picked before it.</summary>
 internal sealed record RandomPickOdds(double[] Odds, bool StartsNewCycle, int Picked);
+
+/// <summary>Each eligible file's folder, as an index into the set's folders, and each folder's index by its key.</summary>
+internal sealed record FolderIndex(int[] FileFolders, Dictionary<string, int> ByKey);
+
+/// <summary>
+/// What the odds read from the eligible files that a pick doesn't change: their folders under Spread by folder and their
+/// counted tags under Spread by tags, each null while its option is off.
+/// </summary>
+internal sealed record EligibleSpreads(FolderIndex? Folders, TagSpreadData? Tags);
 
 /// <summary>
 /// Each eligible file's counted tags, as indexes into the set's tags, where index 0 is "no tags", and each tag's file

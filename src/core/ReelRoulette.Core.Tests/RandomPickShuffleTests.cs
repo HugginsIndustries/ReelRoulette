@@ -34,7 +34,7 @@ public sealed class RandomPickShuffleTests
         var memory = new RandomPickMemory();
         PickIds(memory, items, ShuffleOnly, "a", "b", "c");
 
-        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, ShuffleOnly, Now);
+        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, ShuffleOnly, NoQueue, Now);
         Assert.True(odds.StartsNewCycle);
         AssertOdds(Odds(memory, items, ShuffleOnly), ("a", 0.5), ("b", 0.5), ("c", 0));
 
@@ -63,7 +63,7 @@ public sealed class RandomPickShuffleTests
 
         for (var i = 0; i < 3; i++)
         {
-            var picked = RandomSelectionEngineCore.SelectItem(memory, items, ShuffleOnly, Now.AddMinutes(i), new ScriptedRandom(0.5));
+            var picked = RandomSelectionEngineCore.SelectItem(memory, items, ShuffleOnly, [], Now.AddMinutes(i), new ScriptedRandom(0.5));
             Assert.Equal("a", picked!.Item.Id);
             Assert.Equal(new RandomPickCycle(1, 1), picked.Cycle);
         }
@@ -135,7 +135,7 @@ public sealed class RandomPickShuffleTests
 
         PickId(memory, items, AllOff, "b");
 
-        Assert.True(RandomSelectionEngineCore.ComputeOdds(memory, items, AllOff, Now).StartsNewCycle);
+        Assert.True(RandomSelectionEngineCore.ComputeOdds(memory, items, AllOff, NoQueue, Now).StartsNewCycle);
         AssertOdds(Odds(memory, items, AllOff), ("a", 0.5), ("b", 0.5));
     }
 

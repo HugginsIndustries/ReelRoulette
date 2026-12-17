@@ -121,8 +121,13 @@ function answerRandom(server: FakeServer, ...items: unknown[]): void {
   server.on("POST", "/api/random", () => randomAnswer(items[Math.min(next++, items.length - 1)]));
 }
 
+/**
+ * A server answering random picks as `answerRandom` does, for a page whose profile turns Pick ahead off, so the player's
+ * own pick at the queue's end is what plays next.
+ */
 function serverPicking(...items: unknown[]): FakeServer {
   const server = new FakeServer();
+  keepSetting("playback.pickAhead", 0);
   answerRandom(server, ...items);
   server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
   server.on("GET", "/api/sources", () => json([]));

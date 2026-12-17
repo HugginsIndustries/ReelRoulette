@@ -17,6 +17,9 @@ internal static class RandomPickTest
 
     public static readonly RandomPickOptions FolderSpreadOnly = new() { Shuffle = false, SpreadByFolder = true };
 
+    /// <summary>An empty queue.</summary>
+    public static readonly IReadOnlySet<string> NoQueue = new HashSet<string>(StringComparer.Ordinal);
+
     public static RandomizationItem Item(
         string id,
         string path,
@@ -39,14 +42,15 @@ internal static class RandomPickTest
 
     public static RandomizationTag Tag(string key, string categoryId = "general") => new(key, categoryId);
 
-    /// <summary>Each file's odds for the next pick, by id.</summary>
+    /// <summary>Each file's odds for the next pick, with the queued ids, or none, by id.</summary>
     public static Dictionary<string, double> Odds(
         RandomPickMemory memory,
         IReadOnlyList<RandomizationItem> items,
         RandomPickOptions options,
-        DateTime? now = null)
+        DateTime? now = null,
+        IReadOnlySet<string>? queued = null)
     {
-        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, options, now ?? Now).Odds;
+        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, options, queued ?? NoQueue, now ?? Now).Odds;
         return items.Select((item, i) => (item.Id, odds[i])).ToDictionary(pair => pair.Id, pair => pair.Item2, StringComparer.Ordinal);
     }
 
@@ -58,11 +62,11 @@ internal static class RandomPickTest
         string id,
         DateTime? now = null)
     {
-        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, options, now ?? Now).Odds;
+        var odds = RandomSelectionEngineCore.ComputeOdds(memory, items, options, NoQueue, now ?? Now).Odds;
         var index = items.Select(item => item.Id).ToList().IndexOf(id);
         Assert.True(odds[index] > 0, $"Expected {id} to have odds.");
         var roll = (odds.Take(index).Sum() + (odds[index] / 2)) / odds.Sum();
-        var result = RandomSelectionEngineCore.SelectItem(memory, items, options, now ?? Now, new ScriptedRandom(roll));
+        var result = RandomSelectionEngineCore.SelectItem(memory, items, options, [], now ?? Now, new ScriptedRandom(roll));
         Assert.Equal(id, result!.Item.Id);
         return result;
     }

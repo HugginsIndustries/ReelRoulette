@@ -80,10 +80,10 @@ async function press(key: string): Promise<void> {
 }
 
 /**
- * Mounts the page with a queue holding as many files as it can, playing the one at `playing`, the last unless given, with
- * Drop oldest files automatically on with `dropOldest`.
+ * Mounts the page with a queue holding as many files as it can, the last `picks` of them picks, playing the one at
+ * `playing`, the last unless given, with Drop oldest files automatically on with `dropOldest`.
  */
-async function mountFull({ playing = STARTING_QUEUE_LIMIT - 1, dropOldest = false, setup = (_server: FakeServer) => {} } = {}) {
+async function mountFull({ playing = STARTING_QUEUE_LIMIT - 1, picks = 0, dropOldest = false, setup = (_server: FakeServer) => {} } = {}) {
   if (dropOldest) {
     keepSetting("playback.dropOldest", true);
   }
@@ -95,7 +95,8 @@ async function mountFull({ playing = STARTING_QUEUE_LIMIT - 1, dropOldest = fals
   const services = await mountWithServices(server);
   services.store.restoreQueue(
     items.map((entry) => ({ item: entry, thumbnailVersion: null })),
-    -1
+    -1,
+    picks
   );
   services.player.playEntry(services.store.queue.peek()[playing]!.key);
   await waitFor(() => expect(video().src).toBe(mediaUrl(playing + 1)));
@@ -157,6 +158,21 @@ describe("a full queue", () => {
       await waitFor(() => expect(server.logLines()).toContain(`queue=full count=1 room=0`));
     });
   }
+
+  it("leaves picks out of its room, so Random stays enabled while picks fill it, and its pick takes the last pick's place", async () => {
+    const { services, server } = await mountFull({ playing: STARTING_QUEUE_LIMIT - 3, picks: 2 });
+    expect(shown(playerButton("random-btn"))).toEqual([false, "Random"]);
+
+    await click(playerButton("random-btn"));
+    await waitFor(() => expect(services.store.current.peek()?.itemId).toBe(PICKED.itemId));
+    expect([randomPicks(server), queued(services).length, queued(services).slice(-3), services.store.queuePicks.peek()]).toEqual([
+      1,
+      STARTING_QUEUE_LIMIT,
+      [`item-${STARTING_QUEUE_LIMIT - 2}`, PICKED.itemId, `item-${STARTING_QUEUE_LIMIT - 1}`],
+      1
+    ]);
+    expect(findDialog(QUEUE_FULL)).toBeNull();
+  });
 
   it("opens the Queue is full dialog in place of a pick when a missing file at its end is skipped", async () => {
     const { services, server } = await mountFull({

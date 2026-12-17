@@ -22,13 +22,24 @@ import type { ServerConnection } from "../state/serverConnection";
  *   item due, and items that come due while it runs, by joining, a poster changing, or a resync, wait for the next.
  * - A read that fails writes a `last.log` line, and the items still without pictures are asked for again when the queue
  *   next changes.
- * Returns the function that stops it.
+ * - A pick ahead asks for its item's pictures before it joins, as `picturesFor` says, so its tile takes its shape as it
+ *   shows.
  */
+export interface QueuedItems {
+  /**
+   * The pictures of the item `itemId`, for an entry about to join: those an entry of the item in the queue holds, or the
+   * answer kept for it, or else what a read of it gives, which is kept. Null when the read left it out, and undefined
+   * when the read failed, which writes a `last.log` line, so the entry joins without them and is read again as it joins.
+   */
+  picturesFor(itemId: string): Promise<EntryPictures | null | undefined>;
+  stop(): void;
+}
+
 export function followQueuedItems(options: {
   store: Pick<AppStore, "queue" | "takePictures" | "takeItemStates">;
   api: Pick<AppApi, "postJson" | "relayLog">;
   connection: Pick<ServerConnection, "on">;
-}): () => void {
+}): QueuedItems {
   const { store, api, connection } = options;
   /** Each item's answer: its pictures, or null when the read left it out. */
   const answers = new Map<string, EntryPictures | null>();
@@ -152,8 +163,47 @@ export function followQueuedItems(options: {
       read();
     }
   });
-  return () => {
-    stopped = true;
-    dispose();
+  return {
+    async picturesFor(itemId) {
+      const held = store.queue.peek().find((entry) => entry.item.itemId === itemId && entry.hasThumbnail !== undefined && !stale.has(itemId));
+      if (held) {
+        return picturesHeld(held);
+      }
+      const kept = answers.get(itemId);
+      if (kept !== undefined) {
+        return kept;
+      }
+      let items;
+      try {
+        items = await readLibraryItems(api, [itemId]);
+      } catch (error) {
+        void api.relayLog("warn", failureLine("queue=items-failed", error));
+        return undefined;
+      }
+      const item = items.find((candidate) => candidate.id === itemId);
+      const pictures = item ? picturesOf(item) : null;
+      if (!stopped) {
+        answers.set(itemId, pictures);
+        if (item) {
+          takeStates([[itemId, { isFavorite: item.isFavorite, isBlacklisted: item.isBlacklisted, resumePosition: item.resumePosition }]]);
+        }
+      }
+      return pictures;
+    },
+
+    stop() {
+      stopped = true;
+      dispose();
+    }
+  };
+}
+
+/** What an entry holds of its item's pictures. */
+function picturesHeld(entry: QueueEntry): EntryPictures {
+  return {
+    thumbnailVersion: entry.thumbnailVersion,
+    ...(entry.hasThumbnail === undefined ? {} : { hasThumbnail: entry.hasThumbnail }),
+    ...(entry.thumbnailSize ? { thumbnailSize: entry.thumbnailSize } : {}),
+    ...(entry.poster === undefined ? {} : { poster: entry.poster })
   };
 }

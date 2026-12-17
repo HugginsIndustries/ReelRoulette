@@ -70,6 +70,7 @@ These need a person or real devices.
 - [ ] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two tiles of the queue's grid, while a quick swipe still scrolls the Library.
 - [ ] On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
 - [ ] On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
+- [ ] With Autoplay on, picks fill the queue's end, before and while a file plays, on the desktop, the phone, and the iPad.
 
 ## Release Flow
 

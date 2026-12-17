@@ -12,6 +12,7 @@ import type { HideControlsMode } from "../playback/playerControls";
 import { queueHoldsText } from "../queue/queueFull";
 import {
   advanceAfterProblem,
+  pickAheadProblem,
   boostLimitProblem,
   dragHoldProblem,
   hideAfterProblem,
@@ -254,9 +255,10 @@ export function dropOldestHint(limit: number): string {
 }
 
 /**
- * Autoplay mode, Advance after, and Repeat one stops autoplay, which the store keeps and the player follows at once, the seek
- * step, which J and L seek by, Play behavior, which the store keeps for the player's Random button and R and for files
- * played from the library, and Drop oldest files automatically, which the store follows as files join a full queue.
+ * Autoplay mode, Advance after, and Repeat one stops autoplay, which the store keeps and the player follows at once, Pick
+ * ahead, which picking ahead follows at once, the seek step, which J and L seek by, Play behavior, which the store keeps
+ * for the player's Random button and R and for files played from the library, and Drop oldest files automatically, which
+ * the store follows as files join a full queue.
  */
 function PlaybackSettings() {
   const { store, settings } = useApp();
@@ -278,6 +280,7 @@ function PlaybackSettings() {
         checked={store.repeatOneStopsAutoplay.value}
         onChange={store.setRepeatOneStopsAutoplay}
       />
+      <PickAhead />
       <Choices
         id="settings-seek-step"
         label="Seek step"
@@ -557,6 +560,32 @@ function AdvanceAfter() {
         <span>seconds</span>
       </div>
       <p class="setting-hint">A photo's play counts once it has shown this long, with autoplay on or off.</p>
+    </div>
+  );
+}
+
+/**
+ * How many files random picks fill the queue to after the playing one while Autoplay is on, as Pick ahead counts from
+ * the playing file says. A value that is not a whole number from 0 to 50 is flagged and not taken, and the one in use
+ * stays; a valid one is taken as a setting's field takes it.
+ */
+function PickAhead() {
+  const { store } = useApp();
+  return (
+    <div class="setting">
+      <label class="setting-label" for="settings-pick-ahead">Pick ahead</label>
+      <div class="filter-row">
+        <SettingField
+          id="settings-pick-ahead"
+          named="Pick ahead"
+          inputMode="numeric"
+          inUse={() => String(store.pickAhead.peek())}
+          problemOf={pickAheadProblem}
+          take={(text) => store.setPickAhead(Number(text.trim()))}
+        />
+        <span>files</span>
+      </div>
+      <p class="setting-hint">With autoplay on, random picks fill the queue to this many files after the playing one, so you can remove them before they play. 0 turns it off.</p>
     </div>
   );
 }

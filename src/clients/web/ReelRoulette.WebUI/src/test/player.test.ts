@@ -2949,7 +2949,7 @@ function queuedItem(item: PlayingItem): QueuedItem {
 
 /** Makes `items` the queue, with the entry at `index` playing, a copy of its item, without playing it. */
 function seedQueue(page: ReturnType<typeof setup>, items: PlayingItem[], index: number): void {
-  page.store.restoreQueue(items.map(queuedItem), index);
+  page.store.restoreQueue(items.map(queuedItem), index, 0);
   page.store.playEntry(page.store.queue.peek()[index]!.key);
   page.store.takePlaying({ ...items[index]! });
 }
@@ -3961,7 +3961,7 @@ describe("the queue", () => {
     const page = setup();
     page.store.setRepeat("all");
     page.answerRandom(VIDEO);
-    page.store.restoreQueue([queuedItem(MKV)], -1);
+    page.store.restoreQueue([queuedItem(MKV)], -1, 0);
     answerMissing(page, MKV);
     page.player.next();
     await untilLoaded(page, 1);
@@ -3971,7 +3971,7 @@ describe("the queue", () => {
 
     const back = setup();
     back.store.setRepeat("all");
-    back.store.restoreQueue([queuedItem(MKV)], 0);
+    back.store.restoreQueue([queuedItem(MKV)], 0, 0);
     answerMissing(back, MKV);
     back.player.previous();
     await untilLoaded(back, 1);
@@ -4061,7 +4061,7 @@ describe("the queue", () => {
 
   it("keeps the queue when a reload's reopen fails, so Play goes on from the entry that played", async () => {
     const page = setup();
-    page.store.restoreQueue([queuedItem(VIDEO), queuedItem(SECOND_VIDEO)], 0);
+    page.store.restoreQueue([queuedItem(VIDEO), queuedItem(SECOND_VIDEO)], 0, 0);
     page.sessions.set("item-video", () => json({ error: "Item not found", code: "play_item_not_found" }, 404));
 
     await page.player.reopen({ itemId: "item-video", position: 30, playing: true, autoPaused: false, counted: true }, () => false);
@@ -4075,7 +4075,7 @@ describe("the queue", () => {
 
   it("reopens a reload's playing entry in its place in the queue", async () => {
     const page = setup();
-    page.store.restoreQueue([queuedItem(VIDEO), queuedItem(SECOND_VIDEO), queuedItem(MKV)], 1);
+    page.store.restoreQueue([queuedItem(VIDEO), queuedItem(SECOND_VIDEO), queuedItem(MKV)], 1, 0);
 
     await page.player.reopen({ itemId: "item-other", position: 10, playing: true, autoPaused: false, counted: true }, () => false);
 
@@ -6136,5 +6136,63 @@ describe("resuming a copied stream the browser plays itself", () => {
       expect(video.currentTime).toBe(1800);
       video.currentTime = 0;
     }
+  });
+});
+
+describe("picks waiting at the queue's end", () => {
+  /** The queue's item ids, the picks marked with a star. */
+  const shape = (page: ReturnType<typeof setup>) => {
+    const entries = page.store.queue.value;
+    const start = entries.length - page.store.queuePicks.value;
+    return entries.map((entry, at) => (at >= start ? `${entry.item.itemId}*` : entry.item.itemId));
+  };
+
+  it("are stepped into by Next and autoplay at the last ordinary entry, with no random pick, each becoming ordinary as it plays", async () => {
+    const page = setup();
+    page.player.toggleAutoplay();
+    page.playVideo(VIDEO, 30);
+    page.store.addPicks([queuedItem(SECOND_VIDEO), queuedItem(PHOTO)]);
+
+    page.player.next();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    expect(shape(page)).toEqual(["item-video", "item-other", "item-photo*"]);
+    page.elements.video.duration = 30;
+    page.player.videoMetadataLoaded();
+    page.player.videoPlaying();
+    page.player.videoEnded();
+    await vi.waitFor(() => expect(page.elements.photo.src).toContain("item-photo"));
+
+    expect(shape(page)).toEqual(["item-video", "item-other", "item-photo"]);
+    expect(page.requests("/api/random")).toHaveLength(0);
+  });
+
+  it("skips on from a pick whose file fails to the next pick, with no random pick", async () => {
+    const page = setup();
+    page.player.toggleAutoplay();
+    answerMissing(page, MKV);
+    page.playVideo(VIDEO, 30);
+    page.store.addPicks([queuedItem(MKV), queuedItem(SECOND_VIDEO)]);
+    page.player.videoEnded();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-mkv"));
+    page.player.videoFailed();
+
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+    expect(page.notified).toEqual([{ kind: "skips", text: "Skipped a missing file.", detail: "Holiday.MKV", key: "skip" }]);
+    expect(shape(page)).toEqual(["item-video", "item-mkv", "item-other"]);
+    expect(page.requests("/api/random")).toHaveLength(0);
+  });
+
+  it("stay as Remove from queue takes the playing entry out, and Play then plays the entry that followed it, a pick becoming ordinary", async () => {
+    const page = setup();
+    page.playVideo(VIDEO, 30);
+    page.store.addPicks([queuedItem(SECOND_VIDEO), queuedItem(PHOTO)]);
+
+    page.player.removeFromQueue([page.store.queue.value[0]!.key]);
+    expect([shape(page), page.store.current.value]).toEqual([["item-other*", "item-photo*"], null]);
+    page.player.playOrPause();
+    await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
+
+    expect(shape(page)).toEqual(["item-other", "item-photo*"]);
+    expect(page.requests("/api/random")).toHaveLength(0);
   });
 });

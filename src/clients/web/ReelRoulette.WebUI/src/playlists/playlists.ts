@@ -221,7 +221,8 @@ export interface PlaylistsOptions {
     | "newProfiles"
     | "noLibrary"
     | "queue"
-    | "queueIndex"
+    | "ordinaryEntries"
+    | "ordinaryUnplayed"
     | "queueLimit"
     | "queueRoom"
     | "loadedPlaylistId"
@@ -262,7 +263,11 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
 
   const shownIn = (id: string) => showsPlaylist(store.profileHidden.value, id);
   const shown = computed(() => list.value.filter((playlist) => shownIn(playlist.id)));
-  const queueIds = computed(() => store.queue.value.map((entry) => entry.item.itemId));
+  /**
+   * The ordinary entries' items, which a playlist holds, picks left out, as Picks give way to the user's files says, so a
+   * queue holding only picks has nothing to save, as an empty one hasn't.
+   */
+  const queueIds = computed(() => store.ordinaryEntries.value.map((entry) => entry.item.itemId));
   /**
    * Whether the queue is the playlist's entries the profile shows, as far as the queue's limit lets it hold them, so a
    * playlist played up to the limit counts as unchanged, and the rest stays saved until it's saved over.
@@ -436,11 +441,6 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     }
   });
 
-  /** The entries after the playing one, or with nothing playing, after the one last played, which haven't played. */
-  function unplayed(): number {
-    return store.queue.peek().length - store.queueIndex.peek() - 1;
-  }
-
   /** Whether the queue is the loaded playlist, unchanged, so replacing it throws nothing away that isn't saved. */
   function queueSaved(): boolean {
     const playlist = loaded.peek();
@@ -491,7 +491,7 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     if (!playlist || playAction(id).disabled) {
       return;
     }
-    const count = unplayed();
+    const count = store.ordinaryUnplayed.peek();
     if (count > 0 && !queueSaved() && !(await dialogs.confirm({ message: replaceQueueQuestion(count), confirmLabel: how, danger: true }))) {
       return;
     }

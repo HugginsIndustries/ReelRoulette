@@ -1,3 +1,4 @@
+import { signal, type ReadonlySignal } from "@preact/signals";
 import { ADMIN_PAGES, type Admin, type AdminPage } from "../admin/admin";
 import { readLibraryItems } from "../library/libraryItemRead";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
@@ -27,12 +28,13 @@ export interface KeptPlace {
 const NOTHING_KEPT: KeptPlace = { playing: null, admin: null };
 
 /**
- * The queue a reload picks up: its entries' item ids, in order, the index of the entry that played, and the playlist it
- * was loaded from or saved as, or null for none.
+ * The queue a reload picks up: its entries' item ids, in order, the index of the entry that played, how many of its last
+ * entries are picks, and the playlist it was loaded from or saved as, or null for none.
  */
 export interface KeptQueue {
   itemIds: string[];
   index: number;
+  picks: number;
   playlistId: string | null;
 }
 
@@ -46,28 +48,36 @@ function isKeptQueue(value: unknown): value is KeptQueue {
     Number.isInteger(value.index) &&
     value.index >= -1 &&
     value.index < value.itemIds.length &&
+    typeof value.picks === "number" &&
+    Number.isInteger(value.picks) &&
+    value.picks >= 0 &&
+    value.picks < value.itemIds.length - value.index &&
     (value.playlistId === null || (typeof value.playlistId === "string" && value.playlistId !== ""))
   );
 }
 
 /**
- * The kept queue's entries as the library still has them, each id's item at each of its places, and the index of the
- * entry that played, or, once its item has gone, of the entry before it, so the entry that followed it plays next.
+ * The kept queue's entries as the library still has them, each id's item at each of its places, the index of the entry
+ * that played, or, once its item has gone, of the entry before it, so the entry that followed it plays next, and how
+ * many of the picks are still there.
  */
-export function restoredQueue(kept: KeptQueue, items: readonly LibraryProjectionItem[]): { items: QueuedItem[]; index: number } {
+export function restoredQueue(kept: KeptQueue, items: readonly LibraryProjectionItem[]): { items: QueuedItem[]; index: number; picks: number } {
   const byId = new Map(items.map((item) => [item.id, item]));
   const restored: QueuedItem[] = [];
+  const pickStart = kept.itemIds.length - kept.picks;
   let index = -1;
+  let picks = 0;
   kept.itemIds.forEach((itemId, at) => {
     const item = byId.get(itemId);
     if (item) {
       restored.push(queuedFromLibrary(item));
+      picks += at >= pickStart ? 1 : 0;
     }
     if (at === kept.index) {
       index = restored.length - 1;
     }
   });
-  return { items: restored, index };
+  return { items: restored, index, picks };
 }
 
 /**
@@ -82,6 +92,11 @@ export function restoredQueue(kept: KeptQueue, items: readonly LibraryProjection
 export interface ReloadPlace {
   /** Picks up the kept place and keeps the page's place as it goes, from the page's start. */
   start(): void;
+  /**
+   * A kept queue waits to be restored, from the page's start until it has been restored or come to nothing, so picking
+   * ahead adds nothing to the queue first, which would keep the restore from applying.
+   */
+  readonly restoringQueue: ReadonlySignal<boolean>;
   stop(): void;
   /**
    * Keeps the page's place now, as the page does as it goes, for a reload the page makes itself, and settles the playing
@@ -92,7 +107,7 @@ export interface ReloadPlace {
 
 export interface ReloadPlaceOptions {
   player: Pick<Player, "place" | "reopen" | "settlePlace">;
-  store: Pick<AppStore, "queue" | "queueIndex" | "restoreQueue" | "loadedPlaylistId">;
+  store: Pick<AppStore, "queue" | "queueIndex" | "queuePicks" | "restoreQueue" | "loadedPlaylistId">;
   api: Pick<AppApi, "postJson" | "relayLog">;
   /** Auto-Pause wants playback paused now, which a reopened item Auto-Pause held waits for. */
   autoPauseWants: () => boolean;
@@ -128,6 +143,7 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
   let pending: PlayingPlace | null = null;
   /** The kept queue this page started with, until it has been restored or come to nothing. */
   let pendingQueue: KeptQueue | null = null;
+  const restoringQueue = signal(false);
   let started = false;
   /** The kept queue and item have been asked to come back, which happens once, the first time the server is ready. */
   let reopenAsked = false;
@@ -155,7 +171,12 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
     if (entries.length === 0) {
       return pendingQueue;
     }
-    return { itemIds: entries.map((entry) => entry.item.itemId), index: store.queueIndex.peek(), playlistId: store.loadedPlaylistId.peek() };
+    return {
+      itemIds: entries.map((entry) => entry.item.itemId),
+      index: store.queueIndex.peek(),
+      picks: store.queuePicks.peek(),
+      playlistId: store.loadedPlaylistId.peek()
+    };
   }
 
   function keep(): void {
@@ -188,7 +209,7 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
     }
     const restored = restoredQueue(kept, items);
     // The playlist comes back only with its queue, so a play the user started meanwhile keeps the heading on none.
-    if (store.restoreQueue(restored.items, restored.index)) {
+    if (store.restoreQueue(restored.items, restored.index, restored.picks)) {
       store.loadedPlaylistId.value = kept.playlistId;
     }
   }
@@ -205,6 +226,7 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
         await restore(queue);
       } finally {
         pendingQueue = null;
+        restoringQueue.value = false;
       }
     }
     if (place) {
@@ -231,10 +253,13 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
   });
 
   return {
+    restoringQueue,
+
     start() {
       const kept = take();
       pending = kept.playing;
       pendingQueue = takeQueue();
+      restoringQueue.value = pendingQueue !== null;
       started = true;
       pageWindow?.addEventListener("pagehide", keep);
       pageWindow?.document.addEventListener("visibilitychange", keepAsHidden);

@@ -62,19 +62,69 @@ export function withPictures(entry: QueueEntry, pictures: EntryPictures): QueueE
 export interface QueueState {
   readonly entries: readonly QueueEntry[];
   readonly index: number;
+  /**
+   * How many of the last entries are picks: random picks made ahead of time while Autoplay is on, as Picks fill the queue
+   * ahead says, the tail after everything the user queued. Picks never reach the index, as `withPickRule` keeps them, so
+   * a pick that plays, and every pick before it, is an ordinary entry.
+   */
+  readonly picks: number;
 }
 
-export const EMPTY_QUEUE: QueueState = { entries: [], index: -1 };
+export const EMPTY_QUEUE: QueueState = { entries: [], index: -1, picks: 0 };
+
+/**
+ * The queue with no more picks than follow the index, so picks never reach it: a pick that plays, by a step or a tap,
+ * becomes an ordinary entry, and so does every pick before it, as Picks are edited like queue entries says.
+ */
+export function withPickRule(queue: QueueState): QueueState {
+  const picks = Math.max(0, Math.min(queue.picks, queue.entries.length - queue.index - 1));
+  return picks === queue.picks ? queue : { ...queue, picks };
+}
+
+/** Where the picks start: the index of the first pick, or the queue's length with none. */
+export function pickStart(queue: QueueState): number {
+  return queue.entries.length - queue.picks;
+}
+
+/**
+ * The picks of `before` that are ordinary entries of `after`, in its order, as A pick counts when it joins the queue says
+ * they join it: by a step or a tap reaching them, with the picks before a tapped one, or by Play next, Add to queue, or a
+ * drag moving them. Entries are told apart by key, so a pick removed, trimmed, or replaced with the queue joins nothing.
+ */
+export function picksJoining(before: QueueState, after: QueueState): QueueEntry[] {
+  if (before.picks === 0) {
+    return [];
+  }
+  const picks = new Set(before.entries.slice(pickStart(before)).map((entry) => entry.key));
+  return after.entries.slice(0, pickStart(after)).filter((entry) => picks.has(entry.key));
+}
+
+/** `entries` joining the queue's end as picks, after the picks already there. */
+export function appendPicks(queue: QueueState, entries: readonly QueueEntry[]): QueueState {
+  return entries.length === 0 ? queue : { ...queue, entries: [...queue.entries, ...entries], picks: queue.picks + entries.length };
+}
+
+/** The queue with only its first `keep` picks, those after them dropped from the tail's end. */
+export function trimPicks(queue: QueueState, keep: number): QueueState {
+  const kept = Math.max(0, Math.min(keep, queue.picks));
+  return kept === queue.picks ? queue : { ...queue, entries: queue.entries.slice(0, queue.entries.length - queue.picks + kept), picks: kept };
+}
 
 /** The most entries the queue holds until the server's Max queue size is read: the server's own default. */
 export const STARTING_QUEUE_LIMIT = 999;
 
 /**
- * How many more entries the queue takes within `limit`, the most it holds: what the limit leaves, and with `dropOldest`,
- * the played entries before the index too, since they make room as entries join a full queue. A queue past a limit
- * lowered under it has none, until enough leave.
+ * How many more of the user's entries the queue takes within `limit`, the most it holds: what the limit leaves beside
+ * its ordinary entries, since the user's additions drop picks first, as Picks give way to the user's files says, and with
+ * `dropOldest`, the played entries before the index too, since they make room as entries join a full queue. A queue past
+ * a limit lowered under it has none, until enough leave.
  */
 export function queueRoom(queue: QueueState, dropOldest: boolean, limit: number): number {
+  return pickRoom(queue, dropOldest, limit) + queue.picks;
+}
+
+/** How many more picks the queue takes within `limit`: as `queueRoom` says, but with its picks counted toward it. */
+export function pickRoom(queue: QueueState, dropOldest: boolean, limit: number): number {
   return limit - queue.entries.length + (dropOldest ? Math.max(0, queue.index) : 0);
 }
 
@@ -84,7 +134,7 @@ export function queueRoom(queue: QueueState, dropOldest: boolean, limit: number)
  */
 export function withRoom(queue: QueueState, count: number, limit: number): QueueState {
   const drop = Math.min(queue.entries.length + count - limit, Math.max(0, queue.index));
-  return drop > 0 ? { entries: queue.entries.slice(drop), index: queue.index - drop } : queue;
+  return drop > 0 ? { entries: queue.entries.slice(drop), index: queue.index - drop, picks: queue.picks } : queue;
 }
 
 /** An item the Library read, as the queue holds it. */
@@ -129,20 +179,36 @@ export type QueuePlace = "next" | "end" | { readonly before: number };
 
 /**
  * The index entries joining at `place` go in at: next, right after the index, so at the front of a queue that hasn't
- * started; after the last entry; or at the entry `before` names, or at the front once it has left, as the oldest entries
- * leave first, so a place kept while the queue changes still lands where it was.
+ * started; at the end, after the last entry the user queued but before the picks, as Picks give way to the user's files
+ * says; or at the entry `before` names, or at the front once it has left, as the oldest entries leave first, so a place
+ * kept while the queue changes still lands where it was, and before the picks for a pick.
  */
 export function placeIndex(queue: QueueState, place: QueuePlace): number {
   if (place === "next") return queue.index + 1;
-  if (place === "end") return queue.entries.length;
-  return Math.max(0, entryIndex(queue, place.before));
+  if (place === "end") return pickStart(queue);
+  return Math.min(pickStart(queue), Math.max(0, entryIndex(queue, place.before)));
 }
 
-/** `entries` put in at `at`, the index moving with the entry it marks when they go in before it. */
+/**
+ * `place`, but the end for a place before a pick: the tail's start, which the end names however the picks change, so it
+ * holds once that pick is taken out, as a file the user adds takes out its own pick.
+ */
+export function tailPlace(queue: QueueState, place: QueuePlace): QueuePlace {
+  return typeof place === "object" && entryIndex(queue, place.before) >= pickStart(queue) ? "end" : place;
+}
+
+/**
+ * `entries` put in at `at`, the index moving with the entry it marks when they go in before it. They're ordinary
+ * entries, and so is any pick before them, so only the picks after them stay picks.
+ */
 export function insertEntries(queue: QueueState, at: number, entries: readonly QueueEntry[]): QueueState {
   const list = [...queue.entries];
   list.splice(at, 0, ...entries);
-  return { entries: list, index: queue.index >= at ? queue.index + entries.length : queue.index };
+  return {
+    entries: list,
+    index: queue.index >= at ? queue.index + entries.length : queue.index,
+    picks: Math.max(0, Math.min(queue.picks, queue.entries.length - at))
+  };
 }
 
 /**
@@ -163,11 +229,19 @@ function keptPlace(entries: readonly QueueEntry[], kept: readonly QueueEntry[], 
 /**
  * Takes out the entries `drop` names, but not the playing one. The index stays with its entry, or once that entry, the
  * one last played with nothing playing, is taken out, goes to the nearest entry before it that stays, so the entry that
- * followed it plays next.
+ * followed it plays next. The picks that stay stay picks.
  */
 function dropEntries(queue: QueueState, drop: (entry: QueueEntry) => boolean, playing: boolean): QueueState {
-  const entries = queue.entries.filter((entry, at) => !drop(entry) || (playing && at === queue.index));
-  return entries.length === queue.entries.length ? queue : { entries, index: keptPlace(queue.entries, entries, queue.index) };
+  const start = pickStart(queue);
+  const entries: QueueEntry[] = [];
+  let picks = 0;
+  queue.entries.forEach((entry, at) => {
+    if (!drop(entry) || (playing && at === queue.index)) {
+      entries.push(entry);
+      picks += at >= start ? 1 : 0;
+    }
+  });
+  return entries.length === queue.entries.length ? queue : withPickRule({ entries, index: keptPlace(queue.entries, entries, queue.index), picks });
 }
 
 /** Takes out the entries with `keys`, but not the playing one, as `dropEntries` says. Null when nothing can be taken out. */
@@ -182,8 +256,17 @@ export function dropItems(queue: QueueState, itemIds: ReadonlySet<string>, playi
 }
 
 /**
- * `items` joining `entries`, the queue's, split by whether their file is already anywhere in it, played entries
- * included, each part in the items' order.
+ * Takes out the picks of the items `itemIds` names, as a file the user adds or plays takes out its pick, as Picks give way
+ * to the user's files says, so the file is queued once, where the user put it.
+ */
+export function dropPicksOf(queue: QueueState, itemIds: ReadonlySet<string>): QueueState {
+  const keys = new Set(queue.entries.slice(pickStart(queue)).flatMap((entry) => (itemIds.has(entry.item.itemId) ? [entry.key] : [])));
+  return keys.size === 0 ? queue : dropEntries(queue, (entry) => keys.has(entry.key), true);
+}
+
+/**
+ * `items` joining `entries`, the queue's ordinary ones, split by whether their file is already anywhere among them, played
+ * entries included, each part in the items' order. Picks aren't counted, since a file the user adds takes its pick out.
  */
 export function splitQueued(entries: readonly QueueEntry[], items: readonly QueuedItem[]): { queued: QueuedItem[]; unqueued: QueuedItem[] } {
   const ids = new Set(entries.map((entry) => entry.item.itemId));
@@ -217,27 +300,31 @@ export function duplicateKeys(entries: readonly QueueEntry[], keptKey: number | 
 
 /**
  * Moves the entries with `keys` together, as one block in their queue order, to `to`: how many of the entries that don't
- * move come before the block once moved, so one entry moved goes to `to` itself. The index stays with the entry it marks.
+ * move come before the block once moved, so one entry moved goes to `to` itself, but no further than the picks that stay,
+ * which it lands just before. The block is ordinary entries, the picks in it included, as Picks are edited like queue
+ * entries says. The index stays with the entry it marks.
  */
 export function moveEntries(queue: QueueState, keys: ReadonlySet<number>, to: number): QueueState {
   const moving = queue.entries.filter((entry) => keys.has(entry.key));
   if (moving.length === 0) {
     return queue;
   }
+  const start = pickStart(queue);
   const rest = queue.entries.filter((entry) => !keys.has(entry.key));
-  const at = Math.max(0, Math.min(to, rest.length));
+  const picks = queue.entries.filter((entry, at) => at >= start && !keys.has(entry.key)).length;
+  const at = Math.max(0, Math.min(to, rest.length - picks));
   const entries = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
-  if (entries.every((entry, place) => entry === queue.entries[place])) {
+  if (picks === queue.picks && entries.every((entry, place) => entry === queue.entries[place])) {
     return queue;
   }
   const marked = queue.entries[queue.index]?.key;
-  return { entries, index: marked === undefined ? queue.index : entries.findIndex((entry) => entry.key === marked) };
+  return { entries, index: marked === undefined ? queue.index : entries.findIndex((entry) => entry.key === marked), picks };
 }
 
 /**
  * `entries` as the queue, with the entry at the queue's index kept in place of one of them: the copy of its item at the
  * same count, so the queue's second copy of the item takes the place of `entries`' second, or of their last when they
- * hold fewer. Null when the index marks no entry or `entries` don't hold its item.
+ * hold fewer, and no picks. Null when the index marks no entry or `entries` don't hold its item.
  */
 export function keepingIndexEntry(queue: QueueState, entries: readonly QueueEntry[]): QueueState | null {
   const kept = queue.entries[queue.index];
@@ -253,7 +340,7 @@ export function keepingIndexEntry(queue: QueueState, entries: readonly QueueEntr
   const at = places[Math.min(copy, places.length - 1)]!;
   const list = [...entries];
   list[at] = kept;
-  return { entries: list, index: at };
+  return { entries: list, index: at, picks: 0 };
 }
 
 /**
@@ -261,7 +348,7 @@ export function keepingIndexEntry(queue: QueueState, entries: readonly QueueEntr
  * one last played forward, or that entry again back. Past either end, null, or with `wraps`, as Repeat all has it, where
  * `wrapTarget` says.
  */
-export function stepTarget(queue: QueueState, step: -1 | 1, playing: boolean, wraps: boolean): number | null {
+export function stepTarget(queue: Pick<QueueState, "entries" | "index">, step: -1 | 1, playing: boolean, wraps: boolean): number | null {
   const target = playing ? queue.index + step : step > 0 ? queue.index + 1 : queue.index;
   if (playing && queue.index < 0) {
     return null;
@@ -277,7 +364,7 @@ export function stepTarget(queue: QueueState, step: -1 | 1, playing: boolean, wr
  * last once the queue has started, since a queue not started, as Stop leaves it, has nothing before its first entry.
  * Null for an empty queue.
  */
-export function wrapTarget(queue: QueueState, step: -1 | 1): number | null {
+export function wrapTarget(queue: Pick<QueueState, "entries" | "index">, step: -1 | 1): number | null {
   if (queue.entries.length === 0) {
     return null;
   }

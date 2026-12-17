@@ -163,7 +163,7 @@ Reconnect/resync behavior:
 - `profilesChanged`, from each profile create, update, and delete, each visibility write, each tag, category, preset, or playlist write that changes what a profile hides, and each source removal that takes the source out of a profile's chosen sources, includes `profiles`, every profile after the change, and `newProfiles`, what a profile added later would hide, as `GET /api/profiles` gives them, and `clientId`, from the request, or null when it named none.
 - `playlistCatalogChanged`, from each playlist create, update, rename, reorder, and delete, includes `playlistId`, the playlist changed, or null for a reorder, and `clientId`, from the request, or null when it named none. An item's removal takes it out of every playlist and publishes none.
 - `playbackSettingsChanged`, from each `POST /api/playback/settings` that changes the playback settings, includes `settings`, the playback settings after the change, from which the WebUI takes the queue's limit.
-- `randomCycleChanged`, from each `POST /api/random` that picks an item and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed.
+- `randomCycleChanged`, from each `POST /api/random` that picks an item, each `POST /api/random/record` that counts any, and each `POST /api/random/reset`, includes `profileId`, the profile whose shuffle cycle changed, and `itemIds`, the items the pick or the record counted, in order, empty for a reset.
   - It carries no numbers, since they depend on each page's own filter and options, so a page on that profile reads its own again with `POST /api/random/cycle`.
 - `itemsRemoved`, from `POST /api/library/delete-files`, `POST /api/duplicates/apply`, `POST /api/sources/{sourceId}/remove`, and each library refresh's source stage, includes `itemIds`, the items removed from the library, and is published only when it removed any. The WebUI reloads its loaded library window, its Info tab, and the library's loudness baseline once, drops the items from the queue, and reads the playlist list again once it has been asked for.
 - `sourceAdded` and `sourceUpdated`, from changing a source's name, media types, contents, or more than one, include `source`, the source as `GET /api/sources` now lists it, and `sourceRemoved` includes `sourceId`; with `sourceStateChanged`, from enabling or disabling a source, one is published for each source change.
@@ -228,6 +228,8 @@ Reconnect/resync behavior:
 - `POST /api/profiles/{profileId}/filter`
 - `POST /api/profiles/visibility`
 - `POST /api/random`
+- `POST /api/random/ahead`
+- `POST /api/random/record`
 - `POST /api/random/cycle`
 - `POST /api/random/reset`
 - `POST /api/resume/save`
@@ -317,7 +319,7 @@ Reconnect/resync behavior:
 
 #### Random playback filter payload
 
-- `POST /api/random` accepts an optional inline `filterState` (JSON object). Omitted or null, it is the built-in default filter, not the profile's own.
+- `POST /api/random`, `POST /api/random/ahead`, `POST /api/random/record`, and `POST /api/random/cycle` accept an optional inline `filterState` (JSON object). Omitted or null, it is the built-in default filter, not the profile's own.
 - A filter state has the same fields in random requests, library queries, and presets, and OpenAPI's `FilterState` schema names them with their defaults.
 - Fields the schema doesn't name are accepted and ignored by filtering and by the WebUI's preset matching.
 - `favoritesMode` and `blacklistedMode` are each `off`, `only`, or `excluded`, read in any case.
@@ -359,11 +361,25 @@ Reconnect/resync behavior:
   - Deleting a profile deletes its picks, and deleting an item deletes every profile's picks of it.
   - A pick the catalog doesn't save still plays, with a `last.log` warning, and isn't kept.
 - Each pick publishes `randomCycleChanged`, and a pick that finds nothing publishes nothing.
+- Every pick avoids the items in the request's optional `queueItemIds`, the device's queue in order, played entries and picks made ahead included, whatever `shuffle` says.
+  - When that leaves nothing, the pick takes the eligible items not queued, setting `shuffle` aside, and it repeats a queued item only when every eligible item is queued.
+  - The cycle numbers don't look at the queue, so `POST /api/random/cycle`'s body (`RandomCycleRequest`) is the pick's without it, and `POST /api/random/record`'s (`RandomRecordRequest`) adds the ids it counts.
 - The answer's `cycle` holds the profile's Shuffle cycle numbers after the pick: `picked`, the eligible items picked within the window, `eligible`, and `remaining`, which with `picked` adds up to `eligible`.
-- `POST /api/random/cycle` takes the same body and answers those numbers as they stand, without picking or changing anything, with the same 400 and 503 answers as a pick.
+- `POST /api/random/cycle` takes the same body without `queueItemIds` and answers those numbers as they stand, without picking or changing anything, with the same 400 and 503 answers as a pick.
+- `POST /api/random/ahead` takes the pick's body with `count`, how many to pick, 1 to 50, a number outside that reading as the nearer end, and `waitingPicks`, how many of `queueItemIds`' last entries are picks made ahead still waiting, 0 by default and at most their count.
+  - It answers `{ items, cycle }`: the picked items in order, each as a pick's `item`, none when nothing is eligible, and the cycle numbers as they stand.
+  - The picks are made as `POST /api/random` would make them one after another, each avoiding the queue and the picks before it, and with Spread by folder and Spread by tags seeing the waiting picks as picked.
+  - It keeps nothing and publishes nothing: a pick made ahead counts in the profile's cycle only once it joins the device's queue.
+  - An item a refresh removes during the request is left out of `items`, and the answers for a bad filter and an empty or unreadable library are a pick's.
+- `POST /api/random/record` takes the cycle's body with `itemIds`, the picks made ahead that joined the device's queue, in queue order. The WebUI sends it when a pick it asked for ahead joins its queue.
+  - It counts each in the profile's cycle in order, as `POST /api/random` counts its pick, a new cycle included, and answers the cycle numbers after them.
+  - An id no longer in the library is skipped, and an item the filter no longer leaves is still kept as a pick, outside the cycle numbers, starting no new cycle.
+  - It publishes `randomCycleChanged` once with the ids it counted, and with none, or an empty `itemIds`, it publishes nothing and answers the numbers as they stand.
+  - Its items are saved in one commit, so a record the catalog doesn't save keeps none of them, with one `last.log` warning.
 - `POST /api/random/reset` (`{ "profileId"? }`) starts that profile's cycle over, publishes `randomCycleChanged`, and answers **`204`**, or **`500`** with the server's reason when the catalog doesn't take it; the last 16 picks that Spread by folder and Spread by tags look at stay, so the next pick still skips recent folders.
 - A pick whose item a refresh removes before the server reads it isn't kept, and answers **`404`** with "The picked file is no longer in the library."
 - Each pick writes one `last.log` line naming the options that are on and the window, such as `Random pick options=shuffle,spreadByFolder remember=30d eligible=812 elapsedMs=41.`, without ids or paths.
+  - Each `POST /api/random/ahead` writes one the same way, starting `Random picks ahead count=3 picked=3`, the count asked for and the items answered, and each `POST /api/random/record` one starting `Random picks recorded count=2`, the items counted.
 
 #### Browser-playable filter
 
@@ -475,7 +491,7 @@ Reconnect/resync behavior:
   - None of these writes publishes an event, and neither `GET /api/profiles` nor `profilesChanged` carries what they write. A page reads the state only as it loads, as it switches profile, and after a read that failed, so it doesn't follow another page's change until then.
   - A profile the library doesn't have is **404**. A `kind` that isn't one of the two, values that aren't an object, or a filter whose `filterState` is missing or isn't one is **400**. A write the catalog doesn't take is **500**.
   - A tag's merge or delete changes each profile's current filter, as it changes presets, and publishes nothing for it.
-- `POST /api/library/query`, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/cycle`, and `POST /api/autotag/scan` take an optional `profileId` in their body, and `GET /api/library/stats` as a query parameter, and keep to that profile's sources, together with enabled sources and the filter.
+- `POST /api/library/query`, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/ahead`, `POST /api/random/record`, `POST /api/random/cycle`, and `POST /api/autotag/scan` take an optional `profileId` in their body, and `GET /api/library/stats` as a query parameter, and keep to that profile's sources, together with enabled sources and the filter.
   - A filter naming only sources the profile hides finds nothing.
   - No `profileId`, or one the library doesn't have, as for a profile another device deleted, is the default profile, which shows every source, and `last.log` gets one line the first time each such id comes.
   - Item reads, plays, media, thumbnails, and the event stream name no profile.
@@ -492,7 +508,7 @@ Reconnect/resync behavior:
 - A profile's create and update take `hiddenTagIds`, `hiddenCategoryIds`, `hiddenPresetIds`, and `hiddenPlaylistIds`, what it hides by each one's own visibility; a list left out keeps what the profile hid, or for a new profile hides what new profiles hide, and ids the library doesn't have are ignored.
 - A tag rename keeps its visibility, a rename that merges a tag into another keeps that tag's own visibility, and deleting a tag, category, preset, playlist, or profile deletes its visibility, while a deleted category's tags keep their own.
   - The tag update and delete, category delete, preset delete, and playlist delete routes publish `profilesChanged` too when what a profile hides changed.
-- In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, and `POST /api/random/cycle` leave out a filter's included and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
+- In a profile, `POST /api/library/query` and both its counts, `POST /api/library/query-ids`, `POST /api/random`, `POST /api/random/ahead`, `POST /api/random/record`, and `POST /api/random/cycle` leave out a filter's included and excluded tags that the profile hides, itself or through their category, and the match modes of the categories it hides. They keep a tag the library doesn't have, the global match mode, and the sources.
   - `shared/fixtures/profile-filter-projection.json` locks this rule.
 - In a profile, random picks' tag spread counts only the tags it shows, so a file whose tags are all hidden counts as having none, and `POST /api/autotag/scan` matches only the tags it shows.
 

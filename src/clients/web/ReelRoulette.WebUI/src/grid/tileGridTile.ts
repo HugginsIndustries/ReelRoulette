@@ -45,6 +45,8 @@ const PLAYING_TILE_CLASS = "is-playing";
 const PLAYED_TILE_CLASS = "is-played";
 /** The class that hides a placeholder tile, which holds a gap in its row, as where a dragged tile would land. */
 const PLACEHOLDER_TILE_CLASS = "is-placeholder";
+/** The class that marks a queue entry's tile while it's a pick, which shows the dice. */
+export const PICK_TILE_CLASS = "is-pick";
 
 /**
  * The data attribute a tile keeps its key in, which tells it apart in its grid: the Library's item id, or a queue
@@ -66,6 +68,8 @@ export interface GridTileView {
   resumeShare: number | null;
   /** Whether it's a queue entry that has played, which dims its picture and name. */
   played?: boolean;
+  /** Whether it's a queue entry that's a pick, which shows the dice, as Picks fill the queue ahead says. */
+  pick?: boolean;
   /** Whether it only holds a gap in its row, showing nothing, as where a dragged tile would land. */
   placeholder?: boolean;
 }
@@ -122,8 +126,8 @@ function tileImage(url: string): HTMLImageElement {
  * tab's option. The check icon sits beside the image rather than on it, so a selected tile's image is inset
  * and dims on its own while the icon stays put; the stylesheet shows it while selecting or with the pointer over the
  * tile. A video with a saved place has its resume bar along the bottom, a dark gray track with the orange fill as long as
- * its share of the video, on the playing tile too. A played queue entry's tile is dimmed. The tile keeps `key` in its
- * `keyAttribute`, which its grid finds it by.
+ * its share of the video, on the playing tile too. A played queue entry's tile is dimmed, and a pick's shows the dice.
+ * The tile keeps `key` in its `keyAttribute`, which its grid finds it by.
  */
 export function createGridTile(
   key: string,
@@ -148,6 +152,7 @@ export function createGridTile(
   let image: HTMLImageElement | null = null;
   let badge: HTMLDivElement | null = null;
   let resumeBar: HTMLDivElement | null = null;
+  let pickIcon: HTMLDivElement | null = null;
   let shown: GridTileView | null = null;
   let shownSelected: boolean | null = null;
 
@@ -171,6 +176,19 @@ export function createGridTile(
     badge = block("tile-grid-tile-badge");
     badge.append(...icons);
     media.insertBefore(badge, playingIcon);
+  }
+
+  /** A pick's dice, centered on its picture, which only a pick's tile has. */
+  function showPick(isPick: boolean): void {
+    element.classList.toggle(PICK_TILE_CLASS, isPick);
+    if (!isPick) {
+      pickIcon?.remove();
+      pickIcon = null;
+    } else if (!pickIcon) {
+      pickIcon = block("tile-grid-tile-pick");
+      pickIcon.append(filledIcon("casino"));
+      media.insertBefore(pickIcon, playingIcon);
+    }
   }
 
   /** The resume bar: its dark gray track along the bottom, and the orange fill in it up to the saved place. */
@@ -223,6 +241,9 @@ export function createGridTile(
     }
     if ((shown?.played ?? false) !== (next.played ?? false)) {
       element.classList.toggle(PLAYED_TILE_CLASS, next.played ?? false);
+    }
+    if ((shown?.pick ?? false) !== (next.pick ?? false)) {
+      showPick(next.pick ?? false);
     }
     if ((shown?.placeholder ?? false) !== (next.placeholder ?? false)) {
       element.classList.toggle(PLACEHOLDER_TILE_CLASS, next.placeholder ?? false);

@@ -13,3 +13,11 @@ export function randomAnswer(item: unknown, cycle: RandomCycle = answerCycle(ite
 export function answerCycle(item: unknown): RandomCycle {
   return { picked: item ? 1 : 0, eligible: item ? 1 : 0, remaining: 0 };
 }
+
+/**
+ * A `POST /api/random/ahead` answer: the picks, in order, none when nothing is eligible, with the profile's cycle
+ * numbers, by default none picked of the picks as the eligible files.
+ */
+export function picksAheadAnswer(items: unknown[], cycle: RandomCycle = { picked: 0, eligible: items.length, remaining: items.length }): Response {
+  return new Response(JSON.stringify({ items, cycle }), { headers: { "Content-Type": "application/json" } });
+}

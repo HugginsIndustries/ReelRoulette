@@ -25,7 +25,7 @@ import { testItemResponse } from "../contractFixtures";
 import { sessionAnswer } from "../sessionAnswer";
 import { VERSION_ANSWER } from "../versionAnswer";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
-export { randomAnswer } from "../randomAnswer";
+export { picksAheadAnswer, randomAnswer } from "../randomAnswer";
 export { sessionAnswer } from "../sessionAnswer";
 export { VERSION_ANSWER } from "../versionAnswer";
 

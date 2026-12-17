@@ -33,8 +33,9 @@ public sealed class LibraryPlaybackService
 
     /// <summary>
     /// Picks one of the eligible items, as <paramref name="profile"/> shows the library (null for everything, as the
-    /// default profile), with the request's options, and saves the pick in the profile's random picks. On success the
-    /// response holds the item, or null when nothing is eligible, and the cycle numbers after the pick.
+    /// default profile), with the request's options, avoiding the device's queued items, and saves the pick in the
+    /// profile's random picks. On success the response holds the item, or null when nothing is eligible, and the cycle
+    /// numbers after the pick.
     /// </summary>
     public bool TrySelectRandom(
         RandomRequest request,
@@ -55,7 +56,7 @@ public sealed class LibraryPlaybackService
         {
             if (eligible is not null)
             {
-                LogPick(options, 0, stopwatch);
+                LogRandom("Random pick", options, 0, stopwatch);
             }
 
             response = new RandomPickResponse { Item = null, Cycle = ApiContractMapper.MapRandomPickCycle(default) };
@@ -70,7 +71,13 @@ public sealed class LibraryPlaybackService
             var memory = _catalog.Session.ReadRandomPicks(profileId);
 
             // The engine picks nothing only from an empty eligible set, which returned above.
-            picked = RandomSelectionEngineCore.SelectItem(memory, eligible, options, _time.GetUtcNow().UtcDateTime, _random)!;
+            picked = RandomSelectionEngineCore.SelectItem(
+                memory,
+                eligible,
+                options,
+                request.QueueItemIds ?? [],
+                _time.GetUtcNow().UtcDateTime,
+                _random)!;
 
             // A refresh can remove the picked item after the eligible query read it, and its pick is then not saved.
             selected = _catalog.Session.ReadPlaybackItem(picked.Item.Id);
@@ -81,7 +88,7 @@ public sealed class LibraryPlaybackService
                 return false;
             }
 
-            SavePick(profileId, picked.Change);
+            SavePicks(profileId, [picked.Change], "Random pick was not saved");
         }
 
         response = new RandomPickResponse
@@ -89,7 +96,111 @@ public sealed class LibraryPlaybackService
             Item = PlaybackResponse(selected),
             Cycle = ApiContractMapper.MapRandomPickCycle(picked.Cycle)
         };
-        LogPick(options, eligible.Count, stopwatch);
+        LogRandom("Random pick", options, eligible.Count, stopwatch);
+        return true;
+    }
+
+    /// <summary>The most files one request picks ahead.</summary>
+    public const int MaxPicksAhead = 50;
+
+    /// <summary>
+    /// Picks <see cref="RandomAheadRequest.Count"/> eligible items ahead of time, as <see cref="TrySelectRandom"/> would
+    /// one after another, seeing the request's waiting picks as picked, and saves nothing: a pick ahead counts once it
+    /// joins the queue (<see cref="TryRecordPicks"/>). An item a refresh removed meanwhile is left out. On success the
+    /// response holds the items, none when nothing is eligible, and the profile's cycle numbers as they stand.
+    /// </summary>
+    public bool TrySelectAhead(
+        RandomAheadRequest request,
+        out RandomAheadResponse? response,
+        out int statusCode,
+        out string? error,
+        LibraryProfileView? profile = null)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        response = null;
+        var options = ReadPickOptions(request.Options);
+        if (!TryQueryEligible(request, options, profile, out var eligible, out statusCode, out error))
+        {
+            return false;
+        }
+
+        var count = Math.Clamp(request.Count, 1, MaxPicksAhead);
+        var queued = request.QueueItemIds ?? [];
+        var waitingCount = Math.Clamp(request.WaitingPicks, 0, queued.Count);
+        var waiting = queued.GetRange(queued.Count - waitingCount, waitingCount);
+        var memory = _catalog.Session.ReadRandomPicks(ProfileIdOf(profile));
+        var ahead = RandomSelectionEngineCore.SelectAhead(
+            memory,
+            eligible ?? [],
+            options,
+            queued,
+            waiting,
+            count,
+            _time.GetUtcNow().UtcDateTime,
+            _random);
+        var items = new List<PlaybackItemResponse>(ahead.Items.Count);
+        foreach (var item in ahead.Items)
+        {
+            var selected = _catalog.Session.ReadPlaybackItem(item.Id);
+            if (selected != null && !string.IsNullOrWhiteSpace(selected.FullPath))
+            {
+                items.Add(PlaybackResponse(selected));
+            }
+        }
+
+        response = new RandomAheadResponse { Items = items, Cycle = ApiContractMapper.MapRandomPickCycle(ahead.Cycle) };
+        if (eligible is not null)
+        {
+            LogRandom($"Random picks ahead count={count} picked={items.Count}", options, eligible.Count, stopwatch);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Counts the request's items, which joined the device's queue after being picked ahead, in the profile's shuffle
+    /// cycle, in order, as a pick counts, and saves them. An id no longer in the library is skipped. On success the
+    /// response holds the cycle numbers after them, and <paramref name="recordedIds"/> the ids recorded.
+    /// </summary>
+    public bool TryRecordPicks(
+        RandomRecordRequest request,
+        out RandomPickCycleResponse? response,
+        out IReadOnlyList<string> recordedIds,
+        out int statusCode,
+        out string? error,
+        LibraryProfileView? profile = null)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        response = null;
+        recordedIds = [];
+        var options = ReadPickOptions(request.Options);
+        if (!TryQueryEligible(request, options, profile, out var eligible, out statusCode, out error))
+        {
+            return false;
+        }
+
+        var joined = new List<JoinedFile>();
+        foreach (var id in request.ItemIds ?? [])
+        {
+            var item = _catalog.Session.ReadPlaybackItem(id);
+            if (item != null && !string.IsNullOrWhiteSpace(item.FullPath))
+            {
+                joined.Add(new JoinedFile(item.Id, item.FullPath));
+            }
+        }
+
+        var profileId = ProfileIdOf(profile);
+        RandomRecordResult recorded;
+        lock (_randomizationLock)
+        {
+            var memory = _catalog.Session.ReadRandomPicks(profileId);
+            recorded = RandomSelectionEngineCore.RecordPicks(memory, eligible ?? [], options, joined, _time.GetUtcNow().UtcDateTime);
+            SavePicks(profileId, recorded.Changes, "Random picks were not saved");
+        }
+
+        response = ApiContractMapper.MapRandomPickCycle(recorded.Cycle);
+        recordedIds = joined.Select(file => file.Id).ToList();
+        LogRandom($"Random picks recorded count={joined.Count}", options, eligible?.Count ?? 0, stopwatch);
         return true;
     }
 
@@ -97,7 +208,7 @@ public sealed class LibraryPlaybackService
     /// The cycle numbers a pick with the same request and profile would start from. Changes nothing.
     /// </summary>
     public bool TryGetRandomCycle(
-        RandomRequest request,
+        RandomCycleRequest request,
         out RandomPickCycleResponse? response,
         out int statusCode,
         out string? error,
@@ -141,18 +252,25 @@ public sealed class LibraryPlaybackService
     }
 
     /// <summary>
-    /// Saves a pick in the profile's random picks. One the catalog doesn't take, as when another write holds it past its
-    /// busy timeout, still plays but isn't remembered, and <c>last.log</c> gets a warning.
+    /// Saves a pick, or a record's picks, in the profile's random picks, in one commit. Picks the catalog doesn't take, as
+    /// when another write holds it past its busy timeout, are none of them remembered, though a pick still plays, and
+    /// <c>last.log</c> gets one warning, starting with <paramref name="failure"/>.
     /// </summary>
-    private void SavePick(string profileId, RandomPickChange change)
+    private void SavePicks(string profileId, IReadOnlyList<RandomPickChange> changes, string failure)
     {
         try
         {
-            _catalog.Session.SaveRandomPick(profileId, change);
+            _catalog.Session.RunInTransaction(() =>
+            {
+                foreach (var change in changes)
+                {
+                    _catalog.Session.SaveRandomPick(profileId, change);
+                }
+            });
         }
         catch (Exception ex)
         {
-            _serverLog?.Append(ServerLogLevel.Warn, $"Random pick was not saved: {ex.Message}");
+            _serverLog?.Append(ServerLogLevel.Warn, $"{failure}: {ex.Message}");
         }
     }
 
@@ -209,7 +327,7 @@ public sealed class LibraryPlaybackService
     /// profile shows only under tag spread. Null when the request asks for neither media type.
     /// </summary>
     private bool TryQueryEligible(
-        RandomRequest request,
+        RandomCycleRequest request,
         RandomPickOptions options,
         LibraryProfileView? profile,
         out List<RandomizationItem>? eligible,
@@ -280,12 +398,13 @@ public sealed class LibraryPlaybackService
         return true;
     }
 
-    private void LogPick(RandomPickOptions options, int eligibleCount, Stopwatch stopwatch)
+    /// <summary>A request's one <c>last.log</c> line: what it did, then its options, window, eligible count, and time.</summary>
+    private void LogRandom(string what, RandomPickOptions options, int eligibleCount, Stopwatch stopwatch)
     {
         var remember = options.RememberPlaysForDays is int days ? $"{days}d" : "all";
         _serverLog?.Append(
             ServerLogLevel.Info,
-            $"Random pick options={DescribeOptions(options)} remember={remember} eligible={eligibleCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+            $"{what} options={DescribeOptions(options)} remember={remember} eligible={eligibleCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
     }
 
     /// <summary>The options that are on, such as <c>shuffle,spreadByFolder</c>, or <c>none</c>.</summary>

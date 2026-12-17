@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { projectionItemOf } from "../library/libraryProjectionModel";
 import {
+  appendPicks,
+  dropItems,
+  dropPicksOf,
   duplicateKeys,
   EMPTY_QUEUE,
+  insertEntries,
   keepingIndexEntry,
   moveEntries,
+  pickRoom,
+  pickStart,
   placeIndex,
   queuedFromLibrary,
   queueRoom,
   picturesOf,
+  removeEntries,
   stepTarget,
+  tailPlace,
+  trimPicks,
+  withPickRule,
   withRoom,
   wrapTarget,
   type QueueEntry,
@@ -85,7 +95,8 @@ describe("picturesOf", () => {
 describe("moveEntries", () => {
   const queue = (ids: string[], index: number): QueueState => ({
     entries: ids.map((id, key) => ({ key, item: { itemId: id } }) as unknown as QueueEntry),
-    index
+    index,
+    picks: 0
   });
   const ids = (state: QueueState) => [state.entries.map((entry) => entry.item.itemId), state.index];
 
@@ -108,7 +119,8 @@ describe("moveEntries", () => {
 describe("placeIndex", () => {
   const queue = (keys: number[], index: number): QueueState => ({
     entries: keys.map((key) => ({ key, item: { itemId: `item-${key}` } }) as unknown as QueueEntry),
-    index
+    index,
+    picks: 0
   });
 
   it("puts next right after the index, so at the front of a queue that hasn't started, and the end after the last entry", () => {
@@ -125,7 +137,8 @@ describe("placeIndex", () => {
 describe("stepping past the queue's ends", () => {
   const queue = (length: number, index: number): QueueState => ({
     entries: Array.from({ length }, (_, key) => ({ key, item: { itemId: `item-${key}` } }) as unknown as QueueEntry),
-    index
+    index,
+    picks: 0
   });
 
   it("wraps forward to the first entry, and back to the last once the queue has started, with nowhere to go in an empty queue", () => {
@@ -145,7 +158,7 @@ describe("stepping past the queue's ends", () => {
 describe("keepingIndexEntry", () => {
   /** Entries of the items `ids`, keyed from `firstKey` on. */
   const entries = (ids: string[], firstKey: number) => ids.map((id, at) => ({ key: firstKey + at, item: { itemId: id } }) as unknown as QueueEntry);
-  const queue = (ids: string[], index: number): QueueState => ({ entries: entries(ids, 0), index });
+  const queue = (ids: string[], index: number): QueueState => ({ entries: entries(ids, 0), index, picks: 0 });
   /** The new entries' items, the kept entry's marked by its key, and the index. */
   const kept = (state: QueueState | null) => state && [state.entries.map((entry) => (entry.key < 100 ? `${entry.item.itemId}#${entry.key}` : entry.item.itemId)), state.index];
 
@@ -184,7 +197,8 @@ describe("the queue's limit", () => {
   /** A queue of `count` entries, as many as `LIMIT` unless given, whose index is `index`. */
   const queue = (index: number, count = LIMIT): QueueState => ({
     entries: Array.from({ length: count }, (_, key) => ({ key, item: { itemId: `i${key}` } }) as unknown as QueueEntry),
-    index
+    index,
+    picks: 0
   });
   const shape = (state: QueueState) => [state.entries.length, state.entries[0]?.item.itemId, state.index];
 
@@ -210,3 +224,94 @@ describe("the queue's limit", () => {
   });
 });
 
+
+describe("the pick tail", () => {
+  /** A queue of the items `ids`, keyed by place, whose index is `index` and last `picks` entries are picks. */
+  const queue = (ids: string[], index: number, picks: number): QueueState => ({
+    entries: ids.map((id, key) => ({ key, item: { itemId: id } }) as unknown as QueueEntry),
+    index,
+    picks
+  });
+  const entry = (id: string, key: number) => ({ key, item: { itemId: id } }) as unknown as QueueEntry;
+  /** The queue's items, the picks marked with a star, and its index. */
+  const shape = (state: QueueState) => [state.entries.map((each, at) => (at >= state.entries.length - state.picks ? `${each.item.itemId}*` : each.item.itemId)), state.index];
+
+  it("keeps picks from reaching the index, so a pick that plays, and every pick before it, is ordinary", () => {
+    expect(shape(withPickRule(queue(["a", "b", "p", "q", "r"], 1, 3)))).toEqual([["a", "b", "p*", "q*", "r*"], 1]);
+    expect(shape(withPickRule({ ...queue(["a", "b", "p", "q", "r"], 1, 3), index: 2 }))).toEqual([["a", "b", "p", "q*", "r*"], 2]);
+    expect(shape(withPickRule({ ...queue(["a", "b", "p", "q", "r"], 1, 3), index: 3 }))).toEqual([["a", "b", "p", "q", "r*"], 3]);
+    expect(shape(withPickRule({ ...queue(["a", "p"], 0, 1), index: 1 }))).toEqual([["a", "p"], 1]);
+    // A queue not started, as Stop leaves it, keeps its picks, which can be all of it.
+    expect(shape(withPickRule(queue(["p", "q"], -1, 2)))).toEqual([["p*", "q*"], -1]);
+  });
+
+  it("puts the end, and a place before a pick, at the tail's start, and next right after the index, before the picks", () => {
+    const state = queue(["a", "b", "p", "q"], 1, 2);
+    expect([placeIndex(state, "end"), placeIndex(state, { before: 3 }), placeIndex(state, { before: 2 }), placeIndex(state, { before: 1 }), placeIndex(state, "next")]).toEqual([2, 2, 2, 1, 2]);
+    expect(pickStart(state)).toBe(2);
+  });
+
+  it("makes entries inserted ordinary, and any pick before them, keeping the picks after them", () => {
+    expect(shape(insertEntries(queue(["a", "b", "p", "q"], 1, 2), 2, [entry("x", 9)]))).toEqual([["a", "b", "x", "p*", "q*"], 1]);
+    expect(shape(insertEntries(queue(["a", "b", "p", "q"], 1, 2), 0, [entry("x", 9)]))).toEqual([["x", "a", "b", "p*", "q*"], 2]);
+    expect(shape(insertEntries(queue(["a", "b", "p", "q"], 1, 2), 3, [entry("x", 9)]))).toEqual([["a", "b", "p", "x", "q*"], 1]);
+  });
+
+  it("appends picks after the picks there, and trims them from the tail's end", () => {
+    expect(shape(appendPicks(queue(["a", "p"], 0, 1), [entry("q", 9), entry("r", 10)]))).toEqual([["a", "p*", "q*", "r*"], 0]);
+    expect(shape(trimPicks(queue(["a", "p", "q", "r"], 0, 3), 1))).toEqual([["a", "p*"], 0]);
+    expect(shape(trimPicks(queue(["a", "p", "q", "r"], 0, 3), 0))).toEqual([["a"], 0]);
+    const unchanged = queue(["a", "p"], 0, 1);
+    expect(trimPicks(unchanged, 5)).toBe(unchanged);
+  });
+
+  it("keeps the count of the picks that stay as entries are taken out, items leaving the library included", () => {
+    expect(shape(removeEntries(queue(["a", "b", "p", "q", "r"], 1, 3), new Set([0, 3]), true)!)).toEqual([["b", "p*", "r*"], 0]);
+    expect(shape(removeEntries(queue(["a", "b", "c", "p", "q"], 0, 2), new Set([4]), true)!)).toEqual([["a", "b", "c", "p*"], 0]);
+    expect(shape(dropItems(queue(["x", "b", "c", "p", "a"], 0, 2), new Set(["a"]), true))).toEqual([["x", "b", "c", "p*"], 0]);
+  });
+
+  it("keeps the picks when the playing entry is taken out, the index going to the entry before it, so the entry that followed it plays next", () => {
+    const removed = removeEntries(queue(["a", "b", "p", "q"], 1, 2), new Set([1]), false)!;
+    expect(shape(removed)).toEqual([["a", "p*", "q*"], 0]);
+    expect(stepTarget(removed, 1, false, false)).toBe(1);
+    expect(shape(withPickRule({ ...removed, index: 1 }))).toEqual([["a", "p", "q*"], 1]);
+    // Taken out as the queue's first entry, the index goes to the queue not started, and its first pick plays next.
+    const first = removeEntries(queue(["b", "p", "q"], 0, 2), new Set([0]), false)!;
+    expect([shape(first), stepTarget(first, 1, false, false)]).toEqual([[["p*", "q*"], -1], 0]);
+  });
+
+  it("moves entries as ordinary ones, a pick dragged up into the queue included, and lands a move among the picks just before them", () => {
+    const state = queue(["a", "b", "p", "q", "r"], 1, 3);
+    expect(shape(moveEntries(state, new Set([3]), 1))).toEqual([["a", "q", "b", "p*", "r*"], 2]);
+    expect(shape(moveEntries(state, new Set([0]), 4))).toEqual([["b", "a", "p*", "q*", "r*"], 0]);
+    expect(shape(moveEntries(state, new Set([4]), 3))).toEqual([["a", "b", "r", "p*", "q*"], 1]);
+    // The first pick dropped among the picks lands where it was, as an ordinary entry.
+    expect(shape(moveEntries(state, new Set([2]), 3))).toEqual([["a", "b", "p", "q*", "r*"], 1]);
+  });
+
+  it("leaves the picks out of the user's room, and counts them in the room for picks", () => {
+    const state = queue(["a", "b", "p", "q"], 1, 2);
+    expect([queueRoom(state, false, 5), pickRoom(state, false, 5), queueRoom(state, true, 5), pickRoom(state, true, 5)]).toEqual([3, 1, 4, 2]);
+  });
+
+  it("names the end for a place before a pick, and keeps any other place", () => {
+    const state = queue(["a", "b", "p", "q"], 1, 2);
+    expect([tailPlace(state, { before: 3 }), tailPlace(state, { before: 2 }), tailPlace(state, { before: 1 }), tailPlace(state, "next")]).toEqual([
+      "end",
+      "end",
+      { before: 1 },
+      "next"
+    ]);
+  });
+
+  it("takes out only the picks of the items named, leaving their ordinary entries", () => {
+    expect(shape(dropPicksOf(queue(["p", "a", "p", "q"], 1, 2), new Set(["p"])))).toEqual([["p", "a", "q*"], 1]);
+    const unchanged = queue(["a", "p"], 0, 1);
+    expect(dropPicksOf(unchanged, new Set(["a"]))).toBe(unchanged);
+  });
+
+  it("carries the picks as the oldest entries drop to make room", () => {
+    expect(shape(withRoom(queue(["a", "b", "c", "p", "q"], 2, 2), 1, 5))).toEqual([["b", "c", "p*", "q*"], 1]);
+  });
+});

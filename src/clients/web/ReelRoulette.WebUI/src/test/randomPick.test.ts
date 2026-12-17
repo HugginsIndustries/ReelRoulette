@@ -3,9 +3,9 @@ import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, Unexpe
 import { createDefaultFilterState } from "../filter/filterStateModel";
 import { DEFAULT_RANDOM_OPTIONS } from "../random/randomOptions";
 import {
-  randomPickRequest,
+  randomCycleRequest,
   sendRandomPick,
-  type RandomPickInputs,
+  type RandomCycleInputs,
   type RandomPickOutcome,
   type RandomPickSend
 } from "../playback/randomPick";
@@ -117,15 +117,15 @@ describe("randomPick", () => {
   });
 });
 
-describe("randomPickRequest", () => {
-  const inputs: RandomPickInputs = {
+describe("randomCycleRequest", () => {
+  const inputs: RandomCycleInputs = {
     appliedFilter: { ...createDefaultFilterState(), favoritesMode: "only" },
     options: DEFAULT_RANDOM_OPTIONS,
     profileId: null
   };
 
   it("asks for videos and photos with the applied filter", () => {
-    const body = randomPickRequest(inputs);
+    const body = randomCycleRequest(inputs);
     expect(body).toMatchObject({
       includeVideos: true,
       includePhotos: true,
@@ -135,7 +135,7 @@ describe("randomPickRequest", () => {
   });
 
   it("sends the Randomization tab's options, the defaults until they change", () => {
-    expect(randomPickRequest(inputs).options).toEqual({
+    expect(randomCycleRequest(inputs).options).toEqual({
       shuffle: true,
       rememberPlaysForDays: 30,
       spreadByFolder: true,
@@ -145,7 +145,7 @@ describe("randomPickRequest", () => {
       favorNewlyCreated: false,
       favorHigherRated: false
     });
-    const changed = randomPickRequest({
+    const changed = randomCycleRequest({
       ...inputs,
       options: { ...DEFAULT_RANDOM_OPTIONS, shuffle: false, rememberPlaysForDays: null, spreadByTags: true, tagSpread: "byCategory", spreadCategoryIds: ["people"], favorHigherRated: true }
     });
@@ -163,7 +163,7 @@ describe("randomPickRequest", () => {
   });
 
   it("names the active profile, and leaves it out for the default profile before its id is known", () => {
-    expect(randomPickRequest({ ...inputs, profileId: "kids" }).profileId).toBe("kids");
-    expect("profileId" in randomPickRequest(inputs)).toBe(false);
+    expect(randomCycleRequest({ ...inputs, profileId: "kids" }).profileId).toBe("kids");
+    expect("profileId" in randomCycleRequest(inputs)).toBe(false);
   });
 });

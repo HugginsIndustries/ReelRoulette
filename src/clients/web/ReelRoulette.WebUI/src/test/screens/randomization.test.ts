@@ -251,6 +251,14 @@ describe("Randomization tab", () => {
     expect(picks(again).at(-1)!.body.options).toEqual(sent);
   });
 
+  it("sends the item of every entry in the queue with each pick, the played ones included, for the pick to avoid", async () => {
+    const server = serverPicking();
+    await mount(server);
+    await pickRandom(server);
+    await pickRandom(server);
+    expect(picks(server).map((call) => call.body.queueItemIds)).toEqual([[], [VIDEO.itemId]]);
+  });
+
   it("sends the defaults, and keeps an option in the profile once Apply saves it, and nothing on this device", async () => {
     const server = serverPicking();
     await mount(server);
@@ -314,18 +322,18 @@ describe("cycle card", () => {
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "0", "Eligible now": "0", Remaining: "0" }));
 
     server.on("POST", "/api/random/cycle", () => json({ picked: 7, eligible: 10, remaining: 3 }));
-    page.stream().emit("randomCycleChanged", 1, { profileId: "default" });
-    page.stream().emit("randomCycleChanged", 2, { profileId: "default" });
+    page.stream().emit("randomCycleChanged", 1, { profileId: "default", itemIds: ["item-picked"] });
+    page.stream().emit("randomCycleChanged", 2, { profileId: "default", itemIds: [] });
     await waitFor(() => expect(cards()).toEqual({ "Picked this cycle": "7", "Eligible now": "10", Remaining: "3" }));
     expect(cycleReads(server)).toHaveLength(2);
 
     const gathered = () => new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS + 50));
-    page.stream().emit("randomCycleChanged", 3, { profileId: "travel" });
+    page.stream().emit("randomCycleChanged", 3, { profileId: "travel", itemIds: ["item-picked"] });
     await gathered();
     expect(cycleReads(server)).toHaveLength(2);
 
     await click(document.getElementById("panel-tab-settings")!);
-    page.stream().emit("randomCycleChanged", 4, { profileId: "default" });
+    page.stream().emit("randomCycleChanged", 4, { profileId: "default", itemIds: [] });
     await gathered();
     expect(cycleReads(server)).toHaveLength(2);
   });

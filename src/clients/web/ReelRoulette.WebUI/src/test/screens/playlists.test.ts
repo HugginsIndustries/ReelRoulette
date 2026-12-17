@@ -133,7 +133,8 @@ async function mountPlaylists(
   if (queue.length > 0) {
     services.store.restoreQueue(
       queue.map((index) => ({ item: item(index), thumbnailVersion: null })),
-      -1
+      -1,
+      0
     );
   }
   if (playing !== null) {
@@ -168,6 +169,12 @@ function queued(services: AppServices): string[] {
 /** Adds the items `indexes` to the queue's end. */
 async function addItems(services: AppServices, ...indexes: number[]): Promise<void> {
   services.store.addToQueue(indexes.map((index) => ({ item: item(index), thumbnailVersion: null })), "end");
+  await flush();
+}
+
+/** Adds the items `indexes` to the queue's end as picks, as picking ahead does. */
+async function addPicks(services: AppServices, ...indexes: number[]): Promise<void> {
+  services.store.addPicks(indexes.map((index) => ({ item: item(index), thumbnailVersion: null })));
   await flush();
 }
 
@@ -349,6 +356,15 @@ describe("a profile switch", () => {
     await chooseProfile(MAIN_PROFILE.name);
     await waitFor(() => expect(services.store.activeProfileId.peek()).toBe(MAIN_PROFILE.id));
     expect([findDialog(clearQueueQuestion(1)), services.store.current.peek(), queued(services)]).toEqual([null, null, []]);
+  });
+
+  it("asks nothing while only picks follow the playing file", async () => {
+    const { services } = await mountPlaylists([ROAD], { queue: [1], playing: 0, setup: (server) => serveProfiles(server, [MAIN_PROFILE, TRAVEL_PROFILE]) });
+    await addPicks(services, 2, 3);
+
+    await chooseProfile(TRAVEL_PROFILE.name);
+    await waitFor(() => expect(services.store.activeProfileId.peek()).toBe(TRAVEL_PROFILE.id));
+    expect([findDialog(clearQueueQuestion(2)), queued(services)]).toEqual([null, []]);
   });
 
   it("asks nothing after a reload while the queue is the loaded playlist unchanged, though the Queue tab hasn't opened", async () => {
@@ -605,6 +621,22 @@ describe("the Playlists subtab", () => {
     await waitFor(() => expect(queued(services)).toEqual(["item-3"]));
     expect(findDialog(replaceQueueQuestion(2))).toBeNull();
     expect(server.requests("POST", "/api/playback/sessions").length).toBeGreaterThan(sessions);
+  });
+
+  it("Play and Load ask only about files queued after the playing one, picks not counted, and the picks go with the queue", async () => {
+    const { services } = await mountPlaylists([ROAD, TRIP], { queue: [4], playing: 0 });
+    await addPicks(services, 5, 6);
+    await showPlaylists();
+    await click(rowButton("Trip", "Play"));
+    await waitFor(() => expect(queued(services)).toEqual(["item-3"]));
+
+    await addItems(services, 4);
+    await addPicks(services, 5, 6);
+    await choosePlaylist("road");
+    await click(byId("queue-load-playlist-btn"));
+    await answer(replaceQueueQuestion(1), "Load");
+    await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2", "item-1"]));
+    expect(services.store.queuePicks.peek()).toBe(0);
   });
 
   it("puts a playlist's first files up to the queue's limit into the queue, says how many were left out, saves nothing, and counts it unchanged", async () => {
@@ -955,6 +987,40 @@ describe("the Queue subtab's Discard changes and Save playlist", () => {
     fake.list = [{ ...ROAD, itemIds: [] }];
     latestStream().emit("playlistCatalogChanged", 900, { playlistId: "road", clientId: "another-client" });
     await waitFor(() => expect(state(discardButton())).toEqual([true, NO_SHOWN_FILES]));
+  });
+
+  it("leave picks out: picks after the loaded playlist neither star the heading nor turn Save playlist orange, and Update saves the queue without them", async () => {
+    const { services, fake } = await mountPlaylists([ROAD, TRIP]);
+    await playFromRow("Road");
+    await addPicks(services, 4, 5);
+    expect([heading(), state(discardButton()), state(saveButton()), saveLook()]).toEqual([
+      "Playlist: Road",
+      [true, QUEUE_UNCHANGED],
+      [true, holdsQueueReason("Road")],
+      [false, false]
+    ]);
+
+    await addItems(services, 6);
+    expect([heading(), saveLook()]).toEqual(["Playlist: Road*", [true, true]]);
+    await showPlaylists();
+    await choosePlaylist("trip");
+    await click(byId("queue-update-playlist-btn"));
+    await waitFor(() => expect(fake.summaries()).toEqual(["update trip item-1,item-2,item-1,item-6"]));
+  });
+
+  it("Save playlist, Update, Update from queue, and creating a playlist are disabled while the queue holds only picks, saying the queue is empty", async () => {
+    const { services } = await mountPlaylists([ROAD]);
+    await addPicks(services, 4, 5);
+    expect(state(saveButton())).toEqual([true, QUEUE_EMPTY]);
+
+    await showPlaylists();
+    await choosePlaylist("road");
+    await typeName("Evening");
+    expect([state(byId("queue-update-playlist-btn")), state(byId("queue-add-playlist-btn"))]).toEqual([
+      [true, QUEUE_EMPTY],
+      [true, QUEUE_EMPTY]
+    ]);
+    expect(state(menuItemIn(await rowMenu("Road"), "Update from queue"))).toEqual([true, QUEUE_EMPTY]);
   });
 
   it("Save playlist is disabled while the queue is the loaded playlist, even one the profile doesn't fully show, which Update still saves over", async () => {

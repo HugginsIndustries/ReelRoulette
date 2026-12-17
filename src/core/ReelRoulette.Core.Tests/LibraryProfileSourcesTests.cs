@@ -85,9 +85,9 @@ public sealed class LibraryProfileSourcesTests : IDisposable
         }
 
         Assert.Subset(new HashSet<string>(["a-video", "a-photo"], StringComparer.Ordinal), picked);
-        Assert.True(_playback.TryGetRandomCycle(new RandomRequest(), out var cycle, out _, out _, sources));
+        Assert.True(_playback.TryGetRandomCycle(new RandomCycleRequest(), out var cycle, out _, out _, sources));
         Assert.Equal(2, cycle!.Eligible);
-        Assert.True(_playback.TryGetRandomCycle(new RandomRequest(), out var everything, out _, out _));
+        Assert.True(_playback.TryGetRandomCycle(new RandomCycleRequest(), out var everything, out _, out _));
         Assert.Equal(3, everything!.Eligible);
     }
 

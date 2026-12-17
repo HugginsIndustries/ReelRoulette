@@ -273,8 +273,11 @@ public sealed class UpdateSourceRequest
     public string? Contents { get; set; }
 }
 
-/// <summary>A random pick's body, which the cycle route takes too.</summary>
-public sealed class RandomRequest
+/// <summary>
+/// What a random pick and its Shuffle cycle keep to: the filter, the media types, the options, and the profile. The cycle
+/// route's body, which a pick's and a record's extend.
+/// </summary>
+public class RandomCycleRequest
 {
     /// <summary>The filter to pick with, or null for the built-in default filter, whatever the profile's own.</summary>
     public JsonElement? FilterState { get; set; }
@@ -289,6 +292,33 @@ public sealed class RandomRequest
     /// default profile.
     /// </summary>
     public string? ProfileId { get; set; }
+}
+
+/// <summary>A random pick's body: the cycle's, with the device's queue, which the pick avoids. A pick ahead's extends it.</summary>
+public class RandomRequest : RandomCycleRequest
+{
+    /// <summary>The item ids in the device's queue, in order, played entries and waiting picks included, which a pick avoids.</summary>
+    public List<string>? QueueItemIds { get; set; }
+}
+
+/// <summary>Random picks made ahead of time, which count only once they join the queue.</summary>
+public sealed class RandomAheadRequest : RandomRequest
+{
+    /// <summary>How many to pick, 1 to 50; any other number reads as the nearer of the two.</summary>
+    public int Count { get; set; }
+
+    /// <summary>
+    /// How many of <see cref="RandomRequest.QueueItemIds"/>' last entries are waiting picks, made ahead and not yet in
+    /// the queue proper. Reads as 0 to their count.
+    /// </summary>
+    public int WaitingPicks { get; set; }
+}
+
+/// <summary>Picks made ahead that joined the device's queue, to count in the profile's shuffle cycle.</summary>
+public sealed class RandomRecordRequest : RandomCycleRequest
+{
+    /// <summary>The item ids of the files that joined, in queue order.</summary>
+    public List<string> ItemIds { get; set; } = [];
 }
 
 /// <summary>
@@ -320,6 +350,13 @@ public sealed class RandomPickOptionsRequest
 public sealed class RandomPickResponse
 {
     public PlaybackItemResponse? Item { get; set; }
+    public RandomPickCycleResponse Cycle { get; set; } = new();
+}
+
+/// <summary>Random picks made ahead, in order, and the profile's cycle numbers as they stand.</summary>
+public sealed class RandomAheadResponse
+{
+    public List<PlaybackItemResponse> Items { get; set; } = [];
     public RandomPickCycleResponse Cycle { get; set; } = new();
 }
 
@@ -1672,14 +1709,17 @@ public sealed class PlaylistCatalogChangedPayload
 }
 
 /// <summary>
-/// A profile's shuffle cycle changed, by a pick or a reset. It has no cycle numbers, since they depend on each page's own
-/// filter and options, so a page on the profile reads its own again.
+/// A profile's shuffle cycle changed, by a pick, a record, or a reset. It has no cycle numbers, since they depend on each
+/// page's own filter and options, so a page on the profile reads its own again.
 /// </summary>
 public sealed class RandomCycleChangedPayload
 {
     public const string EventType = "randomCycleChanged";
 
     public string ProfileId { get; set; } = string.Empty;
+
+    /// <summary>The item ids the pick or the record counted, in order; empty for a reset.</summary>
+    public List<string> ItemIds { get; set; } = [];
 }
 
 public sealed class ProfilesChangedPayload

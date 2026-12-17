@@ -347,6 +347,10 @@ public static class ServerHostComposition
 
         app.MapPost("/api/random", SelectRandom);
 
+        app.MapPost("/api/random/ahead", SelectRandomAhead);
+
+        app.MapPost("/api/random/record", RecordRandomPicks);
+
         app.MapPost("/api/random/cycle", GetRandomCycle);
 
         app.MapPost("/api/random/reset", ResetRandom);
@@ -1779,8 +1783,8 @@ public static class ServerHostComposition
     }
 
     /// <summary>
-    /// A random pick from the sources of the request's profile, in that profile's shuffle cycle. A pick publishes
-    /// <c>randomCycleChanged</c>.
+    /// A random pick from the sources of the request's profile, in that profile's shuffle cycle, avoiding the device's
+    /// queued items. A pick publishes <c>randomCycleChanged</c>.
     /// </summary>
     internal static IResult SelectRandom(
         RandomRequest request,
@@ -1796,7 +1800,47 @@ public static class ServerHostComposition
 
         if (response?.Item != null)
         {
-            PublishRandomCycle(state, profile);
+            PublishRandomCycle(state, profile, [response.Item.ItemId]);
+        }
+
+        return Results.Ok(response);
+    }
+
+    /// <summary>
+    /// Random picks made ahead of time from the sources of the request's profile, which change nothing and publish
+    /// nothing: each counts in the profile's shuffle cycle once it joins the queue, through <c>POST /api/random/record</c>.
+    /// </summary>
+    internal static IResult SelectRandomAhead(RandomAheadRequest request, LibraryPlaybackService playback, LibraryProfileService profiles)
+    {
+        return playback.TrySelectAhead(
+            request,
+            out var response,
+            out var statusCode,
+            out var error,
+            profiles.ResolveView(request.ProfileId))
+            ? Results.Ok(response)
+            : Results.Json(new { error }, statusCode: statusCode);
+    }
+
+    /// <summary>
+    /// Counts the picks made ahead that joined the device's queue in the shuffle cycle of the request's profile, and
+    /// publishes <c>randomCycleChanged</c> once with the ids it counted, when it counted any.
+    /// </summary>
+    internal static IResult RecordRandomPicks(
+        RandomRecordRequest request,
+        ServerStateService state,
+        LibraryPlaybackService playback,
+        LibraryProfileService profiles)
+    {
+        var profile = profiles.ResolveView(request.ProfileId);
+        if (!playback.TryRecordPicks(request, out var response, out var recordedIds, out var statusCode, out var error, profile))
+        {
+            return Results.Json(new { error }, statusCode: statusCode);
+        }
+
+        if (recordedIds.Count > 0)
+        {
+            PublishRandomCycle(state, profile, recordedIds);
         }
 
         return Results.Ok(response);
@@ -1818,15 +1862,17 @@ public static class ServerHostComposition
             return Results.Json(new { error = LibraryCatalogHost.WriteFailed }, statusCode: StatusCodes.Status500InternalServerError);
         }
 
-        PublishRandomCycle(state, profile);
+        PublishRandomCycle(state, profile, []);
         return Results.NoContent();
     }
 
-    private static void PublishRandomCycle(ServerStateService state, LibraryProfileView profile) =>
-        state.PublishExternal(RandomCycleChangedPayload.EventType, new RandomCycleChangedPayload { ProfileId = profile.ProfileId });
+    private static void PublishRandomCycle(ServerStateService state, LibraryProfileView profile, IReadOnlyList<string> itemIds) =>
+        state.PublishExternal(
+            RandomCycleChangedPayload.EventType,
+            new RandomCycleChangedPayload { ProfileId = profile.ProfileId, ItemIds = [.. itemIds] });
 
     /// <summary>The Shuffle cycle numbers a pick with the same request, in the sources of its profile, would start from.</summary>
-    internal static IResult GetRandomCycle(RandomRequest request, LibraryPlaybackService playback, LibraryProfileService profiles)
+    internal static IResult GetRandomCycle(RandomCycleRequest request, LibraryPlaybackService playback, LibraryProfileService profiles)
     {
         return playback.TryGetRandomCycle(
             request,

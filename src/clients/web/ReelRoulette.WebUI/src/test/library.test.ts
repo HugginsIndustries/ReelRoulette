@@ -876,6 +876,7 @@ describe("play", () => {
     enterProfile(t.store, [MAIN_PROFILE], MAIN_PROFILE, profileState({ settings: { "playback.playBehavior": "jump" } }));
     t.store.restoreQueue(
       ["item-9", "item-8"].map((itemId) => ({ item: playbackItemOf({ ...PLAYED, itemId }), thumbnailVersion: null })),
+      0,
       0
     );
     loads.at(-1)!({ loaded: true });
@@ -1966,6 +1967,7 @@ describe("menus", () => {
     function playing(t: Shown, ...itemIds: string[]) {
       t.store.restoreQueue(
         itemIds.map((itemId) => ({ item: playbackItemOf({ ...PLAYED, itemId }), thumbnailVersion: null })),
+        0,
         0
       );
       t.store.playEntry(t.store.queue.peek()[0]!.key);

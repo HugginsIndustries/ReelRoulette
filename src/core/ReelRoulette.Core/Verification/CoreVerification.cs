@@ -31,7 +31,7 @@ public static class CoreVerification
             new() { Id = "one", FullPath = @"C:\one.mp4" },
             new() { Id = "two", FullPath = @"C:\two.mp4" }
         };
-        var selected = RandomSelectionEngineCore.SelectItem(memory, items, RandomPickOptions.Default, DateTime.UtcNow, new Random(7));
+        var selected = RandomSelectionEngineCore.SelectItem(memory, items, RandomPickOptions.Default, [], DateTime.UtcNow, new Random(7));
         if (selected == null)
         {
             result.Issues.Add(new VerificationIssue

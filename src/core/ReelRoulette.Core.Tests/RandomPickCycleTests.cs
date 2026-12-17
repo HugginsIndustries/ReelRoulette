@@ -24,7 +24,7 @@ public sealed class RandomPickCycleTests
 
         for (var i = 0; i < 10; i++)
         {
-            var cycle = RandomSelectionEngineCore.SelectItem(memory, Four, ShuffleOnly, Now, random)!.Cycle;
+            var cycle = RandomSelectionEngineCore.SelectItem(memory, Four, ShuffleOnly, [], Now, random)!.Cycle;
             Assert.Equal(4, cycle.Eligible);
             Assert.Equal(cycle.Eligible, cycle.Picked + cycle.Remaining);
             Assert.Equal(cycle, RandomSelectionEngineCore.GetCycle(memory, Four, ShuffleOnly, Now));

@@ -193,6 +193,7 @@ reel.example.com {
 - **Random**, the dice button, plays something at random from the library, following your filters and randomization options.
   - **Play behavior** in Settings decides whether the pick, or a file played from the library, goes right after what's playing, ahead of anything queued (**Insert**, at first), or at the end of your queue (**Jump**).
 - **Previous** and **Next** step through your queue: what's played, what's playing, and what's queued after it. Next at its end picks something new at random, which joins the queue.
+  - With Autoplay on, random picks fill the end of your queue ahead of time, each marked with a dice, so you can see what's coming and remove or move any before it plays. **Pick ahead** in Settings sets how many files follow the one playing, and 0 turns it off. Files you add go before the picks.
   - **The Queue tab** shows your queue on its **Queue** tab as a grid of thumbnails, as the Library does, opening on what's playing, with what's played dimmed. Tap a file to play it. Its **Playlists** tab holds your saved playlists, as [Playlists](#playlists) describes.
   - Hold Ctrl and scroll, or pinch with two fingers, to make the queue's thumbnails bigger or smaller. The queue keeps its own size, apart from the Library's.
   - Drag a file to move it in the queue: the thumbnails move apart to show where it lands. Drag it off the grid and let go to remove it from the queue. On a touch screen, rest your finger on it for a moment before you drag; a quick swipe still scrolls.
@@ -373,7 +374,7 @@ reel.example.com {
 ### Settings and notifications
 
 - The **Settings** tab holds the current profile's settings. Changes show at once, and **Apply** keeps them.
-  - **Playback:** Autoplay mode, Advance after, Repeat one stops autoplay, Seek step, Play behavior, and Drop oldest files automatically.
+  - **Playback:** Autoplay mode, Advance after, Repeat one stops autoplay, Pick ahead, Seek step, Play behavior, and Drop oldest files automatically.
   - **Audio:** Volume step, Enhanced audio, Loudness normalization, and Compression.
   - **Player controls:** whether the controls hide after a few seconds, hide and show with a tap, or never hide.
   - **Appearance:** the theme (**System**, **Dark**, or **Light**), Ambient mode, names on tiles, movie posters on tiles, and seconds in times.

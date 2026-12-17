@@ -298,17 +298,15 @@ public sealed class ProfileRouteTests : IDisposable
     {
         var onlyA = OnlyA();
         var revision = _state.GetCurrentRevision();
-        void Select(string? profileId, bool includeVideos = true) => Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(
+        string? Select(string? profileId, bool includeVideos = true) => Assert.IsType<RandomPickResponse>(Value(ServerHostComposition.SelectRandom(
             new RandomRequest { ProfileId = profileId, IncludeVideos = includeVideos, IncludePhotos = false },
             _state,
             _playback,
-            _profiles)));
+            _profiles))).Item?.ItemId;
 
-        Select(onlyA);
-        Select(null);
-        Select("gone");
-        Select(onlyA, includeVideos: false);
-        _ = ServerHostComposition.GetRandomCycle(new RandomRequest { ProfileId = onlyA }, _playback, _profiles);
+        string[] picked = [Select(onlyA)!, Select(null)!, Select("gone")!];
+        Assert.Null(Select(onlyA, includeVideos: false));
+        _ = ServerHostComposition.GetRandomCycle(new RandomCycleRequest { ProfileId = onlyA }, _playback, _profiles);
         // The default profile's cycle has the pick without a profile and the one with a profile that is gone.
         Assert.Equal([1, 2], new[] { onlyA, null }.Select(CyclePicked));
         Reset(new RandomResetRequest { ProfileId = onlyA });
@@ -321,6 +319,7 @@ public sealed class ProfileRouteTests : IDisposable
         var payloads = events.Select(envelope => (RandomCycleChangedPayload)envelope.Payload).ToList();
         const string main = LibraryCatalogStore.DefaultProfileId;
         Assert.Equal([onlyA, main, main, onlyA, main, main], payloads.Select(payload => payload.ProfileId));
+        Assert.Equal([[picked[0]], [picked[1]], [picked[2]], [], [], []], payloads.Select(payload => payload.ItemIds));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payloads[0]), "RandomCycleChangedPayload");
 
         void Reset(RandomResetRequest? request) =>
@@ -330,6 +329,51 @@ public sealed class ProfileRouteTests : IDisposable
             new RandomRequest { ProfileId = profileId, IncludePhotos = false },
             _playback,
             _profiles))).Picked;
+    }
+
+    // A record counts the picks made ahead that joined the queue; the picks themselves count nothing.
+    [Fact]
+    public void PicksAheadPublishNothing_AndARecordPublishesTheIdsItCounted_Once()
+    {
+        var onlyA = OnlyA();
+        var revision = _state.GetCurrentRevision();
+
+        var ahead = Assert.IsType<RandomAheadResponse>(Value(ServerHostComposition.SelectRandomAhead(
+            new RandomAheadRequest { ProfileId = onlyA, Count = 2 },
+            _playback,
+            _profiles)));
+        Assert.Equal(["a-photo", "a-video"], ahead.Items.Select(item => item.ItemId).Order(StringComparer.Ordinal));
+        Assert.Equal((0, 2), (ahead.Cycle.Picked, ahead.Cycle.Eligible));
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(ahead), "RandomAheadResponse");
+        Assert.Equal(revision, _state.GetCurrentRevision());
+
+        var cycle = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.RecordRandomPicks(
+            new RandomRecordRequest { ProfileId = onlyA, ItemIds = ["a-video", "gone"] },
+            _state,
+            _playback,
+            _profiles)));
+        Assert.Equal((1, 2), (cycle.Picked, cycle.Eligible));
+        var empty = Assert.IsType<RandomPickCycleResponse>(Value(ServerHostComposition.RecordRandomPicks(
+            new RandomRecordRequest { ProfileId = onlyA },
+            _state,
+            _playback,
+            _profiles)));
+        Assert.Equal((1, 2), (empty.Picked, empty.Eligible));
+
+        var payload = Assert.IsType<RandomCycleChangedPayload>(Assert.Single(_state.GetReplayAfter(revision).Events).Payload);
+        Assert.Equal(onlyA, payload.ProfileId);
+        Assert.Equal(["a-video"], payload.ItemIds);
+    }
+
+    [Fact]
+    public void PicksAheadAndARecord_AnswerAFilterThatIsNotAnObjectWith400()
+    {
+        var filter = Filter("[]");
+
+        var ahead = ServerHostComposition.SelectRandomAhead(new RandomAheadRequest { FilterState = filter, Count = 1 }, _playback, _profiles);
+        var record = ServerHostComposition.RecordRandomPicks(new RandomRecordRequest { FilterState = filter, ItemIds = ["a-video"] }, _state, _playback, _profiles);
+
+        Assert.Equal((400, 400), (Status(ahead), Status(record)));
     }
 
     // Another write holds the catalog past the reset's busy timeout.
@@ -354,6 +398,9 @@ public sealed class ProfileRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new LibraryQueryRequest { ProfileId = "p" }), "LibraryQueryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new LibraryIdsQueryRequest { ProfileId = "p" }), "LibraryIdsQueryRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new RandomRequest { ProfileId = "p" }), "RandomRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new RandomCycleRequest { ProfileId = "p" }), "RandomCycleRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new RandomAheadRequest { ProfileId = "p" }), "RandomAheadRequest");
+        OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new RandomRecordRequest { ProfileId = "p" }), "RandomRecordRequest");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(new AutoTagScanRequest { ProfileId = "p" }), "AutoTagScanRequest");
         Assert.Contains("name: profileId", OpenApiSpec.ReadOperationText("GET /api/library/stats"), StringComparison.Ordinal);
     }

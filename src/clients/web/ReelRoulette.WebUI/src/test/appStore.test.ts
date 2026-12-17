@@ -698,15 +698,123 @@ describe("the queue", () => {
 
   it("restores a reload's queue only while the queue is empty and nothing plays", () => {
     const { store } = setup();
-    expect(store.restoreQueue([queued("a"), queued("b"), queued("c")], 1)).toBe(true);
+    expect(store.restoreQueue([queued("a"), queued("b"), queued("c")], 1, 0)).toBe(true);
     expect([queuedIds(store), store.queueIndex.value, store.current.value]).toEqual([["a", "b", "c"], 1, null]);
-    expect(store.restoreQueue([queued("x")], 0)).toBe(false);
+    expect(store.restoreQueue([queued("x")], 0, 0)).toBe(false);
     expect(queuedIds(store)).toEqual(["a", "b", "c"]);
 
     const other = setup().store;
     other.playItem(item("p"), "end");
-    expect(other.restoreQueue([queued("x")], 0)).toBe(false);
+    expect(other.restoreQueue([queued("x")], 0, 0)).toBe(false);
     expect(queuedIds(other)).toEqual(["p"]);
+  });
+
+  describe("with picks", () => {
+    /** The queue's items, the picks marked with a star. */
+    function shape(store: AppStore): string[] {
+      const start = store.queue.value.length - store.queuePicks.value;
+      return store.queue.value.map((entry, at) => (at >= start ? `${entry.item.itemId}*` : entry.item.itemId));
+    }
+
+    it("leaves picks out of the room the user's additions see, which drop picks from the tail's end first, while picks take only the room the limit leaves", () => {
+      const { store, relayed } = playing(["a", "b", "c"], 0);
+      store.setQueueLimit(5);
+      store.addPicks([queued("p"), queued("q")]);
+      expect([shape(store), store.queueRoom.value, store.pickRoom.value]).toEqual([["a", "b", "c", "p*", "q*"], 2, 0]);
+
+      store.addToQueue([queued("x")], "end");
+      expect(shape(store)).toEqual(["a", "b", "c", "x", "p*"]);
+      store.playItem(item("w"), "next");
+      expect([shape(store), store.queueIndex.value]).toEqual([["a", "w", "b", "c", "x"], 1]);
+
+      // Picks make room only with the oldest played entries, while Drop oldest files automatically is on.
+      store.setDropOldest(true);
+      expect(store.pickRoom.value).toBe(1);
+      store.addPicks([queued("r")]);
+      expect([shape(store), relayed.filter((line) => line.startsWith("queue="))]).toEqual([["w", "b", "c", "x", "r*"], ["queue=dropped-oldest count=1"]]);
+      // A pick joining a full queue keeps the picks there.
+      store.stepQueue(1);
+      store.addPicks([queued("s")]);
+      expect(shape(store)).toEqual(["b", "c", "x", "r*", "s*"]);
+    });
+
+    it("takes out the pick of a file the user adds or plays, so it's queued once, where the user put it", () => {
+      const { store } = playing(["a", "b"], 0);
+      store.addPicks([queued("p"), queued("q"), queued("r")]);
+      store.addToQueue([queued("q")], "next");
+      expect(shape(store)).toEqual(["a", "q", "b", "p*", "r*"]);
+      store.playItem(item("r"), "end");
+      expect([shape(store), store.current.value?.itemId]).toEqual([["a", "q", "b", "r", "p*"], "r"]);
+    });
+
+    it("adds entries placed before a pick at the tail's start, though that pick is their file's own", () => {
+      const { store } = playing(["a", "b"], 0);
+      store.addPicks([queued("p"), queued("q")]);
+      store.addToQueue([queued("p")], { before: store.queue.value[2]!.key });
+      expect(shape(store)).toEqual(["a", "b", "p", "q*"]);
+    });
+
+    it("puts the queue's own entries at a place as one block in queue order, copying the ordinary ones and moving the picks, which become ordinary", () => {
+      const { store } = playing(["a", "b", "c"], 0);
+      store.addPicks([queued("p"), queued("q"), queued("r")]);
+      const keys = store.queue.value.map((entry) => entry.key);
+
+      expect(store.requeueEntries([keys[1]!, keys[4]!], "next")).toBe(2);
+      expect(shape(store)).toEqual(["a", "b", "q", "b", "c", "p*", "r*"]);
+      // The pick keeps its entry, and the ordinary one's copy is a new entry.
+      expect([store.queue.value[2]!.key, store.queue.value[1]!.key === keys[1]]).toEqual([keys[4], false]);
+
+      expect(store.requeueEntries([keys[0]!, keys[5]!], "end")).toBe(2);
+      expect(shape(store)).toEqual(["a", "b", "q", "b", "c", "a", "r", "p*"]);
+      expect(store.requeueEntries([-1], "end")).toBe(0);
+    });
+
+    it("makes room for every entry it puts in a full queue, the picks it moves included, with the picks that stay, from the tail's end", () => {
+      const { store } = playing(["a", "b"], 0);
+      store.setQueueLimit(5);
+      store.addPicks([queued("p"), queued("q"), queued("r")]);
+      const keys = store.queue.value.map((entry) => entry.key);
+      expect(store.queueRoom.value).toBe(3);
+
+      store.requeueEntries([keys[1]!, keys[3]!], "end");
+      expect(shape(store)).toEqual(["a", "b", "b", "q", "p*"]);
+    });
+
+    it("tells of the picks that join the queue, in queue order, as a move, a drag, a tap, or playback makes them ordinary, and of none that leave it", () => {
+      const { store } = playing(["a", "b"], 0);
+      const joined: string[][] = [];
+      store.on("picksJoined", (entries) => joined.push(entries.map((entry) => entry.item.itemId)));
+      const keyOf = (itemId: string) => store.queue.value.find((entry) => entry.item.itemId === itemId)!.key;
+      store.addPicks(["p", "q", "r", "s", "t", "u", "v"].map(queued));
+
+      store.removeFromQueue([keyOf("v")]);
+      store.trimPicks(5);
+      store.dropPicks(["t"]);
+      store.addToQueue([queued("s")], "end");
+      expect([shape(store), joined]).toEqual([["a", "b", "s", "p*", "q*", "r*"], []]);
+
+      store.requeueEntries([keyOf("q")], "next");
+      store.moveInQueue([keyOf("r")], 1);
+      expect([shape(store), joined]).toEqual([["a", "r", "q", "b", "s", "p*"], [["q"], ["r"]]]);
+
+      // A tap on a pick plays it in place, so the picks before it join with it, and playback reaching one joins it.
+      store.addPicks([queued("w"), queued("x")]);
+      store.playEntry(keyOf("x"));
+      store.addPicks([queued("y")]);
+      store.stepQueue(1);
+      store.addPicks([queued("z")]);
+      store.clearQueue();
+      expect(joined).toEqual([["q"], ["r"], ["p", "w", "x"], ["y"]]);
+    });
+
+    it("counts the ordinary entries apart from the picks, and those of them after the playing one", () => {
+      const { store } = playing(["a", "b", "c"], 1);
+      store.addPicks([queued("p")]);
+      expect([store.ordinaryEntries.value.map((entry) => entry.item.itemId), store.ordinaryUnplayed.value]).toEqual([["a", "b", "c"], 1]);
+      store.stepQueue(1);
+      store.stepQueue(1);
+      expect([store.ordinaryEntries.value.map((entry) => entry.item.itemId), store.ordinaryUnplayed.value]).toEqual([["a", "b", "c", "p"], 0]);
+    });
   });
 
   it("takes a title and path for every entry of the item, as new entries the queue's watchers hear", () => {
