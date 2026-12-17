@@ -14,9 +14,11 @@ import {
   QUEUE_UNCHANGED,
   NO_PLAYLISTS_TO_CHOOSE,
   PLAYLISTS_LOAD_FAILED,
+  removePlaylistDuplicatesQuestion,
   replaceQueueQuestion
 } from "../../playlists/playlistWords";
-import { ADD_TO_QUEUE } from "../../queue/queueActions";
+import { ADD_TO_QUEUE, REMOVE_DUPLICATES } from "../../queue/queueActions";
+import { ADD_ANYWAY, ADD_WITHOUT_DUPLICATES, duplicatesQuestion } from "../../queue/queueAdds";
 import { clearQueueQuestion, QUEUE_ROW_MIN_HEIGHT } from "../../queue/queueTab";
 import { DISCARD_CHANGES } from "../../dialogs/dialogs";
 import { playlistChangesPopup } from "../../playlists/playlists";
@@ -32,6 +34,7 @@ import { randomAnswer } from "../randomAnswer";
 import { VERSION_ANSWER } from "../versionAnswer";
 import {
   buttonIn,
+  buttonsIn,
   chooseProfile,
   click,
   closeNotices,
@@ -555,6 +558,25 @@ describe("the Playlists subtab", () => {
     expect([services.panel.mode.peek(), panelElement("queue").hidden]).toEqual(["overlay", true]);
   });
 
+  it("Add to queue asks first while some of its files are already in the queue, counting each copy, and adds only the others with Add without", async () => {
+    const { services } = await mountPlaylists([ROAD, TRIP], { queue: [1, 3], playing: 1 });
+    await showPlaylists();
+
+    await click(rowButton("Trip", "Add to queue"));
+    await waitFor(() => expect(findDialog(duplicatesQuestion(1, 1))).not.toBeNull());
+    expect(buttonsIn(dialogWith(duplicatesQuestion(1, 1)))).toEqual(new Set(["Cancel", ADD_ANYWAY]));
+    await answer(duplicatesQuestion(1, 1), "Cancel");
+    expect([queued(services), popupsShown()]).toEqual([["item-1", "item-3"], []]);
+
+    // Road holds item-1 twice, and item-2 once.
+    await click(rowButton("Road", "Add to queue"));
+    await waitFor(() => expect(findDialog(duplicatesQuestion(2, 3))).not.toBeNull());
+    expect(buttonsIn(dialogWith(duplicatesQuestion(2, 3)))).toEqual(new Set(["Cancel", ADD_ANYWAY, ADD_WITHOUT_DUPLICATES]));
+    await answer(duplicatesQuestion(2, 3), ADD_WITHOUT_DUPLICATES);
+    expect([queued(services), popupsShown()]).toEqual([["item-1", "item-3", "item-2"], [addedToQueue(1)]]);
+    expect(services.store.current.peek()?.itemId).toBe("item-3");
+  });
+
   it("disables Play, Load, and Add to queue for a playlist with no files the profile shows, and Add to queue for more files than fit", async () => {
     const { services } = await mountPlaylists([ROAD, { ...TRIP, itemIds: [] }]);
     await showPlaylists();
@@ -669,10 +691,10 @@ describe("the Playlists subtab", () => {
     await waitFor(() => expect(fake.summaries()).toEqual(["update road item-4"]));
   });
 
-  it("a row's menu offers Play, Add to queue, Update from queue while the playlist doesn't hold the queue, Edit…, Copy name, and Delete…", async () => {
+  it("a row's menu offers Play, Add to queue, Update from queue while the playlist doesn't hold the queue, Remove duplicates… while it holds a file twice, Edit…, Copy name, and Delete…", async () => {
     const { services, fake } = await mountPlaylists([ROAD, TRIP], { queue: [3] });
     await showPlaylists();
-    expect(menuLabels(await rowMenu("Road"))).toEqual(new Set(["Play", "Add to queue", "Update from queue", "Edit…", "Copy name", "Delete…"]));
+    expect(menuLabels(await rowMenu("Road"))).toEqual(new Set(["Play", "Add to queue", "Update from queue", REMOVE_DUPLICATES.label, "Edit…", "Copy name", "Delete…"]));
     expect(await copiedBy("Copy name")).toEqual(["Road"]);
     expect(menuLabels(await rowMenu("Trip"))).toEqual(new Set(["Play", "Add to queue", "Edit…", "Copy name", "Delete…"]));
     fireEvent.keyDown(document, { key: "Escape" });
@@ -680,6 +702,39 @@ describe("the Playlists subtab", () => {
     await pick("Road", "Update from queue");
     await waitFor(() => expect(fake.summaries()).toEqual(["update road item-3"]));
     expect(services.store.loadedPlaylistId.peek()).toBe("road");
+  });
+
+  it("Remove duplicates… asks first how many, saves the playlist with each file's first copy, and stars the loaded playlist while the queue still holds the copies", async () => {
+    const { services, fake } = await mountPlaylists([ROAD, TRIP]);
+    await showPlaylists();
+    await click(rowButton("Road", "Play"));
+    await waitFor(() => expect(heading()).toBe("Playlist: Road"));
+
+    await pick("Road", REMOVE_DUPLICATES.label);
+    await answer(removePlaylistDuplicatesQuestion("Road", 1, 0), "Cancel");
+    expect(fake.summaries()).toEqual([]);
+
+    await pick("Road", REMOVE_DUPLICATES.label);
+    await answer(removePlaylistDuplicatesQuestion("Road", 1, 0), "Remove");
+    await waitFor(() => expect(fake.summaries()).toEqual(["update road item-1,item-2"]));
+    expect([heading(), queued(services)]).toEqual(["Playlist: Road*", ["item-1", "item-2", "item-1"]]);
+    expect(menuLabels(await rowMenu("Road"))).not.toContain(REMOVE_DUPLICATES.label);
+  });
+
+  it("Remove duplicates… counts only the files the profile shows, offered only while they hold one twice, and names the hidden ones the save drops", async () => {
+    const hiddenItems = { [KIDS_PROFILE.id]: ["item-2"] };
+    // Late's only copies are of a file the profile hides.
+    const late: FakePlaylist = { id: "late", name: "Late", filterPresetId: null, itemIds: ["item-2", "item-3", "item-2"] };
+    const { fake, services } = await mountPlaylists([ROAD, late], { hiddenItems, setup: (server) => serveProfiles(server, [MAIN_PROFILE, KIDS_PROFILE]) });
+    await chooseProfile(KIDS_PROFILE.name);
+    await showPlaylists();
+    await waitFor(() => expect(services.playlists.list.peek()[1]!.hiddenItemCount).toBe(2));
+    expect(menuLabels(await rowMenu("Late"))).not.toContain(REMOVE_DUPLICATES.label);
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await pick("Road", REMOVE_DUPLICATES.label);
+    await answer(removePlaylistDuplicatesQuestion("Road", 1, 1), "Remove");
+    await waitFor(() => expect(fake.summaries()).toEqual(["update road item-1"]));
   });
 
   it("Delete… asks first, deletes, and leaves the queue with the heading on Unsaved when it was the loaded playlist", async () => {
@@ -1091,11 +1146,11 @@ describe("the Queue subtab's Discard changes and Save playlist", () => {
     await playFromRow("Road");
     await clearQueue();
     await settle();
-    expect([queued(services), findDialog(clearQueueQuestion(2))]).toEqual([["item-1"], null]);
+    expect([queued(services), findDialog(clearQueueQuestion(2))]).toEqual([[], null]);
 
     await addItems(services, 4, 5);
     await clearQueue();
     await answer(clearQueueQuestion(2), "Cancel");
-    expect(queued(services)).toEqual(["item-1", "item-4", "item-5"]);
+    expect(queued(services)).toEqual(["item-4", "item-5"]);
   });
 });

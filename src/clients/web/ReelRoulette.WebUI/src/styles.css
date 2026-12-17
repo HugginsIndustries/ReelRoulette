@@ -348,8 +348,12 @@ html.theme-light .app-dialog {
   line-height: 1.45;
   white-space: pre-line;
 }
+/* Buttons too wide for one line, as the duplicate question's three can be on a narrow phone or with larger text, wrap
+   to the right edge, rather than past the dialog's. */
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   margin-top: 6px;

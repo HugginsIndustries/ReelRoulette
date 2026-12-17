@@ -279,22 +279,41 @@ function DialogMessage({ id, message }: { id: string; message: string }) {
   return <p id={id} class="dialog-message menu-surface" ref={element}>{message}</p>;
 }
 
-/** Asks before an action. Cancel starts focused, so Enter never confirms by default. */
-function ConfirmDialog({ dialog, answer }: { dialog: Extract<OpenDialog, { kind: "confirm" }>; answer: (confirmed: boolean) => void }) {
+/** One of a question's actions: its button's label, whether it's red, and the answer it gives. */
+interface AskAction {
+  label: string;
+  danger: boolean;
+  answer: boolean | string;
+}
+
+/** A confirmation's or a choice's actions, as `AskDialog` shows them after Cancel. */
+function askActions(dialog: Extract<OpenDialog, { kind: "confirm" | "choice" }>): AskAction[] {
+  return dialog.kind === "confirm"
+    ? [{ label: dialog.confirmLabel, danger: dialog.danger, answer: true }]
+    : dialog.choices.map((choice) => ({ label: choice, danger: false, answer: choice }));
+}
+
+/**
+ * Asks before an action, or which of several to take: Cancel, then a button for each action. Cancel starts focused, so
+ * Enter never acts by default.
+ */
+function AskDialog({ message, actions, answer }: { message: string; actions: readonly AskAction[]; answer: (answer: boolean | string) => void }) {
   const messageId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   return (
     <Dialog role="alertdialog" labelledBy={messageId} onCancel={() => answer(false)} initialFocus={cancel}>
       <div class="dialog-body">
-        <DialogMessage id={messageId} message={dialog.message} />
+        <DialogMessage id={messageId} message={message} />
         <div class="dialog-actions">
           <span class="dialog-spacer" />
           <button ref={cancel} type="button" class="btn" onClick={() => answer(false)}>
             Cancel
           </button>
-          <button type="button" class={dialog.danger ? "btn btn-danger" : "btn"} onClick={() => answer(true)}>
-            {dialog.confirmLabel}
-          </button>
+          {actions.map((action) => (
+            <button key={action.label} type="button" class={action.danger ? "btn btn-danger" : "btn"} onClick={() => answer(action.answer)}>
+              {action.label}
+            </button>
+          ))}
         </div>
       </div>
     </Dialog>
@@ -351,21 +370,22 @@ function ControlTokenDialog() {
 }
 
 /**
- * The control-token prompt, and the confirmations and notices the dialog service shows, each above the ones before
- * it.
+ * The control-token prompt, and the confirmations, choices, and notices the dialog service shows, each above the ones
+ * before it.
  */
 export function DialogHost() {
   const { dialogs } = useApp();
   return (
     <>
       <ControlTokenDialog />
-      {dialogs.open.value.map((dialog) =>
-        dialog.kind === "confirm" ? (
-          <ConfirmDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
+      {dialogs.open.value.map((dialog) => {
+        const answer = (value: boolean | string) => dialogs.answer(dialog.id, value);
+        return dialog.kind === "notice" ? (
+          <NoticeDialog key={dialog.id} dialog={dialog} answer={answer} />
         ) : (
-          <NoticeDialog key={dialog.id} dialog={dialog} answer={(confirmed) => dialogs.answer(dialog.id, confirmed)} />
-        )
-      )}
+          <AskDialog key={dialog.id} message={dialog.message} actions={askActions(dialog)} answer={answer} />
+        );
+      })}
     </>
   );
 }

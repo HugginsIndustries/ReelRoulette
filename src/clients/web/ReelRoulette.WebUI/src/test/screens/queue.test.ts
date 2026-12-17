@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { fireEvent, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLAY_NEXT, ADD_TO_QUEUE, QUEUE_ACTIONS } from "../../queue/queueActions";
+import { PLAY_NEXT, ADD_TO_QUEUE, QUEUE_ACTIONS, REMOVE_DUPLICATES, removeDuplicatesQuestion } from "../../queue/queueActions";
+import { ADD_ANYWAY, ADD_WITHOUT_DUPLICATES, duplicatesQuestion } from "../../queue/queueAdds";
 import { QUEUE_FULL, roomReason } from "../../queue/queueFull";
 import { clearQueueQuestion, QUEUE_ROW_MIN_HEIGHT } from "../../queue/queueTab";
 import { formatSelectionCount } from "../../selection/selection";
@@ -15,10 +16,12 @@ import { testItemResponse } from "../contractFixtures";
 import {
   API_BASE_URL,
   buttonIn,
+  buttonsIn,
   click,
   contextMenuShown,
   dialogWith,
   FakeServer,
+  findDialog,
   fingerPress,
   flush,
   json,
@@ -305,27 +308,50 @@ describe("the Queue tab", () => {
     expect(video().src).toBe(mediaUrl(2));
   });
 
-  it("clears every entry but the playing one from Queue actions, asking first while entries that haven't played would go, ending the selection, and then offers no Clear queue", async () => {
+  it("clears every entry from Queue actions, the playing one included, which stops, asking first while entries that haven't played would go, ending the selection, and then offers no Clear queue", async () => {
     const { services } = await mountQueue(4, 1);
     await click(check("clip 2"));
     await click(check("clip 3"));
 
     await click(menuItemIn(await openActions(), "Clear queue"));
     await click(buttonIn(dialogWith(clearQueueQuestion(2)), "Cancel"));
-    expect([queued(services), selectedRows()]).toEqual([["item-1", "item-2", "item-3", "item-4"], ["clip 2", "clip 3"]]);
+    expect([queued(services), selectedRows(), services.store.current.peek()?.itemId]).toEqual([["item-1", "item-2", "item-3", "item-4"], ["clip 2", "clip 3"], "item-2"]);
 
     await click(menuItemIn(await openActions(), "Clear queue"));
     await click(buttonIn(dialogWith(clearQueueQuestion(2)), "Clear"));
-    expect([shownRows(), selecting(), video().src]).toEqual([["clip 2 (playing)"], false, mediaUrl(2)]);
+    expect([shownRows(), selecting(), services.store.current.peek(), video().style.display]).toEqual([[], false, null, "none"]);
     expect(menuLabels(await openActions())).toEqual(new Set(["Auto scroll"]));
   });
 
-  it("clears played entries without asking", async () => {
+  it("removes the whole queue's duplicates from Queue actions, asking first how many, keeping each file's first copy but the playing entry, offered only while a file is queued twice", async () => {
+    const { services, server } = await mountQueue(4);
+    expect(menuLabels(await openActions())).toEqual(new Set(["Clear queue", "Auto scroll"]));
+    await click(actionsButton());
+    services.store.addToQueue([{ item: item(3), thumbnailVersion: null }, { item: item(1), thumbnailVersion: null }], "end");
+    services.player.playEntry(services.store.queue.peek()[4]!.key);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(3)));
+    await click(check("clip 2"));
+
+    const menu = await openActions();
+    expect(menuLabels(menu)).toEqual(new Set(["Play next", "Add to queue", "Remove from queue", "Clear selection", REMOVE_DUPLICATES.label, "Clear queue", "Auto scroll"]));
+    await click(menuItemIn(menu, REMOVE_DUPLICATES.label));
+    await click(buttonIn(dialogWith(removeDuplicatesQuestion(2, "the queue")), "Cancel"));
+    expect(queued(services)).toEqual(["item-1", "item-2", "item-3", "item-4", "item-3", "item-1"]);
+
+    await click(menuItemIn(await openActions(), REMOVE_DUPLICATES.label));
+    await click(buttonIn(dialogWith(removeDuplicatesQuestion(2, "the queue")), "Remove"));
+    // The playing copy stays, so its earlier, played copy goes, and it plays on in the same session.
+    expect([shownRows(), selectedRows(), video().src]).toEqual([["Opening night (played)", "clip 2 (played)", "clip 4 (played)", "clip 3 (playing)"], ["clip 2"], mediaUrl(3)]);
+    expect(server.sessionStarts("item-3")).toHaveLength(1);
+    expect(menuLabels(await openActions())).toEqual(new Set(["Play next", "Add to queue", "Remove from queue", "Clear selection", "Clear queue", "Auto scroll"]));
+  });
+
+  it("clears played entries and the playing one without asking", async () => {
     const { services } = await mountQueue(3, 2);
 
     await click(menuItemIn(await openActions(), "Clear queue"));
     expect(document.querySelector("dialog[open]")).toBeNull();
-    expect(queued(services)).toEqual(["item-3"]);
+    expect([queued(services), services.store.current.peek()]).toEqual([[], null]);
   });
 
   it("renders only the rows near its viewport, and opens scrolled to the playing entry", async () => {
@@ -532,7 +558,7 @@ describe("the Queue tab", () => {
 });
 
 describe("the Queue tab's row menu", () => {
-  it("opens on a right-click on a row, ringing it, with Select, Play next, Add to queue, and Remove from queue, and no Remove on the playing row", async () => {
+  it("opens on a right-click on a row, ringing it, with Select, Play next, Add to queue, and Remove from queue, the playing row's too", async () => {
     await mountQueue(4, 1);
 
     const menu = await rowMenu("clip 3");
@@ -541,7 +567,7 @@ describe("the Queue tab's row menu", () => {
     await pressOutside();
     expect([contextMenuShown(), ringed("clip 3")]).toEqual([null, false]);
 
-    expect(menuLabels(await rowMenu("clip 2"))).toEqual(new Set(["Select", "Play next", "Add to queue"]));
+    expect(menuLabels(await rowMenu("clip 2"))).toEqual(new Set(["Select", "Play next", "Add to queue", "Remove from queue"]));
   });
 
   it("opens on a long press on a row, without playing it", async () => {
@@ -561,6 +587,19 @@ describe("the Queue tab's row menu", () => {
 
     expect(shownRows()).toEqual(["clip 2 (playing)", "clip 4 (upcoming)"]);
     expect([queued(services), video().src]).toEqual([["item-2", "item-4"], mediaUrl(2)]);
+  });
+
+  it("takes the playing row out with Remove from queue, which stops it, keeping the queue's place, so Play plays the entry after it", async () => {
+    const { services, server } = await mountQueue(4, 1);
+
+    await click(menuItemIn(await rowMenu("clip 2"), "Remove from queue"));
+    expect(shownRows()).toEqual(["Opening night (played)", "clip 3 (upcoming)", "clip 4 (upcoming)"]);
+    expect([services.store.current.peek(), video().style.display]).toEqual([null, "none"]);
+
+    await click(document.getElementById("play-btn")!);
+    await waitFor(() => expect(video().src).toBe(mediaUrl(3)));
+    expect(shownRows()).toEqual(["Opening night (played)", "clip 3 (playing)", "clip 4 (upcoming)"]);
+    expect(server.sessionStarts("item-2")).toHaveLength(1);
   });
 
   it("queues a copy of the row right after the playing entry with Play next, and at the end with Add to queue, each saying so", async () => {
@@ -675,7 +714,7 @@ describe("the Queue tab's selection", () => {
     expect(selectedRows()).toEqual(["clip 2", "clip 4"]);
   });
 
-  it("acts on the selection from a selected row's menu: copies in queue order with Play next, and Remove from queue leaving the playing entry, which stays selected", async () => {
+  it("acts on the selection from a selected row's menu: copies in queue order with Play next, and Remove from queue taking every selected entry out, the playing one included, which stops", async () => {
     const { services } = await mountQueue(5, 1);
     for (const name of ["clip 5", "Opening night", "clip 2"]) {
       await click(check(name));
@@ -688,9 +727,9 @@ describe("the Queue tab's selection", () => {
     expect(popupsShown()).toContain(playNextDone(3));
 
     await click(menuItemIn(await rowMenu("Opening night"), "Remove from queue"));
-    expect([queued(services), video().src]).toEqual([["item-2", "item-1", "item-2", "item-5", "item-3", "item-4"], mediaUrl(2)]);
-    expect([selectedRows(), services.store.queueIndex.peek()]).toEqual([["clip 2"], 0]);
-    expect(menuLabels(await rowMenu("clip 2"))).toEqual(new Set(["Play next", "Add to queue"]));
+    expect([queued(services), services.store.current.peek()]).toEqual([["item-1", "item-2", "item-5", "item-3", "item-4"], null]);
+    // Nothing before the playing entry stays, so the queue counts as not started.
+    expect([selecting(), services.store.queueIndex.peek()]).toEqual([false, -1]);
   });
 
   it("counts the selected rows out of those queued in the bar, whose Queue actions acts on the selection, clears it, and clears the queue", async () => {
@@ -1394,6 +1433,23 @@ describe("dragging Library tiles into the queue", () => {
     await dropAt(101, OVER_PLAYER);
   });
 
+  it("asks before a dropped tile's file already in the queue joins, offering Add anyway beside Cancel, which leaves the queue as it was", async () => {
+    const { services } = await mountBoth(4, 1);
+    services.store.addToQueue([{ item: item(101), thumbnailVersion: null }], "end");
+
+    await lift(101, overList(200));
+    await dropAt(101, overList(200));
+    await waitFor(() => expect(findDialog(duplicatesQuestion(1, 1))).not.toBeNull());
+    expect(buttonsIn(dialogWith(duplicatesQuestion(1, 1)))).toEqual(new Set(["Cancel", ADD_ANYWAY]));
+    await click(buttonIn(dialogWith(duplicatesQuestion(1, 1)), "Cancel"));
+    expect(queued(services)).toEqual(["item-1", "item-2", "item-3", "item-4", "item-101"]);
+
+    await lift(101, overList(200));
+    await dropAt(101, overList(200));
+    await click(buttonIn(dialogWith(duplicatesQuestion(1, 1)), ADD_ANYWAY));
+    expect([queued(services), popupsShown()]).toEqual([["item-1", "item-2", "item-101", "item-3", "item-4", "item-101"], []]);
+  });
+
   it("adds a tile dropped on an empty queue as its only entry", async () => {
     const { services } = await mountBoth(0, null);
 
@@ -1516,6 +1572,27 @@ describe("dragging Library tiles into the queue", () => {
       await dropAt(101, centerOf(tabIcon("queue")));
       await flush();
       expect([queued(services).length, popupsShown(), services.queueFull.shown.peek()]).toEqual([6, [addToQueueDone(2)], false]);
+    });
+
+    it("asks before tiles dropped on the Queue tab's icon join while some are in the queue, played ones included, offering Add without only while some aren't queued", async () => {
+      const { services } = await mountBoth(4, 2, 4, { width: 1100, together: true });
+      await select(101, 102);
+      // item-101 has played, before the playing entry.
+      services.store.addToQueue([{ item: item(101), thumbnailVersion: null }], { before: services.store.queue.peek()[2]!.key });
+
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await waitFor(() => expect(findDialog(duplicatesQuestion(1, 2))).not.toBeNull());
+      expect(buttonsIn(dialogWith(duplicatesQuestion(1, 2)))).toEqual(new Set(["Cancel", ADD_ANYWAY, ADD_WITHOUT_DUPLICATES]));
+      await click(buttonIn(dialogWith(duplicatesQuestion(1, 2)), ADD_WITHOUT_DUPLICATES));
+      expect([queued(services), popupsShown()]).toEqual([["item-1", "item-2", "item-101", "item-3", "item-4", "item-102"], [addToQueueDone(1)]]);
+
+      await lift(101, centerOf(tabIcon("queue")));
+      await dropAt(101, centerOf(tabIcon("queue")));
+      await waitFor(() => expect(findDialog(duplicatesQuestion(2, 2))).not.toBeNull());
+      expect(buttonsIn(dialogWith(duplicatesQuestion(2, 2)))).toEqual(new Set(["Cancel", ADD_ANYWAY]));
+      await click(buttonIn(dialogWith(duplicatesQuestion(2, 2)), ADD_ANYWAY));
+      expect(queued(services)).toEqual(["item-1", "item-2", "item-101", "item-3", "item-4", "item-102", "item-101", "item-102"]);
     });
 
     it("neither marks nor shows the Queue tab under a held tile while the queue has no room for it", async () => {

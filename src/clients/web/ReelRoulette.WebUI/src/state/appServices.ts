@@ -9,6 +9,7 @@ import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
 import { createCatalogFilters } from "../filter/catalogFilters";
 import { createInfoTab, type InfoTab } from "../info/infoTab";
+import { createQueueAdds } from "../queue/queueAdds";
 import { createQueueFull, type QueueFull } from "../queue/queueFull";
 import { followQueueLimit } from "../queue/queueLimit";
 import { createQueueTab, type QueueTab } from "../queue/queueTab";
@@ -279,6 +280,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // The Info tab's metadata editors, which its Edit and the menus' Edit metadata… open.
   const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
   const queueFull = createQueueFull({ store, relay });
+  // Files joining the queue from the Library, a playlist, and the queue's own menus.
+  const queueAdds = createQueueAdds({ store, queueFull, dialogs, notifications, relay });
   followQueueLimit({ store, api, connection, relay });
   const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, queueFull, notifications, ratings, playingDetails });
   const playerRating = createPlayerRating({ store, ratings, audio });
@@ -311,6 +314,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     dialogs,
     notifications,
     queueFull,
+    queueAdds,
     controlAccess,
     fileLocation,
     panel,
@@ -373,15 +377,14 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     randomization: store.profileReady.value && valuesTabs.randomization.view.value.unsaved,
     settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
-  const playlists = createPlaylists({ store, api, connection, player, queueFull, dialogs, notifications, panel, copyText, relay });
+  const playlists = createPlaylists({ store, api, connection, player, queueAdds, dialogs, notifications, panel, copyText, relay });
   const queueTab = createQueueTab({
     store,
     player,
-    queueFull,
+    queueAdds,
     dialogs,
     panel,
     contextMenu,
-    notifications,
     device,
     playlists,
     moviePosters: library.moviePosters

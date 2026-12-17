@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### Improvement: Remove and clear the playing file from the queue, remove duplicates, and ask before queueing a file twice
+
+- The developer asked for it from using the queue during the v0.17.0 release pass, adding it before the release ships: "you should be able to clear a playing file from the queue and completely clear the queue when one is playing as well. the playing file stops. just like pressing stop and then clear queue without having to press stop first."
+- Removing the playing file keeps the queue's place, so Play goes on with the entry that followed rather than replaying what was already watched ("1 - a").
+- The duplicate question was the developer's: "warn when adding duplicates to the queue. name the number of duplicates." It covers every add of Library files but the queue's own copies, a tile's play, and random picks ("8 - a"), and counts played entries as queued, so a playlist built in the queue never holds a file twice by accident ("9 - a").
+- Remove duplicates was the developer's addition: "add an option in the context menu on playlists and in the queues menu to "Remove duplicates"." It keeps each file's first copy, the playing file keeping the copy that's playing ("2 - a"), and shows only while there are duplicates, in place of the "No duplicates to remove." dialog they first described: "if b is possible that would be better. then the absence of the option shows there are no duplicates."
+- A playlist's removal saves through the route that replaces every entry, so with no server change its question names the files the profile hides that the save drops, as Update from queue's does ("3 - a").
+- The Queue is full dialog was reworded, since Clear queue no longer keeps anything playing ("5 - a").
+- The developer's test on the phone passed ("yes the rest of it all worked fine."), after shortening the third button to Add without so the three fit one row ("probably drop the word "duplicates" from the button so they fit on one row."), which they did "with room to spare"; Cancel stays first, as in every other dialog ("Keep Cancel first").
+
 ### Bugfix: Reconnect a video whose stream was lost without an error, and set v0.17.0-dev.2
 
 - The release pass's check 2 failed on v0.17.0-dev.1: a video paused over an hour on the iPad froze 2.5 minutes after play ("i almost said it was good, but it just froze after about 2 and a half minutes after resuming."), since its stream had expired after this release's hour unused and Safari played out its buffer and stalled with no error, so the player's recovery never started.

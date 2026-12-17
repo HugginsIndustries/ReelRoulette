@@ -14,8 +14,9 @@ import {
   visibilityChange,
   type ShowInChoice
 } from "../profiles/profileVisibility";
-import { ADD_TO_QUEUE } from "../queue/queueActions";
-import { roomReason, type QueueFull } from "../queue/queueFull";
+import { ADD_TO_QUEUE, REMOVE_DUPLICATES } from "../queue/queueActions";
+import type { QueueAdds } from "../queue/queueAdds";
+import { roomReason } from "../queue/queueFull";
 import { recordSavedEvent, savedChanges, savedChangesPopup, type SavedChangeKind, type SavedEventRecord } from "../saved/savedEvents";
 import { describeAnchor, savedHeading } from "../saved/savedHeading";
 import { editNameProblem, findById, newNameProblem as savedNewNameProblem } from "../saved/savedNames";
@@ -24,7 +25,6 @@ import { LIST_LOADING_TEXT, NO_LIBRARY_TEXT, type AppStore } from "../state/appS
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
 import { queuedFromLibrary, type QueuedItem } from "../state/playQueue";
 import type { ServerConnection } from "../state/serverConnection";
-import { countText } from "../text/countText";
 import type { components } from "../types/openapi.generated";
 import { copyNameItem, type CopyText } from "../ui/copyText";
 import type { MenuGroups } from "../ui/menuModel";
@@ -41,6 +41,7 @@ import {
   PLAYLIST_WORDS,
   QUEUE_EMPTY,
   QUEUE_UNCHANGED,
+  removePlaylistDuplicatesQuestion,
   replaceQueueQuestion,
   UNSAVED_PLAYLIST_NAME
 } from "./playlistWords";
@@ -90,6 +91,11 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
+/** How many of the playlist's entries the profile shows copy an earlier one's file, which Remove duplicates removes. */
+function duplicateCount(playlist: ApiPlaylist): number {
+  return playlist.itemIds.length - new Set(playlist.itemIds).size;
+}
+
 /** Whether a playlist holds the same before and after: its entries, those the profile hides included, and its preset. */
 function holdsSame(before: ApiPlaylist, after: ApiPlaylist): boolean {
   return sameIds(before.itemIds, after.itemIds) && before.hiddenItemCount === after.hiddenItemCount && before.filterPresetId === after.filterPresetId;
@@ -121,7 +127,8 @@ export function queuedInOrder(itemIds: readonly string[], items: readonly Librar
  *   loaded playlist unchanged would go.
  * - Discard changes puts the loaded playlist back, and Save playlist opens Save Playlist, as the Queue subtab's bar
  *   holds them.
- * - Saving the queue over a playlist the profile doesn't fully show asks first, since the save drops what it hides.
+ * - Saving the queue over a playlist the profile doesn't fully show asks first, since the save drops what it hides, and
+ *   so does a row's Remove duplicates, which always asks.
  */
 export interface Playlists {
   /** Every playlist, those the profile hides included, as the server last answered them for the active profile. */
@@ -189,6 +196,7 @@ export interface Playlists {
   readonly discardedAroundPlaying: ReadonlySignal<number>;
   /** Whether the queue is the loaded playlist, unchanged, so replacing or clearing it throws nothing away that isn't saved. */
   queueSaved(): boolean;
+  /** Adds the playlist's files at the queue's end, as `QueueAdds.addFiles` adds Library files. */
   addToQueue(id: string): Promise<void>;
   updateFromQueue(id: string): Promise<void>;
   /** A playlist row's menu. */
@@ -217,7 +225,6 @@ export interface PlaylistsOptions {
     | "queueLimit"
     | "queueRoom"
     | "loadedPlaylistId"
-    | "addToQueue"
     | "replaceAroundPlaying"
     | "shownFilterPresets"
     | "activePresetId"
@@ -227,7 +234,8 @@ export interface PlaylistsOptions {
   api: Pick<AppApi, "getJson" | "postJson" | "post">;
   connection: Pick<ServerConnection, "on">;
   player: Pick<Player, "playList" | "loadList">;
-  queueFull: Pick<QueueFull, "blocks">;
+  /** Add to queue's files join through it, asking first about files already in the queue, and checking its room again. */
+  queueAdds: Pick<QueueAdds, "addFiles">;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
   notifications: Pick<Notifications, "notify">;
   panel: Pick<PanelHost, "closeIfOverlay">;
@@ -237,7 +245,7 @@ export interface PlaylistsOptions {
 }
 
 export function createPlaylists(options: PlaylistsOptions): Playlists {
-  const { store, api, connection, player, queueFull, dialogs, notifications, panel, copyText } = options;
+  const { store, api, connection, player, queueAdds, dialogs, notifications, panel, copyText } = options;
   const list = signal<readonly ApiPlaylist[]>([]);
   const listState = signal<PlaylistListState>("loading");
   const chosen = signal<string | null>(null);
@@ -530,12 +538,30 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
       return;
     }
     const items = await readItems(playlist, "Adding playlist to the queue failed");
-    // The room can change while the read is on its way.
-    if (!items || items.length === 0 || queueFull.blocks(items.length)) {
-      return;
+    // The room can change while the read is on its way, which joining checks.
+    if (items) {
+      await queueAdds.addFiles(items, ADD_TO_QUEUE.place, ADD_TO_QUEUE.done);
     }
-    store.addToQueue(items, ADD_TO_QUEUE.place);
-    notifications.notify({ kind: "actions", text: ADD_TO_QUEUE.done(countText(items.length, "file")), key: ITEMS_POPUP_KEY });
+  }
+
+  /**
+   * Saves `itemIds` as the playlist's entries, in place of every one, those the profile doesn't show included, which the
+   * save drops, and `filterPreset` unless null. Answers the playlist saved, or null once the failure, `failed`, shows in
+   * its notice.
+   */
+  function saveEntries(
+    playlist: ApiPlaylist,
+    itemIds: readonly string[],
+    filterPreset: { presetId: string | null } | null,
+    failed: string
+  ): Promise<ApiPlaylist | null> {
+    return readWithNotice(dialogs, failed, () =>
+      api.postJson(
+        "/api/playlists/{playlistId}/update",
+        { itemIds: [...itemIds], ...(filterPreset ? { filterPreset } : {}), profileId: profileId(), clientId: clientId() },
+        { params: { playlistId: playlist.id } }
+      )
+    );
   }
 
   /**
@@ -550,13 +576,7 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     ) {
       return null;
     }
-    const answer = await readWithNotice(dialogs, "Saving playlist failed", () =>
-      api.postJson(
-        "/api/playlists/{playlistId}/update",
-        { itemIds: queueIds.peek(), ...(filterPreset ? { filterPreset } : {}), profileId: profileId(), clientId: clientId() },
-        { params: { playlistId: playlist.id } }
-      )
-    );
+    const answer = await saveEntries(playlist, queueIds.peek(), filterPreset, "Saving playlist failed");
     if (answer) {
       batch(() => {
         takeOne(answer);
@@ -588,6 +608,35 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     const playlist = findById(shown.peek(), id);
     if (playlist && updateReason(playlist) === null) {
       await saveQueueOver(playlist, null);
+    }
+  }
+
+  /**
+   * Remove duplicates: saves the playlist with each copy of a file after its first removed, after asking how many, and,
+   * while the profile doesn't show all its files, saying the save drops them. The playlist is read again after the
+   * question, since another device can change it meanwhile.
+   */
+  async function removeDuplicates(id: string): Promise<void> {
+    const playlist = findById(shown.peek(), id);
+    const count = playlist ? duplicateCount(playlist) : 0;
+    if (
+      !playlist ||
+      count === 0 ||
+      !(await dialogs.confirm({
+        message: removePlaylistDuplicatesQuestion(playlist.name, count, playlist.hiddenItemCount),
+        confirmLabel: "Remove",
+        danger: true
+      }))
+    ) {
+      return;
+    }
+    const current = findById(shown.peek(), id);
+    if (!current || duplicateCount(current) === 0) {
+      return;
+    }
+    const answer = await saveEntries(current, [...new Set(current.itemIds)], null, "Removing duplicates failed");
+    if (answer) {
+      takeOne(answer);
     }
   }
 
@@ -788,8 +837,12 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
           { label: "Play", icon: "play_arrow", onPick: () => void play(id), disabledReason: playing.reason },
           { label: "Add to queue", icon: "add_to_queue", onPick: () => void addToQueue(id), disabledReason: adding.reason }
         ],
-        // Left out while the playlist already holds the queue, as a preset row's Update from filter is.
-        holdsQueue ? [] : [{ label: "Update from queue", icon: "save", onPick: () => void updateFromQueue(id), disabledReason: reason }],
+        [
+          // Left out while the playlist already holds the queue, as a preset row's Update from filter is.
+          ...(holdsQueue ? [] : [{ label: "Update from queue", icon: "save", onPick: () => void updateFromQueue(id), disabledReason: reason }]),
+          // Left out while the files the profile shows hold none twice, so its absence says there are none.
+          ...(duplicateCount(playlist) > 0 ? [{ ...REMOVE_DUPLICATES, onPick: () => void removeDuplicates(id) }] : [])
+        ],
         [{ label: "Edit…", icon: "edit_note", onPick: () => openEdit(id) }],
         [copyNameItem(copyText, playlist.name)],
         [{ label: "Delete…", icon: "delete", danger: true, onPick: () => void remove(id) }]

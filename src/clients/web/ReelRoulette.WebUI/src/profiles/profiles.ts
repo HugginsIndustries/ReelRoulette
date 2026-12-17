@@ -91,8 +91,8 @@ export interface ProfilesOptions {
   api: AppApi;
   /** Loads the profiles, and moves the page between them. */
   loader: Pick<ProfileLoader, "switchTo" | "stay" | "takeList">;
-  /** The player, which a switch stops. */
-  player: Pick<Player, "stop">;
+  /** The player, whose Clear queue a switch empties the queue with. */
+  player: Pick<Player, "clearQueue">;
   /** Clear queue's question, which a switch asks, since it empties the queue. */
   queue: Pick<QueueTab, "confirmClear">;
   dialogs: Pick<Dialogs, "confirm" | "notice">;
@@ -201,11 +201,10 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     options.playlists.requestList();
   }
 
-  /** Ends playback and empties the queue, as Stop and then Clear queue do, leaving no playlist loaded. */
+  /** Ends playback and empties the queue, as Clear queue does, leaving no playlist loaded. */
   function emptyQueue(): void {
-    player.stop();
     batch(() => {
-      store.clearQueue();
+      player.clearQueue();
       store.loadedPlaylistId.value = null;
     });
   }

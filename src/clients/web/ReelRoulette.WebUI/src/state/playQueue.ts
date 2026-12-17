@@ -182,6 +182,40 @@ export function dropItems(queue: QueueState, itemIds: ReadonlySet<string>, playi
 }
 
 /**
+ * `items` joining `entries`, the queue's, split by whether their file is already anywhere in it, played entries
+ * included, each part in the items' order.
+ */
+export function splitQueued(entries: readonly QueueEntry[], items: readonly QueuedItem[]): { queued: QueuedItem[]; unqueued: QueuedItem[] } {
+  const ids = new Set(entries.map((entry) => entry.item.itemId));
+  const queued: QueuedItem[] = [];
+  const unqueued: QueuedItem[] = [];
+  for (const joining of items) {
+    (ids.has(joining.item.itemId) ? queued : unqueued).push(joining);
+  }
+  return { queued, unqueued };
+}
+
+/**
+ * The keys of `entries`' duplicates, the queue's: each copy of a file after its first, played entries included, though
+ * the entry `keptKey`, the playing one's, is the copy its file keeps wherever it sits, so its file's other copies, earlier
+ * ones included, are the duplicates. In queue order.
+ */
+export function duplicateKeys(entries: readonly QueueEntry[], keptKey: number | null): number[] {
+  const keptItemId = entries.find((entry) => entry.key === keptKey)?.item.itemId;
+  const seen = new Set<string>();
+  return entries.flatMap(({ key, item: { itemId } }) => {
+    if (itemId === keptItemId) {
+      return key === keptKey ? [] : [key];
+    }
+    if (seen.has(itemId)) {
+      return [key];
+    }
+    seen.add(itemId);
+    return [];
+  });
+}
+
+/**
  * Moves the entries with `keys` together, as one block in their queue order, to `to`: how many of the entries that don't
  * move come before the block once moved, so one entry moved goes to `to` itself. The index stays with the entry it marks.
  */
@@ -220,12 +254,6 @@ export function keepingIndexEntry(queue: QueueState, entries: readonly QueueEntr
   const list = [...entries];
   list[at] = kept;
   return { entries: list, index: at };
-}
-
-/** Leaves only the playing entry, or nothing with nothing playing. */
-export function clearEntries(queue: QueueState, playing: boolean): QueueState {
-  const kept = playing ? queue.entries[queue.index] : undefined;
-  return kept ? { entries: [kept], index: 0 } : EMPTY_QUEUE;
 }
 
 /**

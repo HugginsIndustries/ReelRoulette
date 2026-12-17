@@ -88,4 +88,20 @@ describe("dialogs", () => {
     await expect(chosen).resolves.toBe(true);
     await expect(dismissed).resolves.toBe(false);
   });
+
+  it("asks which of a choice's actions to take, settling with the one chosen, or null for Cancel", async () => {
+    const { dialogs, relayed } = setup();
+    const chosen = dialogs.choose({ message: "3 of 10 files are already in the queue.", choices: ["Add anyway", "Add without"] });
+    const cancelled = dialogs.choose({ message: "This file is already in the queue.", choices: ["Add anyway"] });
+    expect(dialogs.open.value).toEqual([
+      { id: 1, kind: "choice", message: "3 of 10 files are already in the queue.", choices: ["Add anyway", "Add without"] },
+      { id: 2, kind: "choice", message: "This file is already in the queue.", choices: ["Add anyway"] }
+    ]);
+
+    dialogs.answer(1, "Add without");
+    dialogs.answer(2, false);
+    await expect(chosen).resolves.toBe("Add without");
+    await expect(cancelled).resolves.toBeNull();
+    expect([dialogs.open.value, relayed]).toEqual([[], []]);
+  });
 });

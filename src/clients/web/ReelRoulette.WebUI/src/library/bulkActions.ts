@@ -6,7 +6,7 @@ import type { Dialogs } from "../dialogs/dialogs";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { Player } from "../playback/player";
 import { queueActionItems } from "../queue/queueActions";
-import type { QueueFull } from "../queue/queueFull";
+import type { QueueAdds } from "../queue/queueAdds";
 import { ratingText } from "../rating/rating";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
@@ -249,9 +249,9 @@ export interface BulkActions {
   setFlag(action: BulkFlagAction, target: BulkTarget): Promise<void>;
   /**
    * Play next, Add to queue, and a tile's drop in the queue: puts `item`, the one item a menu read or a tile loaded, or
-   * else the items `target` names, read in the Library's sort, in the queue at `place`, playing nothing, unless the queue
-   * filled while they were read, and pops up how many it queued in `done`'s words, unless null, as for a drop, whose rows
-   * show where they landed. A read that fails shows in the notice.
+   * else the items `target` names, read in the Library's sort, in the queue at `place`, playing nothing, as
+   * `QueueAdds.addFiles` does, asking first about files already in the queue, and pops up how many it queued in `done`'s
+   * words, unless null, as for a drop, whose rows show where they landed. A read that fails shows in the notice.
    */
   queue(place: QueuePlace, target: BulkTarget, item: LibraryProjectionItem | null, done: ((files: string) => string) | null): Promise<void>;
   /**
@@ -280,13 +280,13 @@ export interface BulkActions {
 }
 
 export interface BulkActionsOptions {
-  store: Pick<AppStore, "identity" | "current" | "addToQueue" | "queueRoom">;
+  store: Pick<AppStore, "identity" | "current" | "queueRoom">;
   api: Pick<AppApi, "postJson">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
   controlAccess: Pick<ControlAccess, "ensure">;
-  /** The queue's limit, which disables Play next and Add to queue for more files than fit. */
-  queueFull: Pick<QueueFull, "blocks">;
+  /** Puts the items read in the queue, asking first about files already in it, and checking its room again. */
+  queueAdds: Pick<QueueAdds, "addFiles">;
   selection: LibrarySelection;
   /** Copy path and Show in File Manager, for a menu on one item. */
   fileLocation: Pick<FileLocation, "menuItems">;
@@ -303,7 +303,7 @@ export interface BulkActionsOptions {
 }
 
 export function createBulkActions(options: BulkActionsOptions): BulkActions {
-  const { store, api, dialogs, notifications, controlAccess, queueFull, selection, fileLocation, player } = options;
+  const { store, api, dialogs, notifications, controlAccess, queueAdds, selection, fileLocation, player } = options;
   const rateDialog = signal<RateDialogView | null>(null);
   /** The items the Rate dialog rates, as its menu named them when it opened. */
   let rateIds: string[] = [];
@@ -420,14 +420,9 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
           : await readWithNotice(dialogs, QUEUE_FAILED, () =>
               readLibraryItems(api, targetIds(target), target.kind === "selection" ? options.sort() : null)
             );
-      // The queue may have filled while the items were read.
-      if (!items || queueFull.blocks(items.length)) {
-        return;
-      }
-      const entries = items.map(queuedFromLibrary);
-      store.addToQueue(entries, place);
-      if (done) {
-        popup(done(countText(entries.length, "file")));
+      // The queue may have filled while the items were read, which joining checks.
+      if (items) {
+        await queueAdds.addFiles(items.map(queuedFromLibrary), place, done);
       }
     },
 

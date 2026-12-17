@@ -324,6 +324,17 @@ export interface Player {
    */
   stop(): void;
   /**
+   * Remove from queue: takes the entries with `keys` out of the queue. When the playing entry is one of them, it stops as
+   * Stop stops it, but the queue keeps its place, so Play and Next play the entry that followed it. Returns whether it
+   * took any.
+   */
+  removeFromQueue(keys: readonly number[]): boolean;
+  /**
+   * Clear queue: empties the queue, the playing entry included, which stops as Stop stops it, as pressing Stop and then
+   * clearing would, a random pick still waiting dropped too.
+   */
+  clearQueue(): void;
+  /**
    * What a reload keeps of playback: the playing item, the video's position, whether it plays, Auto-Pause's hold counting
    * as playing, since its resume would play it, and whether Auto-Pause holds it. A photo keeps position 0. Null while
    * nothing plays, or once its media failed for good.
@@ -2023,6 +2034,26 @@ export function createPlayer(options: PlayerOptions): Player {
     }
   }
 
+  /** Stop, as `Player.stop` says. */
+  function stop(): void {
+    if (!elements) return;
+    if (!store.current.peek()) {
+      // A pick still waiting gives way, as below, and lets go of Loading….
+      if (pickWaiting) {
+        trace("info", "stop");
+        userPressed();
+        store.loading.release("pick");
+      }
+      return;
+    }
+    trace("info", "stop");
+    // The user's own choice, which ends Auto-Pause's hold, and which a pick waiting since gives way to, as to a play
+    // they started. A queue step waiting, or a failed item still recovering or asking about its file, finds nothing
+    // playing and stops.
+    userPressed();
+    empty(true);
+  }
+
   /** Counts the profile switches, so a pick's cycle numbers that answer after one are dropped. */
   let profileSwitches = 0;
   store.on("profileSwitched", () => {
@@ -2379,23 +2410,23 @@ export function createPlayer(options: PlayerOptions): Player {
       store.loadQueue(items);
     },
 
-    stop() {
-      if (!elements) return;
-      if (!store.current.peek()) {
-        // A pick still waiting gives way, as below, and lets go of Loading….
-        if (pickWaiting) {
-          trace("info", "stop");
-          userPressed();
-          store.loading.release("pick");
-        }
-        return;
+    stop,
+
+    removeFromQueue(keys) {
+      const playingKey = store.current.peek() ? store.queue.peek()[store.queueIndex.peek()]?.key : undefined;
+      if (playingKey !== undefined && keys.includes(playingKey) && elements) {
+        trace("info", "stop", { reason: "removed" });
+        // The user's own choice, as Stop is, but the queue keeps its place, its index marking the entry until it goes, so
+        // the store's removal moves the index to the nearest entry before it that stays.
+        userPressed();
+        empty(false);
       }
-      trace("info", "stop");
-      // The user's own choice, which ends Auto-Pause's hold, and which a pick waiting since gives way to, as to a play
-      // they started. A queue step waiting, or a failed item still recovering or asking about its file, finds nothing
-      // playing and stops.
-      userPressed();
-      empty(true);
+      return store.removeFromQueue(keys);
+    },
+
+    clearQueue() {
+      stop();
+      store.clearQueue();
     },
 
     place() {

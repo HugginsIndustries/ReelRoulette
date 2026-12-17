@@ -10,7 +10,9 @@ import { ITEMS_POPUP_KEY, type NotifyRequest } from "../notifications/notificati
 import type { PlaybackHints } from "../playback/playbackHints";
 import { SESSION_START_TIMEOUT_MS, startPlaybackSession } from "../playback/playbackSessions";
 import type { ProfileLoad, ProfileLoader } from "../profiles/profileLoader";
+import type { ChoiceRequest } from "../dialogs/dialogs";
 import { QUEUE_ACTIONS } from "../queue/queueActions";
+import { ADD_ANYWAY, createQueueAdds, duplicatesQuestion } from "../queue/queueAdds";
 import { createQueueFull, QUEUE_FULL, roomReason } from "../queue/queueFull";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
@@ -220,6 +222,8 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   const grids: Array<ReturnType<typeof fakeGrid>> = [];
   const frames: Array<() => void> = [];
   const contextMenu = createContextMenu();
+  /** The questions asked with a choice of actions, and the action each is answered with. */
+  const choosing = { asked: [] as ChoiceRequest<string>[], answer: ADD_ANYWAY as string | null };
   /** Each notice's message, and the text it relays when that differs. */
   const notices: string[] = [];
   const noticeLogs: string[] = [];
@@ -230,7 +234,12 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
       return Promise.resolve();
     },
     // No test here confirms a bulk action.
-    confirm: () => Promise.resolve(false)
+    confirm: () => Promise.resolve(false),
+    // Answers each question with `choosing.answer`, or Cancel when it doesn't offer it.
+    choose<C extends string>(request: ChoiceRequest<C>) {
+      choosing.asked.push(request);
+      return Promise.resolve(request.choices.find((choice) => choice === choosing.answer) ?? null);
+    }
   };
   /** The tag editor's Edit tags…, which says whether it pointed the tab, as after Discard, or not, as after Cancel. */
   const editTags = vi.fn(async (_target: BulkTarget) => true);
@@ -250,6 +259,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     dialogs,
     notifications,
     queueFull,
+    queueAdds: createQueueAdds({ store, queueFull, dialogs, notifications, relay: (_level, message) => relayed.push(message) }),
     controlAccess: { ensure: () => Promise.resolve(true) },
     fileLocation: createFileLocation({
       api,
@@ -293,6 +303,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     clock,
     notices,
     noticeLogs,
+    choosing,
     replies,
     grids,
     queries: () => requests.filter((request) => request.path === "/api/library/query").map((request) => request.body),
@@ -1994,6 +2005,25 @@ describe("menus", () => {
       expect(t.notified).toEqual([done("next", 1), done("end", 1)]);
     });
 
+    it("ask before a tile's file already in the queue joins, offering Add anyway beside Cancel, which queues nothing", async () => {
+      const t = await shown(libraryItems(3));
+      playing(t, "item-9", "item-2");
+      t.choosing.answer = null;
+
+      await t.library.openTileMenu("item-2", POINT);
+      await pick(t, "Play next");
+      await settle();
+      expect(t.choosing.asked).toEqual([{ message: duplicatesQuestion(1, 1), choices: [ADD_ANYWAY] }]);
+      expect([queued(t).map(([itemId]) => itemId), t.notified]).toEqual([["item-9", "item-2"], []]);
+      expect(t.relayed).toContain("queue=duplicates count=1 files=1 answer=cancel");
+
+      t.choosing.answer = ADD_ANYWAY;
+      await t.library.openTileMenu("item-2", POINT);
+      await pick(t, "Play next");
+      await settle();
+      expect([queued(t).map(([itemId]) => itemId), t.notified]).toEqual([["item-9", "item-2", "item-2"], [done("next", 1)]]);
+    });
+
     it("put a selection past the loaded tiles in the Library's sort, read from the server", async () => {
       const t = await selectedPastLoaded();
       t.library.setSortMode("Duration");
@@ -2011,6 +2041,8 @@ describe("menus", () => {
 
       const read = { itemIds: t.library.selection.ids(), sortMode: "Duration", sortDescending: true };
       expect(t.requests("/api/library/items").map((request) => request.body)).toEqual([read, read]);
+      // The second asks first, since the first queued its files.
+      expect(t.choosing.asked).toEqual([{ message: duplicatesQuestion(3, 3), choices: [ADD_ANYWAY] }]);
       expect(queued(t).map(([itemId]) => itemId)).toEqual(["item-9", "item-3", "item-2", "item-1", "item-8", "item-3", "item-2", "item-1"]);
       expect([t.store.current.peek()?.itemId, t.store.queueIndex.peek()]).toEqual(["item-9", 0]);
       expect(t.notified.slice(-2)).toEqual([done("next", 3), done("end", 3)]);

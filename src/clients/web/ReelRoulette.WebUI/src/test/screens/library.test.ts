@@ -27,6 +27,7 @@ import { REMOTE_CONNECTIONS_OFF } from "../serverReasons";
 import {
   API_BASE_URL,
   buttonIn,
+  buttonsIn,
   chooseProfile,
   click,
   closeNotices,
@@ -3222,9 +3223,7 @@ describe("bulk actions", () => {
     const dialog = dialogWith(`Rate ${grouped(MATCHING)} items`);
     const stars = dialog.querySelector<HTMLElement>(".rating")!;
     const words = () => dialog.querySelector(".rate-dialog-words")?.textContent;
-    expect(new Set(Array.from(dialog.querySelectorAll(".dialog-actions > button")).map((button) => button.textContent))).toEqual(
-      new Set(["Clear rating", "Cancel", "Rate"])
-    );
+    expect(buttonsIn(dialog)).toEqual(new Set(["Clear rating", "Cancel", "Rate"]));
     expect(document.activeElement).toBe(buttonIn(dialog, "Cancel"));
     expect([starsShown(stars), words()]).toEqual([0, "Choose a rating"]);
     expect([buttonIn(dialog, "Rate").disabled, buttonIn(dialog, "Rate").title]).toEqual([true, "Choose a rating first"]);
@@ -3443,7 +3442,7 @@ describe("delete files", () => {
     expect([tokenField().type, document.activeElement]).toEqual(["password", tokenField()]);
     // Styled as the dialogs' text fields are, with room for the red icon.
     expect([currentStyle(tokenField()).minHeight, currentStyle(tokenField()).paddingRight]).toEqual(["44px", "40px"]);
-    expect(new Set(Array.from(prompt.querySelectorAll(".dialog-actions > button")).map((button) => button.textContent))).toEqual(new Set(["Cancel", "Continue"]));
+    expect(buttonsIn(prompt)).toEqual(new Set(["Cancel", "Continue"]));
     // Empty, Continue is disabled quietly, with no red icon.
     expect([continueButton().disabled, prompt.querySelector(".vfield-icon")]).toEqual([true, null]);
     expect(findDialog(`Permanently delete ${grouped(MATCHING)} files from disk and remove them from the library? This can't be undone.`)).toBeNull();

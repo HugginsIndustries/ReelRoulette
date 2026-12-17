@@ -1,3 +1,4 @@
+import { countText } from "../text/countText";
 import type { MenuItem } from "../ui/menuModel";
 import { roomReason } from "./queueFull";
 
@@ -25,4 +26,15 @@ export const QUEUE_ACTIONS: readonly QueueAction[] = [PLAY_NEXT, ADD_TO_QUEUE];
 export function queueActionItems(count: number, room: number, onPick: (action: QueueAction) => void): MenuItem[] {
   const disabledReason = roomReason(count, room);
   return QUEUE_ACTIONS.map((action) => ({ label: action.label, icon: action.icon, disabledReason, onPick: () => onPick(action) }));
+}
+
+/**
+ * Remove duplicates…, which Queue actions' menu and a playlist row's menu offer while the queue, or the files the profile
+ * shows of the playlist, hold a file twice.
+ */
+export const REMOVE_DUPLICATES = { label: "Remove duplicates…", icon: "layers_clear" } as const;
+
+/** Remove duplicates' question, when it would remove `count` copies from `from`: "the queue", or a playlist's quoted name. */
+export function removeDuplicatesQuestion(count: number, from: string): string {
+  return `Remove ${countText(count, "duplicate")} from ${from}?`;
 }

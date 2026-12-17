@@ -2,16 +2,15 @@ import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
 import { shownName } from "../library/itemMetadata";
 import { shownPoster } from "../library/libraryGridLayout";
-import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
 import type { Playlists } from "../playlists/playlists";
-import { queueActionItems, type QueueAction } from "./queueActions";
-import type { QueueFull } from "./queueFull";
+import { queueActionItems, REMOVE_DUPLICATES, removeDuplicatesQuestion, type QueueAction } from "./queueActions";
+import type { QueueAdds } from "./queueAdds";
 import { CLEAR_SELECTION, createSelection, selectMenuItem, selectOnClick, type SelectClick, type Selection } from "../selection/selection";
 import type { AppStore } from "../state/appStore";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
-import type { EntryPictures, QueueEntry, QueuedItem, PictureSize } from "../state/playQueue";
+import { duplicateKeys, type EntryPictures, type QueueEntry, type QueuedItem, type PictureSize } from "../state/playQueue";
 import { countText } from "../text/countText";
 import type { ContextMenu, MenuGroups, MenuItem } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
@@ -138,9 +137,12 @@ export function centeredScrollTop(offsets: readonly number[], index: number, hei
  *   row moves every selected row, as one block in their queue order. The selection lasts while the tab hides, and ends
  *   when its last entries leave the queue.
  * - A row's menu acts on the selection when the row is selected, and otherwise on the row alone, which shows the ring.
- *   It closes once its row leaves the queue.
- * - Queue actions' menu acts on the selection, clears it, and clears the queue, asking first when that would throw away
- *   entries that haven't played, and turns Auto scroll on and off, so it always offers something.
+ *   It closes once its row leaves the queue. Its Remove from queue takes the playing entry too, which stops, as the
+ *   player's `removeFromQueue` says.
+ * - Queue actions' menu acts on the selection, clears it, removes the whole queue's duplicates while it holds a file
+ *   twice, asking first, as `duplicateKeys` says which, and clears the whole queue, stopping what plays, asking first
+ *   when that would throw away entries that haven't played, and turns Auto scroll on and off, so it always offers
+ *   something.
  * - Auto scroll, on until this device turns it off, centers the playing row as the playing entry changes and as the tab
  *   opens, which the list does, as `centeredScrollTop` says.
  * - Play next and Add to queue are disabled for more files than the queue has room for, as `roomReason` says.
@@ -177,8 +179,8 @@ export interface QueueTab {
   toggleActions(): void;
   closeActions(): void;
   /**
-   * Clear queue: leaves only the playing entry, asking first as `confirmClear` does, and ends the selection. Returns
-   * whether it cleared.
+   * Clear queue: empties the queue, the playing entry included, which stops as Stop stops it, asking first as
+   * `confirmClear` does, and ends the selection. Returns whether it cleared.
    */
   clearQueue(): Promise<boolean>;
   /**
@@ -195,15 +197,15 @@ export interface QueueTab {
 export interface QueueTabOptions {
   store: Pick<
     AppStore,
-    "queue" | "queueIndex" | "queueRoom" | "current" | "addToQueue" | "removeFromQueue" | "moveInQueue" | "clearQueue"
+    "queue" | "queueIndex" | "queueRoom" | "current" | "moveInQueue"
   >;
-  player: Pick<Player, "playEntry">;
-  /** The queue's limit, which copies check again as they join, since the room can change while their menu is open. */
-  queueFull: Pick<QueueFull, "blocks">;
+  /** Plays a row, and removes entries and clears the queue, stopping what plays when it goes. */
+  player: Pick<Player, "playEntry" | "removeFromQueue" | "clearQueue">;
+  /** Puts copies of entries in the queue, checking its room again, since it can change while their menu is open. */
+  queueAdds: Pick<QueueAdds, "addCopies">;
   dialogs: Pick<Dialogs, "confirm">;
   panel: Pick<PanelHost, "closeIfOverlay">;
   contextMenu: Pick<ContextMenu, "open" | "close">;
-  notifications: Pick<Notifications, "notify">;
   device: Pick<DeviceStore, "read" | "write">;
   /**
    * The Playlists subtab's playlists, read as the tab first opens, whose Choose Playlist starts over as it shows, and which
@@ -217,11 +219,10 @@ export interface QueueTabOptions {
 export function createQueueTab({
   store,
   player,
-  queueFull,
+  queueAdds,
   dialogs,
   panel,
   contextMenu,
-  notifications,
   device,
   playlists,
   moviePosters
@@ -243,35 +244,17 @@ export function createQueueTab({
     return store.queue.peek().flatMap((entry) => (selection.has(String(entry.key)) ? [entry.key] : []));
   }
 
-  /** Whether removing the entries `keys` would take any out, since the playing entry stays. */
-  function removes(keys: readonly number[]): boolean {
-    const playingNow = playing.peek();
-    return keys.some((key) => key !== playingNow);
-  }
-
-  /** Whether Clear queue would change the queue: it leaves only the playing entry. */
-  function clears(): boolean {
-    const count = store.queue.peek().length;
-    return count > 1 || (count === 1 && store.current.peek() === null);
-  }
-
   /** Copies of the entries `keys`, in queue order, right after the playing entry or at the end, as `action` says. */
   function queueCopies(action: QueueAction, keys: readonly number[]): void {
     const wanted = new Set(keys);
     const copies: QueuedItem[] = store.queue.peek().flatMap(({ key, ...copy }) => (wanted.has(key) ? [copy] : []));
-    if (queueFull.blocks(copies.length)) {
-      return;
-    }
-    store.addToQueue(copies, action.place);
-    notifications.notify({ kind: "actions", text: action.done(countText(copies.length, "file")), key: ITEMS_POPUP_KEY });
+    queueAdds.addCopies(copies, action.place, action.done);
   }
 
   /** What acts on the entries `keys`: copies of them played next or added at the end, and Remove from queue. */
   function entryItems(keys: readonly number[]): MenuGroups {
     const queueing = queueActionItems(keys.length, store.queueRoom.peek(), (action) => queueCopies(action, keys));
-    const removing: MenuItem[] = removes(keys)
-      ? [{ label: "Remove from queue", icon: "remove_from_queue", onPick: () => void store.removeFromQueue(keys) }]
-      : [];
+    const removing: MenuItem[] = [{ label: "Remove from queue", icon: "remove_from_queue", onPick: () => void player.removeFromQueue(keys) }];
     return [queueing, removing];
   }
 
@@ -280,11 +263,22 @@ export function createQueueTab({
     return unplayed === 0 || playlists.queueSaved() || dialogs.confirm({ message: clearQueueQuestion(unplayed), confirmLabel: "Clear", danger: true });
   }
 
+  /**
+   * Remove duplicates: removes each copy of a file after its first, the playing entry kept for its file, as
+   * `duplicateKeys` says, after asking how many. The queue can change while the question is open, so it's read again.
+   */
+  async function removeDuplicates(): Promise<void> {
+    const count = duplicateKeys(store.queue.peek(), playing.peek()).length;
+    if (count > 0 && (await dialogs.confirm({ message: removeDuplicatesQuestion(count, "the queue"), confirmLabel: "Remove", danger: true }))) {
+      player.removeFromQueue(duplicateKeys(store.queue.peek(), playing.peek()));
+    }
+  }
+
   async function clearQueue(): Promise<boolean> {
     if (!(await confirmClear())) {
       return false;
     }
-    store.clearQueue();
+    player.clearQueue();
     selection.clear();
     return true;
   }
@@ -297,10 +291,10 @@ export function createQueueTab({
   const actionsGroups = computed<MenuGroups>(() => {
     selection.version.value;
     store.queue.value;
-    store.queueIndex.value;
     store.queueRoom.value;
-    store.current.value;
-    const clearing: MenuItem[] = clears() ? [{ label: "Clear queue", icon: "clear_all", onPick: () => void clearQueue() }] : [];
+    const queue = store.queue.peek();
+    const deduping: MenuItem[] = duplicateKeys(queue, null).length > 0 ? [{ ...REMOVE_DUPLICATES, onPick: () => void removeDuplicates() }] : [];
+    const clearing: MenuItem[] = queue.length > 0 ? [...deduping, { label: "Clear queue", icon: "clear_all", onPick: () => void clearQueue() }] : [];
     const on = autoScroll.value;
     const viewing: MenuItem[] = [{ label: "Auto scroll", icon: "vertical_align_center", checked: on, onPick: () => setAutoScroll(!on) }];
     if (!selection.active.peek()) {

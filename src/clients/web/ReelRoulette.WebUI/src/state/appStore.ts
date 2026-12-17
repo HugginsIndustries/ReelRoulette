@@ -28,7 +28,6 @@ import { reviseCategoryIds, reviseFilter, type TagCatalogChange } from "../tags/
 import type { components } from "../types/openapi.generated";
 import { isBoolean, isRecord, type DeviceStore } from "./deviceStore";
 import {
-  clearEntries,
   dropItems,
   EMPTY_QUEUE,
   entryIndex,
@@ -490,11 +489,14 @@ export interface AppStore {
    * says.
    */
   addToQueue(items: readonly QueuedItem[], place: QueuePlace): void;
-  /** Takes out the entries with `keys`, but not the playing one, as `removeEntries` says. Returns whether it took any. */
+  /**
+   * Takes out the entries with `keys`, but not the playing one, as `removeEntries` says, which the player's Remove from
+   * queue stops first. Returns whether it took any.
+   */
   removeFromQueue(keys: readonly number[]): boolean;
   /** Moves the entries with `keys` together, in their queue order, to `to`, as `moveEntries` says. */
   moveInQueue(keys: readonly number[], to: number): void;
-  /** Leaves only the playing entry, or nothing with nothing playing. */
+  /** Empties the queue, once nothing plays: the player's Clear queue stops what plays first. */
   clearQueue(): void;
   /** Takes out every entry of the items `itemIds` names, as items leaving the library do, but not the playing one. */
   dropFromQueue(itemIds: readonly string[]): void;
@@ -1035,7 +1037,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     },
 
     clearQueue() {
-      queueState.value = clearEntries(withPlayingKept(queueState.peek()), store.current.peek() !== null);
+      queueState.value = EMPTY_QUEUE;
     },
 
     dropFromQueue(itemIds) {

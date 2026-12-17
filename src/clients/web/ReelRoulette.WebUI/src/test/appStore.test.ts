@@ -547,11 +547,8 @@ describe("the queue", () => {
     expect(store.current.value?.itemId).toBe("a");
   });
 
-  it("clears every entry but the playing one, or every entry with nothing playing", () => {
+  it("empties the queue once nothing plays, as the player's Clear queue leaves it", () => {
     const { store } = playing(["a", "b", "c"], 1);
-    store.clearQueue();
-    expect([queuedIds(store), store.queueIndex.value, store.current.value?.itemId]).toEqual([["b"], 0, "b"]);
-
     store.stopPlaying(false);
     store.clearQueue();
     expect([queuedIds(store), store.queueIndex.value, store.current.value]).toEqual([[], -1, null]);
@@ -683,7 +680,6 @@ describe("the queue", () => {
 
     const other = setup().store;
     other.playItem(item("p"), "end");
-    other.clearQueue();
     expect(other.restoreQueue([queued("x")], 0)).toBe(false);
     expect(queuedIds(other)).toEqual(["p"]);
   });

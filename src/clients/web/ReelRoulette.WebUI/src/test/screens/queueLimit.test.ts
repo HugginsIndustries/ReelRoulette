@@ -187,7 +187,7 @@ describe("the Queue is full dialog", () => {
     expect([repeat(), findDialog(QUEUE_FULL), video().src, server.sessionStarts("item-1").length]).toEqual(["Repeat all", null, mediaUrl(1), 1]);
   });
 
-  it("clears the queue but for the playing file, asking first while files that haven't played would go, and closes once it has", async () => {
+  it("clears the whole queue, stopping the playing file, asking first while files that haven't played would go, and closes once it has", async () => {
     const { services } = await mountFull({ playing: STARTING_QUEUE_LIMIT - 3 });
     await press("r");
 
@@ -197,7 +197,7 @@ describe("the Queue is full dialog", () => {
 
     await click(buttonIn(dialogWith(QUEUE_FULL), "Clear queue"));
     await click(buttonIn(dialogWith(clearQueueQuestion(2)), "Clear"));
-    expect([queued(services), findDialog(QUEUE_FULL)]).toEqual([[`item-${STARTING_QUEUE_LIMIT - 2}`], null]);
+    expect([queued(services), findDialog(QUEUE_FULL), services.store.current.peek()]).toEqual([[], null, null]);
     expect(shown(playerButton("random-btn"))).toEqual([false, "Random"]);
   });
 

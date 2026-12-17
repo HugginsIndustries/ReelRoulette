@@ -16,6 +16,7 @@ import type { PanelHost } from "../panel/panelHost";
 import { SESSION_START_TIMEOUT_MS, startedItem } from "../playback/playbackSessions";
 import { createPlaybackTrace } from "../playback/playbackTrace";
 import type { Player } from "../playback/player";
+import type { QueueAdds } from "../queue/queueAdds";
 import type { QueueFull } from "../queue/queueFull";
 import { loadedOrNotice, type ProfileLoader } from "../profiles/profileLoader";
 import { profileSources, showsSource } from "../profiles/profileModel";
@@ -251,8 +252,10 @@ export interface LibraryOptions {
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   /** The one-off messages, for a later page that fails to load and the bulk actions' popups. */
   notifications: Pick<Notifications, "notify">;
-  /** The queue's limit, which a tile's play and the menus' queue actions check first. */
+  /** The queue's limit, which a tile's play checks first. */
   queueFull: Pick<QueueFull, "blocks">;
+  /** The menus' queue actions and a tile's drop in the queue, which put the items in the queue. */
+  queueAdds: Pick<QueueAdds, "addFiles">;
   /** Asks for the control token before the delete action, when the server wants it. */
   controlAccess: Pick<ControlAccess, "ensure">;
   /** Copy path and Show in File Manager, in a menu on one item. */
@@ -324,7 +327,7 @@ export function createLibrary(options: LibraryOptions): Library {
     dialogs,
     notifications,
     controlAccess,
-    queueFull,
+    queueAdds: options.queueAdds,
     selection,
     fileLocation: options.fileLocation,
     sort() {

@@ -1125,6 +1125,11 @@ export function dialogWith(text: string): HTMLDialogElement {
   return found;
 }
 
+/** The labels of the buttons in a dialog's actions row. */
+export function buttonsIn(dialog: HTMLElement): Set<string> {
+  return new Set(Array.from(dialog.querySelectorAll(".dialog-actions > button")).map((button) => button.textContent?.trim() ?? ""));
+}
+
 export function buttonIn(dialog: HTMLElement, label: string): HTMLButtonElement {
   const found = Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
   if (!found) {
@@ -1678,7 +1683,7 @@ export function openNotices(): string[] {
 /** Closes every open notice with its OK, newest first, and lets the page settle. */
 export async function closeNotices(): Promise<void> {
   for (const dialog of noticeDialogs().reverse()) {
-    fireEvent.click(dialog.querySelector(".dialog-actions button")!);
+    fireEvent.click(buttonIn(dialog, "OK"));
   }
   await settle();
 }

@@ -46,8 +46,8 @@ function QueueFullDialogContent() {
       <div class="dialog-body">
         <h3 id={titleId}>{QUEUE_FULL}</h3>
         <p class="dialog-message">
-          {queueHoldsText(store.queueLimit.value)} To keep playing, clear the queue or remove files from it. To make room
-          automatically, turn on Drop oldest files automatically in{" "}
+          {queueHoldsText(store.queueLimit.value)} To keep playing, remove files from the queue, or clear it and start
+          again. To make room automatically, turn on Drop oldest files automatically in{" "}
           <button type="button" class="text-link" onClick={openSettings}>
             Settings
           </button>

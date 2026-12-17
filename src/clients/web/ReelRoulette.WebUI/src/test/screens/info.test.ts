@@ -15,6 +15,7 @@ import {
   chooseProfile,
   CLEAR_EDGE_X,
   click,
+  closeNotices,
   contextMenuShown,
   copiedBy,
   currentStyle,
@@ -930,8 +931,7 @@ describe("Info tab's file menus", () => {
     await pickOn(filePath(), "Show in File Manager");
     await waitFor(() => expect(openNotices()).toEqual(["Show in File Manager failed: The server has no desktop to open a file manager in."]));
     expect(server.logLines().some((line) => line.startsWith("status=Show in File Manager failed (HTTP 409)."))).toBe(true);
-    fireEvent.click(document.querySelector("dialog.app-dialog .dialog-actions button")!);
-    await settle();
+    await closeNotices();
 
     server.on("POST", SHOW_IN_FILE_MANAGER_ROUTE, () => new Response("Internal error", { status: 500 }));
     await pickOn(fileName(), "Show in File Manager");
@@ -1306,8 +1306,7 @@ describe("Info tab's rating", () => {
     answer(status(500));
     await waitFor(() => expect(openNotices()).toEqual(["Rating update failed."]));
     expect(starsShown(ratingStars()!)).toBe(2);
-    fireEvent.click(document.querySelector("dialog.app-dialog .dialog-actions button")!);
-    await settle();
+    await closeNotices();
 
     server.on("POST", "/api/rating", () => {
       throw new TypeError("Failed to fetch");

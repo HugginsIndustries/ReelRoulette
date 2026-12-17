@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { projectionItemOf } from "../library/libraryProjectionModel";
 import {
+  duplicateKeys,
   EMPTY_QUEUE,
   keepingIndexEntry,
   moveEntries,
@@ -161,6 +162,20 @@ describe("keepingIndexEntry", () => {
   it("is null when the new entries don't hold its item, or the index marks no entry", () => {
     expect(keepingIndexEntry(queue(["a", "b"], 1), entries(["a", "c"], 100))).toBeNull();
     expect(keepingIndexEntry(queue(["a", "b"], -1), entries(["a", "b"], 100))).toBeNull();
+  });
+});
+
+describe("duplicateKeys", () => {
+  const entries = (ids: string[]) => ids.map((id, key) => ({ key, item: { itemId: id } }) as unknown as QueueEntry);
+
+  it("names each copy of a file after its first, in queue order, and none while every file is queued once", () => {
+    expect(duplicateKeys(entries(["a", "b", "a", "c", "b", "a"]), null)).toEqual([2, 4, 5]);
+    expect(duplicateKeys(entries(["a", "b", "c"]), null)).toEqual([]);
+  });
+
+  it("keeps the playing entry as its file's copy wherever it sits, so its earlier copies are duplicates too", () => {
+    expect(duplicateKeys(entries(["a", "b", "a", "c", "a"]), 2)).toEqual([0, 4]);
+    expect(duplicateKeys(entries(["a", "b", "b"]), 0)).toEqual([2]);
   });
 });
 

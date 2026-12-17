@@ -1,3 +1,4 @@
+import { removeDuplicatesQuestion } from "../queue/queueActions";
 import type { SavedNameWords } from "../saved/savedNames";
 import { countText } from "../text/countText";
 
@@ -56,9 +57,23 @@ export function replaceQueueQuestion(count: number): string {
     : `Replace the queue? ${countText(count, "file")} that haven't played will be removed.`;
 }
 
+/** What a save over a playlist that replaces every entry says it drops: `count` of its files the profile doesn't show. */
+function dropsHiddenText(count: number): string {
+  return `drops ${count.toLocaleString()} of its files that this profile doesn't show`;
+}
+
 /** Update's question, when saving the queue over the playlist drops `count` of its files the profile doesn't show. */
 export function dropsHiddenQuestion(name: string, count: number): string {
-  return `Saving over "${name}" drops ${count.toLocaleString()} of its files that this profile doesn't show.`;
+  return `Saving over "${name}" ${dropsHiddenText(count)}.`;
+}
+
+/**
+ * Remove duplicates' question for the playlist `name`, when it would remove `count` copies, saying too that the save
+ * drops the `hidden` files the profile doesn't show, as Update's question does, when there are any.
+ */
+export function removePlaylistDuplicatesQuestion(name: string, count: number, hidden: number): string {
+  const question = removeDuplicatesQuestion(count, `"${name}"`);
+  return hidden > 0 ? `${question} This also ${dropsHiddenText(hidden)}.` : question;
 }
 
 /** The popup when a playlist played or loaded has `count` files more than the queue's `limit` holds. */
