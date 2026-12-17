@@ -80,20 +80,22 @@ public sealed class RandomPickAheadTests
         Assert.Equal(new RandomPickCycle(0, 0), ahead.Cycle);
     }
 
+    // The folder key comes from the platform's paths, so the expected one is made the same way: \m on Windows.
     [Fact]
     public void RecordPicks_CountsEachFileInOrder_WithItsRecentPickAndFolder()
     {
         var memory = new RandomPickMemory();
+        var folder = RandomSelectionEngineCore.GetFolderKey("/m/b.mp4");
 
         var recorded = RandomSelectionEngineCore.RecordPicks(
             memory, Three, ShuffleOnly, [new JoinedFile("b", "/m/b.mp4"), new JoinedFile("a", "/m/a.mp4")], Now);
 
         Assert.Equal(
-            [("b", Now, "/m", 0), ("a", Now, "/m", 0)],
+            [("b", Now, folder, 0), ("a", Now, folder, 0)],
             recorded.Changes.Select(change => (change.PickedId, change.PickedUtc, change.FolderKey, change.DroppedIds.Count)));
         Assert.Equal(new RandomPickCycle(2, 3), recorded.Cycle);
         Assert.Equal(["a", "b"], memory.Picks.Keys.Order(StringComparer.Ordinal));
-        Assert.Equal([new RecentPick("b", "/m"), new RecentPick("a", "/m")], memory.RecentPicks);
+        Assert.Equal([new RecentPick("b", folder), new RecentPick("a", folder)], memory.RecentPicks);
     }
 
     // a and b are picked, so c completes the cycle, and a, after it, starts a new one, dropping every eligible pick.
@@ -125,7 +127,7 @@ public sealed class RandomPickAheadTests
 
         Assert.Equal(new RandomPickCycle(1, 3), recorded.Cycle);
         Assert.True(memory.Picks.ContainsKey("x"));
-        Assert.Equal(new RecentPick("x", "/other"), memory.RecentPicks[^1]);
+        Assert.Equal(new RecentPick("x", RandomSelectionEngineCore.GetFolderKey("/other/x.mp4")), memory.RecentPicks[^1]);
     }
 
     // Every eligible file is picked, so an eligible one would start a new cycle, but x, outside them, starts none.

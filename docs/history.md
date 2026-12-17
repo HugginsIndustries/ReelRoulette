@@ -2,6 +2,12 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-17
+
+### Test: Expect the platform's own folder keys in the tests of recording picks ahead
+
+- CI's Windows job failed on M15n's landing: three new tests spelled a pick's expected folder with forward slashes, while folder keys come from the platform's paths, which use backslashes on Windows. Each now makes its expected folder the way the app does, and the app is unchanged; no other test M15n added had the same problem.
+
 ## 2026-12-16
 
 ### M15n - Pick Ahead

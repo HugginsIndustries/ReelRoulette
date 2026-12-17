@@ -1388,7 +1388,10 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         AssertCycle(cycle, picked: 2, eligible: 3);
         AssertCycle(Cycle(playback, """{"filterState":{}}""", kids), picked: 2, eligible: 3);
         Assert.Equal(
-            [new RecentPick("b", "/media/two"), new RecentPick("a", "/media/one")],
+            [
+                new RecentPick("b", RandomSelectionEngineCore.GetFolderKey("/media/two/b.mp4")),
+                new RecentPick("a", RandomSelectionEngineCore.GetFolderKey("/media/one/a.mp4"))
+            ],
             host.Session.ReadRandomPicks(kids.ProfileId).RecentPicks);
         AssertCycle(Cycle(playback, """{"filterState":{}}"""), picked: 0, eligible: 3);
     }
