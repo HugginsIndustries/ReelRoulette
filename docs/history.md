@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-17
 
+### Chore: Release v0.17.0, Play On
+
+- v0.17.0 is set as the version, its changelog cut, and its section gone from MILESTONES.md, with every milestone landed: server-chosen playback per session with conversion for videos a browser can't play, plays counted once watched with every play kept, resume points, Repeat and Loop, a queue shown as the Library's tile grid with random picks ahead, and playlists.
+- The developer's manual pass on v0.17.0-dev.1, installed on their own library through the in-app update from v0.16.0 on Linux, passed except the iPad's hour-long pause, which froze about two and a half minutes after playing on (the developer's: "i almost said it was good, but it just froze after about 2 and a half minutes after resuming."). The fix went into v0.17.0-dev.2, built from main once the queue work had landed, where the pause passed ("check 2 passed, it played on fine after the hour") and so did the four queue checks ("1 - passed", "2 - passed", "3 - passed", "4 - passed").
+- The upgrade check on the developer's schema 14 catalog, copied by the developer from dev.1's before-upgrade backup, kept all 51,662 items, 519 tags, 25 presets, 7 sources, and 18,067 plays, and each profile's Repeat one choice under its new name, with the upgrade taking 59 ms after its backup (measured, 2026-12-17).
+- Before the cut, the queue work's changelog bullets were corrected against the code and shortened to the length of the rest (the developer's: "they should be closer to the rest of the bullets that were written in part one before those changes."), and the release notes gained the queue's tiles, picks ahead, and the duplicates question.
+- The developer signed off the pass ("Yes, sign off").
+
 ### Test: Expect the platform's own folder keys in the tests of recording picks ahead
 
 - CI's Windows job failed on M15n's landing: three new tests spelled a pick's expected folder with forward slashes, while folder keys come from the platform's paths, which use backslashes on Windows. Each now makes its expected folder the way the app does, and the app is unchanged; no other test M15n added had the same problem.

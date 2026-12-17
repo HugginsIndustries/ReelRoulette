@@ -11,7 +11,9 @@ Videos your browser couldn't play now play anyway, each one picks up right where
 
 ## What's New
 
-**A queue you can see and shape.** Previous and Next now walk through a real queue: what you've played, what's playing, and what's coming up. The new Queue tab shows it all and keeps what's playing in view. Tap a file to jump to it, drag it to reorder, or line files up from the Library with **Play next** and **Add to queue**. You can even drag Library tiles straight into the list, right where you want them.
+**A queue you can see and shape.** Previous and Next now walk through a real queue: what you've played, what's playing, and what's coming up. The new Queue tab lays it out in tiles, just like the Library, dims what you've already played, and keeps what's playing in view. Tap a tile to jump to it, drag it to reorder, or drag it away to take it out, and pinch or Ctrl+scroll to zoom. Line files up from the Library with **Play next** and **Add to queue**, or drag a Library tile onto the Queue tab and drop it right where you want it.
+
+**See what's coming up.** When Autoplay's on and Repeat all isn't, random picks now line up at the end of the queue ahead of time, each marked with a dice. Don't fancy one? Remove it, move it, or play it right now. They show up before you even press Play, and pick again when you change the filter, so you can preview what you'll get, and anything you add goes ahead of them. Settings' new **Pick ahead** sets how many files to keep coming up, or turns picks off. And no random pick lands on a file that's already in the queue, unless nothing else fits the filter.
 
 **Playlists for the good runs.** Built a queue worth keeping? Save it as a playlist on the Queue tab, and play it again later on any device. Each playlist brings its own filter, which the Library takes on as the playlist plays, so whatever plays after it still fits, and you choose which profiles see it.
 
@@ -31,6 +33,7 @@ Videos your browser couldn't play now play anyway, each one picks up right where
 - Switching profiles stops what's playing and clears the queue, so you start fresh.
 - Long-press menus open faster, and the new Touch section in Settings sets how long a press takes, for menus and for dragging tiles.
 - The queue holds up to 999 files, a limit the admin can change, and Settings can make room by dropping the oldest files you've played.
+- ReelRoulette asks before adding a Library file that's already in the queue, and **Remove duplicates…** tidies up the queue or a playlist.
 - The admin section's Activity page lists what each device is playing, and whether it's being converted.
 - A video that reconnects to the server keeps its picture on screen instead of flashing black.
 - Menus no longer hide under the phone's camera cutout in fullscreen or under the iPad's status bar.
@@ -52,7 +55,20 @@ Videos your browser couldn't play now play anyway, each one picks up right where
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.17.0, and a smoke test of the packaged Linux server passed on its first test build.
+
+The first test build, v0.17.0-dev.1, went onto a real library through the in-app update from v0.16.0 on the CachyOS desktop running the server, and the second, v0.17.0-dev.2, brought the queue's tiles and picks ahead. Across the two:
+
+- **The basics:** The tray's restart and stop, the admin section's version and uptime, and browsing the library and playing videos in Firefox on the desktop and on a Pixel 8 Pro over Tailscale.
+- **Playback:** A full movie with a few seeks on the desktop, the Pixel, and an iPad Pro, and playing and seeking on the iPad while the first refresh read every video. On the iPad, a YouTube download Safari rejects and an MKV with Dolby audio both played through the server, and a video paused for over an hour played on. The iPad and Firefox played converted videos at once, smoothly.
+- **Enhanced audio:** A film with 7.1 sound kept its dialogue in Firefox, and MKVs made with MKVToolNix played smoothly there.
+- **The queue:** Dragging a Library tile onto the Queue tab and into the queue's tiles on the Pixel and the iPad, tiles gliding apart and a tile dragged off leaving the queue, Ctrl+scroll zooming the queue alone on the desktop, and picks ahead filling the queue on the desktop, the Pixel, and the iPad.
+
+A copy of a real library also went through the upgrade from v0.16.0, keeping every file, tag, preset, and play count, and each profile's Repeat one choice, with its backup written first.
+
+One problem turned up and was fixed: on the first test build, a video paused for over an hour on the iPad froze a couple of minutes after playing on. The second test build fixed it, and the same hour-long pause played on fine.
+
+Nothing on Windows was tested by hand: its build and automated tests passed.
 
 ## Notes
 

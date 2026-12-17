@@ -7,9 +7,25 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
-- **Queue:** Previous and Next now step through a queue: what you've played, what's playing, and what's coming up. The new **Queue** tab shows it as tiles laid out as the Library's are, with the files you've played dimmed, and keeps what's playing in view unless you turn off **Auto scroll**. Tap a file to play it, or drag it, or a selection, to move it, or off the queue to remove it, and pinch or Ctrl+scroll to zoom the tiles, apart from the Library's. **Play next** and **Add to queue** in the Library's menus add files without playing them, as does dragging Library files into the queue, where they land where you drop them, or onto the Queue tab. ReelRoulette asks before adding files that are already in the queue, and can add just the others. **Remove from queue** and **Clear queue** work on what's playing too, stopping it. **Remove duplicates…**, in the Queue tab's menu and each playlist's menu, removes all but one copy of each file, keeping the one that's playing.
-- **Picks ahead:** with Autoplay on, random picks now fill the end of the queue ahead of time, each marked with a dice, so you can see what's coming and remove, move, or play any before its turn, while files you add go before them. They show before you press Play too, and pick again when you change the filter or the randomization options, so you can preview what you'll get. Picks count toward the shuffle only once they join the queue, so the ones you remove, and the previews, don't. Settings' new **Pick ahead** sets how many files to pick ahead, 13 by default, or 0 to turn it off.
-- **Random picks skip queued files:** R, the Random button, autoplay at the end of the queue, and picks ahead never pick a file that's already in the queue, unless the filter leaves no other.
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+---
+
+## [0.17.0] — Play On (2026-12-17)
+
+### Added
+
+- **Queue:** Previous and Next now step through a queue: what you've played, what's playing, and what's coming up. The new **Queue** tab shows it as tiles and keeps what's playing in view: tap a file to play it, or drag it to move it or off the queue to remove it. **Play next**, **Add to queue**, and dragging Library files onto the queue add files without playing them, asking first about any already in it.
+- **Picks ahead:** with Autoplay on and Repeat all off, random picks now fill the end of the queue, each marked with a dice icon, so you can see what's coming and remove, move, or play any. They show before you press Play too, and pick again when you change the filter. Settings' new **Pick ahead** sets how many files to keep coming up, 13 by default, or 0 to turn picks off.
+- **Random picks skip queued files:** R, the Random button, Next and autoplay at the end of the queue, and picks ahead never pick a file that's already in the queue, unless the filter leaves no other.
 - **Queue limit:** the queue holds up to 999 files, a limit the admin section's **Playback** card can change. Once it's full, ReelRoulette says so, or with **Drop oldest files automatically** on in Settings, the oldest files you've played make room, so playback goes on.
 - **Playlists:** save your queue as a playlist on the Queue tab's **Playlists** tab, and play it again later on any device. Each playlist keeps a filter preset, which playing or loading it applies to the Library and to what plays after it, can be hidden from the profiles you choose, and is kept by library exports and backups.
 - **Pick up where you left off:** ReelRoulette remembers where you left each video, on every device, and playing it again picks up there, however it plays. Library tiles show how far into a video you got, a video watched to its end starts over, and **Clear resume points…** in the Library's menus makes chosen videos start over. The admin section's new **Resume** card sets how this works or turns it off.
@@ -29,10 +45,6 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Probing videos:** a library refresh now reads each video's formats along with its length, showing "Probing videos" where it showed "Scanning durations", and admin's Rescan durations is now Reprobe videos. The first refresh after updating reads every video once, which takes several minutes on a large library.
 - **Reconnecting without going black:** a video that reconnects to the server, after a server restart or a pause of over an hour, now keeps its picture on screen until it plays on, rather than going black for a moment.
 
-### Deprecated
-
-### Removed
-
 ### Fixed
 
 - **Menus at the screen's edges:** menus and lists no longer open under the phone's camera cutout or home indicator in fullscreen, or under the iPad's status bar.
@@ -42,8 +54,6 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Dropped connections:** a device whose connection drops while ReelRoulette stays open on it now notices within a minute and catches up on changes made elsewhere, and admin's Connected clients stops listing a device that went away.
 - **Choppy sound in Firefox:** with Enhanced audio on, MKVs made with MKVToolNix, as many are, now play smoothly in Firefox, rather than in short bursts with silence between them.
 - **Dialogue in 7.1 sound:** with Enhanced audio on, a video with 7.1 sound now plays its dialogue and surround channels, folded into stereo, rather than only its front left and right. Browsers allow this only where ReelRoulette is opened over HTTPS or at localhost on the server computer.
-
-### Security
 
 ---
 
@@ -1272,7 +1282,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...v0.15.0

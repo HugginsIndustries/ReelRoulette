@@ -2,10 +2,6 @@
 
 Planned work, release by release, with each milestone's scope, acceptance criteria, and evidence. Its format and upkeep rules are in the tracker skill.
 
-## v0.17.0 — Playback Sessions and History
-
-Let the server choose how each video plays per session, count a play once enough is watched, keep every play, and queue and save playlists.
-
 ## v0.18.0 — Structured Log Migration
 
 Move every server and WebUI log to the structured API.

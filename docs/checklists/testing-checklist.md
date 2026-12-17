@@ -50,40 +50,39 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [ ] The final build upgrades a fresh copy of the developer's live catalog from schema 14 to 15, keeping every item, tag, preset, and play count, and each profile's Repeat one stops autoplay choice, after writing its `library.db.backup.*.before-upgrade` backup at schema 14.
-  - Pending: it needs the final build, which Part 2 sets.
+- [x] The final build upgrades a fresh copy of the developer's live catalog from schema 14 to 15, keeping every item, tag, preset, and play count, and each profile's Repeat one stops autoplay choice, after writing its `library.db.backup.*.before-upgrade` backup at schema 14.
 
 ### Manual checks
 
 These need a person or real devices.
 
-- [ ] Play and seek a video during the first refresh after installing, and it plays as usual.
-- [ ] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
+- [x] Play and seek a video during the first refresh after installing, and it plays as usual.
+- [x] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
 - [x] A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
   - Covered: in normal use (the developer, 2026-12-16).
-- [ ] On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
+- [x] On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
 - [x] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
   - Covered: in normal use (the developer, 2026-12-16).
-- [ ] Two devices playing converted videos at once both play smoothly.
+- [x] Two devices playing converted videos at once both play smoothly.
 - [x] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
   - Covered: in normal use (the developer, 2026-12-16).
-- [ ] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two tiles of the queue's grid, while a quick swipe still scrolls the Library.
-- [ ] On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
-- [ ] On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
-- [ ] With Autoplay on, picks fill the queue's end, before and while a file plays, on the desktop, the phone, and the iPad.
+- [x] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two tiles of the queue's grid, while a quick swipe still scrolls the Library.
+- [x] On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
+- [x] On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
+- [x] With Autoplay on, picks fill the queue's end, before and while a file plays, on the desktop, the phone, and the iPad.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
+- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
-- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
+- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
+- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [x] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
 
 After the squash merge:
 
@@ -98,7 +97,7 @@ After publishing the release, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [ ] PASS
+  - [x] PASS
   - [ ] FAIL
-- [ ] All failures and skipped checks documented.
-- [ ] Ready to publish.
+- [x] All failures and skipped checks documented.
+- [x] Ready to publish.
