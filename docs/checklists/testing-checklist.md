@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.16.0 -Release` passes.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.17.0 -Release` passes.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -50,26 +50,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [x] The final build upgrades a fresh copy of the developer's live catalog from schema 14 to 15, keeping every item, tag, preset, and play count, and each profile's Repeat one stops autoplay choice, after writing its `library.db.backup.*.before-upgrade` backup at schema 14.
-
 ### Manual checks
 
 These need a person or real devices.
-
-- [x] Play and seek a video during the first refresh after installing, and it plays as usual.
-- [x] On the iPad, a video paused for over an hour plays on from its place, its picture staying on screen while it reconnects.
-- [x] A full movie plays through, with a few seeks, on the desktop, the phone, and the iPad.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] On the iPad, a YouTube VP9 MP4 that Safari rejects plays through the server's transcode.
-- [x] On the iPad, a film in an MKV with AC-3 or E-AC-3 audio plays through the server's remux.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] Two devices playing converted videos at once both play smoothly.
-- [x] In Firefox on Linux, with Enhanced audio on, a film with 7.1 sound plays with its dialogue, and a film and a TV episode muxed by mkvmerge play smoothly, through a seek partway.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] On the phone and the iPad, a Library tile rested on for a moment drags onto the Queue tab's icon, the Queue tab shows, and the tile drops between two tiles of the queue's grid, while a quick swipe still scrolls the Library.
-- [x] On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
-- [x] On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
-- [x] With Autoplay on, picks fill the queue's end, before and while a file plays, on the desktop, the phone, and the iPad.
 
 ## Release Flow
 

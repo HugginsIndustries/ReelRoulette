@@ -4,6 +4,10 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-17
 
+### Chore: Start v0.18.0 at v0.18.0-dev.1
+
+- v0.17.0 is published from 67785261 (the developer's: "Release created"), so its release checks leave the testing checklist, the milestone checker compares against the `v0.17.0` tag, and the version moves to v0.18.0-dev.1 for v0.18.0 — Structured Log Migration.
+
 ### Chore: Release v0.17.0, Play On
 
 - v0.17.0 is set as the version, its changelog cut, and its section gone from MILESTONES.md, with every milestone landed: server-chosen playback per session with conversion for videos a browser can't play, plays counted once watched with every play kept, resume points, Repeat and Loop, a queue shown as the Library's tile grid with random picks ahead, and playlists.
