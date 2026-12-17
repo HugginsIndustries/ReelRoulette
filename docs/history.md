@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-16
 
+### Docs: Plan the queue as a tile grid and random picks ahead for v0.17.0, and giving unplayed picks back for v0.18.0
+
+- The developer asked for both from using the queue during the v0.17.0 release pass, to land before the release ships: "redesign queue to match the library panel justified tile grid layout. keep the autoscroll, center the row that has the playing item. allow zooming the same way. allow dragging tiles to move and remove from queue by dragging off it." and "pre-pick randoms towards the end of the queue when autoplay is enabled so they fill out the queue grid and you can remove them before they play. probably have a setting to set how many it can pick ahead."
+- The grid zooms on its own row height, "it has the same zoom level range and default", and tiles glide apart where a drag lands rather than showing an insertion bar: "i think i'd prefer option b if we can get it to work smoothly. it would be the most intuitive to use." Laying out the whole grid again with a gap takes 0.065 ms for 1,000 tiles in Node 24 on the developer's desktop, while laying out only the gap's row shrinks it to a median 0.51 of its height on a phone, so the whole grid is laid out again.
+- Pick ahead is counted from the playing file, 13 by default, 0 turning it off: "the number of picks ahead should always be counted from the playing file so a queue doesn't pick anything until it gets towards the end. with a reasonable default setting like 13. setting 0 turns it off so we don't need a separate toggle to turn it on/off."
+- Picks are marked with the dice icon, the developer's design, and edit like queue entries: a pick's Play next and Add to queue move it, picks select and drag with other tiles "so everything works consistently and you can remove/add/move multiple picks at once", and a tapped pick plays in place: "it should probably keep it's position and move all the picks before it into the queue. then the picks fill in past it."
+- Picks count toward Max queue size "just as they would normally. you get less picks ahead towards the end of a maxed out queue until the last one plays, then you get the dialog as normal."
+- Picks follow the queue edits that landed first: the duplicate question counts none, and Clear queue empties them. Playing a Library file that's a pick takes the pick out as adding one does, and Remove duplicates removes a pick of a file already queued; the developer landed the plan with both named.
+- Giving unplayed picks back to the shuffle cycle waits for v0.18.0, the next release that changes server code: "probably a for now to avoid changing the server, but add option b as a possible improvement for the next release that changes server code." A pick costs the server about 97 ms, so filling 13 takes about 1.3 s of its time.
+
 ### Improvement: Remove and clear the playing file from the queue, remove duplicates, and ask before queueing a file twice
 
 - The developer asked for it from using the queue during the v0.17.0 release pass, adding it before the release ships: "you should be able to clear a playing file from the queue and completely clear the queue when one is playing as well. the playing file stops. just like pressing stop and then clear queue without having to press stop first."

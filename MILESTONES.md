@@ -6,9 +6,328 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Let the server choose how each video plays per session, count a play once enough is watched, keep every play, and queue and save playlists.
 
+### M15m - Queue Tile Grid
+
+- **Status**: ⏳ Planned
+- **Goal**: The Queue subtab shows the queue as the Library's justified tile grid, which zooms, drags, and drags off to remove as the developer described.
+- **Design**: The queue is a tile grid, The queue's grid zooms on its own, Queue tiles have a menu, Queue tiles select as Library tiles do, Auto scroll follows the playing file, Library tiles drag into the queue, Queue tiles drag to move, The queue's tiles glide apart where a drag lands, and Dragging a tile off the grid removes it.
+
+#### Decisions
+
+- The developer's words: "redesign queue to match the library panel justified tile grid layout. keep the autoscroll, center the row that has the playing item. allow zooming the same way. allow dragging tiles to move and remove from queue by dragging off it."
+- The developer, on the zoom The queue's grid zooms on its own describes: "it has the same zoom level range and default".
+- The developer, on the gap The queue's tiles glide apart where a drag lands describes: "i think i'd prefer option b if we can get it to work smoothly. it would be the most intuitive to use."
+- An orange bar between two tiles, the tiles staying put, is the gap's fallback, compared on the devices only if the glide feels busy there.
+- The grid shares the Library grid's parts rather than copying them, keyed by the entry's key, since an item can be queued twice: the layout maths, the zoom gesture, and the wheel handling as they are, the virtualizer taking aspect ratios, and the tile, the rows, and the controller taking a tile key.
+- `ui/virtualList.ts` and `Reorder.tsx`'s drag from outside, which only the queue's list uses, are removed with the list.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Grid | ⏳ Planned | The queue as the Library's tiles in a justified grid, with tap, the menu, selection, and auto scroll. |
+| Zoom | ⏳ Planned | Ctrl+wheel and a pinch zoom the queue grid's own row height. |
+| Drag and the gap | ⏳ Planned | Queue tiles drag within the grid and Library tiles drop in, the tiles gliding apart where they'll land. |
+| Drag off | ⏳ Planned | A drop outside the grid removes the dragged entries. |
+
+#### Grid slice
+
+**Scope**
+
+- The Library grid's parts become shared, keyed by a tile key, as this milestone's Decisions say:
+  - `libraryGridLayout.ts` gains an aspect function for a queue entry's pictures.
+  - `libraryGridVirtualizer.ts`'s builders take aspect ratios rather than Library items.
+  - `libraryGridTile.ts` takes a key attribute and a played state.
+  - `libraryGridRows.ts` takes a key function and a view function, and marks the playing tile, the menu's ring, and the selection by key.
+  - `libraryGridController.ts` takes a tile key and an item view, with paging optional, and its zoom-settle tile move moves to a module of its own; or the queue gets a thin controller of its own on the shared parts, whichever reads better.
+- The Queue subtab's list becomes the grid (`ui/QueueTab.tsx`, `queue/queueTab.ts`): one tile per entry, played tiles dimmed, the play icon on the playing entry's tile alone, tap to play, the menu on a right-click or a long press on a tile, selection by entry key, and "Nothing is queued." while it's empty.
+- Auto scroll keys on the playing entry's key and centers the grid row holding its tile, as the tab opens and as another entry plays, and again once that row's layout changes: a picture's size arriving, Show movie posters changing, Discard changes, or a zoom settling.
+- The queue's own changes glide, as The queue's tiles glide apart where a drag lands says, from each tile's box on screen.
+- A store method patches every entry of an item from `itemStateChanged`, `bulkItemStateChanged`, `resumePositionChanged`, and `resumePositionsCleared`, so a tile's badges and saved-place bar stay current.
+- The queue reads its entries' items again for a bulk event that lists no items, and on `resyncRequired`.
+- Show names on tiles shows the names through a class both grids take, in place of the Library overlay's.
+- The drag handle and the row drag go, with `ui/virtualList.ts` and `Reorder.tsx`'s drag from outside; moving entries comes back in the Drag and the gap slice.
+- `CONTEXT.md`, `docs/architecture.md`, and the WebUI README's queue parts describe the grid.
+
+**Traps**
+
+- The rows reuse tile elements by item id, in order (`Map<itemId, GridTile[]>` with `shift()` in `libraryGridRows.ts`), so two entries of one item can swap elements, and the tile move then flies a tile from the other copy's place (inferred).
+- The controller finds anchors with `findIndex(item.id)` (`libraryGridController.ts`), which lands on the wrong copy of an item queued twice (inferred).
+- The playing tile's icon is set by item id (`setPlayingItemId`), which would mark every copy of the playing item, while the queue marks one entry (`playingKey` in `queue/queueTab.ts`).
+- Only the Library (`library/library.ts`), the Info tab, and the playing item's flags (`rating/itemFlags.ts`) follow the four item events.
+- The store refreshes only the playing entry from what plays (`withPlayingKept` in `state/appStore.ts`).
+- `hasThumbnail` is optional on an entry: the Library's `imageUrlOf` shows no image while it's undefined, where the queue's `ItemPicture` tries to load the thumbnail.
+- An entry that joins without a library read's pictures, as a random pick at the queue's end does, lays out at the fallback shape, 16:9 for a video and 4:3 for a photo, until `queue/queuePictures.ts` reads its size, and its rows re-justify then.
+- Removing entries from the queue's front, as Drop oldest files automatically does as files join a full queue, re-breaks every row from the top, so the view stays anchored on an entry by key (inferred).
+- Played rows dim their picture and name to 0.5 (`.queue-row.is-played` in `src/styles.css`).
+- Show names on tiles' selector is `.library-overlay.show-tile-names` (`src/styles.css`).
+- The Queue subtab's list stays rendered while Playlists shows, so the grid mustn't lay out at zero width while it's hidden.
+- `docs/architecture.md` is 49,974 characters, 26 under its 50,000 limit, so anything added there first moves detail into code comments or the WebUI README (measured).
+
+**Acceptance**
+
+- Two entries of one item keep their own tile elements, playing mark, ring, and selection, in `libraryGridRows.test.ts`.
+- The Queue subtab shows one tile per entry, played tiles in their played state, and the playing mark on the playing entry's tile alone, in `screens/queue.test.ts`.
+- A tap plays its entry, the menu opens on a right-click and on a long press, and selection works by entry, in `screens/queue.test.ts`.
+- Auto scroll centers the row holding the playing tile as another entry plays and once that row's layout changes, in `screens/queue.test.ts`.
+- A queue change moves tiles from where they showed, and at once under reduced motion, in `screens/queue.test.ts`.
+- A tile's badges and saved-place bar follow the four item events, a bulk event that lists no items, and `resyncRequired`, in `appStore.test.ts` and `screens/queue.test.ts`.
+- The Library grid behaves as before, in its existing tests.
+- `npm run verify` passes, and a spot check that the queue's tiles look as the Library's do.
+
+#### Zoom slice
+
+**Scope**
+
+- Ctrl+wheel and a two-finger pinch over the queue's grid zoom the row height its rows aim for, through the shared zoom gesture, its settle, and its tile move.
+- Each device keeps the queue's row height as `queue.rowHeight`, apart from the Library's `library.rowHeight`, with the Library's range and default.
+- `CONTEXT.md` describes the queue grid's zoom.
+
+**Traps**
+
+- The zoom gesture works through a host with begin, show, and settle (`GridZoomHost` in `libraryGridZoom.ts`), and knows nothing of the scroller, the rows, or storage.
+- The range, 120 to 300 px, and the default, 160 px, are in `libraryGridLayout.ts`.
+- The controller adds the wheel, touch, and `gesturestart` listeners to its own scroller, which claims pinches with `touch-action: pan-y`.
+- A device's values are kept as `rr_device.` followed by their key (`state/deviceStore.ts`), as `queue.autoScroll` is.
+- Show layout measurements reads only the Library's zoom (`LayoutMeasurements.tsx`).
+
+**Acceptance**
+
+- Ctrl+wheel and a pinch over the queue's grid change its row height within the range, in `libraryGridZoom.test.ts` with the queue's grid.
+- The queue's row height is kept across a reload, apart from the Library's, in `screens/queue.test.ts`.
+- `npm run verify` passes.
+
+#### Drag and the gap slice
+
+**Scope**
+
+- `dragTiles` (`ui/tileDrag.ts`) splits into a core, which lifts the tile, draws the copy, and scrolls near the edges, and hooks for the Library's rules and the queue's.
+- Queue tiles lift as Library tiles do: a mouse once it moves 5 px, and a finger or a pen after Drag hold, or once the tile's menu opened, then an 8 px move.
+- A selected tile drags the selection as one block, landing in queue order, and an unselected tile drags alone.
+- The grid finds the landing place on its layout without the gap: the row under the pointer, then the slot by the tiles' midpoints along it, with a dead zone of about a tenth of a tile's width past each midpoint, so the gap can't chase the pointer.
+- The grid is laid out again with an empty placeholder at the gap, the dragged tile's width at its row's height, only when the slot changes, and one tile wide whatever the count.
+- Each tile's move starts from its box on screen, a move still running included, and a tile that scrolls into view mid-drag starts from its place in the layout before.
+- The landing place is kept as the entry after the gap, or the end, so entries joining the end or leaving the front can't move it.
+- Zoom is refused while a drag is under way.
+- Library tiles drop into the grid as they drop into the list, through `addFiles` in `queue/queueAdds.ts`, with the Queue tab icon's hold, the room checks, and the question Files already queued ask first describes.
+- `QUEUE_PICTURE_WIDTH`, `DropTarget.enter(height)`, and the drag's `rowHeight` are renamed for what they hold now: the copy's width and an aspect ratio.
+- `CONTEXT.md`, `docs/architecture.md`, and the WebUI README's Drags describe the grid's drags.
+
+**Traps**
+
+- `buildRows` is one greedy pass, so a placeholder at an index never changes a row before the row holding it, in 0 of 1,000 insertions in each of three setups (measured).
+- The placeholder always lands in the row of the tile before it or after it, in 998 of 998 insertions (measured).
+- Rows after it re-break: entering the grid moves a median of 7 tiles in view to another row, p90 12 to 17 by width (measured).
+- Moving the gap one slot moves a median of 0 tiles in view to another row, p90 1 to 4 (measured).
+- About 46% of the gap's steps across a row's edge re-break a later row, and 5 to 31% of its steps within a row (measured).
+- `buildRows` takes 0.065 ms for 1,000 tiles and 0.5 to 0.9 ms for 10,000, in Node 24 on the developer's desktop on 2026-12-16 (measured).
+- A phone's browser is likely a few times slower (inferred).
+- Hit-testing the shown layout, gap included, makes a loop: the gap moves, a tile slides under the pointer, and the gap moves back (inferred).
+- Laying out only the gap's row again shrinks it to a median 0.78 of the target height on the desktop but 0.51 on a phone, below the row minimum in 64 to 88% of positions, which is why the whole grid is laid out again (measured).
+- The zoom's tile move (`moveTiles` in `libraryGridController.ts`) starts from the old layout's boxes, and the next gesture finishes the moves still running, which would snap tiles mid-move during a drag (inferred).
+- The tile move fades tiles new to the view in from transparent, which would blink during a drag (inferred).
+- A tile's move starts after the rows have placed their elements, since `show()` moves elements between rows with `insertBefore`.
+- A Ctrl+wheel today finishes the tile moves at once and scales the rows.
+- The list finds its slot over the rows' unshifted spans (`placeIncoming` in `ui/Reorder.tsx`) and answers it as the key of the entry after the gap, or the end.
+- The grid's scroller cancels `touchmove` while a tile's drag is armed or under way (`holdsTouch`).
+- A drop of Library tiles joins through `addFiles` (`queue/queueAdds.ts`), which checks the room again, asks about files already queued, and pops up unless its `done` is null, as it is for a drop in the list.
+- The layout measurements' scripts and output are in the main checkout's `artifacts/scratch/queue-grid-plan/experiments/`.
+
+**Acceptance**
+
+- A pointer maps to the slot of the layout without the gap, and a pointer within the dead zone keeps its slot, in unit tests of the landing place.
+- A drag moves an entry, a selection moves as one block in queue order, and the dragged tiles' places close up while the gap opens one tile wide, in `screens/queue.test.ts`.
+- A Library tile dropped on the grid joins at the gap, and the place holds while entries leave the queue's front, in `screens/queue.test.ts`.
+- A Library tile already queued, dropped on the grid, asks first, and Cancel leaves the queue as it was, in `screens/queue.test.ts`.
+- Under reduced motion, tiles take their places with no move, in `screens/queue.test.ts`.
+- A zoom during a drag changes nothing, in `libraryGridZoom.test.ts` with the queue's grid.
+- `npm run verify` passes, and a spot check dragging tiles on the phone and the iPad that judges the glide.
+
+#### Drag off slice
+
+**Scope**
+
+- A queue tile's drop anywhere outside the grid's scroller removes the dragged entries through the player's `removeFromQueue` (`playback/player.ts`), as Remove from queue does.
+- A queue tile dropped on the Queue tab's icon is outside the grid, so it removes.
+- The copy shows its remove icon while the pointer is outside the grid, as Dragging a tile off the grid removes it describes, as a first pass for the developer to judge on the devices.
+- A cancelled pointer, as from a system gesture, a second finger, or the page hiding, never removes, and the tiles go back to their places.
+- `CONTEXT.md` describes dragging off.
+
+**Traps**
+
+- `trackDrag` (`ui/drag.ts`) puts the dragged thing back on a cancelled pointer and uses up the click a drop sends.
+- The player's `removeFromQueue` stops the playing entry, and the store's removal leaves the index on the nearest entry before it that stays (`keptPlace` in `state/playQueue.ts`), so Play goes on with the entry that followed.
+- A Library tile's drop anywhere but the queue changes nothing.
+- On the phone the grid fills the overlay, so dragging off means dragging onto the heading or the bar, past the band where the grid scrolls (inferred).
+- Edge scrolling works within a 40 px band (`autoScrollStep` in `reorder/reorder.ts`).
+
+**Acceptance**
+
+- A drop outside the grid removes the dragged entries, a selection's included, in `screens/queue.test.ts`.
+- Dropping the playing tile outside the grid stops it and keeps the queue's place, in `screens/queue.test.ts`.
+- A cancelled pointer removes nothing, in `screens/queue.test.ts`.
+- The copy shows the remove icon only while the pointer is outside the grid, in `screens/queue.test.ts`.
+- `npm run verify` passes, and a spot check dragging a tile off the grid on the phone.
+
+#### Release checks
+
+- Manual: On the phone and the iPad, queue tiles glide apart smoothly as a tile drags over the grid, and a tile dragged off the grid leaves the queue.
+- Manual: On the desktop, Ctrl+wheel over the queue's grid zooms it and leaves the Library's zoom as it was.
+
+#### Not included
+
+- Pick ahead's marked tail, which is Pick Ahead.
+- Ratings on tiles, which is WebUI Ratings on Tiles.
+- Show layout measurements for the queue's zoom.
+
+### M15n - Pick Ahead
+
+- **Status**: ⏳ Planned
+- **Goal**: With Autoplay on, random picks fill the queue's end ahead of time as a marked tail, so they show in the grid and can be removed before they play.
+- **Depends on**: Queue Tile Grid, whose tiles show the picks' mark and whose drags carry them.
+- **Design**: Picks fill the queue ahead, Pick ahead counts from the playing file, Picks are edited like queue entries, Picks give way to the user's files, Files already queued ask first, and Duplicates can be removed.
+
+#### Decisions
+
+- The developer's words: "pre-pick randoms towards the end of the queue when autoplay is enabled so they fill out the queue grid and you can remove them before they play. probably have a setting to set how many it can pick ahead."
+- The developer, on Pick ahead, which Pick ahead counts from the playing file describes: "the number of picks ahead should always be counted from the playing file so a queue doesn't pick anything until it gets towards the end. with a reasonable default setting like 13. setting 0 turns it off so we don't need a separate toggle".
+- The developer, on dragging picks, which Picks are edited like queue entries describes: "so they work consistently."
+- The developer, on selecting picks: "so everything works consistently and you can remove/add/move multiple picks at once."
+- The developer, on tapping a pick: "for a consistent behavior it should probably keep it's position and move all the picks before it into the queue. then the picks fill in past it. having it move up the list would be strange."
+- The developer, on Max queue size, which Picks give way to the user's files describes: "you get less picks ahead towards the end of a maxed out queue until the last one plays, then you get the dialog as normal. unless you have the oldest files automatically removed, then it continues picking and dropping the oldest files."
+- A pick dropped before it plays stays counted in the shuffle cycle, as a skipped pick does, until Unplayed Picks Return to the Shuffle Cycle gives it back, so this milestone changes no server code.
+- The queue keeps how many of its last entries are picks (`picks` on `QueueState`), and after every change picks never reach the index: `picks = min(picks, entries.length - index - 1)`, so a pick that plays, and every pick before a tapped one, become ordinary with no code of their own.
+- The tail's start is the queue's end for every addition: `placeIndex("end")`, `playItem(…, "end")`, and `{before: key}` naming a pick mean it.
+- One filler module requests picks, one `POST /api/random` at a time, each joining the tail only once its pictures are known, and a generation counter drops an answer that arrives after a drop or a re-pick.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| The pick tail | ⏳ Planned | Picks fill the queue's end, marked, and play. |
+| Picks and the queue's rules | ⏳ Planned | Playlists, the queue's questions, its room, and duplicates treat picks as this milestone's Decisions say. |
+| Picks in the queue's actions | ⏳ Planned | Menus, taps, selections, and drags work on picks. |
+
+#### The pick tail slice
+
+**Scope**
+
+- `picks` on `QueueState` (`state/playQueue.ts`), with its rule, carried through `insertEntries`, `dropEntries`, `moveEntries`, `withRoom`, and `keepingIndexEntry`, and through the store's methods (`state/appStore.ts`).
+- `placeIndex("end")`, `playItem(…, "end")`, and `{before: key}` naming a pick mean the tail's start.
+- The Pick ahead setting, kept as `playback.pickAhead`, in a setting's field of the field validation pattern that flags anything else with "Use a whole number from 0 to 50.", with the hint "With autoplay on, random picks fill the queue to this many files after the playing one, so you can remove them before they play. 0 turns it off."
+- A filler module (`queue/pickAhead.ts`) wants Pick ahead's count less the entries after the playing one, while picks may fill as Picks fill the queue ahead says, the queue has room for picks, no drag is under way, the server is ready with a library, and the profile's values have been read.
+  - It follows the device's own Autoplay and Repeat (`store.autoplay`, `store.repeat`), not the Repeat in effect.
+  - It sends one `POST /api/random` at a time, with the body `currentRandomPickRequest` builds today, and sets `store.randomCycle` from each answer, as `pick()` does.
+  - It reads each pick's pictures through `queue/queuePictures.ts` unless an earlier entry of the item kept them, and only then adds the pick to the tail.
+  - It fills again as a pick plays or leaves, Autoplay goes on, Pick ahead is raised, a playlist plays, a reload's queue comes back, the server is ready or asks for a resync, and a drag ends.
+  - It drops every pick and picks again when the JSON of `currentRandomPickRequest(store)` changes.
+  - Its generation counter drops an answer on its way on a re-pick, Autoplay going off, Repeat all going on, Pick ahead lowered, a profile switch, Clear queue, and a playlist's Play, Load, or Discard changes.
+  - A pick that fails or times out writes `queue=pick-ahead-failed` with its status to `last.log` and stops filling until the next trigger, `none` writes `queue=pick-ahead-none` and stops until the body changes, and `unauthorized` stops quietly.
+  - It never holds the player's loading state, and the player's own pick at the queue's end, with no picks left, stays as it is.
+- `repeatStates` counts ordinary entries only.
+- Pick tiles show the dice, as Picks fill the queue ahead says.
+- The reload's `sessionStorage` entry (`rr_queue` in `state/reloadPlace.ts`) keeps the pick count, recounted for entries that left the library while the page was away.
+- Autoplay and Next at the last ordinary entry step into the first pick, and a pick whose file fails skips on to the next entry.
+- `CONTEXT.md` and `docs/architecture.md` describe picking ahead and the Pick ahead setting.
+
+**Traps**
+
+- `POST /api/random` builds the eligible set fresh, with no cache, under one lock every profile shares (`LibraryPlaybackService.cs`).
+- Each pick reads the profile's whole pick memory, saves the pick to `profile_picks` and `profile_recent_picks`, writes a `last.log` line, and publishes `randomCycleChanged`.
+- A pick costs the server about 97 ms on a 49,693-item copy of the developer's catalog, as `docs/history.md` records it for 2026-11-29 (measured).
+- Filling 13 picks takes about 1.3 s of the server's time (inferred).
+- The route takes no cancellation token, so a pick the client gave up on is still saved and counted.
+- A random answer carries no picture size (`PlaybackItemResponse` in `shared/api/openapi.yaml`), so a pick's tile has its real shape only once its pictures are read.
+- `applyFilter` sets the applied filter even when it's equal (`state/appStore.ts`), so the filler compares the body's JSON rather than following the signal.
+- A page reads its profile's values only as it loads or switches profile (`docs/architecture.md`), so another device's Apply on the same profile picks nothing again.
+- `repeatStates` counts every entry, and with one entry queued Repeat all acts as Repeat one, so a filler following the Repeat in effect would loop with one ordinary entry, filling and dropping picks in turn (inferred).
+- `pick()` in `playback/player.ts` allows one pick in flight, drops an answer once the user started another play, and picks again after a failed pick it made (`failed()`).
+- Each pick's `randomCycleChanged` makes a page showing the Randomization tab read the cycle again, coalesced per page (`random/randomizationTab.ts`).
+- The server's event history keeps 512 events (`ServerStateService.cs`), so a fill of 13 picks takes 13 of them.
+- With Shuffle off, or a filter matching fewer files than the picks, picks can repeat a file (inferred from `RandomSelectionEngineCore.cs`).
+- Profile values take any object (`ProfileValues` in `shared/api/openapi.yaml`), so the setting changes no contract.
+
+**Acceptance**
+
+- The rule and each list operation keep the pick count right, and a pick that plays, and the picks before a tapped one, become ordinary, in `playQueue.test.ts`.
+- The filler fills to the count from the playing entry, one request at a time, and waits for each pick's pictures before it joins, in filler tests with a fake server.
+- The filler drops an answer from an older generation, stops on a failure and on `none`, and picks again on a new body, in filler tests with a fake server.
+- Picks drop when Autoplay goes off, Repeat all goes on, or Pick ahead is 0, and lowering Pick ahead trims them, in filler tests.
+- Autoplay and Next step into the first pick with no request, and a pick whose file fails skips on, in `player.test.ts`.
+- The picks come back after a reload, in `reloadPlace.test.ts`.
+- Removing the playing entry keeps the picks, and Play then plays the entry that followed it, a pick becoming ordinary, in `playQueue.test.ts` and `player.test.ts`.
+- Pick tiles show the dice, in `screens/queue.test.ts`.
+- Pick ahead flags a value outside 0 to 50, and is kept in the profile and its Settings presets, in `screens/settings.test.ts`.
+- `npm run verify` passes.
+
+#### Picks and the queue's rules slice
+
+**Scope**
+
+- Playlists compare, save, and count unplayed entries over the ordinary entries only (`queueIds`, `holdsQueue`, and `unplayed()` in `playlists/playlists.ts`), and Save playlist is disabled while the queue holds only picks.
+- Clear queue's and a profile switch's questions count ordinary entries only (`confirmClear` in `queue/queueTab.ts`, which `profiles/profiles.ts` asks too).
+- The room the user's additions see leaves picks out, and an addition drops picks from the tail's end before the oldest played entries (`queueRoom`, `withRoom`, and `makingRoom`).
+- The duplicate question counts no picks, and adding or playing a Library file that's a pick takes the pick out, through `addFiles` in `queue/queueAdds.ts` and `playItem` in `state/appStore.ts`.
+- Remove duplicates treats picks as copies, as Duplicates can be removed says.
+- `CONTEXT.md` describes how picks fit the queue's rules.
+
+**Traps**
+
+- `holdsQueue` compares every entry with the playlist's ids, and drives the heading's star, `discardAction`, `saveAction`, `updateReason`, and `queueSaved()`.
+- `queueRoom` is read by the Library's and the queue's menus, the Queue is full dialog's check, the tile drag's room (`ui/LibraryOverlay.tsx`), a playlist's Add to queue, and `randomReason`.
+- With picks counted in the user's room, a user adding a file to a nearly full queue would read "Queue is full" (inferred).
+- `splitQueued` (`state/playQueue.ts`) counts every entry as queued, so the duplicate question would count a pick.
+- `duplicateKeys` (`state/playQueue.ts`) counts every entry, so Remove duplicates already counts picks as copies.
+- Clear queue stops playback and empties the whole queue (`clearQueue` in `playback/player.ts`), so the picks go with it, and none fill until a file plays.
+
+**Acceptance**
+
+- With picks in the queue, the loaded playlist's heading isn't starred, Save playlist isn't orange, and saving leaves the picks out, in `screens/playlists.test.ts`.
+- Playing or loading a playlist, Clear queue, and a profile switch ask only about ordinary unplayed entries, in `screens/playlists.test.ts` and `screens/queue.test.ts`.
+- The user's additions to a full queue push picks out first, and the menus' room leaves picks out, in `appStore.test.ts` and `screens/queueLimit.test.ts`.
+- A Library file added or played while it's a pick takes the pick out with no dialog, and the duplicate question counts no picks, in `screens/queue.test.ts`.
+- Remove duplicates removes a pick of a file already queued, and shows while one is in the queue, in `screens/queue.test.ts`.
+- Clear queue with picks showing empties them too, and none fill until a file plays, in `screens/queue.test.ts`.
+- `npm run verify` passes.
+
+#### Picks in the queue's actions slice
+
+**Scope**
+
+- A pick's menu offers Select, Play next and Add to queue, which move it, and Remove from queue.
+- A tap on a pick plays it in place, and the picks before it become ordinary.
+- A mixed selection's Play next and Add to queue copy its ordinary entries and move its picks, as Picks are edited like queue entries says.
+- A pick dragged up into the queue lands there and becomes ordinary.
+- A tile dropped among the picks lands at the queue's end before them, with the gap showing there while the tile is over the picks.
+- A pick dragged off the grid is removed.
+- The filler waits while a drag is under way, so no pick joins mid-drag.
+- `CONTEXT.md` describes picks in the queue's menus, selection, and drags.
+
+**Traps**
+
+- The queue's own Play next and Add to queue queue copies of entries (`entryItems` in `queue/queueTab.ts`) through `addCopies` (`queue/queueAdds.ts`), which asks nothing, so a pick's move asks nothing either.
+- The list today keeps a drag going while a pick joins its end (`ui/Reorder.tsx`).
+
+**Acceptance**
+
+- A pick's Play next and Add to queue move it out of the picks with no duplicate question, and Remove from queue takes it out, in `screens/queue.test.ts`.
+- A tap on a pick plays it in place and makes the picks before it ordinary, in `screens/queue.test.ts`.
+- A mixed selection copies its entries and moves its picks as one block, in `screens/queue.test.ts`.
+- Picks dragged into the queue, among the picks, and off the grid land as the Scope says, in `screens/queue.test.ts`.
+- No pick joins while a drag is under way, in filler tests.
+- `npm run verify` passes, and a spot check on the phone with Autoplay on: play a file, watch the picks fill in, remove one, and drag one up into the queue.
+
+#### Release checks
+
+- Manual: With Autoplay on, picks fill the queue's end as a file plays, on the desktop, the phone, and the iPad.
+
+#### Not included
+
+- Giving unplayed picks back to the shuffle cycle, which is Unplayed Picks Return to the Shuffle Cycle.
+
 ## v0.18.0 — Structured Log Migration
 
-Move every server and WebUI log to the structured API.
+Move every server and WebUI log to the structured API, and give unplayed random picks back to the shuffle cycle.
 
 ### M16a1 - Server Instrumentation
 
@@ -120,6 +439,73 @@ Move every server and WebUI log to the structured API.
 
 - Manual: One end-to-end flow shows a combined trace across the server and the WebUI.
 - Manual: A simulated log endpoint failure during normal use does not delay or interrupt any user action in the WebUI.
+
+### M16c - Unplayed Picks Return to the Shuffle Cycle
+
+- **Status**: ⏳ Planned
+- **Goal**: Picks dropped before they play go back to the profile's shuffle cycle, so picking ahead spends no cycle on files that never played.
+- **Depends on**: Pick Ahead, whose picks it gives back.
+- **Design**: Unplayed picks go back to the shuffle cycle.
+
+#### Decisions
+
+- The developer's words, on giving unplayed picks back to the cycle: "add option b as a possible improvement for the next release that changes server code".
+- The return changes the contract, so its contract and server get a slice of their own, before the WebUI uses it.
+
+#### Open questions
+
+- Whether a return also takes the picks out of the recent picks that steer Spread by folder and Spread by tags (`profile_recent_picks`), so dropped picks stop steering the next ones.
+- How the server tells that a pick has played when the play recorded nothing, as with Don't record plays in this profile on.
+
+#### Slices
+
+| Slice | Status | Delivers |
+| --- | --- | --- |
+| Contract and server | ⏳ Planned | A pick's time in the random answer, and a route that gives unplayed picks back. |
+| WebUI returns picks | ⏳ Planned | The WebUI keeps each pick's time and gives back the picks it drops. |
+
+#### Contract and server slice
+
+**Scope**
+
+- `RandomPickResponse` gains the pick's time, `pickedUtc`, or an opaque token holding it, in `shared/api/openapi.yaml`, with the WebUI's generated types.
+- `POST /api/random/return` takes `{ profileId?, picks: [{ itemId, pickedUtc }] }` and, under the randomization lock, deletes each `profile_picks` row whose `picked_utc` still matches, skipping an item played since its pick, then publishes `randomCycleChanged`.
+- `docs/api.md` describes the answer's new field and the route.
+
+**Traps**
+
+- A pick is one `profile_picks` row keyed by its profile and item, with `picked_utc` in ticks, and only a pick, a reset, a new cycle, and deleting an item or a profile change it (`LibraryCatalogSession.cs`).
+- A later pick of the same item, from any device on the profile, replaces `picked_utc` (`INSERT OR REPLACE`), so a time that no longer matches marks a return to skip.
+- Plays never touch `profile_picks`, so a pick played on another device shows only in the item's last played time (`last_played_utc`).
+- The randomization lock is one lock across every profile, since `LibraryPlaybackService` is a singleton.
+- The return needs no catalog schema change (inferred).
+
+**Acceptance**
+
+- A return deletes a matching row, and skips a row whose time changed and an item played since its pick, in server tests of random selection.
+- A return publishes `randomCycleChanged`, and the cycle's picked count goes down, in server tests of random selection.
+- OpenAPI and the generated WebUI types carry the field and the route, in `OpenApiRouteContractTests` and the WebUI's contract checks.
+- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
+
+#### WebUI returns picks slice
+
+**Scope**
+
+- Each pick's entry keeps its time, and so does the reload's `sessionStorage` entry.
+- The WebUI gives back the unplayed picks it drops, in one request per drop: a pick removed, picks picked again, and picks dropped by Autoplay, Repeat all, Pick ahead, a profile switch, Clear queue, Remove duplicates, or a playlist replacing the queue.
+- A return that fails only writes to `last.log`.
+
+**Traps**
+
+- A pick the client gave up on after its 10 s timeout never arrived with its time, so it stays counted.
+- A closed tab's picks go with its `sessionStorage`, so they stay counted.
+
+**Acceptance**
+
+- Each way an unplayed pick is dropped sends its time back, and a pick that played sends none, in filler tests with a fake server.
+- The picks' times come back after a reload, in `reloadPlace.test.ts`.
+- A failed return only logs, in filler tests.
+- `npm run verify` passes.
 
 ## v0.19.0 — Library Robustness and Speed
 
@@ -1507,6 +1893,8 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Tiles show favorite and blacklist as filled icon badges with a soft drop shadow (`.library-grid-tile .material-symbol-icon.is-filled` in `src/styles.css`).
 - The name bar, which shows a file's title or else its file name, shows only while the Settings tab's Show names on tiles is on, through a class on the Library tab, without rendering the tiles again.
 - Query pages carry each item's `rating` from Item Ratings.
+- The queue's tiles are the Library's tiles, as Queue Tile Grid builds them, so a rating on tiles shows on the queue's too.
+- A queue entry follows an item's changes only through the store's patch of entries by item, which Queue Tile Grid builds for the favorite, blacklist, and saved-place events.
 
 #### Acceptance
 
@@ -1603,6 +1991,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - The WebUI's query session holds one contiguous window from the first page. It reloads that window in one request for up to 10,000 tiles, fill-on-scroll appends to it, the patch-or-reload rule (`library-tile-effect.json`) decides for the tiles in it, and `resyncRequired` reloads it. Pages loaded at the scroll position break each of these.
 - The row layout depends on each item's thumbnail aspect ratio, so placeholder tiles for items not loaded yet use fallback ratios, and rows can change when their page arrives and shift what is on screen (inferred).
+- The queue's grid shares the Library grid's layout, virtualizer, rows, and controller, as Queue Tile Grid builds them, so a change to them keeps the queue's grid working.
 
 **Acceptance**
 
