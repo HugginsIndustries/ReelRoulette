@@ -2,6 +2,12 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2026-12-29
+
+### Docs: Record a cloud standby server as work to plan
+
+- `TODO.md` gains planning a hosted second server that keeps the library reachable when the PC and the NAS are down, after a power outage of over 100 hours left the developer without it. The idea is the developer's to host ("could it at all be possible to run this from a hosted server?"), and planning waits: "just record it in the to-do as like something that's needs to be planned."
+
 ## 2026-12-17
 
 ### Chore: Start v0.18.0 at v0.18.0-dev.1

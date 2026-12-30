@@ -24,3 +24,7 @@ Small work that isn't a bug and is too small to be a milestone, and continuing w
 ## WebUI build
 
 - The WebUI's one JavaScript bundle passed Vite's 500 kB chunk-size warning (504.61 kB, from 499.33 kB on main, measured 2026-12-09 on the CachyOS desktop), so split it, such as by loading the admin section on demand (`src/clients/web/ReelRoulette.WebUI/vite.config.ts`, `src/clients/web/ReelRoulette.WebUI/src/ui/Admin.tsx`).
+
+## Hosting
+
+- Plan a cloud standby: a second server on a hosted machine, kept in step with the media and the catalog at home and reached only over Tailscale, so the library stays reachable when the PC and the NAS are down, such as in a long power outage. It would cost about €16 to €31 a month before VAT, as of 2026-12-25, and nothing in it is tested or settled. Start from the idea, its costs, and what's still to find out in `artifacts/scratch/cloud-standby/notes.md`.
