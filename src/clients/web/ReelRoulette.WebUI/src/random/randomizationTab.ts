@@ -157,9 +157,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
       if (error instanceof UnauthorizedError || read !== cycleReads) {
         return;
       }
-      const { text, logText } = requestFailure("Shuffle cycle load failed", error);
-      cycleFailure.value = text;
-      store.relayStatus(logText);
+      cycleFailure.value = requestFailure("Shuffle cycle load failed", error);
     }
   }
 
@@ -173,9 +171,7 @@ export function createRandomizationTab(options: RandomizationTabOptions): Random
       if (error instanceof UnauthorizedError) {
         return;
       }
-      const { text, logText } = requestFailure("Tag load failed", error);
-      catalogFailure.value = text;
-      store.relayStatus(logText);
+      catalogFailure.value = requestFailure("Tag load failed", error);
     }
   }
 

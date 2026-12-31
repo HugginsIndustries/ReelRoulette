@@ -246,7 +246,7 @@ server {
 - The console's levels are `Logging:LogLevel` in ServerApp's `appsettings.json`, and they don't change what `last.log` takes. To see ASP.NET Core's per-request lines on the console for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:
   - `env Logging__LogLevel__Microsoft.AspNetCore=Information pwsh ./tools/scripts/run-server.ps1`
   - The dot in the name rules out the `NAME=value command` form in bash, zsh, and fish.
-- Clients can relay logs to server ingestion endpoint:
+- Clients send their log entries to the server:
   - `POST /api/logs/client`
 - `last.log` holds one JSON object per line, from the server and its clients alike, written by one writer. `docs/api.md` describes the entries.
   - It's kept across restarts. At 25 MB it becomes `last.log.1`, and the ten newest of those are kept, as `docs/architecture.md` describes.
@@ -258,8 +258,7 @@ server {
   - At `warn` or above, the log also leaves out each run's `lifecycle` entry, which is `info`.
   - Without one, it's `info`, which startup adds to the file. Any other text also counts as `info`, with a warning in `last.log` at each start, until the next save in admin replaces it.
   - Anything that isn't text makes the whole settings file unreadable, as the Server settings section below describes.
-- The WebUI has a log API, `api.log`, which new code logs through and `docs/architecture.md` describes with its privacy rules: give each entry a WebUI component, a PascalCase operation, and a fixed message, with counts, flags, and durations in `data`, such as `api.log.error({ comp: "web.api", op: "SetFavorite", msg: "API request failed.", ex: error })`.
-- The WebUI's lines today go through its relay (`api.relayLog`), which is temporary, and leave out file paths and names: the WebUI sends no item ids, file or preset names, or media URLs.
+- The WebUI logs only through its log API, `api.log`, which `docs/architecture.md` describes with its privacy rules: give each entry a WebUI component, a PascalCase operation, and a fixed message, with counts, flags, and durations in `data`, such as `api.log.info({ comp: "web.app", op: "PairDevice", cat: "access", msg: "Paired.", data: { fromPrompt: true } })`. A failed API request logs itself. A named flow, such as a play or a change to items, also logs its own outcome, under the same trace.
 - Connected client/session diagnostics are available in the WebUI's admin section, on its Activity tab, and `/control/status`.
 
 ## User data locations

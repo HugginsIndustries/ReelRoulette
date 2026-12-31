@@ -1,3 +1,4 @@
+import { timeLimitReason } from "../api/serverRequest";
 import type { components } from "../types/openapi.generated";
 
 type ResumePositionSaveRequest = components["schemas"]["ResumePositionSaveRequest"];
@@ -69,7 +70,7 @@ export function createResumeSaves(send: (save: ResumePositionSaveRequest, how: R
       sendNext();
     };
     const timer = setTimeout(() => {
-      limit.abort();
+      limit.abort(timeLimitReason());
       finish();
     }, RESUME_SAVE_TIMEOUT_MS);
     void send(next, { keepalive: false, signal: limit.signal })

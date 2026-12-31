@@ -1,6 +1,5 @@
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
-import { UnauthorizedError } from "../api/serverRequest";
-import { failureLine } from "../logging/relayLogLines";
+import type { Log } from "../logging/log";
 import {
   currentRandomCycleRequest,
   currentRandomPickRequest,
@@ -44,8 +43,7 @@ export interface PickAheadOptions {
   dragging: ReadonlySignal<boolean>;
   /** Whether a reload's kept queue waits to be restored, which applies only to an empty queue, so no pick enters first. */
   restoringQueue: ReadonlySignal<boolean>;
-  /** Writes a line to `last.log`. */
-  relay(level: string, message: string): void;
+  log: Log;
 }
 
 /** What stops filling: a pick that failed, until the next change, or none eligible, until files may have become eligible. */
@@ -64,7 +62,7 @@ type Stopped = "failed" | "none" | null;
  *   the tail, in order, so its tile shows at its shape. It never holds the player's Loading….
  * - Picks that join the queue, as the store's `picksJoined` says, go to `POST /api/random/record` in one request, so
  *   they count in the profile's shuffle cycle, as A pick counts when it joins the queue says, and the store takes the
- *   cycle numbers it answers. One that fails writes `queue=pick-record-failed` and isn't sent again, so those picks go
+ *   cycle numbers it answers. One that fails isn't sent again, so those picks go
  *   uncounted.
  * - Another pick or record on the active profile, as `randomCycleChanged` names its files, drops the picks of those
  *   files, and filling picks again, so two devices don't both play one. A pick of one of them still entering is left out.
@@ -72,15 +70,14 @@ type Stopped = "failed" | "none" | null;
  *   from the tail's end. A new cycle body, as a filter, preset, randomization option, or profile change makes, and a
  *   change to what the active profile shows, its sources or the tags and categories it hides, drop every pick and pick
  *   again. Each of these, a profile switch, and the queue replaced as a whole drop an answer on its way.
- * - A pick that fails writes `queue=pick-ahead-failed` and fills nothing more until the next change to what it wants, or
- *   the server's ready or resync; none eligible writes `queue=pick-ahead-none` and fills nothing more until files may
+ * - A pick that fails fills nothing more until the next change to what it wants, or
+ *   the server's ready or resync; none eligible logs one entry and fills nothing more until files may
  *   have become eligible: the cycle body or what the profile shows changes, a refresh finishes, a source is added,
- *   changed, or turned on, or the server's ready or resync; one the server refuses for pairing stops as a failure does,
- *   without a line, since the pairing prompt says it.
+ *   changed, or turned on, or the server's ready or resync; one the server refuses for pairing stops as a failure does.
  * Returns the function that stops it.
  */
 export function followPickAhead(options: PickAheadOptions): () => void {
-  const { store, api, connection, queuedItems, dragging, restoringQueue, relay } = options;
+  const { store, api, connection, queuedItems, dragging, restoringQueue, log } = options;
   const send: PicksAheadSend = (body, abort) => api.postJson("/api/random/ahead", body, { signal: abort });
   /** The server has been ready with a library since the page loaded, so a pick can be asked for. */
   const serverReady = signal(false);
@@ -201,16 +198,10 @@ export function followPickAhead(options: PickAheadOptions): () => void {
     switch (outcome.kind) {
       case "none":
         halted = "none";
-        relay("info", "queue=pick-ahead-none");
+        void log.info({ comp: "web.player", op: "PickAhead", cat: "action", msg: "No files were eligible to pick ahead." });
         return;
       case "timedOut":
-        halted = "failed";
-        relay("warn", `queue=pick-ahead-failed error=timeout timeoutMs=${outcome.timeoutMs}`);
-        return;
       case "failed":
-        halted = "failed";
-        relay("warn", failureLine("queue=pick-ahead-failed", outcome.error));
-        return;
       case "unauthorized":
         halted = "failed";
         return;
@@ -246,11 +237,8 @@ export function followPickAhead(options: PickAheadOptions): () => void {
       if (!stopped && switches === profileSwitches) {
         store.randomCycle.value = cycle;
       }
-    } catch (error) {
-      // A 401's pairing prompt says it.
-      if (!(error instanceof UnauthorizedError)) {
-        relay("warn", failureLine("queue=pick-record-failed", error));
-      }
+    } catch {
+      // Those picks go uncounted.
     }
   }
 

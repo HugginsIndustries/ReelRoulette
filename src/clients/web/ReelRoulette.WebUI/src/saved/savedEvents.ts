@@ -73,16 +73,16 @@ export function savedChanges<T extends SavedEntry>(
   return changes;
 }
 
-/** One change's popup text, after `noun`, such as "Preset", and its log text, which leaves the names out. */
-function savedChangeText(noun: string, change: { name: string } & SavedChangeKind): { text: string; logText: string } {
+/** One change's popup text, after `noun`, such as "Preset". */
+function savedChangeText(noun: string, change: { name: string } & SavedChangeKind): string {
   const to = change.kind === "renamed" ? ` to "${change.to}"` : "";
-  return { text: `${noun} "${change.name}" ${change.kind}${to} on another device`, logText: `${noun} ${change.kind} on another device` };
+  return `${noun} "${change.name}" ${change.kind}${to} on another device`;
 }
 
 /**
  * The one ordinary popup for another device's `changes`, with `key`, so a later burst's replaces one still showing: it
- * names the one change, after its noun, which `nounOf` gives, or counts two or more by `plural`, such as "presets". Its
- * log leaves the names out. None for no changes.
+ * names the one change, after its noun, which `nounOf` gives, or counts two or more by `plural`, such as "presets". None
+ * for no changes.
  */
 export function savedChangesPopup<C extends { name: string } & SavedChangeKind>(
   changes: readonly C[],
@@ -91,11 +91,10 @@ export function savedChangesPopup<C extends { name: string } & SavedChangeKind>(
   key: string
 ): NotifyRequest | null {
   if (changes.length === 1) {
-    return { kind: "devices", key, ...savedChangeText(nounOf(changes[0]!), changes[0]!) };
+    return { kind: "devices", key, text: savedChangeText(nounOf(changes[0]!), changes[0]!) };
   }
   if (changes.length > 1) {
-    const text = `${changes.length} ${plural} changed on another device`;
-    return { kind: "devices", text, key, logText: text };
+    return { kind: "devices", key, text: `${changes.length} ${plural} changed on another device` };
   }
   return null;
 }

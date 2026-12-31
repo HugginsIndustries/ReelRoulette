@@ -1,8 +1,7 @@
 import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
-import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, UnauthorizedError, withTimeout } from "../api/serverRequest";
+import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Library } from "../library/library";
-import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import { profileSources, type Profile } from "../profiles/profileModel";
@@ -369,7 +368,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       problems,
       flagged: Object.fromEntries(Object.entries(problems).map(([field, problem]) => [field, isFlagged(problem)])) as Record<FilterField, boolean>,
       actions: {
-        apply: loop ? { disabled: false, heldBy: null, reason: loop.text, blocked: { logText: loop.logText } } : blockOf("apply", problems, null),
+        apply: loop ? { disabled: false, heldBy: null, reason: loop, blocked: true } : blockOf("apply", problems, null),
         addPreset: blockOf("addPreset", problems, filterReason ?? hiddenReason),
         // Update writes into the default filter on Default, which no preset may hold either.
         updatePreset: chosen
@@ -391,7 +390,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
 
   /**
    * Says whether the action can't proceed. A disabled action does nothing; a held one moves to the first field that
-   * holds it, showing its section, and nothing pops up or is relayed: the field's icon and tooltip say what it expects.
+   * holds it, showing its section, and nothing pops up: the field's icon and tooltip say what it expects.
    * Apply blocked by a loop of presets shows why in a notice.
    */
   function blocked(action: FilterAction): boolean {
@@ -400,7 +399,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       return false;
     }
     if (block.blocked) {
-      void dialogs.notice(block.reason!, block.blocked.logText);
+      void dialogs.notice(block.reason!);
       return true;
     }
     if (block.heldBy) {
@@ -525,11 +524,9 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
       case "answered":
         update({ savedDefaultFilter: current.defaultFilter });
         return outcome.value;
-      case "timedOut": {
-        const { text, logText } = noAnswerFailure(failed, PLAYBACK_REQUEST_TIMEOUT_MS);
-        void dialogs.notice(text, logText);
+      case "timedOut":
+        void dialogs.notice(noAnswerFailure(failed));
         return false;
-      }
       case "failed":
         noticeRequestFailure(dialogs, failed, outcome.error);
         return false;
@@ -655,8 +652,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
 
   /**
    * Loads the sources, tags, and presets again for a server event, as opening the tab does once it has loaded, without
-   * starting over. A failure keeps what the tab shows and says nothing, sending one line to the log naming the error's
-   * status or kind, never a name; a 401 has sent its own line and asked for pairing.
+   * starting over. A failure keeps what the tab shows and says nothing.
    */
   async function loadForEvents(): Promise<void> {
     if (!eventLoadCanGo()) {
@@ -665,10 +661,7 @@ export function createFilterDialog(options: FilterDialogOptions): FilterDialog {
     let remote: Awaited<ReturnType<typeof loadRemote>>;
     try {
       remote = await loadRemote();
-    } catch (error) {
-      if (!(error instanceof UnauthorizedError)) {
-        void api.relayLog("warn", failureLine("filter=event-load-failed", error));
-      }
+    } catch {
       return;
     }
     // Apply's writes may have started while it loaded, and they land in the saved list it would replace.

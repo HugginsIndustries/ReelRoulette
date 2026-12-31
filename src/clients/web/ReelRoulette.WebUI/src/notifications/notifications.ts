@@ -124,8 +124,6 @@ export interface NotifyRequest {
   warning?: boolean;
   /** Its own icon, where the kind's would misread it, such as a failure of a kind whose icon reads as success. */
   icon?: string;
-  /** What `last.log` gets in place of `text`, such as a text that leaves out a file name. */
-  logText?: string;
   /**
    * It goes only to the list, unmarked: it doesn't pop up, and the badge doesn't count it, as an automatic refresh
    * with no library changes.
@@ -147,9 +145,9 @@ export interface Notifications {
   readonly popups: ReadonlySignal<readonly Popup[]>;
   readonly listOpen: ReadonlySignal<boolean>;
   readonly settings: ReadonlySignal<PopupSettings>;
-  /** A one-off message: it pops up if its kind is on, unless it is quiet, and the list keeps it either way. It relays its text. */
+  /** A one-off message: it pops up if its kind is on, unless it is quiet, and the list keeps it either way. */
   notify(request: NotifyRequest): void;
-  /** Keeps a notice in the list, unmarked, since the user saw it in its dialog. It relays nothing; the notice did. */
+  /** Keeps a notice in the list, unmarked, since the user saw it in its dialog. */
   record(text: string): void;
   /** Opens the list: the messages that didn't pop up show marked, and the badge empties. */
   openList(): void;
@@ -169,14 +167,12 @@ export interface Notifications {
   updateSettings(change: PopupSettingsChange): void;
   /**
    * Shows the sample popup where popups show and for as long, as a change to the position or the time does. The list
-   * doesn't keep it, the badge doesn't count it, and nothing is relayed; a second one replaces the one showing.
+   * doesn't keep it, and the badge doesn't count it; a second one replaces the one showing.
    */
   preview(): void;
 }
 
 export interface NotificationsOptions {
-  /** Sends a message's text to `last.log` as a `status=` line. */
-  relay: (logText: string) => void;
   /** Where the list's messages are kept. */
   device: DeviceStore;
   /** Keeps the popup settings. */
@@ -343,7 +339,6 @@ export function createNotifications(options: NotificationsOptions): Notification
       unread: false,
       highlight: false
     };
-    options.relay(request.logText ?? request.text);
     const key = request.key || `${request.kind}:${request.text}`;
     const current = settings.peek();
     const open = listOpen.peek();

@@ -140,7 +140,7 @@ function FramePages({ frame }: { frame: PanelFrame }) {
         const { Page } = TABS[tab];
         return (
           <section key={tab} id={`panel-page-${tab}`} class="panel-page" role="tabpanel" aria-labelledby={`panel-tab-${tab}`} hidden ref={attach[tab]}>
-            <ScreenBoundary screen={tab} relay={api.relayLog}>
+            <ScreenBoundary screen={tab} log={api.log}>
               <Page />
             </ScreenBoundary>
           </section>

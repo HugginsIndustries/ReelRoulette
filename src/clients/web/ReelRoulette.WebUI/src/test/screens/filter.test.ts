@@ -3,7 +3,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DATE_FILTERS, DATE_YEARS_PROBLEM, filterHeldReason } from "../../filter/filterDialogModel";
 import { FILTER_SUMMARY_LABEL, dateRangeSummary } from "../../filter/filterSummaryModel";
-import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "../fakePresetServer";
@@ -52,10 +51,10 @@ import {
   stubStarLayout,
   tapStars,
   TRAVEL_PROFILE,
-  unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
-  xFor
+  xFor,
+  popupTexts
 } from "./pageHarness";
 
 const SOURCES = [
@@ -534,15 +533,9 @@ async function addPreset(name: string): Promise<void> {
   await click(dialogButton("Add preset"));
 }
 
-/** Whether the page has relayed `text`, a message or a state with no message, whatever was playing. */
-function relayed(server: FakeServer, text: string): boolean {
-  return server.logLines().some((line) => line.startsWith(`status=${text} hasCurrent=`));
-}
-
-/** Expects the in-app notice to show `message`, alone, with the `last.log` line a message gets, then closes it. */
-async function expectNotice(server: FakeServer, message: string, logText = message): Promise<void> {
+/** Expects the in-app notice to show `message`, alone, then closes it. */
+async function expectNotice(message: string): Promise<void> {
   await waitFor(() => expect(openNotices()).toEqual([message]));
-  await waitFor(() => expect(server.logLines()).toContain(statusLogLine(logText, null, 0)));
   await closeNotices();
   expect(openNotices()).toEqual([]);
 }
@@ -569,8 +562,7 @@ async function applyAndWait(server: FakeServer): Promise<any> {
   await apply();
   await waitFor(() => expect(libraryQueries(server).length).toBe(before + 1));
   expect(isOpen()).toBe(true);
-  // A second Apply within a second relays nothing more, as the relay holds back a repeat.
-  await waitFor(() => expect(relayed(server, "Filters applied.")).toBe(true));
+  await waitFor(() => expect(popupTexts()).toContain("Filters applied."));
   return libraryQueries(server)[before].filterState;
 }
 
@@ -821,7 +813,7 @@ describe("opening and closing", () => {
     });
 
     await chooseFilterTab();
-    await expectNotice(server, "Filter load failed.", "Filter load failed (HTTP 500).");
+    await expectNotice("Filter load failed.");
     expect(isOpen()).toBe(true);
     expect(dialog().querySelector("input")).toBeNull();
 
@@ -829,7 +821,7 @@ describe("opening and closing", () => {
     tagModelStatus = 403;
     await click(panelTab("Library"));
     await chooseFilterTab();
-    await expectNotice(server, `Filter load failed: ${REMOTE_CONNECTIONS_OFF}`, "Filter load failed (HTTP 403).");
+    await expectNotice(`Filter load failed: ${REMOTE_CONNECTIONS_OFF}`);
     expect(dialog().querySelector("input")).toBeNull();
 
     tagModelStatus = 200;
@@ -841,7 +833,7 @@ describe("opening and closing", () => {
 
     tagModelStatus = 503;
     page.stream().emit("tagCatalogChanged", 40, CATALOG_UNCHANGED);
-    await waitFor(() => expect(server.logLines()).toContain("filter=event-load-failed status=503"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ code: "500" }, { code: "403" }, { code: "503" }].map((ex) => ({ ex }))));
     expect(openNotices()).toEqual([]);
     expect(box("Movies (C:\\media\\movies)").checked).toBe(true);
   });
@@ -856,20 +848,16 @@ describe("opening and closing", () => {
     server.on("GET", "/api/presets", unreachable);
 
     await chooseFilterTab();
-    await expectNotice(server, "Filter load failed: Couldn't reach the server.", "Filter load failed: Couldn't reach the server.");
+    await expectNotice("Filter load failed: Couldn't reach the server.");
     expect(presetLabels()).toEqual(["Default", "Beach days"]);
   });
 
   it("says a tag model that isn't JSON, such as a proxy's page, is an unexpected response, naming its content type only in the log", async () => {
-    const { server } = await mountFilter([], (server) => {
+    await mountFilter([], (server) => {
       server.on("POST", "/api/tag-editor/model", () => new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
     });
     await chooseFilterTab();
-    await expectNotice(
-      server,
-      "Filter load failed: The server sent an unexpected response.",
-      "Filter load failed: The server sent an unexpected response (text/html)."
-    );
+    await expectNotice("Filter load failed: The server sent an unexpected response.");
     expect(dialog().querySelector("input")).toBeNull();
   });
 
@@ -888,9 +876,8 @@ describe("opening and closing", () => {
     await chooseFilterTab();
     expect(server.requests(method, path)).toHaveLength(2);
     expect(openNotices()).toEqual([]);
-    expect(server.logLines().some((line) => /^status=Filter load failed|^filter=event-load-failed/.test(line))).toBe(false);
+    expect(server.said("API request failed.")).toEqual([]);
     expect(dialog().querySelector("input")).toBeNull();
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine(`${method} ${path}`)));
   });
 
   it("says when there are no sources, tags, or presets", async () => {
@@ -1528,7 +1515,7 @@ describe("Favorites only with Blacklisted only", () => {
     expect(presetRows()).toEqual(["Favorites"]);
     expect(presets.writes).toHaveLength(0);
     expect(libraryQueries(server)).toHaveLength(queries);
-    // A field problem shows in its field, and isn't relayed.
+    // A field problem shows in its field, and isn't logged.
     expect(server.logLines().slice(logsBefore)).toEqual([]);
 
     await chooseFlag("Favorites", "excluded");
@@ -2474,9 +2461,7 @@ describe("Presets tab", () => {
     await click(box("Blacklisted"));
     expect(heading()).toBe("Preset: Favorites*");
     await click(dialogButton("Update preset"));
-    await waitFor(() =>
-      expect(server.logLines()).toContain("status=Updated preset locally — Apply to save. hasCurrent=false attempt=0")
-    );
+    await waitFor(() => expect(popupTexts().some((text) => text.includes("Apply to save."))).toBe(true));
     expect(server.logLines().some((line) => line.includes("Favorites"))).toBe(false);
     expect(heading()).toBe("Preset: Favorites");
     expect(applyShowsChanges()).toBe(true);
@@ -2745,7 +2730,7 @@ describe("Presets tab", () => {
     const queries = libraryQueries(server).length;
 
     await apply();
-    await expectNotice(server, "Saving presets failed.", "Saving presets failed (HTTP 500).");
+    await expectNotice("Saving presets failed.");
     expect(isOpen()).toBe(true);
     expect(libraryQueries(server)).toHaveLength(queries);
     expect(presetRows()).toEqual(["Favorites", "Unplayed"]);
@@ -2754,7 +2739,7 @@ describe("Presets tab", () => {
     presets.writeFailure = null;
     await apply();
     await waitFor(() => expect(libraryQueries(server)).toHaveLength(queries + 1));
-    await waitFor(() => expect(relayed(server, "Filters applied.")).toBe(true));
+    await waitFor(() => expect(popupTexts()).toContain("Filters applied."));
     expect(panel().hidden).toBe(true);
     expect(presets.list.map((preset) => preset.name)).toEqual(["Favorites", "Unplayed"]);
   });
@@ -2775,12 +2760,11 @@ describe("presets that would take each other's names or filters", () => {
     expect(button.title).toBe(reason);
   }
 
-  /** Pressing Apply shows `reason` in a notice, whose log line is `logText`, and saves and applies nothing. */
-  async function pressShows(server: FakeServer, presets: FakePresets, reason: string, logText: string): Promise<void> {
+  /** Pressing Apply shows `reason` in a notice, and saves and applies nothing. */
+  async function pressShows(server: FakeServer, presets: FakePresets, reason: string): Promise<void> {
     const queries = libraryQueries(server).length;
     await apply();
     await waitFor(() => expect(openNotices()).toEqual([reason]));
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine(logText, null, 0)));
     expect(server.logLines().some((line) => line.includes("Favorites"))).toBe(false);
     await closeNotices();
     expect(presets.writes).toEqual([]);
@@ -2797,7 +2781,7 @@ describe("presets that would take each other's names or filters", () => {
     await renamePreset("Spare", "Beach days");
     const swap = 'Presets "Beach days" and "Favorites" would take each other\'s names. Apply in two steps: give one of them another name, apply, then rename it.';
     blockedSaying(swap);
-    await pressShows(server, presets, swap, "Presets would take each other's names. Apply in two steps.");
+    await pressShows(server, presets, swap);
 
     await click(discardButton());
     await renamePreset("Recent", "Spare");
@@ -2833,7 +2817,25 @@ describe("presets that would take each other's names or filters", () => {
     await click(dialogButton("Update preset"));
     const swap = 'Presets "Favorites" and "Recent" would take each other\'s filters. Apply in two steps: give one of them another filter, apply, then update it.';
     blockedSaying(swap);
-    await pressShows(server, presets, swap, "Presets would take each other's filters. Apply in two steps.");
+    await pressShows(server, presets, swap);
+  });
+});
+
+describe("a preset add whose answer drops after its headers", () => {
+  it("fails Apply, and logs the request", async () => {
+    const { server } = await mountFilter([FAVORITES_PRESET]);
+    const dropped = () => new Response(new ReadableStream({ pull: (stream) => stream.error(new TypeError("network error")) }), { headers: { "Content-Type": "application/json" } });
+    server.on("POST", "/api/presets/add", dropped);
+    await openDialog();
+    await click(box("Only never played"));
+    await showTab("Presets");
+    await addPreset("Unplayed");
+
+    await apply();
+
+    // The rest of the notice is the browser's own wording.
+    await waitFor(() => expect(openNotices()).toEqual([expect.stringMatching(/^Saving presets failed: /)]));
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-presets-add", method: "POST" }]);
   });
 });
 
@@ -2856,7 +2858,6 @@ describe("a preset save the server refuses", () => {
 
     const reason = 'Saving presets failed: Preset "Other" already has this filter.';
     await waitFor(() => expect(openNotices()).toEqual([reason]));
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Saving presets failed (HTTP 409).", null, 0)));
     expect(server.logLines().some((line) => line.includes("Other"))).toBe(false);
     await closeNotices();
     expect(presets.summaries()).toEqual(["rename preset-beach Sunny days", "update preset-favorites (409)"]);
@@ -2888,7 +2889,6 @@ describe("presets save answered with 401", () => {
     expect(isOpen()).toBe(true);
     expect(libraryQueries(server)).toHaveLength(queries);
     expect(presetRows()).toEqual(["Favorites", "Unplayed"]);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/presets/add")));
   });
 });
 
@@ -2941,7 +2941,7 @@ describe("preset dropdown, server events, and clear all", () => {
 
     sourcesStatus = 500;
     page.stream().emit("sourceStateChanged", 41, { sourceId: "source-4", isEnabled: false });
-    await waitFor(() => expect(server.logLines()).toContain("filter=event-load-failed status=500"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-sources", ex: { code: "500" } }]));
     expect(openNotices()).toEqual([]);
     expect(isOpen()).toBe(true);
     expect(presetRows()).toEqual(["Favorites", "Recent"]);

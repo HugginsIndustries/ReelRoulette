@@ -27,6 +27,7 @@ import { REFRESH_GATHER_MS } from "../state/coalescedRefresh";
 import { createFakePresets, type FakePresets } from "./fakePresetServer";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { PRESET_GONE, PRESETS_CHANGED, REMOTE_CONNECTIONS_OFF } from "./serverReasons";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
 
 const FAVORITES: ApiPreset = { id: "preset-favorites", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } };
 const LONG: ApiPreset = { id: "preset-long", kind: "filter", name: "Long", filterState: { minDuration: "00:10:00" } };
@@ -121,7 +122,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: profileValues().values,
-    relay: () => {}
+    log: capturedLog().log
   });
   enterProfile(store);
   store.presets.value = presets.slice();
@@ -163,9 +164,8 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
-  /** The lines the dialog sent to the log, as level and message. */
-  const relayed = () =>
-    server.requests.filter((request) => request.path === "/api/logs/client").map((request) => `${request.body.lvl} ${request.body.msg}`);
+  /** The entries the page sent to `last.log`. */
+  const logged = () => server.requests.filter((request) => request.path === "/api/logs/client").map((request) => request.body as LoggedEntry);
   /** How many times the dialog loaded each of its sources, tags, and presets. */
   const loads = () => {
     const count = (path: string) => server.requests.filter((request) => request.path === path).length;
@@ -199,10 +199,8 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
   const confirm = vi.fn(async (_request: ConfirmRequest) => true);
   /** The messages shown in the in-app notice, in order, and the line each sent to the log. */
   const notices: string[] = [];
-  const noticeLogs: string[] = [];
-  const notice = async (message: string, logText = message) => {
+  const notice = async (message: string) => {
     notices.push(message);
-    noticeLogs.push(logText);
   };
   /** The panel, which Apply closes as the overlay, and which shows the tab as the panel does, by opening it. */
   const panel = {
@@ -242,7 +240,6 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     messages,
     notified,
     notices,
-    noticeLogs,
     steps,
     library,
     remembered,
@@ -251,7 +248,7 @@ function setup(presets: ApiPreset[] = [FAVORITES], shared?: FakePresets) {
     serverReady,
     presetEvent,
     serverEvents,
-    relayed,
+    logged,
     loads,
     moves
   };
@@ -394,17 +391,15 @@ describe("opening", () => {
   });
 
   it("says a failed tag model failed, with the server's reason when it gives one, logging its status, and only logs it on a server event", async () => {
-    const { dialog, server, messages, notices, noticeLogs, serverEvents, relayed } = setup();
+    const { dialog, server, messages, notices, serverEvents, logged } = setup();
     server.modelStatus = 503;
     await dialog.open();
     expect(notices).toEqual(["Filter load failed."]);
-    expect(noticeLogs).toEqual(["Filter load failed (HTTP 503)."]);
 
     server.modelStatus = 403;
     server.modelReason = REMOTE_CONNECTIONS_OFF;
     await dialog.open();
     expect(notices).toEqual(["Filter load failed.", `Filter load failed: ${REMOTE_CONNECTIONS_OFF}`]);
-    expect(noticeLogs).toEqual(["Filter load failed (HTTP 503).", "Filter load failed (HTTP 403)."]);
 
     server.modelStatus = 200;
     server.modelReason = null;
@@ -412,16 +407,15 @@ describe("opening", () => {
     server.modelStatus = 503;
     await serverEvents("tagCatalogChanged");
     expect(notices).toHaveLength(2);
-    expect(relayed()).toEqual(["warn filter=event-load-failed status=503"]);
+    expect(said(logged(), "API request failed.").map(({ ex }) => ex)).toEqual(["503", "403"].map((code) => ({ type: "HttpStatusError", code })));
     expect(messages).toEqual([]);
   });
 
-  it("says a tag model that isn't JSON, such as a proxy's page, is an unexpected response, naming its content type only in the log", async () => {
-    const { dialog, server, notices, noticeLogs } = setup();
+  it("says a tag model that isn't JSON, such as a proxy's page, is an unexpected response", async () => {
+    const { dialog, server, notices } = setup();
     server.modelType = "text/html";
     await dialog.open();
     expect(notices).toEqual(["Filter load failed: The server sent an unexpected response."]);
-    expect(noticeLogs).toEqual(["Filter load failed: The server sent an unexpected response (text/html)."]);
     expect(dialog.view.value).toBeNull();
   });
 
@@ -429,7 +423,7 @@ describe("opening", () => {
     ["tag model", "modelStatus"],
     ["sources", "sourcesStatus"]
   ] as const)("shows only the pairing prompt when the %s answers 401, on loading and on a server event", async (_name, field) => {
-    const { dialog, view, store, server, messages, notices, serverEvents, relayed } = setup();
+    const { dialog, view, store, server, messages, notices, serverEvents, logged } = setup();
     server[field] = 401;
     await dialog.open();
     expect(store.pairingRequired.value).toBe(true);
@@ -446,7 +440,7 @@ describe("opening", () => {
     expect(view().sources).toHaveLength(2);
     expect(notices).toEqual([]);
     expect(messages).toEqual([]);
-    expect(relayed()).toEqual([]);
+    expect(logged()).toEqual([]);
   });
 
   it("keeps its changes and its section while it hides, and shows them again as it loads again", async () => {
@@ -913,8 +907,7 @@ describe("Presets tab", () => {
       {
         kind: "actions",
         text: 'Updated preset "Recent" locally — Apply to save.',
-        key: "filter",
-        logText: "Updated preset locally — Apply to save."
+        key: "filter"
       }
     ]);
     expect(view().presets[1]!.filterState).toMatchObject({ favoritesMode: "only", onlyNeverPlayed: true });
@@ -1190,11 +1183,10 @@ describe("per-preset writes", () => {
     expect(swapped.view().actions.apply).toEqual({
       ...FREE,
       reason: names,
-      blocked: { logText: "Presets would take each other's names. Apply in two steps." }
+      blocked: true
     });
     await swapped.dialog.apply();
     expect(swapped.notices).toEqual([names]);
-    expect(swapped.noticeLogs).toEqual(["Presets would take each other's names. Apply in two steps."]);
     expect(swapped.server.fakePresets.writes).toEqual([]);
     expect(swapped.store.appliedFilter.value).toEqual(createDefaultFilterState());
     expect(swapped.library.commitQuery).not.toHaveBeenCalled();
@@ -1216,12 +1208,11 @@ describe("per-preset writes", () => {
     expect(filters.notices).toEqual([
       'Presets "Favorites" and "Recent" would take each other\'s filters. Apply in two steps: give one of them another filter, apply, then update it.'
     ]);
-    expect(filters.noticeLogs).toEqual(["Presets would take each other's filters. Apply in two steps."]);
     expect(filters.server.fakePresets.writes).toEqual([]);
   });
 
   it("stops at the first write the server refuses, saying why, and keeps only what didn't land as unsaved, applying nothing", async () => {
-    const { dialog, view, server, store, notices, noticeLogs, library } = await opened();
+    const { dialog, view, server, store, notices, library } = await opened();
     rename(dialog, RECENT.id, "Fresh");
     update(dialog, FAVORITES.id, { onlyKnownDuration: true });
     // Another device saves that filter in a preset of its own first.
@@ -1232,7 +1223,6 @@ describe("per-preset writes", () => {
 
     expect(server.fakePresets.summaries()).toEqual(["rename preset-recent Fresh", "update preset-favorites (409)"]);
     expect(notices).toEqual(['Saving presets failed: Preset "Other" already has this filter.']);
-    expect(noticeLogs).toEqual(["Saving presets failed (HTTP 409)."]);
     // The rename landed, so the saved list has it; the update didn't, so the tab still holds it.
     expect(view().savedPresets.map((preset) => preset.name)).toEqual(["Favorites", "Fresh", "Long", "Other"]);
     expect(view().presets.map((preset) => preset.name)).toEqual(["Favorites", "Fresh", "Long", "Other"]);
@@ -2132,20 +2122,20 @@ describe("server events", () => {
     expect(loads()).toEqual({ sources: before.sources + 1, tags: before.tags + 1, presets: before.presets + 1 });
   });
 
-  it("a load that fails keeps what the tab shows, says nothing, and logs one line with only the status or the error's kind", async () => {
-    const { dialog, view, server, notices, messages, serverEvents, relayed } = setup();
+  it("a load that fails keeps what the tab shows, says nothing, and logs one entry with only the status or the error's kind", async () => {
+    const { dialog, view, server, notices, messages, serverEvents, logged } = setup();
     await dialog.open();
     dialog.changeGeneral({ onlyNeverPlayed: true });
     server.sources = THREE_SOURCES;
     server.sourcesStatus = 503;
 
     await serverEvents("sourceStateChanged");
-    expect(relayed()).toEqual(["warn filter=event-load-failed status=503"]);
+    expect(said(logged(), "API request failed.")).toMatchObject([{ endpoint: "api-sources", ex: { type: "HttpStatusError", code: "503" } }]);
 
     server.sourcesStatus = 200;
     server.modelType = "text/html";
     await serverEvents("tagCatalogChanged");
-    expect(relayed()).toEqual(["warn filter=event-load-failed status=503", "warn filter=event-load-failed error=UnexpectedResponseError"]);
+    expect(said(logged(), "API request failed.")[1]).toMatchObject({ endpoint: "api-tag-editor-model", ex: { type: "UnexpectedResponseError" } });
 
     expect(notices).toEqual([]);
     expect(messages).toEqual([]);

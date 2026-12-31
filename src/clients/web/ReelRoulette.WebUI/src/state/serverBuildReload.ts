@@ -1,34 +1,30 @@
 import { effect, type ReadonlySignal } from "@preact/signals";
 import { PLAYBACK_REQUEST_TIMEOUT_MS } from "../api/serverRequest";
-import { statusLogLine } from "../logging/relayLogLines";
 import type { AppApi } from "./appApi";
 import type { AppStore } from "./appStore";
 
-/** The `last.log` line a page sends as it reloads itself onto the server's build. */
-export const SERVER_BUILD_RELOAD_TEXT = "Reloading the page for the server's WebUI build";
-
 export interface ServerBuildReloadOptions {
-  store: Pick<AppStore, "differentBuild" | "reconnecting" | "current" | "playAttemptId">;
+  store: Pick<AppStore, "differentBuild" | "reconnecting">;
   /** A reload would lose something the user made or is doing, which holds it. */
   holds: ReadonlySignal<boolean>;
-  api: Pick<AppApi, "relayLog">;
+  api: Pick<AppApi, "log">;
   /** Reloads the page, keeping its place first, as every reload the page makes itself does. */
   reload: () => void;
-  /** How long the reload waits for its `last.log` line to be answered. Defaults to a request's time limit. */
-  lineWaitMs?: number;
+  /** How long the reload waits for its `last.log` entry to be answered. Defaults to a request's time limit. */
+  entryWaitMs?: number;
 }
 
 /**
  * Follows the server's build: once the server serves another build than the page runs, the page reloads itself onto
  * it as soon as nothing holds it and Reconnecting… doesn't show, since a reload while the server can't be reached lands
- * on the browser's error page, which an installed iOS app can't leave. It sends one `last.log` line first and waits for
- * its answer, a request's time limit at most, since a reload cuts off a line on its way, then checks the holds again: a
+ * on the browser's error page, which an installed iOS app can't leave. It sends one `last.log` entry first and waits for
+ * its answer, a request's time limit at most, since a reload cuts off an entry on its way, then checks the holds again: a
  * hold that came meanwhile keeps the page until it goes. Returns the function that stops following, which a reload
- * still waiting for its line then gives up too.
+ * still waiting for its entry then gives up too.
  */
 export function followServerBuild(options: ServerBuildReloadOptions): () => void {
   const { store, holds, api } = options;
-  const lineWaitMs = options.lineWaitMs ?? PLAYBACK_REQUEST_TIMEOUT_MS;
+  const entryWaitMs = options.entryWaitMs ?? PLAYBACK_REQUEST_TIMEOUT_MS;
   let reloading = false;
   let stopped = false;
 
@@ -37,9 +33,9 @@ export function followServerBuild(options: ServerBuildReloadOptions): () => void
   }
 
   async function reload(): Promise<void> {
-    const line = api.relayLog("info", statusLogLine(SERVER_BUILD_RELOAD_TEXT, store.current.peek(), store.playAttemptId.peek()));
+    const entry = api.log.info({ comp: "web.app", op: "ReloadForBuild", cat: "lifecycle", msg: "Reloading the page for the server's WebUI build." });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([line.catch(() => {}), new Promise<void>((resolve) => (timer = setTimeout(resolve, lineWaitMs)))]);
+    await Promise.race([entry, new Promise<void>((resolve) => (timer = setTimeout(resolve, entryWaitMs)))]);
     clearTimeout(timer);
     if (stopped || !mayReload()) {
       reloading = false;

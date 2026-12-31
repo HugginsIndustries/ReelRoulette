@@ -955,7 +955,7 @@ Reconnect/resync behavior:
     - `playback`, `playback.decision`, `playback.stream`, `playback.tokens`, and `video.probe`: random picks and playing.
     - `tray`, `update`, and `mdns`: the tray, updates, and the server's name on the network.
     - `framework`: loggers outside the app.
-  - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, and `web.sse`, through its log API, and `legacy` for its log relay.
+  - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, and `web.sse`, through its log API, whose privacy rules `docs/architecture.md` describes.
 - What the server logs beside each route's own line, which the routes above describe:
   - Each request the pairing check rejects, as a warning (`auth`, `RejectRequest`) with its `method`, its `route` as a pattern, such as `/api/media/{token}`, the caller's `address`, and what it `needs`, `pairing` or `control`. The path and query are left out, since they can hold a token.
   - Each event stream's opening (`sse`, `OpenStream`), with whether it `resumed`, whether it missed events (`gap`), and how many it `replayed`, and the closing of one that opened (`CloseStream`), with the `reason`, `clientGone`, `serverStopping`, or `failed`, and its `durationMs`. Both have the stream's `connectionId` and the client's ids.
@@ -974,7 +974,6 @@ Reconnect/resync behavior:
   - `StartStage` and `EndStage` for each stage, the end with its `durationMs` and `counts`, as a warning with `missingTool` when the stage needed ffmpeg or ffprobe and didn't find it.
   - `ListSource` for each source's walk, with the `sourceId`, `files`, `durationMs`, and which `listing` of the run it's in, `first` or `second`. It's a warning when the walk took over 30 seconds or failed, or the source has no folder. A failed one has the error as `data.error` and no `files`, and fails the run.
   - `CheckFile`, a warning, for the first file whose check took over 10 seconds, with its `itemId`, and one once the checks end, or the run is canceled, with the `count` of slow checks and the slowest.
-- The WebUI's log relay sends the WebUI's text lines as they are, with `comp` `legacy` and `op` `unmigrated`, each at its own level and without the log API's checks, and is the only path that sends `legacy`. `docs/architecture.md` describes the log API and its privacy rules.
 
 ### Control plane (admin/runtime)
 

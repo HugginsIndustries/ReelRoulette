@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### WebUI Instrumentation
+
+- The WebUI's log lines were copies of its popup and status texts, which the Log Viewer couldn't filter or tie together. Each is now an entry with a component, an operation, a category, and a fixed message, and a guard test keeps text lines from coming back.
+- API requests carry the standard `traceparent` header, so the WebUI's entries and the server's for one play or change share a trace id. A video's own stream and the event stream can't carry it.
+- A failed request logs one entry, and the same failure again within a minute logs nothing, without a count of the repeats.
+- A video or photo that fails to play logs what the server answered about its file, so a missing file and an unreadable one can be told apart.
+- Success popups the server already covers are no longer logged by the WebUI. Review found that Clear resume points and refused update and settings changes were then logged by neither side, so the server's part, which landed first, took them on.
+- Review also found failures that logged nothing, such as a connection lost while a library export downloads, and they were fixed.
+- One change in playback: when a playing video's stream is refused while an item chosen in the Library is starting, and that item fails, the page asks the server why at once instead of trying a fresh session first, as it does for every other refusal.
+- It landed on its tests, without a developer test, since popups, notices, and playback otherwise behave the same: 4,219 WebUI tests pass on the CachyOS desktop.
+
 ### Server Instrumentation
 
 - Every log line the server writes is now a structured entry with a category, a component, and an operation, so the Log Viewer can filter it, and it carries its request's trace id. Before, most were hand-written text without them.

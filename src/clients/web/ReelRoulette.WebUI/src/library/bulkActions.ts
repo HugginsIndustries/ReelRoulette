@@ -3,6 +3,7 @@ import type { ControlAccess } from "../api/controlAccess";
 import type { JsonRoute, RouteOptionsArg, RouteResponse } from "../api/routes";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
+import { mutateItemState } from "../logging/itemStateLog";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { Player } from "../playback/player";
 import { queueActionItems } from "../queue/queueActions";
@@ -281,7 +282,7 @@ export interface BulkActions {
 
 export interface BulkActionsOptions {
   store: Pick<AppStore, "identity" | "current" | "queueRoom">;
-  api: Pick<AppApi, "postJson">;
+  api: Pick<AppApi, "postJson" | "log">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
   controlAccess: Pick<ControlAccess, "ensure">;
@@ -401,12 +402,15 @@ export function createBulkActions(options: BulkActionsOptions): BulkActions {
 
 
     async setFlag(action, target) {
-      const answer = await post(`${action.label} failed`, "/api/bulk/item-state", {
-        itemIds: targetIds(target),
-        flag: action.flag,
-        value: action.value,
-        clientId: store.identity.clientId
-      });
+      const body = { itemIds: targetIds(target), flag: action.flag, value: action.value, clientId: store.identity.clientId };
+      const answer = await readWithNotice(dialogs, `${action.label} failed`, () =>
+        mutateItemState(
+          api.log,
+          { change: action.flag, on: action.value },
+          (trace) => api.postJson("/api/bulk/item-state", body, { trace }),
+          ({ count }) => count
+        )
+      );
       if (answer) {
         popup(action.done(countText(answer.count, "item")));
       }

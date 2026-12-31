@@ -46,10 +46,10 @@ export function App({ services }: { services: AppServices }) {
     };
   }, []);
 
-  const relay = services.api.relayLog;
+  const { log } = services.api;
   return (
     <AppContext.Provider value={services}>
-      <ScreenBoundary screen="header" relay={relay}>
+      <ScreenBoundary screen="header" log={log}>
         <Header />
       </ScreenBoundary>
       <Stage />

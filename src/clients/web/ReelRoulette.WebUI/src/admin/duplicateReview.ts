@@ -82,7 +82,7 @@ export function foundLine(groups: readonly { items: readonly unknown[] }[]): str
   return `Found ${countText(groups.length, "group")} with ${countText(files, "file")}.`;
 }
 
-/** The first line of the notice for the files Apply didn't delete, which `last.log` gets alone, naming no file. */
+/** The first line of the notice for the files Apply didn't delete. */
 export function notDeletedLead(count: number): string {
   return count === 1 ? "1 file wasn't deleted." : `${countText(count, "file")} weren't deleted.`;
 }
@@ -287,7 +287,7 @@ export function createDuplicateReview({ control, dialogs, device, tagCatalog, co
         });
         done(`Deleted ${countText(answer.deletedOnDisk, "duplicate file")}.`);
         const kept = notDeletedText(answer.failures);
-        if (kept) void dialogs.notice(kept, notDeletedLead(answer.failures.length));
+        if (kept) void dialogs.notice(kept);
       } catch (error) {
         failed("Deleting the duplicate files failed", error);
       }

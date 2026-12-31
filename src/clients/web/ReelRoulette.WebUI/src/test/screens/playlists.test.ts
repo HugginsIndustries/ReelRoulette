@@ -646,7 +646,7 @@ describe("the Playlists subtab", () => {
     await click(rowButton("Road", "Play"));
     await waitFor(() => expect(queued(services)).toEqual(["item-1", "item-2"]));
     expect(popupsShown()).toContain(leftOutText(1, 2));
-    expect(server.logLines()).toContain("queue=playlist-left-out count=1 limit=2");
+    expect(server.said("The queue's limit left out files of a playlist.")).toEqual([{ count: 1, limit: 2 }]);
     expect(fake.summaries()).toEqual([]);
     expect(fake.list[0]!.itemIds).toEqual(ROAD.itemIds);
 

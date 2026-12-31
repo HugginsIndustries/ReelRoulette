@@ -62,36 +62,36 @@ export function Stage() {
   return (
     <div id="fullscreen-stage" class="fullscreen-stage" ref={stage}>
       <main class="player-col" ref={playerColumn}>
-        <ScreenBoundary screen="player" relay={api.relayLog}>
+        <ScreenBoundary screen="player" log={api.log}>
           <Player />
         </ScreenBoundary>
-        <ScreenBoundary screen="popups" relay={api.relayLog}>
+        <ScreenBoundary screen="popups" log={api.log}>
           <Popups />
         </ScreenBoundary>
       </main>
-      <ScreenBoundary screen="panel" relay={api.relayLog}>
+      <ScreenBoundary screen="panel" log={api.log}>
         <Panels />
       </ScreenBoundary>
-      <ScreenBoundary screen="notifications" relay={api.relayLog}>
+      <ScreenBoundary screen="notifications" log={api.log}>
         <NotificationList />
       </ScreenBoundary>
-      <ScreenBoundary screen="menu" relay={api.relayLog}>
+      <ScreenBoundary screen="menu" log={api.log}>
         <ContextMenuHost />
       </ScreenBoundary>
-      <ScreenBoundary screen="autotag" relay={api.relayLog}>
+      <ScreenBoundary screen="autotag" log={api.log}>
         <AutoTag />
       </ScreenBoundary>
-      <ScreenBoundary screen="admin" relay={api.relayLog}>
+      <ScreenBoundary screen="admin" log={api.log}>
         <Admin />
       </ScreenBoundary>
-      <ScreenBoundary screen="profiles" relay={api.relayLog}>
+      <ScreenBoundary screen="profiles" log={api.log}>
         <ProfileDialogHost />
       </ScreenBoundary>
-      <ScreenBoundary screen="dialogs" relay={api.relayLog}>
+      <ScreenBoundary screen="dialogs" log={api.log}>
         <QueueFullDialog />
         <DialogHost />
       </ScreenBoundary>
-      <ScreenBoundary screen="measurements" relay={api.relayLog}>
+      <ScreenBoundary screen="measurements" log={api.log}>
         <LayoutMeasurements />
       </ScreenBoundary>
     </div>

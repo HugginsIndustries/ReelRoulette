@@ -9,6 +9,7 @@ import { memoryStorage } from "./memoryStorage";
 import { KIDS_PROFILE as KIDS, MAIN_PROFILE as MAIN, profileList, profileState, profileValues, TRAVEL_PROFILE as TRAVEL } from "./profileFixtures";
 import type { AppApi } from "../state/appApi";
 import { routePath, type RouteFill } from "../api/routes";
+import { capturedLog } from "./capturedLog";
 
 const LIST = "/api/profiles";
 const state = (id: string) => `/api/profiles/${id}/state`;
@@ -30,12 +31,12 @@ afterEach(() => {
 function setup(active: Profile | null = KIDS) {
   const requests: { path: string; signal?: AbortSignal | null; answer: (body: unknown) => void; fail: (error: unknown) => void; done: boolean }[] = [];
   const storage = memoryStorage(active ? { "rr_device.profiles.active": JSON.stringify({ id: active.id, name: active.name }) } : {});
-  const relayed: string[] = [];
+  const { log, entries } = capturedLog();
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(storage),
     values: profileValues().values,
-    relay: (_level, message) => relayed.push(message)
+    log
   });
   const listeners: Record<string, (payload?: any) => void> = {};
   const notified: NotifyRequest[] = [];
@@ -52,7 +53,7 @@ function setup(active: Profile | null = KIDS) {
           requests.push({ path: routePath(route, options), signal: options?.signal ?? undefined, answer, fail, done: false });
           options?.signal?.addEventListener("abort", () => fail(new DOMException("The operation was aborted.", "AbortError")));
         })) as unknown as AppApi["getJson"],
-      relayLog: async (_level, message) => void relayed.push(message)
+      log
     },
     connection: { on: (event: string, listener: (payload?: any) => void) => void (listeners[event] = listener) } as never,
     notifications: { notify: (request) => void notified.push(request) },
@@ -75,7 +76,7 @@ function setup(active: Profile | null = KIDS) {
     listeners,
     notified,
     events,
-    relayed,
+    entries,
     settle,
     paths: () => requests.map((request) => request.path),
     request: waiting,
@@ -150,7 +151,10 @@ describe("loading the active profile", () => {
     expect(page.paths().slice(3)).toEqual([state("default")]);
     await page.answer(state("default"), plays(7));
     expect(page.shown()).toEqual(["default", true, 7]);
-    expect([page.notified, page.relayed.includes("profile=fallback-deleted")]).toEqual([[expect.objectContaining({ text: popup })], true]);
+    expect([page.notified, page.entries.map(({ op, msg }) => [op, msg])]).toEqual([
+      [expect.objectContaining({ text: popup })],
+      [["SwitchProfile", "Moved to the default profile, since the active one was deleted."]]
+    ]);
   });
 
   it("loads the list again when it still has a profile that is gone", async () => {
@@ -191,14 +195,13 @@ describe("loading the active profile", () => {
     expect(page.paths()).toHaveLength(2);
     page.request(LIST).answer(profileList([MAIN, KIDS]));
     await page.fail(state("kids"), new HttpStatusError(503, "The library isn't open."));
-    const failure = { text: "Profile load failed: The library isn't open.", logText: "Profile load failed (HTTP 503)." };
+    const failure = "Profile load failed: The library isn't open.";
     expect(await Promise.all(loads)).toEqual([{ loaded: false, failure }, { loaded: false, failure }]);
-    expect([page.store.profileFailure.value, page.store.recordsPlays.value]).toEqual([failure.text, false]);
-    expect(page.relayed.some((line) => line.includes(failure.logText))).toBe(true);
+    expect([page.store.profileFailure.value, page.store.recordsPlays.value]).toEqual([failure, false]);
 
     page.loader.retry();
     await page.settle();
-    expect(page.store.profileFailure.value).toBe(failure.text);
+    expect(page.store.profileFailure.value).toBe(failure);
     await page.answer(state("kids"), plays(5));
     expect([page.store.profileFailure.value, page.store.recordsPlays.value]).toEqual([null, true]);
   });
@@ -211,10 +214,7 @@ describe("loading the active profile", () => {
     await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS);
     expect(await load).toEqual({
       loaded: false,
-      failure: {
-        text: "Profile load failed: The server didn't answer in time.",
-        logText: `Profile load failed: no answer within ${PLAYBACK_REQUEST_TIMEOUT_MS} ms.`
-      }
+      failure: "Profile load failed: The server didn't answer in time."
     });
     expect(read.signal!.aborted).toBe(true);
     await page.settle();
@@ -283,7 +283,7 @@ describe("switching profile", () => {
     const done = load(page, "travel");
     await page.settle();
     await page.fail(state("travel"), new ServerUnreachableError());
-    expect(done).toEqual([{ loaded: false, failure: expect.objectContaining({ text: "Switching profile failed: Couldn't reach the server." }) }]);
+    expect(done).toEqual([{ loaded: false, failure: "Switching profile failed: Couldn't reach the server." }]);
     expect([page.store.loading.shown.value, page.store.profileFailure.value, ...page.shown()]).toEqual([false, null, "kids", true, 5]);
     expect(page.events).toEqual(["profileRead"]);
   });

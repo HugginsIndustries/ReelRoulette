@@ -26,8 +26,8 @@ export interface MenuFile {
 /**
  * Where a library item's file is, for the menus that act on it: its shown name, file name, or path is copied, and the
  * server machine's file manager opens at it, for a browser on that machine. Each says so in a Your actions popup with
- * the file's name on its second line, or for Copy title the shown name, and nothing either relays to `last.log` names
- * the file or its path.
+ * the file's name on its second line, or for Copy title the shown name, and nothing of either
+ * goes to `last.log`.
  */
 export interface FileLocation {
   /**

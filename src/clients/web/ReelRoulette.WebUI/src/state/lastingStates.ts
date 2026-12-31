@@ -1,4 +1,4 @@
-import { computed, effect, type ReadonlySignal } from "@preact/signals";
+import { computed, type ReadonlySignal } from "@preact/signals";
 import type { AppStore } from "./appStore";
 
 /**
@@ -144,28 +144,15 @@ export function activeLastingStates(store: AppStore): LastingState[] {
   return active;
 }
 
-/** The text a lasting state relays to `last.log`. */
+/** A lasting state's text, with its percentage when it has one. */
 export function lastingStateText(state: LastingState): string {
   return state.progress ? `${state.title} ${state.progress}` : state.title;
 }
 
 /**
  * The player's indicator: the first active lasting state that isn't list-only, so it never alternates, or nothing while
- * the server asks for pairing, whose prompt is the thing to act on. Each state relays its text to `last.log` once, when
- * it starts showing, and a refresh once per stage.
+ * the server asks for pairing, whose prompt is the thing to act on.
  */
 export function createPlayerIndicator(store: AppStore): ReadonlySignal<LastingState | null> {
-  const indicator = computed(() => (store.pairingRequired.value ? null : activeLastingStates(store).find((state) => !state.listOnly) ?? null));
-  let relayed: string | null = null;
-  effect(() => {
-    const state = indicator.value;
-    const key = state ? `${state.id}|${state.title}` : null;
-    if (key !== relayed) {
-      relayed = key;
-      if (state) {
-        store.relayStatus(lastingStateText(state));
-      }
-    }
-  });
-  return indicator;
+  return computed(() => (store.pairingRequired.value ? null : activeLastingStates(store).find((state) => !state.listOnly) ?? null));
 }

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { ScreenBoundary } from "../../ui/ScreenBoundary";
 import { FakeServer, json, mountPage, pageReady, panelElement, pickPreset, randomAnswer, resetPage, status } from "./pageHarness";
+import { capturedLog, said } from "../capturedLog";
 
 const failing = vi.hoisted(() => ({ player: false, header: false, library: false, filter: false, tags: false, panel: false }));
 
@@ -151,9 +151,9 @@ function showPanelTab(tab: PanelTabName): void {
   fireEvent.click(within(tabRow).getByRole("tab", { name: tab }));
 }
 
-/** Waits until the page has relayed the event stream's opening, which shows nothing. */
+/** Waits until the page has logged the event stream's opening, which shows nothing. */
 async function streamOpened(server: FakeServer): Promise<void> {
-  await waitFor(() => expect(server.logLines().some((line) => line.startsWith("status=SSE connected "))).toBe(true));
+  await waitFor(() => expect(server.said("Event stream connected.")).toHaveLength(1));
 }
 
 beforeEach(() => {
@@ -171,22 +171,22 @@ afterEach(() => {
 });
 
 describe("ScreenBoundary", () => {
-  it("hides a screen that fails on its first render, relays one line, and renders its siblings", () => {
-    const relay = vi.fn();
+  it("hides a screen that fails on its first render, logs one entry, and renders its siblings", () => {
+    const { log, entries } = capturedLog();
     render(
       <div>
-        <ScreenBoundary screen="header" relay={relay}>
+        <ScreenBoundary screen="header" log={log}>
           <Broken />
         </ScreenBoundary>
-        <ScreenBoundary screen="status" relay={relay}>
+        <ScreenBoundary screen="player" log={log}>
           <p>Ready</p>
         </ScreenBoundary>
       </div>
     );
 
     expect(screen.getByText("Ready")).toBeTruthy();
-    expect(relay).toHaveBeenCalledTimes(1);
-    expect(relay).toHaveBeenCalledWith("error", "ui-error screen=header error=RangeError");
+    expect(entries.map(({ lvl }) => lvl)).toEqual(["error"]);
+    expect(said(entries, "A screen failed to render.")).toEqual([{ screen: "header", ex: { type: "RangeError" } }]);
   });
 
   it("keeps the player and connection working when the header fails after an item plays", async () => {
@@ -209,7 +209,7 @@ describe("ScreenBoundary", () => {
 
     fireEvent.click(screen.getByText(EMPTY_STATE_TEXT));
 
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=header error=TypeError"));
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "header", ex: { type: "TypeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(screen.queryByRole("banner")).toBeNull();
     await waitFor(() => expect((page.root.querySelector("video") as HTMLVideoElement).src).toContain("/api/media/item-video"));
@@ -227,8 +227,7 @@ describe("ScreenBoundary", () => {
     const page = mountPage({ server });
 
     await pageReady(server);
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=player error=RangeError"));
-    expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=player error=RangeError"]);
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "player", ex: { type: "RangeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(page.root.querySelector("video")).toBeNull();
     expect(page.root.querySelector("#fullscreen-stage #library-overlay")).not.toBeNull();
@@ -256,8 +255,7 @@ describe("ScreenBoundary", () => {
     const page = mountPage({ server });
     await pageReady(server);
 
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=panel error=RangeError"));
-    expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=panel error=RangeError"]);
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "panel", ex: { type: "RangeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(page.root.querySelector(".panel")).toBeNull();
     expect(page.root.querySelector(".panel-handle")).toBeNull();
@@ -288,12 +286,10 @@ describe("ScreenBoundary", () => {
     server.on("GET", "/api/sources", () => json([]));
     server.on("POST", "/api/tag-editor/model", () => json({ categories: [], tags: [], tagCounts: [], itemCount: 0 }));
     const page = mountPage({ server });
-    // The library's body shows the failure, which only relays, and the library overlay has failed.
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Library load failed (HTTP 500).", null, 0)));
+    // The library's body shows the failure, and the library overlay has failed.
 
     showPanelTab("Library");
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=library error=TypeError"));
-    expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=library error=TypeError"]);
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "library", ex: { type: "TypeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(page.root.querySelector("#library-overlay")).toBeNull();
     expect(isShowing("Library")).toBe(true);
@@ -333,8 +329,7 @@ describe("ScreenBoundary", () => {
     expect(page.root.querySelector("#fullscreen-stage #filter-dialog")).not.toBeNull();
 
     showPanelTab("Filter");
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=filter error=TypeError"));
-    expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=filter error=TypeError"]);
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "filter", ex: { type: "TypeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(page.root.querySelector("#filter-dialog")).toBeNull();
     expect(isShowing("Filter")).toBe(true);
@@ -375,8 +370,7 @@ describe("ScreenBoundary", () => {
     expect(page.root.querySelector("#fullscreen-stage #tag-editor")).not.toBeNull();
 
     showPanelTab("Tags");
-    await waitFor(() => expect(server.logLines()).toContain("ui-error screen=tags error=TypeError"));
-    expect(server.logLines().filter((line) => line.startsWith("ui-error"))).toEqual(["ui-error screen=tags error=TypeError"]);
+    await waitFor(() => expect(server.said("A screen failed to render.")).toEqual([{ screen: "tags", ex: { type: "TypeError" } }]));
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
     expect(page.root.querySelector("#tag-editor")).toBeNull();
     expect(isShowing("Tags")).toBe(true);

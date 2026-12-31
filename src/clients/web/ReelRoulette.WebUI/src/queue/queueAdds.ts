@@ -1,4 +1,5 @@
 import type { Dialogs } from "../dialogs/dialogs";
+import type { Log } from "../logging/log";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { AppStore } from "../state/appStore";
 import { splitQueued, type QueuedItem, type QueuePlace } from "../state/playQueue";
@@ -30,7 +31,7 @@ export function duplicateChoices(count: number, total: number): DuplicateChoice[
 }
 
 /** What the log calls each answer to the duplicate question. */
-function answerWord(choice: DuplicateChoice | null): string {
+function answerWord(choice: DuplicateChoice | null) {
   return choice === null ? "cancel" : choice === ADD_ANYWAY ? "anyway" : "without";
 }
 
@@ -62,11 +63,10 @@ export interface QueueAddsOptions {
   queueFull: Pick<QueueFull, "blocks">;
   dialogs: Pick<Dialogs, "choose">;
   notifications: Pick<Notifications, "notify">;
-  /** Writes a line to `last.log`. */
-  relay(level: string, message: string): void;
+  log: Log;
 }
 
-export function createQueueAdds({ store, queueFull, dialogs, notifications, relay }: QueueAddsOptions): QueueAdds {
+export function createQueueAdds({ store, queueFull, dialogs, notifications, log }: QueueAddsOptions): QueueAdds {
   /** Pops up how many files joined, in `done`'s words. */
   function popUp(count: number, done: (files: string) => string): void {
     notifications.notify({ kind: "actions", text: done(countText(count, "file")), key: ITEMS_POPUP_KEY });
@@ -93,7 +93,13 @@ export function createQueueAdds({ store, queueFull, dialogs, notifications, rela
           return;
         }
         const choice = await dialogs.choose({ message: duplicatesQuestion(count, items.length), choices: duplicateChoices(count, items.length) });
-        relay("info", `queue=duplicates count=${count} files=${items.length} answer=${answerWord(choice)}`);
+        void log.info({
+          comp: "web.player",
+          op: "AddToQueue",
+          cat: "action",
+          msg: "Asked about files already in the queue.",
+          data: { duplicates: count, count: items.length, answer: answerWord(choice) }
+        });
         if (choice === null) {
           return;
         }

@@ -1,6 +1,7 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { readWithNotice } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
+import { mutateItemState } from "../logging/itemStateLog";
 import type { Notifications } from "../notifications/notifications";
 import { changedItemName, playingName } from "../playback/nowPlaying";
 import { showsSource, shownChangeCount } from "../profiles/profileModel";
@@ -28,7 +29,7 @@ export interface ItemFlags {
 
 export interface ItemFlagsOptions {
   store: Pick<AppStore, "identity" | "current" | "profileSourceIds">;
-  api: Pick<AppApi, "postJson">;
+  api: Pick<AppApi, "postJson" | "log">;
   connection: Pick<ServerConnection, "on">;
   dialogs: Pick<Dialogs, "notice">;
   notifications: Pick<Notifications, "notify">;
@@ -80,8 +81,13 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
     const name = playingName(item);
     const route = isFavorite ? "/api/favorite" : "/api/blacklist";
     const answer = await readWithNotice(dialogs, `${isFavorite ? "Favorite" : "Blacklist"} update failed`, () =>
-      // The client id comes back on the change's event, so this device can tell its own change from another's.
-      api.postJson(route, { itemId: item.itemId, [flag]: nextValue, clientId: store.identity.clientId })
+      mutateItemState(
+        api.log,
+        { change: isFavorite ? "favorite" : "blacklist", on: nextValue },
+        // The client id comes back on the change's event, so this device can tell its own change from another's.
+        (trace) => api.postJson(route, { itemId: item.itemId, [flag]: nextValue, clientId: store.identity.clientId }, { trace }),
+        () => 1
+      )
     );
     if (!answer) return;
     take(answer.itemId, answer);
@@ -113,7 +119,6 @@ export function createItemFlags(options: ItemFlagsOptions): ItemFlags {
         : payload.previousIsBlacklisted
           ? "Removed from blacklist on another device"
           : "Removed from favorites on another device";
-    // The log leaves the file name out.
     notifications.notify({ kind: "devices", text, detail: changedItemName(payload), key: `sync:${itemId}` });
   });
 

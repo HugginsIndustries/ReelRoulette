@@ -125,7 +125,7 @@ export interface ValuesTabOptions {
   kind: KindValues;
   saves: Pick<ProfileSaves, "saveValues">;
   store: AppStore;
-  api: Pick<AppApi, "post">;
+  api: Pick<AppApi, "post" | "postJson">;
   connection: Pick<ServerConnection, "loadPresets">;
   /** Apply closes the panel as the overlay; beside the player it stays open. */
   panel: Pick<PanelHost, "closeIfOverlay">;
@@ -230,7 +230,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
       ),
       actions: {
         apply: presets.loop
-          ? { disabled: false, heldBy: null, reason: presets.loop.text, blocked: { logText: presets.loop.logText } }
+          ? { disabled: false, heldBy: null, reason: presets.loop, blocked: true }
           : blockOf(problems, null),
         addPreset: presetActionBlock(
           ["newPresetName", ...Object.keys(problems)],
@@ -317,7 +317,7 @@ export function createValuesTab(options: ValuesTabOptions): ValuesTab {
     fields.commit();
     const block = view.peek().actions[action];
     if (block.blocked) {
-      void dialogs.notice(block.reason!, block.blocked.logText);
+      void dialogs.notice(block.reason!);
       return true;
     }
     if (block.heldBy) {

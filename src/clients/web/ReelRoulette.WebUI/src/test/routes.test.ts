@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { ControlRequests } from "../api/controlRequest";
-import { jsonPost, requestInitOf, routePath } from "../api/routes";
+import { endpointName, jsonPost, requestInitOf, routePath, type ApiRoute } from "../api/routes";
+import { brokenRule } from "../logging/logRules";
 import type { AppApi } from "../state/appApi";
 
 describe("routePath", () => {
@@ -52,5 +55,22 @@ describe("jsonPost", () => {
   it("posts a payload as JSON, and no body without one", () => {
     expect(jsonPost({ token: "a" })).toEqual({ method: "POST", headers: { "Content-Type": "application/json" }, body: '{"token":"a"}' });
     expect(jsonPost(undefined)).toEqual({ method: "POST" });
+  });
+});
+
+describe("endpointName", () => {
+  it("names a route by its path in the contract, its parts' names in place of their values", () => {
+    expect(endpointName("/api/presets")).toBe("api-presets");
+    expect(endpointName("/api/profiles/{profileId}/state")).toBe("api-profiles-profileId-state");
+  });
+
+  it("gives every route the page can request its own name, which a log entry takes", () => {
+    const contract = readFileSync(fileURLToPath(new URL("../../../../../../shared/api/openapi.yaml", import.meta.url)), "utf8");
+    // The video element and hls.js read the stream's own routes, by the URLs the server gives.
+    const routes = [...contract.matchAll(/^ {2}(\/\S+):$/gm)].map(([, route]) => route as ApiRoute<"get" | "post">).filter((route) => !route.startsWith("/api/media/{token}/"));
+    expect(routes.length).toBeGreaterThan(50);
+    const names = routes.map(endpointName);
+    expect(new Set(names).size).toBe(routes.length);
+    expect(names.filter((endpoint) => brokenRule({ comp: "web.api", op: "ApiRequest", msg: "API request failed.", data: { endpoint } }) !== null)).toEqual([]);
   });
 });

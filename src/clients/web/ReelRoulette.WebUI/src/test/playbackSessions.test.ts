@@ -5,8 +5,9 @@ import { SESSION_START_TIMEOUT_MS, startPlaybackSession, startedItem } from "../
 import { createAppApi } from "../state/appApi";
 import { json } from "./fakeResponses";
 import { startedBody } from "./sessionAnswer";
+import { newTrace } from "../logging/trace";
 
-function apiWith(fetchMock: typeof fetch, onUnauthorized: (route: string) => void = () => {}) {
+function apiWith(fetchMock: typeof fetch, onUnauthorized: () => void = () => {}) {
   return createAppApi("http://localhost:51301", { onUnauthorized, fetch: fetchMock });
 }
 
@@ -39,7 +40,7 @@ describe("startPlaybackSession", () => {
     const body = startedBody(ITEM, "/api/media/session-1");
     const fetchMock = answering(json(body));
 
-    const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"));
+    const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"), newTrace());
 
     expect(outcome).toEqual({ kind: "answered", value: { ok: true, started: body } });
     const [url, init] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
@@ -53,7 +54,7 @@ describe("startPlaybackSession", () => {
   it("returns the refusal with its status, reason, and code", async () => {
     const fetchMock = answering(json({ error: "Source is disabled for this item", code: "play_source_disabled" }, 409));
 
-    const outcome = await startPlaybackSession(apiWith(fetchMock), request("disabled-item"));
+    const outcome = await startPlaybackSession(apiWith(fetchMock), request("disabled-item"), newTrace());
 
     expect(outcome.kind).toBe("answered");
     const result = outcome.kind === "answered" ? outcome.value : null;
@@ -67,17 +68,16 @@ describe("startPlaybackSession", () => {
   it("fails a 401 with the pairing prompt's UnauthorizedError, asking for pairing once", async () => {
     const onUnauthorized = vi.fn();
 
-    const outcome = await startPlaybackSession(apiWith(answering(new Response("", { status: 401 })), onUnauthorized), request("item-1"));
+    const outcome = await startPlaybackSession(apiWith(answering(new Response("", { status: 401 })), onUnauthorized), request("item-1"), newTrace());
 
     expect(outcome).toEqual({ kind: "failed", error: expect.any(UnauthorizedError) });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
-    expect(onUnauthorized).toHaveBeenCalledWith("POST /api/playback/sessions");
   });
 
   it("reads a success that isn't JSON as an unexpected response, naming its content type", async () => {
     const fetchMock = answering(new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
 
-    const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"));
+    const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"), newTrace());
 
     expect(outcome).toMatchObject({ kind: "failed", error: { message: "The server sent an unexpected response (text/html)." } });
   });
@@ -87,7 +87,7 @@ describe("startPlaybackSession", () => {
     async (wording) => {
       const fetchMock = vi.fn().mockRejectedValue(new TypeError(wording)) as unknown as typeof fetch;
 
-      const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"));
+      const outcome = await startPlaybackSession(apiWith(fetchMock), request("item-1"), newTrace());
 
       expect(outcome).toMatchObject({ kind: "failed", error: { message: "Couldn't reach the server." } });
     }
@@ -101,7 +101,7 @@ describe("startPlaybackSession", () => {
       return new Promise<Response>(() => {});
     }) as unknown as typeof fetch;
 
-    const outcome = startPlaybackSession(apiWith(fetchMock), request("item-1"));
+    const outcome = startPlaybackSession(apiWith(fetchMock), request("item-1"), newTrace());
     expect(SESSION_START_TIMEOUT_MS).toBe(20_000);
     await vi.advanceTimersByTimeAsync(SESSION_START_TIMEOUT_MS - 1);
     expect(signal?.aborted).toBe(false);

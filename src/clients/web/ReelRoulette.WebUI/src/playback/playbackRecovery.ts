@@ -1,11 +1,12 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import type { HttpStatusError } from "../api/serverRequest";
+import type { PlaybackLog } from "../logging/playbackLog";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, PlayingItem } from "../state/appStore";
 import { probeMedia, type MediaFailure, type MediaProbeResult } from "./mediaFailure";
 import type { PlaybackStart } from "./playbackSessions";
-import type { PlaybackTrace } from "./playbackTrace";
 import type { ArmedAttempt, SessionAnswer } from "./player";
+import type { HlsFailure } from "./videoSource";
 
 /** How long recovery waits before asking again for a fresh session while the connection doesn't know the server is down. */
 export const RECOVERY_RETRY_MS = 5_000;
@@ -22,6 +23,20 @@ export const SAME_PLACE_SECONDS = 10;
  * why and goes on from there, or it stopped. The player's timers hold until its video plays again.
  */
 export type FailurePhase = "none" | "recovering" | "failing" | "stopped";
+
+/** What failed an item's media, which its `last.log` entry names. */
+export type FailureCause =
+  /** The element's own error, with a video's `MediaError`, whose code is the browser's reason, when it gives one. */
+  | { kind: "element"; error?: unknown }
+  /** hls.js gave up on the playlist. */
+  | ({ kind: "hls" } & HlsFailure)
+  /** The video's metadata didn't load, or it didn't play at its place, in time. */
+  | { kind: "loadTimeout" | "startTimeout"; timeoutMs: number }
+  /** A check of the stream found the server no longer has it, or refused it. */
+  | { kind: "streamLost" | "streamRefused" };
+
+/** What a fresh session was asked for: a queue step's or a pick's start, or one of recovery's. */
+export type SessionStep = "start" | "recover" | "retry" | "recheck";
 
 /** What prompted a check of a playing video's stream: the video stalled, or it plays after a long pause. */
 export type StreamCheck = "stall" | "play";
@@ -49,7 +64,7 @@ export interface RecoveryPlayer {
    */
   playOn(attempt: ArmedAttempt, start: PlaybackStart, position: number): void;
   /** A fresh session's start the server refused or didn't answer, which goes on as a queue step's does. */
-  requestFailed(attempt: ArmedAttempt, answer: Exclude<SessionAnswer, { kind: "started" }>, event: string): void;
+  requestFailed(attempt: ArmedAttempt, answer: Exclude<SessionAnswer, { kind: "started" }>, step: SessionStep): void;
   /** Goes on from a failure whose cause is known, skipping the file or stopping on its message. */
   failed(attempt: ArmedAttempt, failure: MediaFailure): void;
   /** The server can't make the stream, and the player stops on its reason, `refusal`'s. */
@@ -61,7 +76,7 @@ export interface RecoveryPlayer {
 export interface PlaybackRecoveryOptions {
   store: Pick<AppStore, "current" | "loading" | "reconnecting">;
   api: Pick<AppApi, "request" | "url">;
-  trace: PlaybackTrace;
+  log: PlaybackLog;
   /**
    * Starts a fresh session for an item, which counts no play, and with `playbackFailed`, says the browser failed to play
    * the item's last session, which the server answers with a transcode.
@@ -86,11 +101,11 @@ export interface PlaybackRecovery {
   /** The video or photo of the attempt playing now failed to load, which hides ambient mode's glow until the next. */
   readonly mediaFailed: ReadonlySignal<boolean>;
   /**
-   * The media of the attempt playing now failed, and the player has stopped what moves while it plays. `refused` says the
-   * server answered the stream's request with a `503`, its refusal of a stream it can't make, such as one whose wait for
-   * an encode slot ran out: a fresh session would only wait again, so the server is asked why at once.
+   * The media of the attempt playing now failed, for `cause`, and the player has stopped what moves while it plays. A
+   * `503` for the stream's request is the server's refusal of a stream it can't make, such as one whose wait for an
+   * encode slot ran out: a fresh session would only wait again, so the server is asked why at once.
    */
-  handleFailure(attempt: ArmedAttempt, refused?: boolean): void;
+  handleFailure(attempt: ArmedAttempt, cause: FailureCause): void;
   /**
    * Asks the server about the stream of the attempt's video, which plays, since a browser can stall for good on a stream
    * the server no longer has, or refuses, without an error, as Safari did on a media token that had expired. It sends the
@@ -100,7 +115,7 @@ export interface PlaybackRecovery {
    * its turn. It asks nothing once another play has started, while a failure is being handled, or for a fresh session's
    * stream that hasn't yet loaded at its place or played, so one that never loads can't be renewed without end: until
    * then, its start limit decides whether a direct or copied stream hung. An answer that comes once any of those holds,
-   * or the stream has changed, counts as none. Its trace line is named for `check`, what prompted it.
+   * or the stream has changed, counts as none. Its log entry names `check`, what prompted it.
    */
   streamState(attempt: ArmedAttempt, check: StreamCheck): Promise<StreamState>;
   /**
@@ -122,7 +137,7 @@ export interface PlaybackRecovery {
 }
 
 export function createPlaybackRecovery(options: PlaybackRecoveryOptions): PlaybackRecovery {
-  const { store, api, trace, renew, player } = options;
+  const { store, api, log, renew, player } = options;
   let phase: FailurePhase = "none";
   const mediaFailed = signal(false);
   /**
@@ -138,9 +153,9 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
    */
   let retried = false;
 
-  function stale(attempt: ArmedAttempt, event: string): boolean {
+  function stale(attempt: ArmedAttempt, step: LateStep): boolean {
     if (!player.isStale(attempt)) return false;
-    trace("info", event, { expectedPlayAttemptId: attempt.attemptId });
+    logLate(log, attempt, step);
     return true;
   }
 
@@ -178,8 +193,13 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
     });
   }
 
+  function logWait(): void {
+    log.info({ op: "RecoverPlayback", msg: "Waiting for the connection." });
+  }
+
   /** Plays the attempt's media on from the fresh session `start` gives it, the failure behind it. */
-  function playOn(attempt: ArmedAttempt, start: PlaybackStart, position: number): void {
+  function playOn(attempt: ArmedAttempt, start: PlaybackStart, position: number, step: Exclude<SessionStep, "start">): void {
+    log.info({ op: "RecoverPlayback", msg: "Playing on from a fresh session.", data: { step } });
     phase = "none";
     mediaFailed.value = false;
     player.playOn(attempt, start, position);
@@ -196,48 +216,46 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
     renewedSinceLoaded = true;
     recoveredAt = position;
     store.loading.hold("media");
-    trace("info", "recover-start");
+    log.info({ op: "RecoverPlayback", msg: "Recovering with a fresh session." });
     let answer: SessionAnswer;
     for (;;) {
       if (store.reconnecting.peek()) {
-        trace("info", "recover-wait");
+        logWait();
         await connectionBack();
-        if (stale(attempt, "recover-stale")) return;
+        if (stale(attempt, "recover")) return;
       }
       answer = await renew(item.itemId, { playbackFailed: retried });
-      if (stale(attempt, "recover-stale")) return;
+      if (stale(attempt, "recover")) return;
       if (answer.kind !== "unreachable") break;
-      trace("info", "recover-wait");
+      logWait();
       await connectionBack();
-      if (stale(attempt, "recover-stale")) return;
+      if (stale(attempt, "recover")) return;
     }
     if (answer.kind !== "started") {
-      player.requestFailed(attempt, answer, "recover-failed");
+      player.requestFailed(attempt, answer, "recover");
       return;
     }
-    trace("info", "recover");
-    playOn(attempt, answer.start, position);
+    playOn(attempt, answer.start, position, "recover");
   }
 
   /**
    * Asks the server about the file whose media failed, keeping Loading… up, and goes on from its answer, unless another
-   * play has started by then. The server answers 404 for a session it no longer knows, as after a restart, as well as
-   * for a missing file, so a 404 for a stream that hasn't been renewed since it last loaded or played asks for a fresh
-   * session first.
+   * play has started by then, logging the failure with that answer. The server answers 404 for a session it no longer
+   * knows, as after a restart, as well as for a missing file, so a 404 for a stream that hasn't been renewed since it
+   * last loaded or played asks for a fresh session first.
    */
-  async function probe(attempt: ArmedAttempt): Promise<void> {
+  async function probe(attempt: ArmedAttempt, cause: FailureCause): Promise<void> {
     const item = store.current.peek()!;
     phase = "failing";
     store.loading.hold("media");
     // A failed attempt's item has the stream it loaded.
-    const result = await probeMedia(api.request, api.url(item.stream!.streamUrl));
-    if (stale(attempt, "media-probe-stale")) return;
+    const result = await probeMedia(api.request, api.url(item.stream!.streamUrl), attempt.flow.trace);
+    logMediaFailure(log, attempt, cause, result);
+    if (stale(attempt, "mediaProbe")) return;
     if (result.outcome === "unauthorized") {
-      trace("warn", "media-probe", { mediaType: attempt.mediaType, ...probeAnswer(result) });
       player.stopSilently();
       return;
     }
-    trace("warn", "media-probe", { mediaType: attempt.mediaType, ...probeAnswer(result), failure: result.outcome });
     if (result.outcome === "streamFailed") {
       player.streamFailed(result.refusal);
       return;
@@ -265,13 +283,12 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
     renewedSinceLoaded = true;
     recoveredAt = position;
     const answer = await renew(item.itemId, { playbackFailed: true });
-    if (stale(attempt, "retry-stale")) return;
+    if (stale(attempt, "retry")) return;
     if (answer.kind !== "started") {
-      player.requestFailed(attempt, answer, "retry-failed");
+      player.requestFailed(attempt, answer, "retry");
       return;
     }
-    trace("info", "retry");
-    playOn(attempt, answer.start, position);
+    playOn(attempt, answer.start, position, "retry");
   }
 
   /**
@@ -284,24 +301,27 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
     renewedSinceLoaded = true;
     recoveredAt = position;
     const answer = await renew(item.itemId, { playbackFailed: retried });
-    if (stale(attempt, "media-recheck-stale")) return;
+    if (stale(attempt, "recheck")) return;
     if (answer.kind !== "started") {
-      player.requestFailed(attempt, answer, "media-recheck-failed");
+      player.requestFailed(attempt, answer, "recheck");
       return;
     }
-    trace("info", "media-recheck");
-    playOn(attempt, answer.start, position);
+    playOn(attempt, answer.start, position, "recheck");
   }
 
   async function streamState(attempt: ArmedAttempt, check: StreamCheck): Promise<StreamState> {
     const stream = store.current.peek()?.stream;
     if (phase !== "none" || renewedSinceLoaded || !stream || player.isStale(attempt)) return "unasked";
-    const result = await probeMedia(api.request, api.url(stream.streamUrl));
-    if (stale(attempt, `${check}-check-stale`)) return "unasked";
+    const result = await probeMedia(api.request, api.url(stream.streamUrl), attempt.flow.trace);
+    if (stale(attempt, "streamCheck")) return "unasked";
     // A failure the browser reported meanwhile has its own handling, which may have renewed the stream.
     if (phase !== "none" || renewedSinceLoaded || store.current.peek()?.stream !== stream) return "unasked";
     const state = streamStateOf(result);
-    trace(state === "lost" || state === "refused" ? "warn" : "info", `${check}-check`, probeAnswer(result));
+    log[state === "lost" || state === "refused" ? "warn" : "info"]({
+      op: "CheckStream",
+      msg: "Asked the server about a video's stream.",
+      data: { check, state, ...probeAnswer(result) }
+    });
     return state;
   }
 
@@ -312,16 +332,18 @@ export function createPlaybackRecovery(options: PlaybackRecoveryOptions): Playba
     mediaFailed,
     streamState,
 
-    handleFailure(attempt, refused = false) {
+    handleFailure(attempt, cause) {
+      const refused = cause.kind === "streamRefused" || (cause.kind === "hls" && cause.statusCode === 503);
       if (attempt.mediaType === "video" && !renewedSinceLoaded && !refused) {
         const { position, started } = player.video();
         if (started && !atRecoveredPlace(position)) {
+          logMediaFailure(log, attempt, cause);
           void recover(attempt, position);
           return;
         }
       }
       mediaFailed.value = true;
-      void probe(attempt);
+      void probe(attempt, cause);
     },
 
     streamLoaded() {
@@ -364,25 +386,51 @@ function streamStateOf(result: MediaProbeResult): Exclude<StreamState, "unasked"
     case "streamFailed":
       return "refused";
     case "unreadable":
-      return "error" in result ? "unreachable" : "kept";
+      return "unreachable" in result ? "unreachable" : "kept";
     default:
       return "kept";
   }
 }
 
 /**
- * What a range request about a stream answered, for a trace line: its status, with the code of the server's refusal of a
- * stream it can't make, or the time it went unanswered in, or the type of the error it failed with.
+ * What a range request about a stream answered, for a log entry: what the answer means, with its status, the time it went
+ * unanswered in, or that it couldn't reach the server.
  */
-function probeAnswer(result: MediaProbeResult): Record<string, unknown> {
-  switch (result.outcome) {
-    case "unauthorized":
-      return { statusCode: 401 };
-    case "streamFailed":
-      return { statusCode: result.statusCode, code: result.refusal.code };
-    default: {
-      const { outcome: _outcome, ...answer } = result;
-      return answer;
-    }
-  }
+function probeAnswer(result: MediaProbeResult) {
+  return {
+    answer: result.outcome,
+    statusCode: result.outcome === "unauthorized" ? 401 : "statusCode" in result ? result.statusCode : undefined,
+    answerTimeoutMs: "timeoutMs" in result ? result.timeoutMs : undefined,
+    unreachable: "unreachable" in result ? true : undefined
+  };
+}
+
+/**
+ * Logs the failure of an attempt's media: what failed, with a video's error code or hls.js's reason, and the server's
+ * answer about the file when it was asked.
+ */
+export function logMediaFailure(log: PlaybackLog, attempt: ArmedAttempt, cause: FailureCause, result?: MediaProbeResult): void {
+  log.warn(
+    {
+      msg: "Media failed to play.",
+      data: {
+        mediaType: attempt.mediaType,
+        cause: cause.kind,
+        hlsDetails: cause.kind === "hls" ? cause.details : undefined,
+        hlsStatusCode: cause.kind === "hls" ? cause.statusCode : undefined,
+        timeoutMs: "timeoutMs" in cause ? cause.timeoutMs : undefined,
+        ...(result && probeAnswer(result))
+      },
+      ex: cause.kind === "element" ? cause.error : undefined
+    },
+    attempt
+  );
+}
+
+/** What was on its way when another play took over. */
+export type LateStep = Exclude<SessionStep, "start"> | "mediaProbe" | "streamCheck" | "sessionStart" | "videoPlaying" | "photoLoaded";
+
+/** Logs that what came for `attempt` came after another play had taken over, so it was dropped. */
+export function logLate(log: PlaybackLog, attempt: ArmedAttempt, step: LateStep): void {
+  log.info({ msg: "Dropped what came after another play took over.", data: { step } }, attempt);
 }

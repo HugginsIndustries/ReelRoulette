@@ -8,6 +8,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import type { ServerEventPayloads } from "../types/serverContracts";
 import { reviseFilter, type TagCatalogChange } from "../tags/tagCatalogChange";
 import { KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 type CatalogPayload = ServerEventPayloads["tagCatalogChanged"];
 
@@ -64,7 +65,7 @@ function setup(applied: FilterState, libraryFilter: FilterState = applied) {
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: values.values,
-    relay: () => {}
+    log: capturedLog().log
   });
   const mainDefault = serializeFilterStateForApi(filter([], ["t-beach", "t-sun"]));
   const kidsDefault = serializeFilterStateForApi(filter(["t-beach"]));

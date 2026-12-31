@@ -10,6 +10,7 @@ import { tagCatalogChange } from "../tags/tagCatalogChange";
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
 
 const FAVORITES = {
   id: "preset-favorites",
@@ -18,17 +19,20 @@ const FAVORITES = {
   filterState: { ...createDefaultFilterState(), favoritesMode: "only" as const }
 };
 
+/** How many entries each `DropOldest` entry says it dropped. */
+function droppedOldest(entries: readonly LoggedEntry[]): unknown[] {
+  return entries.filter(({ op }) => op === "DropOldest").map(({ data }) => data?.count);
+}
+
 /** A store on a device that keeps `saved`, with the values its profile keeps and each current filter it keeps. */
 function setup(options: Partial<AppStoreOptions> & { saved?: Record<string, string> } = {}) {
   const storage = memoryStorage(options.saved);
   const profile = profileValues();
-  const relayed: string[] = [];
+  const { log, entries } = capturedLog();
   const filters: KeptFilter[] = [];
-  let now = 1_000;
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: (_level, message) => relayed.push(message),
-    now: () => now,
+    log,
     values: profile.values,
     ...options,
     device: options.device ?? createDeviceStore(storage)
@@ -38,11 +42,8 @@ function setup(options: Partial<AppStoreOptions> & { saved?: Record<string, stri
     store,
     storage,
     kept: profile.kept,
-    relayed,
-    filters,
-    advance(ms: number) {
-      now += ms;
-    }
+    entries,
+    filters
   };
 }
 
@@ -139,8 +140,8 @@ describe("createAppStore", () => {
     expect([store.dropOldest.value, kept.settings]).toEqual([true, { "playback.dropOldest": true }]);
   });
 
-  it("counts plays only while it holds the active profile's values and Don't record plays is off in them, with a last.log line each time that changes", () => {
-    const { store, relayed } = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
+  it("counts plays only while it holds the active profile's values and Don't record plays is off in them, with a last.log entry each time that changes", () => {
+    const { store, entries } = setup({ saved: { [ACTIVE_KEY]: JSON.stringify({ id: KIDS.id, name: KIDS.name }) } });
     expect([store.profileReady.value, store.recordsPlays.value]).toEqual([false, false]);
     store.takeProfiles([MAIN, KIDS]);
     expect([store.profileReady.value, store.recordsPlays.value]).toEqual([false, false]);
@@ -152,7 +153,7 @@ describe("createAppStore", () => {
     store.setDontRecordPlays(true);
     expect(store.recordsPlays.value).toBe(false);
     store.setDontRecordPlays(false);
-    expect(relayed).toEqual([true, false, true, false].map((on) => `developer=dont-record-plays-changed on=${on}`));
+    expect(said(entries, "Don't record plays changed.")).toEqual([true, false, true, false].map((on) => ({ on })));
 
     // Another device deleted the active profile, and the default one's values haven't been read yet.
     store.enterProfile(KIDS.id, profileState());
@@ -182,26 +183,6 @@ describe("createAppStore", () => {
 
   it("starts Repeat off when this device keeps something it doesn't take", () => {
     expect(setup({ saved: { "rr_device.player.repeat": '"twice"' } }).store.repeat.value).toBe("off");
-  });
-
-  it("relays a message's text with the playing state, and relays a repeat once a second", () => {
-    const { store, relayed, advance } = setup();
-    store.relayStatus("Ready");
-    store.current.value = { id: "C:\\clip.mp4", itemId: "item-1" } as PlayingItem;
-    store.playAttemptId.value = 3;
-    store.relayStatus("Blacklisted on another device");
-    expect(relayed).toEqual([
-      "status=Ready hasCurrent=false attempt=0",
-      "status=Blacklisted on another device hasCurrent=true attempt=3"
-    ]);
-
-    store.relayStatus("Blacklisted on another device");
-    advance(1_000);
-    store.relayStatus("Blacklisted on another device");
-    expect(relayed).toHaveLength(2);
-    advance(1);
-    store.relayStatus("Blacklisted on another device");
-    expect(relayed).toHaveLength(3);
   });
 
   it("lists Default and the presets, and selects the preset that matches the applied filter", () => {
@@ -453,7 +434,7 @@ describe("the queue", () => {
   });
 
   it("with Drop oldest files automatically on, drops as few of the oldest played entries as files joining a full queue need, logging how many", () => {
-    const { store, relayed } = full(3);
+    const { store, entries } = full(3);
 
     store.addToQueue([queued("x")], "end");
     expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.queueIndex.value, store.current.value?.itemId]).toEqual([
@@ -468,11 +449,7 @@ describe("the queue", () => {
     store.stepQueue(1);
     store.playItem(item("w"), "end");
     expect([store.queue.value.length, queuedIds(store)[0], queuedIds(store).at(-1), store.current.value?.itemId]).toEqual([STARTING_QUEUE_LIMIT, "y", "w", "w"]);
-    expect(relayed.filter((line) => line.startsWith("queue="))).toEqual([
-      "queue=dropped-oldest count=1",
-      "queue=dropped-oldest count=2",
-      "queue=dropped-oldest count=1"
-    ]);
+    expect(droppedOldest(entries)).toEqual([1, 2, 1]);
   });
 
   it("with Drop oldest files automatically on, adds entries before an entry the room they need drops at the queue's front", () => {
@@ -487,11 +464,11 @@ describe("the queue", () => {
   });
 
   it("with Drop oldest files automatically off, drops no entry, though only its callers keep the queue within its limit", () => {
-    const { store, relayed } = full(3);
+    const { store, entries } = full(3);
     store.setDropOldest(false);
     store.addToQueue([queued("x")], "end");
     store.playItem(item("w"), "next");
-    expect([queuedIds(store)[0], relayed.filter((line) => line.startsWith("queue="))]).toEqual(["i0", []]);
+    expect([queuedIds(store)[0], droppedOldest(entries)]).toEqual(["i0", []]);
   });
 
   it("drops nothing while the queue has room", () => {
@@ -717,7 +694,7 @@ describe("the queue", () => {
     }
 
     it("leaves picks out of the room the user's additions see, which drop picks from the tail's end first, while picks take only the room the limit leaves", () => {
-      const { store, relayed } = playing(["a", "b", "c"], 0);
+      const { store, entries } = playing(["a", "b", "c"], 0);
       store.setQueueLimit(5);
       store.addPicks([queued("p"), queued("q")]);
       expect([shape(store), store.queueRoom.value, store.pickRoom.value]).toEqual([["a", "b", "c", "p*", "q*"], 2, 0]);
@@ -731,7 +708,7 @@ describe("the queue", () => {
       store.setDropOldest(true);
       expect(store.pickRoom.value).toBe(1);
       store.addPicks([queued("r")]);
-      expect([shape(store), relayed.filter((line) => line.startsWith("queue="))]).toEqual([["w", "b", "c", "x", "r*"], ["queue=dropped-oldest count=1"]]);
+      expect([shape(store), droppedOldest(entries)]).toEqual([["w", "b", "c", "x", "r*"], [1]]);
       // A pick joining a full queue keeps the picks there.
       store.stepQueue(1);
       store.addPicks([queued("s")]);

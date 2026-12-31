@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PLAYBACK_REQUEST_TIMEOUT_MS } from "../api/serverRequest";
+import { PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError } from "../api/serverRequest";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createValuesTab, DEFAULT_FIXED_REASON } from "../presets/valuesTab";
 import { APPLYING_REASON, SWITCHING_REASON } from "../profiles/profiles";
@@ -15,6 +15,7 @@ import { memoryStorage } from "./memoryStorage";
 import { KIDS_PROFILE, MAIN_PROFILE, profileState } from "./profileFixtures";
 import { routePath, type RouteFill } from "../api/routes";
 import type { AppApi } from "../state/appApi";
+import { capturedLog } from "./capturedLog";
 
 const NOT_SAVED = "The server couldn't write to the library.";
 const NIGHT: FakePreset = { id: "night", kind: "settings", name: "Night", values: { dark: true, step: 5 } };
@@ -63,7 +64,7 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(memoryStorage()),
     values,
-    relay: () => {}
+    log: capturedLog().log
   });
   const dark = values.setting("dark", readBoolean(false));
   const step = values.setting("step", readAccepted(5, (value): value is number => value === 5 || value === 10 || value === 20));
@@ -71,18 +72,26 @@ async function setup(kept: { values?: KeptValues; presetId?: string | null; unch
     Array.from(refused).some((part) => path.endsWith(part))
       ? new Response(JSON.stringify({ error: NOT_SAVED }), { status: 500, headers: { "Content-Type": "application/json" } })
       : (fake.answer("POST", path, body) ?? new Response(null, { status: 200 }));
+  const post = (route: string, body?: any, options?: RouteFill & RequestInit): Promise<Response> => {
+    const path = routePath(route, options);
+    if (!Array.from(held).some((part) => path.endsWith(part))) {
+      sent.push({ path, body, signal: options?.signal, answer: () => {} });
+      return Promise.resolve(answerOf(path, body));
+    }
+    return new Promise<Response>((answer, fail) => {
+      sent.push({ path, body, signal: options?.signal, answer });
+      options?.signal?.addEventListener("abort", () => fail(new DOMException("Aborted", "AbortError")));
+    });
+  };
   const api = {
-    post: ((route: string, body?: any, options?: RouteFill & RequestInit) => {
-      const path = routePath(route, options);
-      if (!Array.from(held).some((part) => path.endsWith(part))) {
-        sent.push({ path, body, signal: options?.signal, answer: () => {} });
-        return Promise.resolve(answerOf(path, body));
+    post: post as unknown as AppApi["post"],
+    postJson: (async (route: string, body?: any, options?: RouteFill & RequestInit) => {
+      const response = await post(route, body, options);
+      if (!response.ok) {
+        throw await refusalError(response);
       }
-      return new Promise<Response>((answer, fail) => {
-        sent.push({ path, body, signal: options?.signal, answer });
-        options?.signal?.addEventListener("abort", () => fail(new DOMException("Aborted", "AbortError")));
-      });
-    }) as unknown as AppApi["post"]
+      return readJson(response);
+    }) as unknown as AppApi["postJson"]
   };
   const dialogs = {
     notice: async (text: string) => void notices.push(text),
@@ -904,9 +913,9 @@ describe("a preset row's menu", () => {
     expect([page.held_(), page.view().heading]).toEqual([[true, 5], "Preset: Night"]);
     page.step.set(20);
     page.pick("day", "Update from settings");
-    expect([page.view().heading, page.messages.map(({ text, logText }) => [text, logText])]).toEqual([
+    expect([page.view().heading, page.messages.map(({ text }) => text)]).toEqual([
       "Preset: Day",
-      [['Updated preset "Day" locally — Apply to save.', "Updated preset locally — Apply to save."]]
+      ['Updated preset "Day" locally — Apply to save.']
     ]);
     page.pick("night", "Edit…");
     expect(page.view().presetEdit).toMatchObject({ id: "night", name: "Night" });

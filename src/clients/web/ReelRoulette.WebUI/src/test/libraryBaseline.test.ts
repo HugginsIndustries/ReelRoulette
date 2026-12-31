@@ -11,18 +11,16 @@ function setup(answer: () => Promise<unknown> = async () => stats(-27.8)) {
   const handlers = new Map<string, () => void>();
   const store = { noLibrary: signal(false), pairingRequired: signal(false) };
   const getJson = vi.fn(answer);
-  const relayed: string[] = [];
   const baseline = createLibraryBaseline({
     store,
     api: { getJson: getJson as unknown as AppApi["getJson"] },
-    connection: { on: (event: string, handler: () => void) => void handlers.set(event, handler) } as any,
-    relay: (level, message) => relayed.push(`${level} ${message}`)
+    connection: { on: (event: string, handler: () => void) => void handlers.set(event, handler) } as any
   });
   const send = async (event: string) => {
     handlers.get(event)!();
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { baseline, store, getJson, relayed, send };
+  return { baseline, store, getJson, send };
 }
 
 afterEach(() => {
@@ -73,10 +71,10 @@ describe("library baseline", () => {
     expect(getJson).not.toHaveBeenCalled();
   });
 
-  it("keeps the baseline it has when a load fails, relaying why", async () => {
+  it("keeps the baseline it has when a load fails", async () => {
     vi.useFakeTimers();
     let answer: () => Promise<unknown> = async () => stats(-27.8);
-    const { baseline, relayed, send } = setup(() => answer());
+    const { baseline, send } = setup(() => answer());
     await send("serverReady");
 
     answer = async () => {
@@ -84,25 +82,23 @@ describe("library baseline", () => {
     };
     await send("refreshCompleted");
     expect(baseline.lufs.value).toBe(-27.8);
-    expect(relayed).toEqual(["warn audio=baseline-load-failed error=HTTP 500"]);
   });
 
-  it("relays nothing for a 401, whose pairing prompt is the only thing to act on, and doesn't try again", async () => {
+  it("doesn't try again after a 401, whose pairing prompt is the only thing to act on", async () => {
     vi.useFakeTimers();
-    const { baseline, getJson, relayed, send } = setup(async () => {
+    const { baseline, getJson, send } = setup(async () => {
       throw new UnauthorizedError();
     });
     await send("serverReady");
     expect(baseline.lufs.value).toBeNull();
-    expect(relayed).toEqual([]);
     await vi.advanceTimersByTimeAsync(BASELINE_RETRY_MS * 3);
     expect(getJson).toHaveBeenCalledTimes(1);
   });
 
-  it("tries a failed load again every few seconds until one succeeds, relaying only the first failure", async () => {
+  it("tries a failed load again every few seconds until one succeeds", async () => {
     vi.useFakeTimers();
     let failures = 2;
-    const { baseline, getJson, relayed, send } = setup(async () => {
+    const { baseline, getJson, send } = setup(async () => {
       if (failures > 0) {
         failures -= 1;
         throw new HttpStatusError(503);
@@ -121,7 +117,6 @@ describe("library baseline", () => {
     await vi.advanceTimersByTimeAsync(BASELINE_RETRY_MS);
     expect(getJson).toHaveBeenCalledTimes(3);
     expect(baseline.lufs.value).toBe(-27.8);
-    expect(relayed).toEqual(["warn audio=baseline-load-failed error=HTTP 503"]);
 
     await vi.advanceTimersByTimeAsync(BASELINE_RETRY_MS * 3);
     expect(getJson).toHaveBeenCalledTimes(3);

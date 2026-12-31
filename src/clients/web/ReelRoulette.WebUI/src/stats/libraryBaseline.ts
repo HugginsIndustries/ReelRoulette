@@ -1,5 +1,5 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
-import { errorText, UnauthorizedError } from "../api/serverRequest";
+import { UnauthorizedError } from "../api/serverRequest";
 import type { AppApi } from "../state/appApi";
 import type { AppStore } from "../state/appStore";
 import { createCoalescedRefresh } from "../state/coalescedRefresh";
@@ -13,7 +13,7 @@ export const BASELINE_RETRY_MS = 5_000;
  * `baselineLoudnessLufs`, loaded once the server is ready and again after each refresh, removal of items, and resync,
  * which can change it.
  * Nothing loads while the server runs without a library or asks for pairing. A load that fails keeps the baseline as
- * it was, relays why, and is tried again every few seconds, quietly, until one succeeds, the server runs without a
+ * it was, and is tried again every few seconds, quietly, until one succeeds, the server runs without a
  * library or asks for pairing, or the connection stops.
  */
 export interface LibraryBaseline {
@@ -25,16 +25,12 @@ export interface LibraryBaselineOptions {
   store: Pick<AppStore, "noLibrary" | "pairingRequired">;
   api: Pick<AppApi, "getJson">;
   connection: Pick<ServerConnection, "on">;
-  /** Relays a line to `last.log`. */
-  relay(level: string, message: string): void;
 }
 
 export function createLibraryBaseline(options: LibraryBaselineOptions): LibraryBaseline {
-  const { store, api, connection, relay } = options;
+  const { store, api, connection } = options;
   const lufs = signal<number | null>(null);
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** A load has failed since the last one succeeded, so the tries after it relay nothing. */
-  let failing = false;
   /** The connection has stopped, as when the app unmounts, so nothing is tried again. */
   let stopped = false;
 
@@ -53,16 +49,11 @@ export function createLibraryBaseline(options: LibraryBaselineOptions): LibraryB
     }
     try {
       const stats = await api.getJson("/api/library/stats");
-      failing = false;
       lufs.value = stats.global.baselineLoudnessLufs;
     } catch (error) {
       // A 401's pairing prompt is the only thing to act on, and the server is ready again once the device pairs.
       if (error instanceof UnauthorizedError) {
         return;
-      }
-      if (!failing) {
-        failing = true;
-        relay("warn", `audio=baseline-load-failed error=${errorText(error)}`);
       }
       if (!stopped) {
         retryTimer = setTimeout(() => {

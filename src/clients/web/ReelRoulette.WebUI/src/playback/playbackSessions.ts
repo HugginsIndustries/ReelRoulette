@@ -1,5 +1,6 @@
 import type { RouteResponse } from "../api/routes";
 import { HttpStatusError, UnauthorizedError, withTimeout, type TimedOutcome } from "../api/serverRequest";
+import type { LogTrace } from "../logging/trace";
 import type { AppApi } from "../state/appApi";
 import type { PlaybackStream, PlayingItem } from "../state/appStore";
 import type { PlaybackHints } from "./playbackHints";
@@ -34,17 +35,18 @@ export interface SessionStartRequest {
 
 /**
  * Starts a playback session through `POST /api/playback/sessions`, waiting at most `SESSION_START_TIMEOUT_MS`, as
- * `withTimeout` waits. It records no play: the player records one once enough of the item has been watched. A refusal
+ * `withTimeout` waits, under the play's `trace`. It records no play: the player records one once enough of the item has been watched. A refusal
  * answers a `SessionStartRefusal`. A request that couldn't reach the server fails with a `ServerUnreachableError`, a 401
  * with the `UnauthorizedError` of `api.postJson`, and a success whose body isn't JSON with an `UnexpectedResponseError`.
  */
 export function startPlaybackSession(
   api: Pick<AppApi, "postJson">,
-  request: SessionStartRequest
+  request: SessionStartRequest,
+  trace: LogTrace
 ): Promise<TimedOutcome<SessionStartResult>> {
   return withTimeout(async (signal): Promise<SessionStartResult> => {
     try {
-      return { ok: true, started: await api.postJson("/api/playback/sessions", request, { signal }) };
+      return { ok: true, started: await api.postJson("/api/playback/sessions", request, { signal, trace }) };
     } catch (error) {
       if (error instanceof HttpStatusError && !(error instanceof UnauthorizedError)) {
         return { ok: false, refusal: error };

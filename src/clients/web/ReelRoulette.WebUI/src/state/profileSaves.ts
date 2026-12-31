@@ -6,7 +6,6 @@ import {
   requestFailure,
   UnauthorizedError,
   withTimeout,
-  type RequestFailure
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { components } from "../types/openapi.generated";
@@ -91,7 +90,7 @@ export function createProfileSaves(options: ProfileSavesOptions): ProfileSaves {
     }
     if (!quiet()) {
       if (outcome.kind === "timedOut") {
-        noticeFailure(noAnswerFailure(failed, PLAYBACK_REQUEST_TIMEOUT_MS));
+        noticeFailure(noAnswerFailure(failed));
       } else if (!(outcome.error instanceof UnauthorizedError)) {
         // A 401 shows only the pairing prompt.
         noticeFailure(requestFailure(failed, outcome.error));
@@ -101,12 +100,12 @@ export function createProfileSaves(options: ProfileSavesOptions): ProfileSaves {
   }
 
   /** A failure while the notice shows adds nothing. */
-  function noticeFailure({ text, logText }: RequestFailure): void {
+  function noticeFailure(text: string): void {
     if (noticeOpen) {
       return;
     }
     noticeOpen = true;
-    void dialogs.notice(text, logText).finally(() => {
+    void dialogs.notice(text).finally(() => {
       noticeOpen = false;
     });
   }

@@ -1,5 +1,5 @@
 import { PLAYBACK_REQUEST_TIMEOUT_MS, refusalError, UnauthorizedError, withTimeout, type HttpStatusError } from "../api/serverRequest";
-import { errorType } from "../logging/relayLogLines";
+import { traceparent, type LogTrace } from "../logging/trace";
 import { basenameFromPath } from "./nowPlaying";
 
 /**
@@ -58,22 +58,24 @@ export type MediaProbeResult =
   /** The server asked for pairing, whose prompt is the only signal. */
   | { outcome: "unauthorized" }
   | { outcome: "unreadable"; timeoutMs: number }
-  /** The request failed without an answer; `error` is the error's type, never its message. */
-  | { outcome: "unreadable"; error: string };
+  /** The request failed without an answer. */
+  | { outcome: "unreadable"; unreachable: true };
 
 /**
  * Asks the server about a file whose media failed, with a one-byte range request to its media URL, or its stream's
  * playlist, through `send`, the app's request helper, and reads the answer's status. A success means the server has the
  * file and this browser can't play its format, a 404 that it is missing, a 503 with `STREAM_FAILED_CODE` that the server
- * can't make its stream, whose reason it reads, and any other answer, or none in time, that it couldn't load.
+ * can't make its stream, whose reason it reads, and any other answer, or none in time, that it couldn't load. The
+ * request carries the play's `trace`.
  */
 export async function probeMedia(
   send: typeof fetch,
   mediaUrl: string,
+  trace: LogTrace,
   timeoutMs: number = PLAYBACK_REQUEST_TIMEOUT_MS
 ): Promise<MediaProbeResult> {
   const answer = await withTimeout(
-    (signal) => send(mediaUrl, { method: "GET", headers: { Range: "bytes=0-0" }, signal }),
+    (signal) => send(mediaUrl, { method: "GET", headers: { Range: "bytes=0-0", traceparent: traceparent(trace) }, signal }),
     timeoutMs
   );
   if (answer.kind === "timedOut") {
@@ -83,7 +85,7 @@ export async function probeMedia(
     if (answer.error instanceof UnauthorizedError) {
       return { outcome: "unauthorized" };
     }
-    return { outcome: "unreadable", error: errorType(answer.error) };
+    return { outcome: "unreadable", unreachable: true };
   }
   const response = answer.value;
   const statusCode = response.status;

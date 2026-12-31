@@ -1,4 +1,4 @@
-import { requestFailure, UnauthorizedError, type RequestFailure } from "../api/serverRequest";
+import { requestFailure, UnauthorizedError } from "../api/serverRequest";
 import type { SetVisibilityRequest } from "../profiles/profileVisibility";
 import { isUncategorizedCategoryId, UNCATEGORIZED_CATEGORY_ID } from "../tags/uncategorized";
 import { mergeLibraryItemTags } from "./libraryQuerySession";
@@ -79,7 +79,7 @@ export type TagSaveRun = {
    * Why the failed step failed, naming it as "{step} failed", worded as `requestFailure` words it. Null when every step
    * was taken, and when the server answered 401, whose pairing prompt is the only thing to show.
    */
-  failure: RequestFailure | null;
+  failure: string | null;
 };
 
 export interface TagSaveClient {

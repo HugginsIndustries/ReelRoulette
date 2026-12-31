@@ -1,8 +1,6 @@
 import { effect, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import type { AppApi } from "../state/appApi";
 import type { ServerConnection } from "../state/serverConnection";
-import { UnauthorizedError } from "../api/serverRequest";
-import { failureLine } from "../logging/relayLogLines";
 import { categoryFold } from "../profiles/profileVisibility";
 import { compareTagNames } from "../library/tagNameOrder";
 import { bySortOrderThenName, type TagEditorModel } from "./tagEditorModel";
@@ -103,7 +101,7 @@ export interface TagCatalog {
 }
 
 export interface TagCatalogOptions {
-  api: Pick<AppApi, "postJson" | "relayLog">;
+  api: Pick<AppApi, "postJson">;
   connection: Pick<ServerConnection, "on">;
   /** Where the catalog is kept: the store's, so what the active profile hides can place tags in their categories. */
   catalog?: Signal<TagCatalogSnapshot | null>;
@@ -130,16 +128,12 @@ export function createTagCatalog(options: TagCatalogOptions): TagCatalog {
   });
   // The presets reload after a resync, and the active preset follows its new filter only while the applied filter is
   // its old one, so what drops a missed delete's or merge's ids waits for that reload to end. A catalog load that fails
-  // sends nothing; a 401 has sent its own line.
+  // sends nothing.
   connection.on("resyncPresetsEnded", () => {
     const current = catalog.peek();
     (current ? Promise.resolve(current) : load()).then(
       (loaded) => resyncListeners.forEach((listener) => listener({ categories: loaded.categories, tags: loaded.tags })),
-      (error: unknown) => {
-        if (!(error instanceof UnauthorizedError)) {
-          void api.relayLog("warn", failureLine("tags=resync-load-failed", error));
-        }
-      }
+      () => {}
     );
   });
 

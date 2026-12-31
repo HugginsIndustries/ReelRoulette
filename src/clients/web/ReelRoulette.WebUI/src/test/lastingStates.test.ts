@@ -3,17 +3,17 @@ import { createAppStore } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
 import { activeLastingStates, createPlayerIndicator, DEFAULT_SETTINGS_TITLE, LASTING_STATE_ORDER, NO_LIBRARY_PLAY_NOTICE, noLibraryText, UPDATE_DETAIL } from "../state/lastingStates";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 function setup() {
-  const relayed: string[] = [];
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: profileValues().values,
-    relay: (_level, message) => relayed.push(message.split(" hasCurrent")[0]!)
+    log: capturedLog().log
   });
   const indicator = createPlayerIndicator(store);
-  return { store, indicator, relayed };
+  return { store, indicator };
 }
 
 /** Turns on what every lasting state shows for, though the update notice is off while Reconnecting… shows. */
@@ -83,7 +83,7 @@ describe("lasting states", () => {
   });
 
   it("shows default settings only in the list, after Running without a library, with the server's message, never on the indicator", () => {
-    const { store, indicator, relayed } = setup();
+    const { store, indicator } = setup();
     store.settingsMessage.value = "The server couldn't read core-settings.json.";
     expect(activeLastingStates(store)).toEqual([
       {
@@ -101,7 +101,6 @@ describe("lasting states", () => {
     ]);
     expect(DEFAULT_SETTINGS_TITLE).toBe("Running with default settings");
     expect(indicator.value).toBeNull();
-    expect(relayed).not.toContain(DEFAULT_SETTINGS_TITLE);
 
     // The indicator shows the next state that isn't list-only, before and after it in the order.
     store.libraryState.value = "newer";
@@ -186,31 +185,6 @@ describe("lasting states", () => {
     expect(indicator.value).toBeNull();
     store.pairingRequired.value = false;
     expect(indicator.value!.id).toBe("reconnecting");
-  });
-
-  it("relays a state's text once when it starts showing, and a refresh once per stage whatever its second line", () => {
-    const { store, relayed } = setup();
-    store.reconnecting.value = true;
-    // Still showing, so a change of something it doesn't show relays nothing.
-    store.loading.hold("pick");
-    vi.advanceTimersByTime(2_000);
-    store.loading.release("pick");
-    expect(relayed).toEqual(["status=Reconnecting…"]);
-    store.reconnecting.value = false;
-    vi.advanceTimersByTime(2_000);
-    store.reconnecting.value = true;
-    expect(relayed).toEqual(["status=Reconnecting…", "status=Reconnecting…"]);
-
-    vi.advanceTimersByTime(2_000);
-    relayed.length = 0;
-    store.reconnecting.value = false;
-    store.refreshProgress.value = { stage: "Refreshing sources", percent: 0, line: null };
-    store.refreshProgress.value = { stage: "Refreshing sources", percent: 50, line: "Source 1 of 2" };
-    store.refreshProgress.value = { stage: "Refreshing sources", percent: 75, line: "10 of 20 new files" };
-    store.refreshProgress.value = { stage: "Probing videos", percent: 0, line: null };
-    store.refreshProgress.value = { stage: "Probing videos", percent: 50, line: "20 of 40 videos" };
-    // The second line, which the indicator never shows, relays nothing either.
-    expect(relayed).toEqual(["status=Library refresh: Refreshing sources (0%)", "status=Library refresh: Probing videos (0%)"]);
   });
 
   it("words the server without a library's message and Play's notice", () => {

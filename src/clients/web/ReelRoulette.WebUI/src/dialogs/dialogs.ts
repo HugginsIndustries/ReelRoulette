@@ -42,15 +42,13 @@ export interface Dialogs {
    */
   choose<C extends string>(request: ChoiceRequest<C>): Promise<C | null>;
   /**
-   * Shows a message the user must see, with one OK, and relays it to `last.log` as a status message is relayed.
-   * `logText` replaces `message` in the log when `message` names a file or preset. Settles when it closes. A notice
-   * whose message is already open doesn't open again, so a failure that repeats, such as a missing photo under
-   * Autoplay, doesn't stack notices; it is still relayed, and settles when the one showing closes.
+   * Shows a message the user must see, with one OK. Settles when it closes. A notice whose message is already open
+   * doesn't open again, so a failure that repeats, such as a missing photo under Autoplay, doesn't stack notices; it
+   * settles when the one showing closes.
    */
-  notice(message: string, logText?: string): Promise<void>;
+  notice(message: string): Promise<void>;
   /**
-   * A notice that offers one action beside its OK, such as turning a setting off, shown, relayed, and kept as a notice
-   * is. True when the user chooses the action; false for OK, Android's back gesture, or a click outside.
+   * A notice that offers one action beside its OK, such as turning a setting off, shown and kept as a notice is. True when the user chooses the action; false for OK, Android's back gesture, or a click outside.
    */
   noticeWithAction(message: string, action: string): Promise<boolean>;
   /**
@@ -61,13 +59,11 @@ export interface Dialogs {
 }
 
 export interface DialogsOptions {
-  /** Relays a notice's text to `last.log`. */
-  relayStatus: (logText: string) => void;
   /** Keeps a notice that opens in the list behind the player's bell. A notice already open isn't kept again. */
   record?: (message: string) => void;
 }
 
-export function createDialogs(options: DialogsOptions): Dialogs {
+export function createDialogs(options: DialogsOptions = {}): Dialogs {
   const open = signal<readonly OpenDialog[]>([]);
   const settles = new Map<number, (answer: boolean | string) => void>();
   /** Each open notice's promise, which a notice with the same message returns in place of opening again. */
@@ -80,8 +76,7 @@ export function createDialogs(options: DialogsOptions): Dialogs {
   }
 
   /** Shows a notice, with its action when it has one, unless one with its message is already open. */
-  function showNotice(message: string, logText: string, action?: string): Promise<boolean> {
-    options.relayStatus(logText);
+  function showNotice(message: string, action?: string): Promise<boolean> {
     const showing = open.peek().find((dialog) => dialog.kind === "notice" && dialog.message === message);
     const closing = showing && noticesClosing.get(showing.id);
     if (closing) {
@@ -116,12 +111,12 @@ export function createDialogs(options: DialogsOptions): Dialogs {
       });
     },
 
-    async notice(message, logText = message) {
-      await showNotice(message, logText);
+    async notice(message) {
+      await showNotice(message);
     },
 
     noticeWithAction(message, action) {
-      return showNotice(message, message, action);
+      return showNotice(message, action);
     },
 
     answer(id, answer) {

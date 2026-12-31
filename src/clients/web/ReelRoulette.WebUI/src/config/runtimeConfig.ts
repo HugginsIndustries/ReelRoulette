@@ -4,7 +4,7 @@ const RUNTIME_CONFIG_PATH = "/runtime-config.json";
 
 /**
  * What the startup page says when the config doesn't load. Nothing names its status: before the config loads, the page
- * has no server address to send a `last.log` line to.
+ * has no server address to send a `last.log` entry to.
  */
 const RUNTIME_CONFIG_LOAD_FAILED = "Couldn't load the connection settings from the server.";
 

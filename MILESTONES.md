@@ -6,43 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Move every server and WebUI log to the structured API.
 
-### WebUI Instrumentation
-
-- **Status**: ⏳ Planned
-- **Goal**: The WebUI logs its key flows as structured entries instead of relaying notification text.
-
-#### Scope
-
-- Structured logs for app startup, event stream connect and retry, API request failures, and major user actions and error states.
-- Four flows with stable operation names:
-  - `BootstrapSession`: startup.
-  - `SseLifecycle`.
-  - `RandomPickAndPlay`.
-  - `MutateItemState`: favorite, blacklist, and tag-edit apply.
-- Each entry gets its `cat` from the schema's list, and a real `comp` and `op`.
-- Video error entries carry the media element's error code, and video and photo error entries carry the server's answer when the WebUI asked.
-- Remove the notification relay and the `legacy` path in the WebUI.
-- A guard test fails if string-only logging or message parsing comes back.
-
-#### Traps
-
-- The WebUI logs mainly by relaying each status-line message as free text.
-- WebUI Notifications keeps that relay for its popups, lasting states, and notices.
-- `videoFailed` in `src/playback/player.ts` relays `playback=video-onerror` with the media element's error code and message as free text, and no status, so a missing file and a server that can't read the file log the same line.
-
-#### Acceptance
-
-- The four flows emit structured entries with their `cat`, with trace linkage on request-scoped steps, shown by one captured entry per flow.
-- `MutateItemState` covers favorite, blacklist, and tag-edit apply, shown by one captured entry per `MutateItemState` case.
-- No WebUI string-only logging or `legacy` entry remains, in the guard test.
-- WebUI entries contain no file names, paths, tag names, or search text, shown by the captured entries.
-- A video error's entry carries its error code, and the server's answer when there was one, shown by a captured entry for a missing file and for one the server can't read.
-- `npm run verify` passes.
-
-#### Not included
-
-- Logging the login flow, which is WebUI Login Gate.
-
 ### Client Log Relay Reliability
 
 - **Status**: ⏳ Planned

@@ -15,17 +15,13 @@ const CATALOG = {
 function setup(needed = signal(false)) {
   const handlers = new Map<string, (payload: any) => void>();
   const postJson = vi.fn(async () => CATALOG);
-  const relayed: string[] = [];
   const catalog = createTagCatalog({
-    api: {
-      postJson: postJson as unknown as AppApi["postJson"],
-      relayLog: async (_level: string, message: string) => void relayed.push(message)
-    } as Pick<AppApi, "postJson" | "relayLog">,
+    api: { postJson: postJson as unknown as AppApi["postJson"] },
     connection: { on: (event: string, handler: (payload: any) => void) => void handlers.set(event, handler) } as any,
     needed
   });
   const send = (event: string, payload: unknown = {}) => handlers.get(event)!(payload);
-  return { catalog, postJson, relayed, send };
+  return { catalog, postJson, send };
 }
 
 describe("tag catalog", () => {
@@ -49,8 +45,8 @@ describe("tag catalog", () => {
     expect(postJson).toHaveBeenCalledTimes(2);
   });
 
-  it("gives nothing after a resync when the catalog fails to load, relaying the failure unless it was a 401, which relayed its own", async () => {
-    const { catalog, postJson, relayed, send } = setup();
+  it("gives nothing after a resync when the catalog fails to load, needing pairing or not", async () => {
+    const { catalog, postJson, send } = setup();
     const resynced: unknown[] = [];
     catalog.onResynced((taken) => resynced.push(taken));
 
@@ -59,13 +55,13 @@ describe("tag catalog", () => {
     send("resyncPresetsEnded");
     await vi.waitFor(() => expect(postJson).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect([resynced, relayed]).toEqual([[], []]);
+    expect(resynced).toEqual([]);
 
     postJson.mockRejectedValueOnce(new Error("offline"));
     send("resyncRequired");
     send("resyncPresetsEnded");
-    await vi.waitFor(() => expect(relayed).toHaveLength(1));
-    expect(relayed[0]).toContain("tags=resync-load-failed");
+    await vi.waitFor(() => expect(postJson).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(resynced).toEqual([]);
   });
 

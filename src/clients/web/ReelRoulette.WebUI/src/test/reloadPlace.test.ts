@@ -8,6 +8,7 @@ import { createReloadPlace, RELOAD_PLACE_KEY, RELOAD_QUEUE_KEY, restoredQueue, t
 import { testItemResponse } from "./contractFixtures";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 const PLACE: PlayingPlace = { itemId: "b", position: 12, playing: true, autoPaused: false, counted: false };
 
@@ -57,13 +58,11 @@ function limitedStorage(limit: number): DeviceStorage & { values: Map<string, st
 function setup({ storage = memoryStorage() as DeviceStorage, libraryIds = ["a", "b", "c"], readFails = false, readHeld = null as Promise<void> | null } = {}) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: () => {},
-    now: () => 0,
+    log: capturedLog().log,
     values: profileValues().values,
     device: createDeviceStore(memoryStorage())
   });
   const steps: string[] = [];
-  const relayed: string[] = [];
   const reads: string[][] = [];
   const serverReady: Array<() => void> = [];
   let place: PlayingPlace | null = null;
@@ -83,9 +82,6 @@ function setup({ storage = memoryStorage() as DeviceStorage, libraryIds = ["a", 
         throw new TypeError("Failed to fetch");
       }
       return { items: [...new Set(body.itemIds)].filter((id) => libraryIds.includes(id)).map(libraryItem) };
-    },
-    async relayLog(_level: string, message: string) {
-      relayed.push(message);
     }
   };
   const pageWindow = {
@@ -108,7 +104,6 @@ function setup({ storage = memoryStorage() as DeviceStorage, libraryIds = ["a", 
     player,
     reloadPlace,
     steps,
-    relayed,
     reads,
     setPlace: (kept: PlayingPlace | null) => (place = kept),
     async serverReady() {
@@ -168,7 +163,6 @@ describe("the queue across a reload", () => {
     await page.serverReady();
 
     expect(page.steps).toEqual(["read", "reopen b at -1 of "]);
-    expect(page.relayed).toEqual(["queue=restore-failed error=TypeError"]);
     expect(page.reloadPlace.restoringQueue.peek()).toBe(false);
   });
 

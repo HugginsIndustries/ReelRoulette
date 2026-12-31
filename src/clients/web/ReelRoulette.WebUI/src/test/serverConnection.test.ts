@@ -17,6 +17,7 @@ import { refreshStatus } from "./refreshStatus";
 import { enterProfile, MAIN_PROFILE, profileState, profileValues, TRAVEL_PROFILE } from "./profileFixtures";
 import { PAIRING_TOKEN_WRONG } from "./serverReasons";
 import { VERSION_ANSWER } from "./versionAnswer";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
 
 class FakeSource {
   onopen: ((ev: Event) => unknown) | null = null;
@@ -61,6 +62,10 @@ const NO_LIBRARY_MESSAGE = "The library was made by a newer version of ReelRoule
 
 function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild?: WebUiBuild | null) {
   const requests: string[] = [];
+  /** The entries the page sent to `last.log`. */
+  const entries: LoggedEntry[] = [];
+  /** What those of startup and the event stream say, in order. */
+  const logged = () => entries.filter(({ op }) => op === "BootstrapSession" || op === "SseLifecycle" || op === "CheckBuild").map(({ msg }) => msg);
   const replies: Record<string, Route> = {
     "GET /api/version": () => json(VERSION_ANSWER),
     "GET /api/presets": () => json([{ id: "p1", kind: "filter", name: "Favorites", filterState: { favoritesMode: "only" } }]),
@@ -70,6 +75,7 @@ function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method || "GET"} ${new URL(String(input)).pathname}`;
     requests.push(key);
+    if (key === "POST /api/logs/client") entries.push(JSON.parse(String(init?.body)) as LoggedEntry);
     return (await replies[key]?.(init)) ?? new Response("{}", { status: 404 });
   }) as typeof fetch;
   const sources: FakeSource[] = [];
@@ -82,21 +88,13 @@ function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild
       store.pairingRequired.value = true;
     }
   });
-  /** The texts relayed without a message, as the normal states and the errors shown in place are. */
-  const statuses: string[] = [];
-  const relayed: string[] = [];
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: profileValues().values,
-    relay: (_level, message) => relayed.push(message)
+    log: capturedLog().log
   });
   enterProfile(store);
-  const relayStatus = store.relayStatus;
-  store.relayStatus = (logText) => {
-    statuses.push(logText);
-    relayStatus(logText);
-  };
   /** The one-off messages, which pop up and which the list keeps. */
   const notified: NotifyRequest[] = [];
   const notifications = {
@@ -126,7 +124,7 @@ function setup(routes: Record<string, Route> = {}, pairToken?: string, pageBuild
     pageBuild
   });
   const count = (request: string) => requests.filter((made) => made === request).length;
-  return { store, connection, requests, sources, statuses, notified, notices, relayed, pageWindow, count };
+  return { store, connection, requests, sources, entries, logged, notified, notices, pageWindow, count };
 }
 
 afterEach(() => {
@@ -141,19 +139,19 @@ async function settle(): Promise<void> {
 
 describe("createServerConnection", () => {
   it("checks the version, opens the event stream, and once the server is ready tells listeners and loads presets", async () => {
-    const { store, connection, requests, sources, statuses } = setup();
+    const { store, connection, requests, sources, logged } = setup();
     const ready = vi.fn();
     connection.on("serverReady", ready);
 
     connection.start();
-    expect(statuses).toEqual(["Ready"]);
+    expect(logged()).toEqual(["WebUI started."]);
     expect(sources).toHaveLength(1);
     expect(sources[0]!.url).toContain("clientId=client-1");
     await settle();
 
     // The presets wait for the check, since a server without a library can't give them.
     expect(requests.filter((request) => request !== "POST /api/logs/client")).toEqual(["GET /api/version", "GET /api/presets"]);
-    expect(statuses).toEqual(["Ready", "Server ready"]);
+    expect(logged()).toEqual(["WebUI started.", "Server ready."]);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(store.presetMenu.value.entries.map((entry) => entry.label)).toEqual(["Default", "Favorites"]);
   });
@@ -334,7 +332,7 @@ describe("createServerConnection", () => {
   });
 
   it("says the server can't be reached from a lost event stream until it opens again, or stops", async () => {
-    const { store, connection, sources, pageWindow, statuses, notified } = setup();
+    const { store, connection, sources, entries, pageWindow, notified } = setup();
     connection.start();
     await settle();
     expect(store.reconnecting.value).toBe(false);
@@ -353,15 +351,15 @@ describe("createServerConnection", () => {
     expect(store.reconnecting.value).toBe(true);
     connection.stop();
     expect(store.reconnecting.value).toBe(false);
-    // The player's indicator says so. Each stream open only relays, and Reconnected. pops up once, when Reconnecting…
+    // The player's indicator says so. Each stream open is only logged, and Reconnected. pops up once, when Reconnecting…
     // ended: not on the first open, nor on stop.
-    expect(statuses.filter((text) => text === "SSE connected")).toHaveLength(1);
+    expect(said(entries, "Event stream connected.")).toHaveLength(1);
     expect(notified).toEqual([{ kind: "connection", text: "Reconnected.", key: "connection" }]);
   });
 
   it("reopens an event stream with nothing on it for 45 seconds as on focus, staying open without Reconnecting…", async () => {
     vi.useFakeTimers();
-    const { store, connection, sources, statuses, notified } = setup();
+    const { store, connection, sources, entries, notified } = setup();
     connection.start();
     sources[0]!.onopen?.(new Event("open"));
     await vi.advanceTimersByTimeAsync(0);
@@ -378,7 +376,7 @@ describe("createServerConnection", () => {
     expect(new URL(sources[1]!.url).searchParams.get("lastEventId")).toBe("3");
     expect(connection.streamState.value).toBe("open");
     expect(store.reconnecting.value).toBe(false);
-    expect(statuses).toContain(`SSE quiet for ${SSE_QUIET_RECONNECT_MS / 1000} seconds; reconnecting`);
+    expect(said(entries, "Event stream went quiet, reopening.")).toEqual([{ quietMs: SSE_QUIET_RECONNECT_MS }]);
 
     sources[1]!.onopen?.(new Event("open"));
     await vi.advanceTimersByTimeAsync(0);
@@ -494,13 +492,13 @@ describe("createServerConnection", () => {
   });
 
   it("doesn't say the server can't be reached when the version check needs pairing", async () => {
-    const { store, connection, statuses } = setup({ "GET /api/version": () => json({}, 401) });
+    const { store, connection, logged } = setup({ "GET /api/version": () => json({}, 401) });
     connection.start();
     await settle();
 
     expect(store.pairingRequired.value).toBe(true);
     expect(store.reconnecting.value).toBe(false);
-    expect(statuses).toEqual(["Ready"]);
+    expect(logged()).not.toContain("Server ready.");
   });
 
   it("doesn't check the version when the event stream fails while the server asks for pairing", async () => {
@@ -675,7 +673,7 @@ describe("createServerConnection", () => {
 
   it("checks the version again when the event stream opens while a failed check left the server not ready", async () => {
     let versionFails = true;
-    const { connection, sources, statuses, count } = setup({
+    const { connection, sources, logged, count } = setup({
       "GET /api/version": () => {
         if (versionFails) {
           throw new TypeError("Failed to fetch");
@@ -687,7 +685,7 @@ describe("createServerConnection", () => {
     connection.on("serverReady", ready);
     connection.start();
     await settle();
-    expect(statuses).toEqual(["Ready"]);
+    expect(logged()).not.toContain("Server ready.");
     expect(ready).not.toHaveBeenCalled();
     expect(count("GET /api/presets")).toBe(0);
 
@@ -705,7 +703,7 @@ describe("createServerConnection", () => {
     expect(count("GET /api/version")).toBe(4);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
-    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(1);
+    expect(logged().filter((msg) => msg === "Server ready.")).toHaveLength(1);
   });
 
   it("loads presets when the version check passes on the event stream opening after it failed at start", async () => {
@@ -750,14 +748,14 @@ describe("createServerConnection", () => {
 
   it("holds back serverReady and the presets while the server has no library, and sends them once it has one", async () => {
     let version: object = { ...VERSION_ANSWER, libraryState: "unreadable", libraryMessage: NO_LIBRARY_MESSAGE };
-    const { store, connection, sources, statuses, count } = setup({ "GET /api/version": () => json(version) });
+    const { store, connection, sources, logged, count } = setup({ "GET /api/version": () => json(version) });
     const ready = vi.fn();
     connection.on("serverReady", ready);
     connection.start();
     await settle();
     expect(ready).not.toHaveBeenCalled();
     expect(store.presetMenu.value).toEqual({ entries: [{ label: "Running without a library", value: "" }], selectedValue: "", message: true });
-    expect(statuses).toEqual(["Ready"]);
+    expect(logged()).not.toContain("Server ready.");
 
     // Nothing asks the server for presets: not a load, nor a resync.
     await connection.loadPresets();
@@ -772,12 +770,12 @@ describe("createServerConnection", () => {
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
     expect(store.presetMenu.value.message).toBe(false);
-    expect(statuses).toContain("Server ready");
+    expect(logged()).toContain("Server ready.");
   });
 
   it("is not ready again after a check finds no library, until one finds the library ready", async () => {
     let version: object = VERSION_ANSWER;
-    const { store, connection, sources, statuses, count } = setup({ "GET /api/version": () => json(version) });
+    const { store, connection, sources, logged, count } = setup({ "GET /api/version": () => json(version) });
     const ready = vi.fn();
     connection.on("serverReady", ready);
     connection.start();
@@ -796,11 +794,11 @@ describe("createServerConnection", () => {
     await settle();
     expect(ready).toHaveBeenCalledTimes(2);
     expect(count("GET /api/presets")).toBe(2);
-    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(2);
+    expect(logged().filter((msg) => msg === "Server ready.")).toHaveLength(2);
   });
 
-  it("pairs with the config token on start, only relaying Paired., then checks the version and reconnects, without the server ready again", async () => {
-    const { store, connection, requests, sources, notified, statuses, count } = setup(
+  it("pairs with the config token on start, only logging it, then checks the version and reconnects, without the server ready again", async () => {
+    const { store, connection, requests, sources, notified, entries, count } = setup(
       { "POST /api/pair": () => json({ paired: true }) },
       "config-token"
     );
@@ -814,7 +812,7 @@ describe("createServerConnection", () => {
     expect(store.pairingRequired.value).toBe(false);
     // The server gives the config's token only to a device it already accepts, so the user did nothing to pair.
     expect(notified).toEqual([]);
-    expect(statuses).toContain("Paired.");
+    expect(said(entries, "Paired.")).toEqual([{ fromPrompt: false }]);
     expect(count("GET /api/version")).toBe(2);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
@@ -823,7 +821,7 @@ describe("createServerConnection", () => {
 
   it("sends serverReady and loads presets once when pairing makes the server ready, and not on pairing again, and Pair pops up Paired.", async () => {
     let paired = false;
-    const { connection, statuses, notified, count } = setup({
+    const { connection, logged, notified, count } = setup({
       "GET /api/version": () => (paired ? json(VERSION_ANSWER) : json({}, 401)),
       "POST /api/pair": () => {
         paired = true;
@@ -846,7 +844,7 @@ describe("createServerConnection", () => {
     await settle();
     expect(ready).toHaveBeenCalledTimes(1);
     expect(count("GET /api/presets")).toBe(1);
-    expect(statuses.filter((status) => status === "Server ready")).toHaveLength(1);
+    expect(logged().filter((msg) => msg === "Server ready.")).toHaveLength(1);
   });
 
   it("sends serverReady and loads presets again once when pairing follows a version check answered with 401", async () => {
@@ -877,9 +875,9 @@ describe("createServerConnection", () => {
     connection.stop();
   });
 
-  it("shows and relays no Reconnecting… when a device the server refuses for pairing pairs", async () => {
+  it("shows no Reconnecting… when a device the server refuses for pairing pairs", async () => {
     let paired = false;
-    const { store, connection, sources, relayed } = setup({
+    const { store, connection, sources } = setup({
       "GET /api/version": () => (paired ? json(VERSION_ANSWER) : json({}, 401)),
       "POST /api/pair": () => {
         paired = true;
@@ -902,22 +900,20 @@ describe("createServerConnection", () => {
     await settle();
     expect(indicator.value).toBeNull();
     expect(shown).not.toContain("reconnecting");
-    expect(relayed.filter((line) => line.includes("Reconnecting"))).toEqual([]);
     connection.stop();
   });
 
   it("sends nothing for an empty token, and reports a failed pairing in a notice without reconnecting", async () => {
-    const { connection, requests, sources, statuses, notified, notices } = setup({ "POST /api/pair": () => json({}, 403) });
+    const { connection, requests, sources, entries, notified, notices } = setup({ "POST /api/pair": () => json({}, 403) });
     connection.start();
     await settle();
-    const statusCount = statuses.length;
 
     await connection.pair("   ");
     expect(requests).not.toContain("POST /api/pair");
     expect(notices).toEqual([]);
     await connection.pair("wrong");
     expect(notices).toEqual(["Pairing failed."]);
-    expect(statuses).toHaveLength(statusCount);
+    expect(said(entries, "Paired.")).toEqual([]);
     expect(notified).toEqual([]);
     expect(requests.filter((request) => request === "POST /api/pair")).toHaveLength(1);
     expect(sources).toHaveLength(1);
@@ -973,27 +969,24 @@ describe("createServerConnection", () => {
     expect(sources).toHaveLength(5);
   });
 
-  it("shows only the pairing prompt when presets need pairing, and an error entry for any other failure, which only relays", async () => {
+  it("shows only the pairing prompt when presets need pairing, and an error entry for any other failure", async () => {
     let presetsStatus = 401;
-    const { store, connection, statuses, notified } = setup({ "GET /api/presets": () => json({}, presetsStatus) });
+    const { store, connection, notified } = setup({ "GET /api/presets": () => json({}, presetsStatus) });
     await connection.loadPresets();
     expect(store.pairingRequired.value).toBe(true);
     expect(store.presetMenu.value.entries).toEqual([{ label: "Loading…", value: "" }]);
-    expect(statuses).toEqual([]);
 
     presetsStatus = 500;
     await connection.loadPresets();
     expect(store.presetMenu.value.entries).toEqual([{ label: "Error loading presets", value: "" }]);
-    expect(statuses).toEqual(["Error loading presets: HTTP 500"]);
     expect(notified).toEqual([]);
   });
 
-  it("shows a running refresh's progress on the indicator, pops up its end or failure, and only relays idle", async () => {
-    const { store, connection, sources, statuses, notified } = setup();
+  it("shows a running refresh's progress on the indicator, and pops up its end or failure", async () => {
+    const { store, connection, sources, notified } = setup();
     connection.start();
     await settle();
     const stream = sources[0]!;
-    statuses.length = 0;
 
     const running = refreshStatus({
       isRunning: true,
@@ -1003,7 +996,6 @@ describe("createServerConnection", () => {
     });
     stream.emit("refreshStatusChanged", 1, { snapshot: running });
     expect(store.refreshProgress.value).toEqual({ stage: "Refreshing sources", percent: 40, line: null });
-    expect(statuses).toEqual([]);
     expect(notified).toEqual([]);
 
     const finished = { ...running, isRunning: false, currentStage: null, completedUtc: "2026-10-07T00:00:00Z" };
@@ -1020,14 +1012,11 @@ describe("createServerConnection", () => {
         text: "Library refresh finished",
         detail: summary,
         key: "refresh",
-        logText: `Library refresh finished: ${summary}`,
         quiet: false
       },
       // A failed run names the stage it stopped in, which the server keeps as its current stage.
       { kind: "refresh", text: "Library refresh failed", detail: "Refreshing sources failed.", key: "refresh", warning: true }
     ]);
-    // A cancelled run shows nothing.
-    expect(statuses).toEqual(["Core refresh idle."]);
 
     // A run that ended while events were missed doesn't stay showing.
     stream.emit("refreshStatusChanged", 5, { snapshot: { ...running, runId: "run-3" } });
@@ -1103,16 +1092,17 @@ describe("build check", () => {
   const PAGE_BUILD = webUiBuildOfHtml(indexHtml("index-A1.js", "index-A1.css"))!;
   const SAME_BUILD = indexHtml("index-A1.js", "index-A1.css");
   const OTHER_BUILD = indexHtml("index-B2.js", "index-B2.css");
-  const OTHER_BUILD_LINE = "Server has a different WebUI build: index-B2.js, this page index-A1.js";
+  const OTHER_BUILD_ENTRY = "The server has a different WebUI build than this page.";
 
-  it("finds a different build after the check on start, with one log line naming both script files, and fetches no more", async () => {
-    const { store, connection, sources, statuses, notified, count } = setup({ "GET /index.html": () => html(OTHER_BUILD) }, undefined, PAGE_BUILD);
+  it("finds a different build after the check on start, with one log entry naming the page's build, and fetches no more", async () => {
+    const { store, connection, sources, logged, entries, notified, count } = setup({ "GET /index.html": () => html(OTHER_BUILD) }, undefined, PAGE_BUILD);
     connection.start();
     expect(store.differentBuild.value).toBe(false);
     await settle();
 
     expect(store.differentBuild.value).toBe(true);
-    expect(statuses).toEqual(["Ready", "Server ready", OTHER_BUILD_LINE]);
+    expect(logged()).toEqual(["WebUI started.", "Server ready.", OTHER_BUILD_ENTRY]);
+    expect(entries.filter(({ msg }) => msg === OTHER_BUILD_ENTRY).map(({ build }) => build)).toEqual(["index-A1.js"]);
     expect(count("GET /index.html")).toBe(1);
     expect(notified).toEqual([]);
 
@@ -1121,7 +1111,7 @@ describe("build check", () => {
     await settle();
     expect(count("GET /api/version")).toBe(2);
     expect(count("GET /index.html")).toBe(1);
-    expect(statuses.filter((status) => status === OTHER_BUILD_LINE)).toHaveLength(1);
+    expect(logged().filter((msg) => msg === OTHER_BUILD_ENTRY)).toHaveLength(1);
   });
 
   it("finds a different build when only the stylesheet's name differs", async () => {
@@ -1199,13 +1189,13 @@ describe("build check", () => {
     ["an answer other than 200", () => html(OTHER_BUILD, 404)],
     ["an index.html that loads no module script from /assets/", () => html('<script type="module" src="/src/main.ts"></script>')]
   ])("leaves the build as it was for %s", async (_name, reply) => {
-    const { store, connection, statuses, count } = setup({ "GET /index.html": reply }, undefined, PAGE_BUILD);
+    const { store, connection, logged, count } = setup({ "GET /index.html": reply }, undefined, PAGE_BUILD);
     connection.start();
     await settle();
 
     expect(count("GET /index.html")).toBe(1);
     expect(store.differentBuild.value).toBe(false);
-    expect(statuses).toEqual(["Ready", "Server ready"]);
+    expect(logged()).toEqual(["WebUI started.", "Server ready."]);
   });
 
   it("fetches nothing for a page without a build of its own, or after a check that doesn't reach the server", async () => {
@@ -1284,7 +1274,7 @@ describe("preset events", () => {
     expect(t.count("GET /api/presets")).toBe(2);
     expect(t.store.presetMenu.peek().entries.map((entry) => entry.label)).toEqual(["Default", "Cats", "Dogs", "Birds"]);
     expect(t.devicePopups()).toEqual([
-      { kind: "devices", text: 'Preset "Birds" added on another device', key: "presets", logText: "Preset added on another device" }
+      { kind: "devices", text: 'Preset "Birds" added on another device', key: "presets" }
     ]);
     expect(t.steps).toEqual(["presetsReloaded"]);
   });
@@ -1358,7 +1348,7 @@ describe("preset events", () => {
     t.changed(BIRDS.id);
     await t.gather();
     expect(t.devicePopups()).toEqual([
-      { kind: "devices", text: "3 presets changed on another device", key: "presets", logText: "3 presets changed on another device" }
+      { kind: "devices", text: "3 presets changed on another device", key: "presets" }
     ]);
   });
 
@@ -1390,8 +1380,7 @@ describe("preset events", () => {
       {
         kind: "devices",
         text: 'Your preset "Cats" was updated on another device. The library has been updated.',
-        key: "your-preset",
-        logText: "Your preset was updated on another device. The library has been updated."
+        key: "your-preset"
       }
     ]);
 
@@ -1407,8 +1396,7 @@ describe("preset events", () => {
     expect(t.devicePopups().at(-1)).toEqual({
       kind: "devices",
       text: 'Preset "Cats" updated on another device',
-      key: "presets",
-      logText: "Preset updated on another device"
+      key: "presets"
     });
   });
 
@@ -1438,8 +1426,7 @@ describe("preset events", () => {
       {
         kind: "devices",
         text: 'Your preset "Cats" was deleted on another device. Its filter is still applied.',
-        key: "your-preset",
-        logText: "Your preset was deleted on another device. Its filter is still applied."
+        key: "your-preset"
       }
     ]);
   });

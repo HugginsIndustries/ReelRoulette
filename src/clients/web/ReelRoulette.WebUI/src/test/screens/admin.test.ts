@@ -1258,9 +1258,10 @@ describe("admin Library transfer", () => {
 
     await click(byId("admin-export"));
 
-    const expected = requestFailure("Exporting the library failed", new ServerUnreachableError()).text;
+    const expected = requestFailure("Exporting the library failed", new ServerUnreachableError());
     await waitFor(() => expect(openNotices()).toEqual([expected]));
     expect(saved).toEqual([]);
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-catalog-checkpoint", ex: { type: "ServerUnreachableError" } }]);
   });
 
   it("says the server runs without a library on Export Library, and leaves Import Library… enabled, since an import brings one back", async () => {

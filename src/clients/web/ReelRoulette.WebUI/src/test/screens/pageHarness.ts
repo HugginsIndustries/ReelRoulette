@@ -5,8 +5,6 @@ import { fireEvent, waitFor } from "@testing-library/preact";
 import type { Window as HappyDomWindow } from "happy-dom";
 import { h, render } from "preact";
 import { vi, type Mock } from "vitest";
-import { unauthorizedLogText } from "../../api/serverRequest";
-import { statusLogLine, type RelayLogCurrentItem } from "../../logging/relayLogLines";
 import type { PanelLayout, PanelTab } from "../../panel/panelLayout";
 import { renderApp } from "../../shell";
 import type { ProfileState } from "../../profiles/profileModel";
@@ -24,6 +22,7 @@ import { stubMatchingMediaQuery, stubProperty, stubResizeObserver, type FakeResi
 import { testItemResponse } from "../contractFixtures";
 import { sessionAnswer } from "../sessionAnswer";
 import { VERSION_ANSWER } from "../versionAnswer";
+import { said, type LoggedEntry } from "../capturedLog";
 export { KIDS_PROFILE, MAIN_PROFILE, profileList, TRAVEL_PROFILE } from "../profileFixtures";
 export { picksAheadAnswer, randomAnswer } from "../randomAnswer";
 export { sessionAnswer } from "../sessionAnswer";
@@ -56,14 +55,6 @@ export { json, refused };
 
 export function status(code: number): Response {
   return new Response(code === 204 ? null : "{}", { status: code });
-}
-
-/**
- * The one `last.log` line the page relays for a 401, naming the request's route, such as "POST /api/favorite", while
- * `current` is the item of play attempt `attemptId`.
- */
-export function unauthorizedLogLine(route: string, current: RelayLogCurrentItem | null = null, attemptId = 0): string {
-  return statusLogLine(unauthorizedLogText(route), current, attemptId);
 }
 
 /** The library stats the fake server answers with until a test sets its own: an empty library at the server's baseline. */
@@ -376,9 +367,19 @@ export class FakeServer {
     return this.calls.filter((call) => call.method === method && call.path === path);
   }
 
-  /** Lines the page relayed to the server log. */
+  /** The entries the page sent to `last.log`. */
+  logged(): LoggedEntry[] {
+    return this.requests("POST", "/api/logs/client").map((call) => call.body as LoggedEntry);
+  }
+
+  /** Each entry the page sent, as its line of JSON. */
   logLines(): string[] {
-    return this.requests("POST", "/api/logs/client").map((call) => String(call.body?.msg ?? ""));
+    return this.logged().map((entry) => JSON.stringify(entry));
+  }
+
+  /** What each entry whose message is `msg` says, with its error, if it has one, as `ex`. */
+  said(msg: string): Array<Record<string, unknown>> {
+    return said(this.logged(), msg);
   }
 }
 
@@ -1641,12 +1642,12 @@ export function holdReload(services: Pick<AppServices, "api">, server: FakeServe
 }
 
 /**
- * Waits until the page has found the server ready, which its relayed "Server ready" line shows, since nothing on the
+ * Waits until the page has found the server ready, which its "Server ready." entry shows, since nothing on the
  * page says so. The "Ready" line comes earlier, as the page starts connecting.
  */
 export async function pageReady(server: FakeServer): Promise<void> {
   await waitFor(() => {
-    if (!server.logLines().some((line) => line.startsWith("status=Server ready"))) {
+    if (server.said("Server ready.").length === 0) {
       throw new Error("The page hasn't found the server ready.");
     }
   });
@@ -1783,4 +1784,9 @@ export async function pickPreset(value: string): Promise<void> {
     fireEvent.click(previous);
   }
   await settle();
+}
+
+/** The first line of each popup showing, leaving out any that are fading out. */
+export function popupTexts(): string[] {
+  return [...document.querySelectorAll("#toasts .toast:not(.is-leaving)")].map((popup) => popup.querySelector(".toast-text > div")?.textContent ?? "");
 }

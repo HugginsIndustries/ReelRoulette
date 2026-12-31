@@ -89,3 +89,42 @@ export function readPlaybackHints(canPlayType: CanPlayType, userAgent: string): 
     playsLacedAudio: !LACED_AUDIO_CHOPPED.test(userAgent)
   };
 }
+
+/** The hints as a log entry's data: whether the browser says it plays each container and codec, and laced sound. */
+export function hintFlags({ containers, videoCodecs, audioCodecs, playsLacedAudio }: PlaybackHints) {
+  const container = (key: ContainerKey): boolean => containers.includes(key);
+  const video = (key: VideoCodecKey): boolean => videoCodecs.includes(key);
+  const audio = (key: AudioCodecKey): boolean => audioCodecs.includes(key);
+  return {
+    containers: {
+      mp4: container("mp4"),
+      mov: container("mov"),
+      webm: container("webm"),
+      matroska: container("matroska"),
+      avi: container("avi"),
+      asf: container("asf"),
+      mpeg: container("mpeg")
+    } satisfies Record<ContainerKey, boolean>,
+    videoCodecs: {
+      h264: video("h264"),
+      h264In10bit: video("h264-10bit"),
+      hevc: video("hevc"),
+      hevcIn10bit: video("hevc-10bit"),
+      vp8: video("vp8"),
+      vp9: video("vp9"),
+      vp9In10bit: video("vp9-10bit"),
+      av1: video("av1"),
+      av1In10bit: video("av1-10bit")
+    },
+    audioCodecs: {
+      aac: audio("aac"),
+      mp3: audio("mp3"),
+      opus: audio("opus"),
+      vorbis: audio("vorbis"),
+      flac: audio("flac"),
+      ac3: audio("ac3"),
+      eac3: audio("eac3")
+    } satisfies Record<AudioCodecKey, boolean>,
+    playsLacedAudio
+  };
+}

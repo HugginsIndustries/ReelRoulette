@@ -1,5 +1,6 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import {
+  endpointName,
   jsonPost,
   requestInitOf,
   routePath,
@@ -9,29 +10,56 @@ import {
   type RouteFill,
   type RouteResponse
 } from "../api/routes";
-import { createServerRequester, readJson, refusalError, sendRequest } from "../api/serverRequest";
-import { createLog, type Log } from "../logging/log";
+import { CONTROL_TOKEN_REQUIRED } from "../api/controlRequest";
+import { createServerRequester, gaveUp, HttpStatusError, readJson, refusalError, sendRequest } from "../api/serverRequest";
+import { sendUpload } from "../api/upload";
+import { createLog, errorData, type Log } from "../logging/log";
+import { newTrace, traceparent } from "../logging/trace";
+
+/** A request that fails the same way again within this time adds no entry of its own to `last.log`. */
+const FAILURE_REPEAT_MS = 60_000;
 
 /**
  * Server requests the screens share, against the runtime config's API base URL. A request that couldn't reach the
- * server throws a `ServerUnreachableError`, whatever the browser calls it, and every 401 shows the pairing prompt,
- * sends one `last.log` line naming its route, which the server refuses from a device that isn't paired, and throws an
- * `UnauthorizedError`, for which no screen shows or logs a failure of its own.
+ * server throws a `ServerUnreachableError`, whatever the browser calls it, and every 401 shows the pairing prompt and
+ * throws an `UnauthorizedError`, for which no screen shows a failure of its own.
+ *
+ * Every request to a route carries a trace, its step's or its own, and one that fails logs one `ApiRequest` entry with
+ * it, whether the request failed or its answer couldn't be read. A repeat of the same failure within a minute logs
+ * nothing, and neither does what isn't a failure: a 401, or an admin route's `control_token_required`, whose prompt asks
+ * for what's missing, and a request the page gave up on itself. A caller logs a failed request only as the outcome of a
+ * named flow, such as a play or a change to items, under the same trace. `request` alone sends no trace and logs nothing.
  */
 export interface AppApi {
   url(path: string): string;
-  /** Sends a request to the server, as `fetch` does, with the failures above. */
+  /** Sends a request to an address that isn't a route of the contract's JSON API, as `fetch` does, with the failures above. */
   request: typeof fetch;
   /**
    * Sends a request to `route`, its path filled as for `post`, whose 401 doesn't mean this device needs pairing:
    * pairing's own, whose 401 is a wrong token, and the `/control` routes', whose 401 means the control token is needed.
    * It goes around the pairing prompt, so only a request that couldn't reach the server throws, as a
-   * `ServerUnreachableError`.
+   * `ServerUnreachableError`, or `read`, which reads what the caller needs of any answer, so a success whose body fails
+   * partway is logged as a failed request.
    */
-  requestAroundPairing<R extends ApiRoute<"get" | "post">>(route: R, ...options: RouteOptionsArg<R, "get" | "post">): Promise<Response>;
+  requestAroundPairing<R extends ApiRoute<"get" | "post">, T>(
+    route: R,
+    read: ResponseRead<T>,
+    ...options: RouteOptionsArg<R, "get" | "post">
+  ): Promise<T>;
+  /**
+   * Posts a file to `route` with `sendUpload`, around the pairing prompt and read with `read` as `requestAroundPairing`
+   * goes. It isn't one of the `postsInFlight`.
+   */
+  uploadAroundPairing<R extends ApiRoute<"post">, T>(
+    route: R,
+    read: ResponseRead<T>,
+    body: Blob,
+    onProgress: (fraction: number) => void,
+    signal?: AbortSignal
+  ): Promise<T>;
   /**
    * Posts a JSON body, or none without a payload, to `route`, its path filled from the options' `params` and `query`, as
-   * `routePath` fills it. The caller checks the response.
+   * `routePath` fills it. The caller checks the response, reading only a refusal's body: `postJson` reads a success's.
    */
   post<R extends ApiRoute<"post">>(route: R, payload?: unknown, ...options: RouteOptionsArg<R, "post">): Promise<Response>;
   /**
@@ -49,23 +77,18 @@ export interface AppApi {
   /** Logs a structured entry to the server's `last.log`, as `logging/log.ts` describes. Best effort: a failure is ignored. */
   log: Log;
   /**
-   * Sends one text line to the server's `last.log`, with `comp` `legacy` and `op` `unmigrated` and without `log`'s
-   * checks. Temporary, until every line moves to `log`. Best effort: a failure is ignored.
-   */
-  relayLog(level: string, message: string): Promise<void>;
-  /**
    * The POSTs sent through these requests and not yet answered, which a reload would cut off: every write is one, and so
-   * are reads that send a body, such as the library's query. The `last.log` lines aren't counted.
+   * are reads that send a body, such as the library's query. The `last.log` entries aren't counted.
    */
   readonly postsInFlight: ReadonlySignal<number>;
 }
 
+/** Reads an answer, whatever its status. */
+export type ResponseRead<T> = (response: Response) => T | Promise<T>;
+
 export interface AppApiOptions {
-  /**
-   * Called when the server answers 401, so the page can ask for pairing and send its `last.log` line, with the
-   * request's route without ids, such as "POST /api/show-in-file-manager/{itemId}".
-   */
-  onUnauthorized: (route: string) => void;
+  /** Called when the server answers 401, so the page can ask for pairing. */
+  onUnauthorized: () => void;
   /** Defaults to the global `fetch`, looked up on each request. */
   fetch?: typeof fetch;
 }
@@ -96,12 +119,78 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     return new URL(normalized, `${base}/`).toString();
   }
 
-  /** Posts to the route's path, as `AppApi.post` describes. */
-  function postRoute(route: string, payload: unknown, options: RouteFill & RequestInit = {}): Promise<Response> {
-    return request(url(routePath(route, options)), { ...jsonPost(payload), ...requestInitOf(options) });
-  }
+  const log = createLog((entry) => send(url("/api/logs/client"), jsonPost(entry)));
 
-  const { log, relay } = createLog((entry) => send(url("/api/logs/client"), jsonPost(entry)));
+  /** When each failure was last logged, by what repeats: its endpoint, method, and error. */
+  const failuresLoggedAt = new Map<string, number>();
+
+  /**
+   * Sends a request to `route` with `sendWith`, under its step's trace or a new one, and answers what `read` makes of
+   * its response, having logged a failure of either.
+   */
+  async function sendToRoute<T>(
+    method: "GET" | "POST",
+    route: string,
+    options: RouteFill & RequestInit,
+    sendWith: (input: string, init: RequestInit) => Promise<Response>,
+    read: ResponseRead<T>
+  ): Promise<T> {
+    const trace = options.trace ?? newTrace();
+    const startedAt = performance.now();
+
+    function logFailure(failure: unknown): void {
+      const { signal } = options;
+      if (gaveUp(signal)) {
+        return;
+      }
+      const ex = signal?.aborted ? signal.reason : failure;
+      const endpoint = endpointName(route as ApiRoute<"get" | "post">);
+      const { type, code } = errorData(ex);
+      const key = [method, endpoint, type, code].join(" ");
+      const now = performance.now();
+      const loggedAt = failuresLoggedAt.get(key);
+      if (loggedAt !== undefined && now - loggedAt < FAILURE_REPEAT_MS) {
+        return;
+      }
+      failuresLoggedAt.set(key, now);
+      void log.warn({
+        comp: "web.api",
+        op: "ApiRequest",
+        // A 403 is a permission's outcome.
+        cat: code === "403" ? "access" : "general",
+        msg: "API request failed.",
+        data: { endpoint, method, durationMs: Math.round(now - startedAt) },
+        ex,
+        context: { ...trace }
+      });
+    }
+
+    let response: Response;
+    try {
+      const headers = { ...(options.headers as Record<string, string> | undefined), traceparent: traceparent(trace) };
+      response = await sendWith(url(routePath(route, options)), { ...requestInitOf(options), headers });
+    } catch (error) {
+      // A 401 has asked for pairing.
+      if (!(error instanceof HttpStatusError)) {
+        logFailure(error);
+      }
+      throw error;
+    }
+    if (!response.ok) {
+      if (response.status === 403) {
+        void refusalError(response.clone()).then((refusal) => refusal.code !== CONTROL_TOKEN_REQUIRED && logFailure(refusal));
+      } else if (response.status !== 401) {
+        logFailure(new HttpStatusError(response.status));
+      }
+      return read(response);
+    }
+    try {
+      return await read(response);
+    } catch (error) {
+      logFailure(error);
+      throw error;
+    }
+  }
 
   /** A success's JSON, or the refusal `getJson` describes. */
   async function readSuccess(response: Response): Promise<unknown> {
@@ -111,19 +200,23 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     return readJson(response);
   }
 
+  const asAnswered = (response: Response): Response => response;
+  const sendAround = (input: string, init: RequestInit): Promise<Response> => sendRequest(sendCounted, input, init);
+
   return {
     url,
     request,
     // The contract's types check each caller's route, values, and read; here every route is a string.
-    requestAroundPairing: ((route: string, options?: RouteFill & RequestInit) =>
-      sendRequest(sendCounted, url(routePath(route, options)), requestInitOf(options))) as AppApi["requestAroundPairing"],
-    post: postRoute as AppApi["post"],
-    getJson: (async (route: string, options?: RouteFill & RequestInit) =>
-      readSuccess(await request(url(routePath(route, options)), requestInitOf(options)))) as AppApi["getJson"],
-    postJson: (async (route: string, payload: unknown, options?: RouteFill & RequestInit) =>
-      readSuccess(await postRoute(route, payload, options))) as AppApi["postJson"],
+    requestAroundPairing: ((route: string, read: ResponseRead<unknown>, options: RouteFill & RequestInit = {}) =>
+      sendToRoute(options.method === "POST" ? "POST" : "GET", route, options, sendAround, read)) as AppApi["requestAroundPairing"],
+    uploadAroundPairing: (route, read, body, onProgress, signal) =>
+      sendToRoute("POST", route, { signal }, (input, { headers }) => sendUpload(input, body, onProgress, signal, headers as Record<string, string>), read),
+    post: ((route: string, payload?: unknown, options: RouteFill & RequestInit = {}) =>
+      sendToRoute("POST", route, { ...jsonPost(payload), ...options }, request, asAnswered)) as AppApi["post"],
+    getJson: ((route: string, options: RouteFill & RequestInit = {}) => sendToRoute("GET", route, options, request, readSuccess)) as AppApi["getJson"],
+    postJson: ((route: string, payload?: unknown, options: RouteFill & RequestInit = {}) =>
+      sendToRoute("POST", route, { ...jsonPost(payload), ...options }, request, readSuccess)) as AppApi["postJson"],
     log,
-    relayLog: relay,
     postsInFlight
   };
 }

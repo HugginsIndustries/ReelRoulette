@@ -2,7 +2,6 @@ import { signal, type ReadonlySignal } from "@preact/signals";
 import { ADMIN_PAGES, type Admin, type AdminPage } from "../admin/admin";
 import { readLibraryItems } from "../library/libraryItemRead";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
-import { failureLine } from "../logging/relayLogLines";
 import type { Player, PlayingPlace } from "../playback/player";
 import type { AppApi } from "./appApi";
 import type { AppStore } from "./appStore";
@@ -108,7 +107,7 @@ export interface ReloadPlace {
 export interface ReloadPlaceOptions {
   player: Pick<Player, "place" | "reopen" | "settlePlace">;
   store: Pick<AppStore, "queue" | "queueIndex" | "queuePicks" | "restoreQueue" | "loadedPlaylistId">;
-  api: Pick<AppApi, "postJson" | "relayLog">;
+  api: Pick<AppApi, "postJson">;
   /** Auto-Pause wants playback paused now, which a reopened item Auto-Pause held waits for. */
   autoPauseWants: () => boolean;
   admin: Pick<Admin, "open" | "page" | "show" | "showPage">;
@@ -197,14 +196,13 @@ export function createReloadPlace(options: ReloadPlaceOptions): ReloadPlace {
 
   /**
    * Restores the kept queue while it is still empty and nothing plays, so a play the user started meanwhile stands. A
-   * read that fails restores nothing and writes a `last.log` line.
+   * read that fails restores nothing.
    */
   async function restore(kept: KeptQueue): Promise<void> {
     let items: LibraryProjectionItem[];
     try {
       items = await readLibraryItems(api, kept.itemIds);
-    } catch (error) {
-      void api.relayLog("warn", failureLine("queue=restore-failed", error));
+    } catch {
       return;
     }
     const restored = restoredQueue(kept, items);

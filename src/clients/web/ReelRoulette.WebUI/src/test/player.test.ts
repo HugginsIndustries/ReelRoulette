@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, requestFailure, unauthorizedLogText, type RequestFailure } from "../api/serverRequest";
+import { HttpStatusError, PLAYBACK_REQUEST_TIMEOUT_MS, requestFailure } from "../api/serverRequest";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createAudioStage, type AudioStage } from "../playback/audioStage";
 import { COMPRESSION_PRESETS } from "../playback/compression";
@@ -305,7 +306,6 @@ function setup(
     }
     return json({});
   }) as typeof fetch;
-  const relayed: string[] = [];
   // Photos show for 15 seconds, the time these tests' photo timers assume.
   const { values, kept: keptValues } = profileValues({ "playback.advanceAfter": 15, ...settings });
   const kept = new Map(Object.entries(options.saved ?? {}));
@@ -314,16 +314,9 @@ function setup(
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device,
     values,
-    relay: (_level, message) => relayed.push(message)
+    log: capturedLog().log
   });
   enterProfile(store, [MAIN_PROFILE], MAIN_PROFILE, profileState(keptValues));
-  /** The texts relayed without a message, such as "Playing". */
-  const statuses: string[] = [];
-  const relayStatus = store.relayStatus;
-  store.relayStatus = (logText) => {
-    statuses.push(logText);
-    relayStatus(logText);
-  };
   /** The one-off messages, which pop up and which the list keeps. */
   const notified: NotifyRequest[] = [];
   const notifications = {
@@ -331,32 +324,24 @@ function setup(
       notified.push(request);
     }
   };
-  // As the page does: a 401 on any request shows the pairing prompt and relays one line naming its route.
+  // As the page does: a 401 on any request shows the pairing prompt.
   const api = createAppApi("http://server", {
-    onUnauthorized: (route) => {
+    onUnauthorized: () => {
       store.pairingRequired.value = true;
-      store.relayStatus(unauthorizedLogText(route));
     },
     fetch: fetchImpl
   });
-  const realRelay = api.relayLog;
-  api.relayLog = async (level, message) => {
-    relayed.push(message);
-    await realRelay(level, message);
-  };
   const listeners: Partial<Record<keyof ServerConnectionEvents, Array<(payload: any) => void>>> = {};
   const connection = {
     on(event: keyof ServerConnectionEvents, listener: (payload: any) => void) {
       (listeners[event] ??= []).push(listener);
     }
   } as unknown as ServerConnection;
+  const logged = () => requests.filter((request) => request.path === "/api/logs/client").map((request) => request.body as LoggedEntry);
   const notices: string[] = [];
-  /** The line each notice sent to the log, its message unless it named one of its own, as the in-app dialog does. */
-  const noticeLogs: string[] = [];
   const dialogs = {
-    notice(message: string, logText = message) {
+    notice(message: string) {
       notices.push(message);
-      noticeLogs.push(logText);
       return Promise.resolve();
     }
   };
@@ -365,7 +350,7 @@ function setup(
     device,
     values,
     dialogs: { noticeWithAction: () => Promise.resolve(false) },
-    relay: () => {},
+    log: capturedLog().log,
     renewVideo: () => player.renewVideo(),
     normalizationGainDb: signal(0),
     compressor: signal({ on: false, values: COMPRESSION_PRESETS.medium }),
@@ -381,7 +366,7 @@ function setup(
     connection,
     profileLoader: options.profileLoader ?? LOADED_PROFILE,
     dialogs,
-    queueFull: createQueueFull({ store, relay: () => {} }),
+    queueFull: createQueueFull({ store, log: capturedLog().log }),
     notifications,
     ratings,
     playingDetails,
@@ -409,9 +394,10 @@ function setup(
     kept,
     frames,
     notices,
-    noticeLogs,
-    relayed,
-    statuses,
+    /** The entries the page sent to `last.log`. */
+    logged,
+    /** The data of each entry it sent whose message is `msg`. */
+    said: (msg: string) => said(logged(), msg),
     notified,
     replies,
     sessions,
@@ -485,8 +471,8 @@ describe("createPlayer", () => {
         { itemId: "item-video", clientId: "client-1", sessionId: "session-1" }
       ])
     );
-    expect(page.relayed).toContain("playback=start attempt=1 hasCurrent=true mediaType=video");
-    expect(page.relayed).toContain("playback=play-counted attempt=1 hasCurrent=true mediaType=video");
+    expect(page.said("Starting an item.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video" });
+    expect(page.said("Counted a play.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video" });
   });
 
   it("shows a photo, keeps Mute as it was, and ignores the video's events until a video plays again", async () => {
@@ -505,30 +491,29 @@ describe("createPlayer", () => {
     page.player.videoFailed();
     page.player.videoMetadataLoaded();
     page.player.videoEnded();
-    expect(page.statuses).toEqual([]);
+    expect(page.said("Playing.")).toEqual([]);
     expect(seekSlider.max).toBe("100");
 
     page.player.photoFailed();
     await vi.waitFor(() => expect(page.notices).toEqual(["Photo file not found."]));
-    expect(page.statuses).toEqual([]);
-    // Playing is the normal state, which shows nothing and only relays.
+    expect(page.said("Playing.")).toEqual([]);
+    // Playing is the normal state, which shows nothing and is only logged.
     page.player.photoLoaded();
-    expect(page.statuses).toEqual(["Playing"]);
+    expect(page.said("Playing.")).toEqual([{ attempt: 2, hasCurrent: true, mediaType: "photo" }]);
     expect(page.notified).toEqual([]);
   });
 
-  it("only traces events from an attempt once another item is playing", () => {
+  it("only logs events from an attempt once another item is playing", () => {
     const page = setup();
     page.play(VIDEO);
     page.store.playItem({ ...SECOND_VIDEO }, "end");
 
     page.player.videoPlaying();
-    expect(page.statuses).toEqual([]);
-    expect(page.relayed).toContain("playback=video-onplaying-stale attempt=1 hasCurrent=true expectedPlayAttemptId=1");
+    expect(page.said("Playing.")).toEqual([]);
+    expect(page.said("Dropped what came after another play took over.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "videoPlaying" });
   });
 
-  // A video without the browser's reason, as the screen tests' element gives none, logs the line alone.
-  it("logs the browser's reason a video failed", () => {
+  it("logs the browser's code for a video that failed, but not its message, with the server's answer", async () => {
     const page = setup();
     answerProbe(page, VIDEO, () => media(206));
     page.play(VIDEO);
@@ -536,9 +521,11 @@ describe("createPlayer", () => {
     page.elements.video.error = { code: 4, message: "MEDIA_ERR_SRC_NOT_SUPPORTED: Unsupported init segment" };
     page.player.videoFailed();
 
-    expect(page.relayed.filter((line) => line.startsWith("playback=video-onerror "))).toEqual([
-      "playback=video-onerror attempt=1 hasCurrent=true mediaErrorCode=4 mediaErrorMessage=MEDIA_ERR_SRC_NOT_SUPPORTED: Unsupported init segment"
-    ]);
+    await vi.waitFor(() =>
+      expect(page.said("Media failed to play.")).toEqual([
+        { attempt: 1, hasCurrent: true, mediaType: "video", cause: "element", answer: "format", statusCode: 206, ex: { type: "Object", code: "4" } }
+      ])
+    );
   });
 
   it("logs the video's loading events with its place, ready state, and what's buffered there, but not a stale attempt's", () => {
@@ -555,10 +542,11 @@ describe("createPlayer", () => {
     page.store.playItem({ ...SECOND_VIDEO }, "end");
     page.player.videoLoadingEvent({ type: "stalled" });
 
-    expect(page.relayed.filter((line) => /^playback=video-on(seek|wait|stall|canplay)/.test(line))).toEqual([
-      "playback=video-onseeking attempt=1 hasCurrent=true position=12.00 readyState=1 buffered=0.00-10.00,14.00-20.00",
-      "playback=video-onseeked attempt=1 hasCurrent=true position=12.00 readyState=1 buffered=0.00-10.00,14.00-20.00",
-      "playback=video-onwaiting attempt=1 hasCurrent=true position=12.00 readyState=1 buffered=0.00-10.00,14.00-20.00"
+    const at = { attempt: 1, hasCurrent: true, position: 12, readyState: 1, bufferedBefore: { start: 0, end: 10 }, bufferedAfter: { start: 14, end: 20 } };
+    expect(page.said("Video loading event.")).toEqual([
+      { ...at, event: "seeking" },
+      { ...at, event: "seeked" },
+      { ...at, event: "waiting" }
     ]);
   });
 
@@ -588,7 +576,6 @@ describe("createPlayer", () => {
       includePhotos: true
     });
     expect(page.notices).toEqual(["No eligible media for current filters."]);
-    expect(page.statuses).toEqual([]);
     expect(page.notified).toEqual([]);
     expect(page.store.current.value).toBeNull();
   });
@@ -629,7 +616,6 @@ describe("createPlayer", () => {
       await page.player.pickRandom();
       expect(page.notices.at(-1)).toBe(notice);
     }
-    expect(page.statuses).toEqual([]);
     expect(page.notified).toEqual([]);
     expect(page.store.current.value).toBeNull();
   });
@@ -643,21 +629,18 @@ describe("createPlayer", () => {
       });
       await page.player.pickRandom();
       expect(page.notices).toEqual(["Random selection failed: Couldn't reach the server."]);
-      expect(page.statuses).toEqual([]);
       expect(page.notified).toEqual([]);
     }
   );
 
-  it("shows only the pairing prompt for a pick the server answers with 401, and still relays its line", async () => {
+  it("shows only the pairing prompt for a pick the server answers with 401, and logs nothing", async () => {
     const page = setup();
     page.replies.set("/api/random", () => json({}, 401));
     await page.player.pickRandom();
     expect(page.store.pairingRequired.value).toBe(true);
     expect(page.notices).toEqual([]);
     expect(page.notified).toEqual([]);
-    expect(page.relayed.filter((relayed) => relayed.includes("Unauthorized"))).toEqual([
-      "status=Unauthorized. Pair first. (POST /api/random) hasCurrent=false attempt=0"
-    ]);
+    expect(page.logged()).toEqual([]);
   });
 
   it("shows a pick the server doesn't answer in time in the notice", async () => {
@@ -670,10 +653,8 @@ describe("createPlayer", () => {
     await vi.advanceTimersByTimeAsync(9_500);
     await pick;
     expect(page.notices).toEqual(["Random selection failed: The server didn't answer in time."]);
-    expect(page.noticeLogs).toEqual(["Random selection failed: no answer within 10000 ms."]);
-    expect(page.relayed).toContain("playback=random-pick-timeout attempt=0 hasCurrent=false timeoutMs=10000");
+    expect(page.said("The random pick wasn't answered in time.")).toContainEqual({ attempt: 0, hasCurrent: false, timeoutMs: 10_000 });
     expect(page.store.loading.shown.value).toBe(false);
-    expect(page.statuses).toEqual([]);
     expect(page.notified).toEqual([]);
   });
 
@@ -694,7 +675,7 @@ describe("createPlayer", () => {
     expect(page.store.current.value?.itemId).toBe("item-video");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-video", "item-other"]);
     expect(page.elements.photo.src).toBe("");
-    expect(page.relayed).toContain("playback=random-pick-stale attempt=3 hasCurrent=true");
+    expect(page.said("Dropped the random pick, since the user started another play.")).toContainEqual({ attempt: 3, hasCurrent: true });
     page.player.videoPlaying();
     await vi.advanceTimersByTimeAsync(500);
     expect(page.store.loading.shown.value).toBe(false);
@@ -718,7 +699,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-photo");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(playing ? ["item-video", "item-photo"] : ["item-photo"]);
-    expect(page.relayed.some((line) => line.startsWith("playback=random-pick-stale"))).toBe(false);
+    expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
   it("plays a pick once it answers, though Random was pressed again while it waited", async () => {
@@ -732,7 +713,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-photo");
     expect(page.requests("/api/random")).toHaveLength(1);
-    expect(page.relayed.some((line) => line.startsWith("playback=random-pick-stale"))).toBe(false);
+    expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
   it("drops a pick that answers while the server is asked about the file Previous played, whose media failed", async () => {
@@ -753,7 +734,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-video");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-video", "item-other"]);
-    expect(page.relayed).toContain("playback=random-pick-stale attempt=3 hasCurrent=true");
+    expect(page.said("Dropped the random pick, since the user started another play.")).toContainEqual({ attempt: 3, hasCurrent: true });
   });
 
   it("drops a pick that answers after a library tile was chosen, before the tile's session start answers, which then plays", async () => {
@@ -768,7 +749,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value).toBeNull();
     expect(page.elements.photo.src).toBe("");
-    expect(page.relayed).toContain("playback=random-pick-stale attempt=0 hasCurrent=false");
+    expect(page.said("Dropped the random pick, since the user started another play.")).toContainEqual({ attempt: 0, hasCurrent: false });
 
     page.play(SECOND_VIDEO, "library");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-other"]);
@@ -797,7 +778,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-video");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-photo", "item-other", "item-video"]);
-    expect(page.relayed.some((line) => line.startsWith("playback=random-pick-stale"))).toBe(false);
+    expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
   it("gives a pick that answers after a newer item failed to the skip that item's failure waits on", async () => {
@@ -843,7 +824,7 @@ describe("createPlayer", () => {
     const attempt = page.store.playAttemptId.value;
     const sources = [...page.elements.photo.sources];
     const records = page.requests("/api/record-playback").length;
-    const starts = () => page.relayed.filter((line) => line.startsWith("playback=start ")).length;
+    const starts = () => page.said("Starting an item.").length;
     const startsBefore = starts();
     await vi.advanceTimersByTimeAsync(12_000);
     expect(page.store.playAttemptId.value).toBe(attempt);
@@ -1053,9 +1034,10 @@ describe("createPlayer", () => {
     expect(page.player.playButton.value.showsPause).toBe(false);
     page.player.autoResume();
     expect(video.paused).toBe(false);
-    expect(page.relayed).toEqual(
-      expect.arrayContaining(["playback=auto-pause attempt=1 hasCurrent=true mediaType=video", "playback=auto-resume attempt=1 hasCurrent=true mediaType=video"])
-    );
+    expect(page.said("Auto-Pause changed playback.")).toEqual([
+      { attempt: 1, hasCurrent: true, change: "pause", mediaType: "video" },
+      { attempt: 1, hasCurrent: true, change: "resume", mediaType: "video" }
+    ]);
 
     page.player.playOrPause();
     expect(video.paused).toBe(true);
@@ -1177,7 +1159,7 @@ describe("createPlayer", () => {
     expect(video.plays).toHaveLength(1);
     expect(page.player.playButton.value.showsPause).toBe(false);
     expect(page.store.loading.shown.value).toBe(false);
-    expect(page.relayed).toContain("playback=auto-pause attempt=2 hasCurrent=true mediaType=video");
+    expect(page.said("Auto-Pause changed playback.")).toContainEqual({ attempt: 2, hasCurrent: true, change: "pause", mediaType: "video" });
 
     page.player.autoResume();
     expect(video.plays).toEqual([
@@ -1368,7 +1350,6 @@ describe("createPlayer", () => {
     expect(page.frames.pending()).toBe(0);
     await vi.waitFor(() => expect(page.notices).toEqual(["Video file not found."]));
     expect(page.frames.pending()).toBe(0);
-    expect(page.statuses).toEqual([]);
     expect(page.notified).toEqual([]);
   });
 
@@ -2000,7 +1981,7 @@ describe("autoplay modes and Repeat one stops autoplay", () => {
     expect(page.requests("/api/random")).toHaveLength(1);
     await settle();
     expect(page.elements.video.src).toContain("item-other");
-    expect(page.relayed).toContain("playback=timer-advance attempt=1 hasCurrent=true mediaType=video");
+    expect(page.said("The video's timer ran out.")).toContainEqual({ attempt: 1, hasCurrent: true });
   });
 
   it("gives a playing video's timer a new Advance after, keeping the time it has run", async () => {
@@ -2376,7 +2357,7 @@ describe("the loop", () => {
     }
   );
 
-  it("lets a seek past the end marker play on to the video's end, which goes back to the start marker without loading again, relaying, or recording another play, and a seek before the start marker play into the stretch", async () => {
+  it("lets a seek past the end marker play on to the video's end, which goes back to the start marker without loading again, logging, or recording another play, and a seek before the start marker play into the stretch", async () => {
     const page = setup();
     page.playVideo(VIDEO, 120);
     const { video } = page.elements;
@@ -2401,8 +2382,7 @@ describe("the loop", () => {
     page.player.videoEnded();
     expect([video.currentTime, video.plays.length]).toEqual([20, plays + 1]);
     page.player.videoPlaying();
-    expect(page.relayed.filter((line) => line.includes("video-onplaying"))).toHaveLength(1);
-    expect(page.statuses).toEqual(["Playing"]);
+    expect(page.said("Playing.")).toHaveLength(1);
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     expect([video.src, page.store.playAttemptId.value, page.store.loading.shown.value]).toEqual([source, 1, false]);
 
@@ -2625,7 +2605,7 @@ describe("Loading… on the player's indicator", () => {
     expect(page.store.loading.shown.value).toBe(false);
     // One loading period: it showed once and ended once.
     expect(watched.shown).toEqual([false, true, false]);
-    expect(page.statuses).toEqual(["Playing"]);
+    expect(page.said("Playing.")).toHaveLength(1);
     expect(page.notified).toEqual([]);
   });
 
@@ -2954,19 +2934,22 @@ function seedQueue(page: ReturnType<typeof setup>, items: PlayingItem[], index: 
   page.store.takePlaying({ ...items[index]! });
 }
 
-/** The relayed lines that would name the item or its media: its path, file name, or media token. */
-function leakedLines(page: ReturnType<typeof setup>): string[] {
-  return page.relayed.filter((line) => /\/api\/media\/(?!\{token\})|token=|Holiday|IMG_1|clip\.mp4|beach|other\.mp4|item-/.test(line));
+/** The log entries that would name the item or its media: its path, file name, or media token. */
+function leakedEntries(page: ReturnType<typeof setup>): string[] {
+  return page
+    .logged()
+    .map((entry) => JSON.stringify(entry))
+    .filter((entry) => /\/api\/|token|Holiday|IMG_1|clip|beach|other\.mp4|item-/.test(entry));
 }
 
 describe("a file that fails to load", () => {
   it.each([
-    ["a video", "404", MKV, () => json({ error: "Media not found" }, 404), "Video file not found.", "statusCode=404 failure=missing"],
-    ["a video", "503", MKV, () => json({ error: "Media can't be read" }, 503), COULD_NOT_LOAD_VIDEO, "statusCode=503 failure=unreadable"],
-    ["a photo", "200", HEIC, () => media(200), "This photo's format (.heic) isn't supported in this browser.", "statusCode=200 failure=format"],
-    ["a photo", "206", HEIC, () => media(206), "This photo's format (.heic) isn't supported in this browser.", "statusCode=206 failure=format"],
-    ["a photo", "404", HEIC, () => json({ error: "Media not found" }, 404), "Photo file not found.", "statusCode=404 failure=missing"],
-    ["a photo", "503", HEIC, () => json({ error: "Media can't be read" }, 503), COULD_NOT_LOAD_PHOTO, "statusCode=503 failure=unreadable"]
+    ["a video", "404", MKV, () => json({ error: "Media not found" }, 404), "Video file not found.", { statusCode: 404, answer: "missing" }],
+    ["a video", "503", MKV, () => json({ error: "Media can't be read" }, 503), COULD_NOT_LOAD_VIDEO, { statusCode: 503, answer: "unreadable" }],
+    ["a photo", "200", HEIC, () => media(200), "This photo's format (.heic) isn't supported in this browser.", { statusCode: 200, answer: "format" }],
+    ["a photo", "206", HEIC, () => media(206), "This photo's format (.heic) isn't supported in this browser.", { statusCode: 206, answer: "format" }],
+    ["a photo", "404", HEIC, () => json({ error: "Media not found" }, 404), "Photo file not found.", { statusCode: 404, answer: "missing" }],
+    ["a photo", "503", HEIC, () => json({ error: "Media can't be read" }, 503), COULD_NOT_LOAD_PHOTO, { statusCode: 503, answer: "unreadable" }]
   ])("shows %s's message for the server's %s to the range request", async (_kind, answer, item, reply, message, logged) => {
     const page = setup();
     answerProbe(page, item, reply);
@@ -2984,8 +2967,8 @@ describe("a file that fails to load", () => {
     expect(freshSessionsFor(page, item)).toBe(answer === "404" ? 1 : 0);
     expect(page.notified).toEqual([]);
     expect(page.player.mediaFailed.value).toBe(true);
-    expect(page.relayed).toContain(`playback=media-probe attempt=1 hasCurrent=true mediaType=${item.mediaType} ${logged}`);
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Media failed to play.")).toEqual([{ attempt: 1, hasCurrent: true, mediaType: item.mediaType, cause: "element", ...logged }]);
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it.each([200, 206])("shows a video's format message for the server's %i to the range request once its retry fails too", async (statusCode) => {
@@ -2998,8 +2981,8 @@ describe("a file that fails to load", () => {
     expect([probesOf(page, MKV).length, retriesOf(page, MKV)]).toEqual([2, 1]);
     expect(page.notified).toEqual([]);
     expect(page.player.mediaFailed.value).toBe(true);
-    expect(page.relayed).toContain(`playback=media-probe attempt=1 hasCurrent=true mediaType=video statusCode=${statusCode} failure=format`);
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Media failed to play.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video", cause: "element", statusCode, answer: "format" });
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it("reads the format from the file's name, not a title", async () => {
@@ -3027,7 +3010,9 @@ describe("a file that fails to load", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(page.notices).toEqual([message]);
     expect(page.store.loading.shown.value).toBe(false);
-    expect(page.relayed).toContain(`playback=media-probe attempt=1 hasCurrent=true mediaType=${item.mediaType} timeoutMs=10000 failure=unreadable`);
+    expect(page.said("Media failed to play.")).toEqual([
+      { attempt: 1, hasCurrent: true, mediaType: item.mediaType, cause: "element", answer: "unreadable", answerTimeoutMs: 10_000 }
+    ]);
   });
 
   it("decides by the server's answer, not the file's container: an .mp4 the server has says its format, and an .mkv it hasn't says not found", async () => {
@@ -3069,8 +3054,8 @@ describe("a file that fails to load", () => {
       await watchToEndWindow(page);
     }
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
-    expect(page.relayed).toContain("playback=media-recheck attempt=1 hasCurrent=true");
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Playing on from a fresh session.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "recheck" });
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it("holds a video's picture through the swap to a fresh session's stream after its 404, until the fresh source shows its place", async () => {
@@ -3115,10 +3100,10 @@ describe("a file that fails to load", () => {
     await vi.waitFor(() => expect(page.notices).toEqual([COULD_NOT_LOAD_VIDEO]));
     expect(page.notified).toEqual([]);
     expect(page.requests("/api/random")).toHaveLength(0);
-    expect(page.relayed).toContain("playback=media-recheck-failed attempt=1 hasCurrent=true statusCode=503 code=play_media_unreadable");
+    expect(page.said("A playback session didn't start.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "recheck", reason: "refused", statusCode: 503 });
   });
 
-  it("shows only the pairing prompt when the range request is answered 401, naming its route without the token", async () => {
+  it("shows only the pairing prompt when the range request is answered 401", async () => {
     const page = setup();
     answerProbe(page, MKV, () => json({}, 401));
     page.play(MKV, "library");
@@ -3128,10 +3113,8 @@ describe("a file that fails to load", () => {
     await vi.waitFor(() => expect(page.store.loading.shown.value).toBe(false));
     expect(page.notices).toEqual([]);
     expect(page.notified).toEqual([]);
-    expect(page.relayed).toContain(
-      "status=Unauthorized. Pair first. (GET /api/media/{token}) hasCurrent=true attempt=1"
-    );
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Media failed to play.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video", cause: "element", statusCode: 401, answer: "unauthorized" });
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it("skips a random pick's file this browser can't play, saying so in a Skipped files popup, and picks again", async () => {
@@ -3148,7 +3131,7 @@ describe("a file that fails to load", () => {
     expect(page.requests("/api/random")).toHaveLength(2);
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-mkv", "item-other"]);
     expect(page.elements.video.src).toContain("item-other");
-    expect(leakedLines(page)).toEqual([]);
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it("skips a file this browser can't play that Insert put after the playing item by picking again with Insert, keeping the plays ahead after it", async () => {
@@ -3332,7 +3315,7 @@ describe("a file that fails to load", () => {
     await vi.waitFor(() => expect(page.store.current.value?.itemId).toBe("item-other"));
 
     answer(json({}, 404));
-    await vi.waitFor(() => expect(page.relayed).toContain("playback=media-probe-stale attempt=2 hasCurrent=true expectedPlayAttemptId=1"));
+    await vi.waitFor(() => expect(page.said("Dropped what came after another play took over.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "mediaProbe" }));
     expect(page.notified).toEqual([]);
     expect(page.notices).toEqual([]);
     expect(page.store.current.value?.itemId).toBe("item-other");
@@ -3416,14 +3399,14 @@ describe("a play while the page doesn't hold the profile's values", () => {
         loads.at(-1)!({ loaded: true });
         await settle();
       },
-      async failed(failure: RequestFailure | null) {
+      async failed(failure: string | null) {
         loads.at(-1)!({ loaded: false, failure });
         await settle();
       }
     };
   }
 
-  const FAILURE = { text: "Profile load failed: Couldn't reach the server.", logText: "Profile load failed: Couldn't reach the server." };
+  const FAILURE = "Profile load failed: Couldn't reach the server.";
 
   it.each([false, true])("waits for them, a pick once however often it's pressed, and counts as they say, with Don't record plays %s", async (dontRecordPlays) => {
     const page = unloaded();
@@ -3456,13 +3439,13 @@ describe("a play while the page doesn't hold the profile's values", () => {
     const page = unloaded();
     void page.player.pickRandom();
     await page.failed(failure);
-    expect(page.notices).toEqual(failure ? [failure.text] : []);
+    expect(page.notices).toEqual(failure ? [failure] : []);
     expect(page.store.current.value).toBeNull();
 
     seedQueue(page, [VIDEO, SECOND_VIDEO], 1);
     page.player.previous();
     await page.failed(failure);
-    expect(page.notices).toEqual(failure ? [failure.text, failure.text] : []);
+    expect(page.notices).toEqual(failure ? [failure, failure] : []);
     expect([page.elements.video.src, page.player.mediaFailed.value]).toEqual(["", true]);
 
     // Nothing was asked for or counted, and the next press asks again.
@@ -3528,7 +3511,19 @@ describe("playback sessions", () => {
     ({ "video/mp4": "maybe", 'video/mp4; codecs="avc1.640028"': "probably", 'audio/mp4; codecs="mp4a.40.2"': "probably" })[type] ?? "";
   const MP4_HINTS = { containers: ["mp4"], videoCodecs: ["h264"], audioCodecs: ["aac"], playsLacedAudio: true };
 
-  it("starts a fresh session with the browser's hints from its client and page for every play, a pick and a step alike, and relays the hints once", async () => {
+  /** The hints' entry, with MP4, H.264, and AAC as `mp4` says and everything else false. */
+  function hintsEntry(mp4: boolean, playsLacedAudio: boolean) {
+    return {
+      attempt: 1,
+      hasCurrent: true,
+      containers: { mp4, mov: false, webm: false, matroska: false, avi: false, asf: false, mpeg: false },
+      videoCodecs: { h264: mp4, h264In10bit: false, hevc: false, hevcIn10bit: false, vp8: false, vp9: false, vp9In10bit: false, av1: false, av1In10bit: false },
+      audioCodecs: { aac: mp4, mp3: false, opus: false, vorbis: false, flac: false, ac3: false, eac3: false },
+      playsLacedAudio
+    };
+  }
+
+  it("starts a fresh session with the browser's hints from its client and page for every play, a pick and a step alike, and logs the hints once", async () => {
     const page = setup({}, undefined, { canPlayType: MP4_BROWSER });
     page.answerRandom(VIDEO, SECOND_VIDEO);
     await page.player.pickRandom();
@@ -3548,9 +3543,7 @@ describe("playback sessions", () => {
       { itemId: "item-video", hints: MP4_HINTS, ...fromPage },
       { itemId: "item-other", hints: MP4_HINTS, ...fromPage }
     ]);
-    expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
-      "playback=playback-hints attempt=1 hasCurrent=true containers=mp4 videoCodecs=h264 audioCodecs=aac playsLacedAudio=true"
-    ]);
+    expect(page.said("Read what the browser says it plays.")).toEqual([hintsEntry(true, true)]);
   });
 
   it("says in Firefox that the browser doesn't play laced sound whole, so the server streams such a file", async () => {
@@ -3562,20 +3555,16 @@ describe("playback sessions", () => {
     expect(page.requests("/api/playback/sessions").map((request) => request.body)).toEqual([
       { itemId: "item-video", hints: { ...MP4_HINTS, playsLacedAudio: false }, clientId: "client-1", sessionId: "session-1" }
     ]);
-    expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
-      "playback=playback-hints attempt=1 hasCurrent=true containers=mp4 videoCodecs=h264 audioCodecs=aac playsLacedAudio=false"
-    ]);
+    expect(page.said("Read what the browser says it plays.")).toEqual([hintsEntry(true, false)]);
   });
 
-  it("relays none for hints the browser gives none of", async () => {
+  it("logs hints the browser gives none of as all false", async () => {
     const page = setup();
     page.answerRandom(VIDEO);
     await page.player.pickRandom();
     await untilLoaded(page, 1);
 
-    expect(page.relayed.filter((line) => line.startsWith("playback=playback-hints"))).toEqual([
-      "playback=playback-hints attempt=1 hasCurrent=true containers=none videoCodecs=none audioCodecs=none playsLacedAudio=true"
-    ]);
+    expect(page.said("Read what the browser says it plays.")).toEqual([hintsEntry(false, true)]);
   });
 
   /** VIDEO playing, which hasn't started, and a library choice of SECOND_VIDEO whose session's start waits for the test. */
@@ -3601,6 +3590,30 @@ describe("playback sessions", () => {
 
     await vi.waitFor(() => expect(probesOf(page, VIDEO)).toHaveLength(1));
     expect(page.store.current.value?.itemId).toBe("item-video");
+  });
+
+  it("logs each library choice that fails, a second one within a minute too, whose request's own entry is dropped as a repeat", async () => {
+    const page = setup();
+    page.sessions.set("item-other", () => json({ error: "Source is disabled for this item", code: "play_source_disabled" }, 409));
+
+    await page.player.startChoice("item-other");
+    await page.player.startChoice("item-other");
+
+    expect(page.said("The item the user chose couldn't start.")).toMatchObject([
+      { reason: "refused", statusCode: 409 },
+      { reason: "refused", statusCode: 409 }
+    ]);
+    expect(page.said("API request failed.")).toHaveLength(1);
+    const sent = page.sessionStarts("item-other").map((request) => /^00-([0-9a-f]{32})-/.exec(new Headers(request.headers).get("traceparent") ?? "")?.[1]);
+    const entries = page.logged().filter(({ msg }) => msg === "The item the user chose couldn't start.");
+    expect(entries.map(({ traceId }) => traceId)).toEqual(sent);
+  });
+
+  it("logs nothing for a library choice the server answers with 401", async () => {
+    const page = setup();
+    page.sessions.set("item-other", () => json({}, 401));
+    await page.player.startChoice("item-other");
+    expect(page.logged().filter(({ lvl }) => lvl === "warn")).toEqual([]);
   });
 
   it("drops the playing video's failure once the library choice whose session started plays", async () => {
@@ -3653,44 +3666,40 @@ describe("queue steps", () => {
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
     expect(page.notified).toEqual([{ kind: "skips", text: "Skipped a missing file.", detail: "Holiday.MKV", key: "skip" }]);
     expect(probesOf(page, MKV)).toHaveLength(0);
-    expect(page.relayed).toContain("playback=session-start-failed attempt=1 hasCurrent=true statusCode=404 code=play_media_missing");
+    expect(page.said("A playback session didn't start.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "start", reason: "refused", statusCode: 404 });
   });
 
   it.each([
     [
       "503 play_media_unreadable",
       () => json({ error: "Media can't be read", code: "play_media_unreadable" }, 503),
-      COULD_NOT_LOAD_VIDEO,
       COULD_NOT_LOAD_VIDEO
     ],
-    ["another 5xx", () => json({ error: "Server exploded" }, 500), COULD_NOT_LOAD_VIDEO, COULD_NOT_LOAD_VIDEO],
-    // A refusal's log line names only its status, since the server's reason can name a file.
-    ["409", () => json({ error: "Source disabled", code: "play_source_disabled" }, 409), "This item is unavailable.", "Playback failed (HTTP 409)."],
-    ["415", () => json({ error: "Unsupported", code: "play_unsupported_media" }, 415), "This file type is not supported.", "Playback failed (HTTP 415)."],
-    ["another 4xx", () => json({ error: "The source is offline." }, 400), "Playback failed: The source is offline.", "Playback failed (HTTP 400)."],
+    ["another 5xx", () => json({ error: "Server exploded" }, 500), COULD_NOT_LOAD_VIDEO],
+    ["409", () => json({ error: "Source disabled", code: "play_source_disabled" }, 409), "This item is unavailable."],
+    ["415", () => json({ error: "Unsupported", code: "play_unsupported_media" }, 415), "This file type is not supported."],
+    ["another 4xx", () => json({ error: "The source is offline." }, 400), "Playback failed: The source is offline."],
     [
       "no answer",
       () => {
         throw new TypeError("Failed to fetch");
       },
-      COULD_NOT_LOAD_VIDEO,
       COULD_NOT_LOAD_VIDEO
     ]
-  ])("stop on the message for a session start's %s, without skipping or asking about the file", async (_answer, reply, message, logText) => {
+  ])("stop on the message for a session start's %s, without skipping or asking about the file", async (_answer, reply, message) => {
     const page = setup();
     seedQueue(page, [VIDEO, MKV, SECOND_VIDEO], 0);
     page.sessions.set("item-mkv", reply);
     page.player.next();
 
     await vi.waitFor(() => expect(page.notices).toEqual([message]));
-    expect(page.noticeLogs).toEqual([logText]);
     expect(page.notified).toEqual([]);
     expect(page.store.current.value?.itemId).toBe("item-mkv");
     expect(page.store.queueIndex.value).toBe(1);
     expect(probesOf(page, MKV)).toHaveLength(0);
     expect(page.store.loading.shown.value).toBe(false);
     expect(page.player.mediaFailed.value).toBe(true);
-    expect(leakedLines(page)).toEqual([]);
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it("stop on the couldn't-load message when a session's start doesn't answer in twenty seconds", async () => {
@@ -3703,7 +3712,7 @@ describe("queue steps", () => {
     expect(page.notices).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(page.notices).toEqual([COULD_NOT_LOAD_VIDEO]);
-    expect(page.relayed).toContain("playback=session-start-failed attempt=1 hasCurrent=true timeoutMs=20000");
+    expect(page.said("A playback session didn't start.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "start", reason: "timedOut" });
   });
 
   it("show only the pairing prompt for a session start's 401", async () => {
@@ -3715,7 +3724,7 @@ describe("queue steps", () => {
     await vi.waitFor(() => expect(page.store.pairingRequired.value).toBe(true));
     await vi.waitFor(() => expect(page.store.loading.shown.value).toBe(false));
     expect(page.notices).toEqual([]);
-    expect(page.relayed).toContain("status=Unauthorized. Pair first. (POST /api/playback/sessions) hasCurrent=true attempt=1");
+    expect(page.said("A playback session didn't start.")).toEqual([]);
   });
 
   it("drop a session start's answer once another play has started", async () => {
@@ -3727,7 +3736,7 @@ describe("queue steps", () => {
     await vi.waitFor(() => expect(page.elements.video.src).toContain("item-other"));
 
     answer(sessionAnswer(MKV, "/api/media/item-mkv?token=late"));
-    await vi.waitFor(() => expect(page.relayed).toContain("playback=session-start-stale attempt=2 hasCurrent=true expectedPlayAttemptId=1"));
+    await vi.waitFor(() => expect(page.said("Dropped what came after another play took over.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "sessionStart" }));
     expect(page.elements.video.src).toContain("item-other");
   });
 
@@ -4010,7 +4019,7 @@ describe("the queue", () => {
     expect([page.store.current.value?.itemId, page.store.queueIndex.value]).toEqual(["item-mkv", 2]);
     expect(page.elements.video.src).toBe("http://server/api/media/item-mkv?token=t");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-video", "item-other", "item-mkv"]);
-    expect(page.relayed.some((line) => line.startsWith("playback=random-pick-stale"))).toBe(true);
+    expect(page.said("Dropped the random pick, since the user started another play.")).toHaveLength(1);
   });
 
   it("loads a list as the queue, stopping what plays and starting nothing, so Play starts its first entry", async () => {
@@ -4022,7 +4031,7 @@ describe("the queue", () => {
     page.player.loadList([queuedItem(MKV), queuedItem(VIDEO)]);
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-mkv", "item-video"]);
     expect([page.store.current.value, page.store.queueIndex.value, page.sessionStarts("item-mkv").length]).toEqual([null, -1, 0]);
-    expect(page.relayed.some((line) => line.startsWith("playback=stop"))).toBe(true);
+    expect(page.said("The user stopped playback.")).toEqual([{ attempt: 1, hasCurrent: true, reason: "queueLoaded" }]);
 
     page.player.playOrPause();
     await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-mkv?token=t"));
@@ -4065,7 +4074,7 @@ describe("the queue", () => {
     page.sessions.set("item-video", () => json({ error: "Item not found", code: "play_item_not_found" }, 404));
 
     await page.player.reopen({ itemId: "item-video", position: 30, playing: true, autoPaused: false, counted: true }, () => false);
-    await vi.waitFor(() => expect(page.relayed.some((line) => line.startsWith("playback=reopen-failed"))).toBe(true));
+    await vi.waitFor(() => expect(page.said("The item couldn't reopen.")).toEqual([{ attempt: 0, hasCurrent: false, reason: "refused", statusCode: 404 }]));
     expect([page.store.current.value, page.store.queue.value.length, page.store.queueIndex.value]).toEqual([null, 2, 0]);
 
     page.player.playOrPause();
@@ -4251,16 +4260,16 @@ describe("counting a play", () => {
     expect(await recorded(page)).toEqual(["item-other"]);
   });
 
-  it("relays a failed read of the end window, and a failed record of a play, which nothing sends again", async () => {
+  it("logs a failed read of the end window, and a failed record of a play, which nothing sends again", async () => {
     const page = setup();
     page.replies.set("/api/resume/settings", () => json({ error: "The settings couldn't be read." }, 500));
     page.replies.set("/api/record-playback", () => json({ error: "The play couldn't be recorded." }, 500));
     page.playVideo(VIDEO, 100);
-    await vi.waitFor(() => expect(page.relayed).toContain("playback=end-window-read-failed attempt=1 hasCurrent=true status=500"));
+    await vi.waitFor(() => expect(page.said("API request failed.")).toMatchObject([{ endpoint: "api-resume-settings", ex: { type: "HttpStatusError", code: "500" } }]));
 
     // Without the end window, the video counts at its end.
     playTo(page, 100);
-    await vi.waitFor(() => expect(page.relayed).toContain("playback=play-record-failed attempt=1 hasCurrent=true status=500"));
+    await vi.waitFor(() => expect(page.said("API request failed.")[1]).toMatchObject({ endpoint: "api-record-playback", ex: { type: "HttpStatusError", code: "500" } }));
     page.player.videoEnded();
     expect(await recorded(page)).toEqual(["item-video"]);
   });
@@ -4810,8 +4819,8 @@ describe("recovering a video that had played", () => {
     expect(page.requests("/api/record-playback")).toHaveLength(1);
     expect(page.store.current.value!.stream?.streamUrl).toBe("/api/media/item-video?token=fresh");
     expect(page.store.loading.shown.value).toBe(false);
-    expect(page.relayed).toContain("playback=recover attempt=1 hasCurrent=true");
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Recovering with a fresh session.")).toContainEqual({ attempt: 1, hasCurrent: true });
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   /** Gives the video a picture on screen, 1920 by 1080, as a video that has played has until its source changes. */
@@ -4944,7 +4953,7 @@ describe("recovering a video that had played", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(freshSessions(page)).toHaveLength(0);
     expect(page.notices).toEqual([]);
-    expect(page.relayed).toContain("playback=recover-wait attempt=1 hasCurrent=true");
+    expect(page.said("Waiting for the connection.")).toContainEqual({ attempt: 1, hasCurrent: true });
 
     page.store.reconnecting.value = false;
     await vi.advanceTimersByTimeAsync(0);
@@ -5047,7 +5056,7 @@ describe("recovering a video that had played", () => {
     await vi.waitFor(() => expect(page.store.current.value?.itemId).toBe("item-other"));
     expect(page.notified).toEqual([{ kind: "skips", text: "Skipped a missing file.", detail: "clip.mp4", key: "skip" }]);
     expect(probesOf(page, VIDEO)).toHaveLength(0);
-    expect(page.relayed).toContain("playback=recover-failed attempt=1 hasCurrent=true statusCode=404 code=play_media_missing");
+    expect(page.said("A playback session didn't start.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "recover", reason: "refused", statusCode: 404 });
   });
 
   it("asks about a video that never played straight away, without a fresh session", async () => {
@@ -5111,10 +5120,10 @@ describe("a video whose stream was lost without an error", () => {
     page.player.videoPlaying();
     expect(heldFrame.style.display).toBe("none");
     expect([page.notices, page.notified, page.player.mediaFailed.value, page.store.loading.shown.value]).toEqual([[], [], false, false]);
-    expect(page.relayed).toContain("playback=stall-check attempt=1 hasCurrent=true statusCode=404");
-    expect(page.relayed).toContain("playback=stream-lost attempt=1 hasCurrent=true");
-    expect(page.relayed).toContain("playback=recover attempt=1 hasCurrent=true");
-    expect(leakedLines(page)).toEqual([]);
+    expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "stall", state: "lost", answer: "missing", statusCode: 404 });
+    expect(page.said("Media failed to play.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video", cause: "streamLost" });
+    expect(page.said("Recovering with a fresh session.")).toContainEqual({ attempt: 1, hasCurrent: true });
+    expect(leakedEntries(page)).toEqual([]);
   });
 
   it.each([
@@ -5172,7 +5181,7 @@ describe("a video whose stream was lost without an error", () => {
     await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
 
     await vi.waitFor(() => expect(page.elements.video.src).toBe("http://server/api/media/item-video?token=fresh"));
-    expect(page.relayed).toContain("playback=stall-check attempt=1 hasCurrent=true error=ServerUnreachableError");
+    expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "stall", state: "unreachable", answer: "unreadable", unreachable: true });
   });
 
   it.each([
@@ -5262,10 +5271,10 @@ describe("a video whose stream was lost without an error", () => {
 
     await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
 
-    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason)).text]));
+    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason))]));
     expect([page.sessionStarts("item-video").length, retriesOf(page, VIDEO), page.notified]).toEqual([0, 0, []]);
-    expect(page.relayed).toContain("playback=stall-check attempt=1 hasCurrent=true statusCode=503 code=playback_stream_failed");
-    expect(page.relayed).toContain("playback=stream-refused attempt=1 hasCurrent=true");
+    expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "stall", state: "refused", answer: "streamFailed", statusCode: 503 });
+    expect(page.said("Media failed to play.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video", cause: "streamRefused", answer: "streamFailed", statusCode: 503 });
     // Nothing more is asked once it has stopped.
     const asked = probesOf(page, VIDEO).length;
     await vi.advanceTimersByTimeAsync(5 * STALL_CHECK_MAX_MS);
@@ -5318,7 +5327,7 @@ describe("a video whose stream was lost without an error", () => {
     expect(page.elements.video.paused).toBe(false);
     page.player.videoMetadataLoaded();
     expect(page.elements.video.currentTime).toBe(120);
-    expect(page.relayed).toContain("playback=play-check attempt=1 hasCurrent=true statusCode=404");
+    expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "play", state: "lost", answer: "missing", statusCode: 404 });
     expect(page.notices).toEqual([]);
   });
 
@@ -5367,7 +5376,7 @@ describe("a video whose stream was lost without an error", () => {
       pressPlayPause(page);
 
       await vi.waitFor(() => expect(page.elements.video.src).toBe(`http://server${renewal.url(2)}`));
-      expect(page.relayed).toContain("playback=play-check attempt=1 hasCurrent=true statusCode=404");
+      expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "play", state: "lost", answer: "missing", statusCode: 404 });
       expect(page.notices).toEqual([]);
     }
   );
@@ -5618,8 +5627,8 @@ describe("HLS playback", () => {
 
     hls.plays[0]!.failed({ details: "fragLoadError", statusCode: 404 });
 
-    expect(page.relayed.filter((line) => line.startsWith("playback=hls-error"))).toEqual([
-      "playback=hls-error attempt=1 hasCurrent=true error=fragLoadError statusCode=404"
+    expect(page.said("Media failed to play.")).toEqual([
+      { attempt: 1, hasCurrent: true, mediaType: "video", cause: "hls", hlsDetails: "fragLoadError", hlsStatusCode: 404 }
     ]);
     // Failure recovery plays the video on from a fresh session, through hls.js, from where it was.
     await vi.waitFor(() => expect(hls.plays.map(({ startAt, stopped }) => ({ startAt, stopped }))).toEqual([
@@ -5647,7 +5656,7 @@ describe("HLS playback", () => {
       ])
     );
     expect(page.requests(PLAYLIST).filter((request) => request.method === "GET")).toHaveLength(1);
-    expect(page.relayed).toContain("playback=stall-check attempt=1 hasCurrent=true statusCode=404");
+    expect(page.said("Asked the server about a video's stream.")).toContainEqual({ attempt: 1, hasCurrent: true, check: "stall", state: "lost", answer: "missing", statusCode: 404 });
     expect(page.notices).toEqual([]);
   });
 
@@ -5659,7 +5668,7 @@ describe("HLS playback", () => {
 
     hls.plays[0]!.failed({ details: "fragLoadError", statusCode: 503 });
 
-    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason)).text]));
+    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason))]));
     expect([page.sessionStarts("item-video").length, hls.plays.length]).toEqual([1, 1]);
   });
 
@@ -5697,9 +5706,7 @@ describe("HLS playback", () => {
     await page.player.pickRandom();
 
     await vi.waitFor(() => expect(page.notices).toEqual([mediaFailureMessage("video", "unreadable", "clip.mp4")]));
-    expect(page.relayed.filter((line) => line.startsWith("playback=hls-load-failed"))).toEqual([
-      "playback=hls-load-failed attempt=1 hasCurrent=true error=TypeError"
-    ]);
+    expect(page.said("The HLS player didn't load.")).toEqual([{ attempt: 1, hasCurrent: true, ex: { type: "TypeError" } }]);
     expect(hls.plays).toEqual([]);
   });
 
@@ -5757,7 +5764,7 @@ describe("retrying a video the browser can't play", () => {
       expect(retryBodies(page)).toEqual([
         { itemId: "item-video", hints: { containers: [], videoCodecs: [], audioCodecs: [], playsLacedAudio: true }, playbackFailed: true, clientId: "client-1", sessionId: "session-1" }
       ]);
-      expect(page.relayed).toContain("playback=retry attempt=1 hasCurrent=true");
+      expect(page.said("Playing on from a fresh session.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "retry" });
       page.elements.video.duration = 3600;
       page.player.videoMetadataLoaded();
       expect(page.elements.video.currentTime).toBe(1800);
@@ -5778,7 +5785,7 @@ describe("retrying a video the browser can't play", () => {
 
     await vi.waitFor(() => expect(page.elements.video.src).toBe(`http://server${RETRY_URL}`));
     expect(retryBodies(page)).toHaveLength(1);
-    expect(page.relayed).toContain(`playback=video-load-timeout attempt=1 hasCurrent=true timeoutMs=${VIDEO_START_LIMIT_MS}`);
+    expect(page.said("Media failed to play.")).toContainEqual(expect.objectContaining({ cause: "loadTimeout", timeoutMs: VIDEO_START_LIMIT_MS }));
     page.elements.video.duration = 3600;
     page.player.videoMetadataLoaded();
     expect(page.elements.video.currentTime).toBe(1800);
@@ -5800,7 +5807,7 @@ describe("retrying a video the browser can't play", () => {
     await untilLoaded(page, 2);
     await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
 
-    expect(page.relayed.filter((line) => line.includes("-timeout"))).toEqual([]);
+    expect(page.said("Media failed to play.")).toEqual([]);
     expect(page.sessionStarts("item-video")).toHaveLength(0);
     expect(retriesOf(page, SECOND_VIDEO)).toBe(0);
   });
@@ -5826,7 +5833,7 @@ describe("retrying a video the browser can't play", () => {
 
     await vi.waitFor(() => expect(page.elements.video.src).toBe(`http://server${RETRY_URL}`));
     expect(retryBodies(page)).toHaveLength(1);
-    expect(page.relayed).toContain(`playback=video-start-timeout attempt=1 hasCurrent=true timeoutMs=${VIDEO_START_LIMIT_MS}`);
+    expect(page.said("Media failed to play.")).toContainEqual(expect.objectContaining({ cause: "startTimeout", timeoutMs: VIDEO_START_LIMIT_MS }));
     page.player.videoMetadataLoaded();
     expect(page.elements.video.currentTime).toBe(1800);
   });
@@ -5844,7 +5851,7 @@ describe("retrying a video the browser can't play", () => {
     page.elements.video.readyState = 3;
     page.player.videoSeeked();
     expect(page.store.loading.shown.value).toBe(false);
-    expect(page.relayed).toContain("playback=video-onplaying attempt=1 hasCurrent=true");
+    expect(page.said("Playing.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video" });
     await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
 
     // Paused before its metadata, it seeks there at once, and its seek ends with the data to play on.
@@ -5866,7 +5873,7 @@ describe("retrying a video the browser can't play", () => {
     page.player.videoLoadingEvent({ type: "canplay" });
     await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
 
-    expect(page.relayed.filter((line) => line.includes("-timeout"))).toEqual([]);
+    expect(page.said("Media failed to play.")).toEqual([]);
     expect(page.sessionStarts("item-video")).toHaveLength(0);
     expect(page.sessionStarts("item-other")).toHaveLength(0);
   });
@@ -5929,7 +5936,7 @@ describe("retrying a video the browser can't play", () => {
 
     page.player.videoFailed();
 
-    await vi.waitFor(() => expect(page.relayed).toContain("playback=reopen-failed attempt=1 hasCurrent=true failure=streamFailed"));
+    await vi.waitFor(() => expect(page.said("The reopened item failed.")).toEqual([{ attempt: 1, hasCurrent: true, reason: "streamFailed" }]));
     expect([page.store.current.value, page.notices, page.notified, retryBodies(page)]).toEqual([null, [], [], []]);
   });
 
@@ -5944,11 +5951,11 @@ describe("retrying a video the browser can't play", () => {
 
     page.player.videoFailed();
 
-    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason)).text]));
+    await vi.waitFor(() => expect(page.notices).toEqual([requestFailure("Playback failed", new HttpStatusError(503, reason))]));
     expect([retryBodies(page), page.notified, page.requests("/api/random").length]).toEqual([[], [], 1]);
-    expect(page.relayed).toContain(
-      "playback=media-probe attempt=1 hasCurrent=true mediaType=video statusCode=503 code=playback_stream_failed failure=streamFailed"
-    );
+    expect(page.said("Media failed to play.")).toEqual([
+      { attempt: 1, hasCurrent: true, mediaType: "video", cause: "element", statusCode: 503, answer: "streamFailed" }
+    ]);
   });
 });
 
@@ -5977,8 +5984,8 @@ describe("resuming a copied stream the browser plays itself", () => {
     page.player.videoPlaying();
     expect(video.currentTime).toBe(2400);
     expect([video.muted, video.style.visibility, page.store.loading.shown.value]).toEqual([true, "hidden", true]);
-    expect(page.relayed).toContain("playback=resume-jump attempt=1 hasCurrent=true position=2400.00");
-    expect(page.relayed.filter((line) => line.startsWith("status=Playing"))).toEqual([]);
+    expect(page.said("Jumping to where the video was left.")).toContainEqual({ attempt: 1, hasCurrent: true, position: 2400 });
+    expect(page.said("Playing.")).toEqual([]);
 
     // Its seek ends before the data comes, and it plays once the data does.
     page.player.videoSeeked();
@@ -6036,7 +6043,7 @@ describe("resuming a copied stream the browser plays itself", () => {
       page.player.videoSeeked();
       expect([video.paused, video.muted, video.style.visibility]).toEqual([true, false, ""]);
       await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
-      expect(page.relayed.filter((line) => line.includes("-timeout"))).toEqual([]);
+      expect(page.said("Media failed to play.")).toEqual([]);
       expect(page.sessionStarts("item-video")).toHaveLength(0);
     }
   );
@@ -6064,7 +6071,7 @@ describe("resuming a copied stream the browser plays itself", () => {
       page.player.videoSeeked();
       await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
 
-      expect(page.relayed.filter((line) => line.includes("-timeout"))).toEqual([]);
+      expect(page.said("Media failed to play.")).toEqual([]);
       expect(page.sessionStarts("item-video").filter((request) => request.body.playbackFailed === true)).toEqual([]);
     }
   );

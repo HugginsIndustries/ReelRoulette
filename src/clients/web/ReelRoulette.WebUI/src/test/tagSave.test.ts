@@ -220,7 +220,7 @@ describe("tag save apply", () => {
     expect(result.ok).toBe(false);
     expect(result.accepted).toEqual([steps[0]]);
     expect(result.failed).toEqual(steps[1]);
-    expect(result.failure).toEqual({ text: "Tag apply failed: network down", logText: "Tag apply failed: network down" });
+    expect(result.failure).toEqual("Tag apply failed: network down");
   });
 
   it("has no error to show for a step the server answered with 401, whose pairing prompt shows instead", async () => {
@@ -234,7 +234,7 @@ describe("tag save apply", () => {
     expect(result).toEqual({ ok: false, accepted: [], failed: steps[0], failure: null });
   });
 
-  it("reports the refused step with the server's reason, or without one, keeping its status for the log, and sends no step after it", async () => {
+  it("reports the refused step with the server's reason, or without one, and sends no step after it", async () => {
     const steps: TagSaveStep[] = [
       { kind: "create-tag", id: "Night", name: "Night", categoryId: "uncategorized" },
       { kind: "delete-tag", id: "Day" },
@@ -254,7 +254,7 @@ describe("tag save apply", () => {
       ok: false,
       accepted: [steps[0]],
       failed: steps[1],
-      failure: { text: `Tag delete failed: ${TAG_GONE}`, logText: "Tag delete failed (HTTP 409)." }
+      failure: `Tag delete failed: ${TAG_GONE}`
     });
     expect(posted).toEqual(["create-tag", "delete-tag"]);
 
@@ -264,7 +264,7 @@ describe("tag save apply", () => {
       },
       label: () => "Tag delete"
     });
-    expect(withoutReason.failure).toEqual({ text: "Tag delete failed.", logText: "Tag delete failed (HTTP 500)." });
+    expect(withoutReason.failure).toEqual("Tag delete failed.");
   });
 
   it("still applies an echo from another client", () => {

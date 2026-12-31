@@ -5,6 +5,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { playbackItemOf } from "../state/playQueue";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 function item(itemId: string): PlayingItem {
   return {
@@ -23,8 +24,7 @@ function item(itemId: string): PlayingItem {
 function setup() {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: () => {},
-    now: () => 0,
+    log: capturedLog().log,
     values: profileValues().values,
     device: createDeviceStore(memoryStorage())
   });

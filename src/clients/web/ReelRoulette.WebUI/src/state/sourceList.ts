@@ -1,6 +1,4 @@
-import { UnauthorizedError } from "../api/serverRequest";
 import type { FilterSource } from "../filter/filterDialogModel";
-import { failureLine } from "../logging/relayLogLines";
 import type { AppApi } from "./appApi";
 import type { AppStore } from "./appStore";
 import { createCoalescedRefresh } from "./coalescedRefresh";
@@ -26,7 +24,7 @@ export function createSourceList({
   connection
 }: {
   store: Pick<AppStore, "sources">;
-  api: Pick<AppApi, "getJson" | "relayLog">;
+  api: Pick<AppApi, "getJson">;
   connection: Pick<ServerConnection, "on">;
 }): SourceList {
   let load: Promise<FilterSource[]> | null = null;
@@ -55,11 +53,8 @@ export function createSourceList({
     }
     try {
       await list.load();
-    } catch (error) {
-      // The store keeps the list it had; a 401's pairing prompt is its only signal.
-      if (!(error instanceof UnauthorizedError)) {
-        void api.relayLog("warn", failureLine("sources=event-load-failed", error));
-      }
+    } catch {
+      // The store keeps the list it had.
     }
   }
   const eventLoads = createCoalescedRefresh(connection, loadForEvents);

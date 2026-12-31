@@ -2,17 +2,17 @@ import { describe, expect, it } from "vitest";
 import { ControlSessionEnded, createControlRequests } from "../api/controlRequest";
 import { routePath, type RouteFill } from "../api/routes";
 import { HttpStatusError } from "../api/serverRequest";
-import type { AppApi } from "../state/appApi";
+import type { AppApi, ResponseRead } from "../state/appApi";
 import { json } from "./fakeResponses";
 
 /** Control requests whose every request gets `response`, keeping in `requested` the path each one filled. */
 function answering(response: Response, requested: string[] = []) {
   return createControlRequests({
-    requestAroundPairing: (async (route: string, options?: RouteFill & RequestInit) => {
+    requestAroundPairing: (async (route: string, read: ResponseRead<unknown>, options?: RouteFill & RequestInit) => {
       requested.push(routePath(route, options));
-      return response;
+      return read(response);
     }) as AppApi["requestAroundPairing"],
-    url: (path) => path
+    uploadAroundPairing: () => Promise.reject(new Error("Nothing here uploads."))
   });
 }
 

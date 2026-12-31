@@ -1,4 +1,4 @@
-import { requestFailure, type HttpStatusError, type RequestFailure } from "../api/serverRequest";
+import { requestFailure, type HttpStatusError } from "../api/serverRequest";
 import { couldNotLoadMessage, type MediaKind } from "../playback/mediaFailure";
 
 /**
@@ -6,10 +6,8 @@ import { couldNotLoadMessage, type MediaKind } from "../playback/mediaFailure";
  * except a missing, unavailable, unsupported, or unreadable file, which says so in its own words. A 401 never reaches
  * here: the play shows the pairing prompt instead.
  */
-export function playRefusalFailure(refusal: HttpStatusError, mediaType: MediaKind): RequestFailure {
-  const failure = requestFailure("Playback failed", refusal);
-  const text = refusedFileText(refusal, mediaType);
-  return text ? { text, logText: failure.logText } : failure;
+export function playRefusalFailure(refusal: HttpStatusError, mediaType: MediaKind): string {
+  return refusedFileText(refusal, mediaType) ?? requestFailure("Playback failed", refusal);
 }
 
 /** The text for a refusal about the file itself, or null for any other refusal. */

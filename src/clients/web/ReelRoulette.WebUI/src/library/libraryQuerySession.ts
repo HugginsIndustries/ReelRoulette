@@ -74,18 +74,10 @@ export interface LibraryQuerySessionEvent {
   /** The window was read again from its first page, so items may have left the results. */
   reloaded?: boolean;
   /**
-   * A failed load's message: for the first page, its `last.log` line, with its status, since the body shows
-   * `failureText`; for a later one, the popup's text.
+   * A failed later page's popup text. A failed first page has none, since the body shows `failureText`.
    */
   statusMessage: string | null;
-  /**
-   * Which load `statusMessage` reports failed: the first page, which the body shows in place of the tiles, or a later
-   * one, which leaves the tiles already loaded.
-   */
-  failure?: "load" | "browse";
-  /** A later page's failure's `last.log` line, with its status and without the server's reason, for the popup to relay. */
-  logText?: string;
-  /** The HTTP status of the failed request `statusMessage` reports, when it carried one, such as 401. */
+  /** The HTTP status of the failed request, when it carried one, such as 401. */
   failureStatus?: number | null;
 }
 
@@ -505,17 +497,16 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
         return;
       }
       if (kind === "reset" || !hasResult) {
-        const failure = requestFailure("Library load failed", error);
         items = [];
         totalCount = 0;
         searchBaselineCount = 0;
         hasResult = false;
-        failureText = failure.text;
+        failureText = requestFailure("Library load failed", error);
         errorStatus = errorHttpStatus(error);
         exhausted = false;
         if (gen === generation) {
           inFlight = null;
-          notify({ scroll: "keep", statusMessage: failure.logText, failure: "load", failureStatus: errorStatus });
+          notify({ scroll: "keep", statusMessage: null, failureStatus: errorStatus });
         }
         return;
       }
@@ -524,12 +515,9 @@ export function createLibraryQuerySession(query: LibraryQueryFn, profileId: () =
       }
       if (gen === generation) {
         inFlight = null;
-        const failure = requestFailure("Library browse failed", error);
         notify({
           scroll: "keep",
-          statusMessage: `${failure.text} Showing the tiles already loaded.`,
-          logText: `${failure.logText} Showing the tiles already loaded.`,
-          failure: "browse",
+          statusMessage: `${requestFailure("Library browse failed", error)} Showing the tiles already loaded.`,
           failureStatus: errorHttpStatus(error)
         });
       }

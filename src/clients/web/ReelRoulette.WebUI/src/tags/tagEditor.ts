@@ -1,11 +1,11 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
-import { noticeRequestFailure, refusalError, UnauthorizedError } from "../api/serverRequest";
+import { noticeRequestFailure, refusalError } from "../api/serverRequest";
 import { DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import type { BulkTarget } from "../library/bulkActions";
 import { shownName } from "../library/itemMetadata";
 import type { Library } from "../library/library";
 import { libraryQueryTagSaveEffect } from "../library/libraryQuerySession";
-import { failureLine } from "../logging/relayLogLines";
+import { mutateItemState } from "../logging/itemStateLog";
 import type { Notifications } from "../notifications/notifications";
 import { playingFileName, playingName } from "../playback/nowPlaying";
 import { sameShowIn, type ShowInChoice } from "../profiles/profileVisibility";
@@ -591,9 +591,20 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     let count: number | null = null;
     // Auto-tag apply answers the tags it wrote, and Tag apply how many of the items are in the library.
     if (request.route === "/api/autotag/apply") {
-      saves.noteAutoTagResult(handle, (await api.postJson(request.route, request.body)).applied);
+      const { applied } = await mutateItemState(
+        api.log,
+        { change: "autoTags" },
+        (trace) => api.postJson("/api/autotag/apply", request.body, { trace }),
+        (answer) => new Set(answer.applied.flatMap((assignment) => assignment.changedItemIds)).size
+      );
+      saves.noteAutoTagResult(handle, applied);
     } else if (request.route === "/api/tag-editor/apply-item-tags") {
-      count = (await api.postJson(request.route, request.body)).count;
+      ({ count } = await mutateItemState(
+        api.log,
+        { change: "tags" },
+        (trace) => api.postJson("/api/tag-editor/apply-item-tags", request.body, { trace }),
+        (answer) => answer.count
+      ));
     } else {
       const response = await api.post(request.route, request.body);
       if (!response.ok) {
@@ -639,7 +650,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
       if (failSave(handle, result.accepted)) {
         // A 401 has no failure to show: the pairing prompt shows instead.
         if (result.failure) {
-          void dialogs.notice(result.failure.text, result.failure.logText);
+          void dialogs.notice(result.failure);
         }
       } else {
         savedMessage();
@@ -717,8 +728,7 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
   }
 
   /**
-   * Loads the tags again for a server event. A failure keeps what the tab shows and says nothing, sending one line to
-   * the log naming the error's status or kind, never a name; a 401 has sent its own line and asked for pairing.
+   * Loads the tags again for a server event. A failure keeps what the tab shows and says nothing.
    */
   async function loadForEvents(): Promise<void> {
     if (!eventLoadCanGo()) {
@@ -726,10 +736,8 @@ export function createTagEditor(options: TagEditorOptions): TagEditor {
     }
     try {
       await loadModel();
-    } catch (error) {
-      if (!(error instanceof UnauthorizedError)) {
-        void api.relayLog("warn", failureLine("tags=event-load-failed", error));
-      }
+    } catch {
+      // The tab keeps what it shows.
     }
   }
 

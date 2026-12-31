@@ -691,7 +691,7 @@ describe("Info tab", () => {
     expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip");
     expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
     expect(infoBody().querySelector("dl")).toBeNull();
-    expect(server.logLines().some((line) => line.startsWith("status=Info load failed (HTTP 500)."))).toBe(true);
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-stats", ex: { code: "500" } }]);
   });
 
   it("keeps what it showed when a later load fails", async () => {
@@ -720,7 +720,7 @@ describe("Info tab", () => {
     expect(infoBody().querySelector("dl")).toBeNull();
     expect(ratingStars()).toBeNull();
     expect(infoBody().querySelector(".filter-hint.is-error")).toBeNull();
-    expect(server.logLines().some((line) => line.startsWith("status=Info load failed"))).toBe(false);
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-item", ex: { code: "404" } }]);
   });
 
   it("shows the server's message while it runs without a library, and loads nothing", async () => {
@@ -758,7 +758,7 @@ describe("Info tab", () => {
     expect(infoBody().querySelector(".filter-hint.is-error")).toBeNull();
     expect(section("Current file").querySelector(".info-file-name")?.textContent).toBe("holiday clip");
     expect(section("Current file").querySelector(".info-path code")?.textContent).toBe("C:\\media\\holiday clip.mp4");
-    expect(server.logLines().some((line) => line.startsWith("status=Info load failed"))).toBe(false);
+    expect(server.said("API request failed.")).toEqual([]);
   });
 
   it("shows only the item's name and the file's path once the server turns out to run without a library while it plays", async () => {
@@ -843,9 +843,9 @@ async function pickOn(element: HTMLElement, label: string): Promise<void> {
   await settle();
 }
 
-/** Whether any line the page relayed names the file or its path. */
-function relayedFile(server: FakeServer): boolean {
-  return server.logLines().some((line) => line.includes("holiday clip") || line.includes("C:\\media"));
+/** Whether any entry the page sent names the file or its path. */
+function loggedFile(server: FakeServer): boolean {
+  return server.logLines().some((line) => line.includes("holiday clip") || line.includes("media\\\\"));
 }
 
 const PATH = "C:\\media\\holiday clip.mp4";
@@ -915,8 +915,7 @@ describe("Info tab's file menus", () => {
     expect(server.requests("POST", SHOW_IN_FILE_MANAGER_ROUTE)).toHaveLength(1);
     expect(server.requests("POST", SHOW_IN_FILE_MANAGER_ROUTE)[0]!.body).toBeUndefined();
     expect(openNotices()).toEqual([]);
-    expect(server.logLines().some((line) => line.startsWith("status=Opened in the file manager."))).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Show in File Manager says why the server refused, or that it failed without a reason, logging only the status", async () => {
@@ -930,15 +929,15 @@ describe("Info tab's file menus", () => {
 
     await pickOn(filePath(), "Show in File Manager");
     await waitFor(() => expect(openNotices()).toEqual(["Show in File Manager failed: The server has no desktop to open a file manager in."]));
-    expect(server.logLines().some((line) => line.startsWith("status=Show in File Manager failed (HTTP 409)."))).toBe(true);
+    expect(server.said("API request failed.").at(-1)).toMatchObject({ endpoint: "api-show-in-file-manager-itemId", ex: { code: "409" } });
     await closeNotices();
 
     server.on("POST", SHOW_IN_FILE_MANAGER_ROUTE, () => new Response("Internal error", { status: 500 }));
     await pickOn(fileName(), "Show in File Manager");
     await waitFor(() => expect(openNotices()).toEqual(["Show in File Manager failed."]));
-    expect(server.logLines().some((line) => line.startsWith("status=Show in File Manager failed (HTTP 500)."))).toBe(true);
+    expect(server.said("API request failed.").at(-1)).toMatchObject({ endpoint: "api-show-in-file-manager-itemId", ex: { code: "500" } });
     expect(popupsShown()).toEqual([]);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy path copies the path with the Clipboard API, and says so with the file's name", async () => {
@@ -950,8 +949,7 @@ describe("Info tab's file menus", () => {
     await waitFor(() => expect(popupsShown()).toEqual(["Path copied. | holiday clip.mp4"]));
     expect(writeText.mock.calls).toEqual([[PATH]]);
     expect(execCopy.commands).toEqual([]);
-    expect(server.logLines().some((line) => line.startsWith("status=Path copied."))).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy name copies the file's name, and says so with it", async () => {
@@ -961,8 +959,7 @@ describe("Info tab's file menus", () => {
     await pickOn(fileName(), "Copy name");
     await waitFor(() => expect(popupsShown()).toEqual(["Name copied. | holiday clip.mp4"]));
     expect(writeText.mock.calls).toEqual([["holiday clip.mp4"]]);
-    expect(server.logLines().some((line) => line.startsWith("status=Name copied."))).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy title copies the name it shows, an untitled file's name without the extension, and says so with it", async () => {
@@ -973,7 +970,7 @@ describe("Info tab's file menus", () => {
     await waitFor(() => expect(writeText.mock.calls).toEqual([["holiday clip"]]));
     await waitFor(() => expect(popupsShown()).toHaveLength(1));
     expect(popupsShown()[0]!.endsWith(" | holiday clip")).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy path copies from a hidden field in the fullscreen stage without the Clipboard API, as over plain HTTP from another device", async () => {
@@ -987,7 +984,7 @@ describe("Info tab's file menus", () => {
     expect(execCopy.fields).toEqual([{ value: PATH, selected: PATH, parentId: "fullscreen-stage", focused: true }]);
     expect(document.querySelector("textarea")).toBeNull();
     expect(openNotices()).toEqual([]);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy path falls back to the hidden field in the fullscreen stage when the Clipboard API refuses, after the menu has gone", async () => {
@@ -1015,8 +1012,7 @@ describe("Info tab's file menus", () => {
     expect(execCopy.commands).toEqual(["copy"]);
     expect(document.querySelector("textarea")).toBeNull();
     expect(popupsShown()).toEqual([]);
-    expect(server.logLines().some((line) => line.startsWith("status=Couldn't copy the path."))).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("Copy name says when it can't copy the name", async () => {
@@ -1146,8 +1142,7 @@ describe("Info tab's rating", () => {
       { itemId: "item-video", rating: 1.5, clientId: page.clientId() },
       { itemId: "item-video", rating: null, clientId: page.clientId() }
     ]);
-    expect(server.logLines().some((line) => line.startsWith("status=Rated 3 stars"))).toBe(true);
-    expect(relayedFile(server)).toBe(false);
+    expect(loggedFile(server)).toBe(false);
   });
 
   it("does nothing for a click or tap left of the stars", async () => {
@@ -1315,7 +1310,7 @@ describe("Info tab's rating", () => {
     await waitFor(() => expect(openNotices()).toEqual(["Rating update failed: Couldn't reach the server."]));
     expect(starsShown(ratingStars()!)).toBe(2);
     expect(popupsShown()).toEqual([]);
-    expect(server.logLines().some((line) => line.startsWith("status=Rating update failed (HTTP 500)."))).toBe(true);
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-rating", ex: { code: "500" } }, { endpoint: "api-rating", ex: { type: "ServerUnreachableError" } }]);
   });
 
   it("keeps a second rating set before the first is answered, through the first's answer", async () => {

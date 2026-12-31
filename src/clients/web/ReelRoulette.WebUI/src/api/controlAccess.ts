@@ -82,7 +82,7 @@ export function createControlAccess({ api, dialogs }: ControlAccessOptions): Con
     async ensure(failed) {
       let response: Response;
       try {
-        response = await api.requestAroundPairing("/control/access");
+        response = await api.requestAroundPairing("/control/access", (answer) => answer);
       } catch (error) {
         noticeRequestFailure(dialogs, failed, error);
         return false;
@@ -115,7 +115,7 @@ export function createControlAccess({ api, dialogs }: ControlAccessOptions): Con
       const sent = token.trim();
       sending = true;
       try {
-        const response = await api.requestAroundPairing("/control/pair", jsonPost({ token: sent }));
+        const response = await api.requestAroundPairing("/control/pair", (answer) => answer, jsonPost({ token: sent }));
         if (response.ok) {
           finish(true);
           return;

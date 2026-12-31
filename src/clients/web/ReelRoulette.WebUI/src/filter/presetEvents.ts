@@ -70,15 +70,13 @@ export function presetPopups(
     popups.push({
       kind: "devices",
       text: `Your preset "${own.name}" was deleted on another device. Its filter is still applied.`,
-      key: YOUR_PRESET_POPUP_KEY,
-      logText: "Your preset was deleted on another device. Its filter is still applied."
+      key: YOUR_PRESET_POPUP_KEY
     });
   } else if (own) {
     popups.push({
       kind: "devices",
       text: `Your preset "${own.name}" was updated on another device. The library has been updated.`,
-      key: YOUR_PRESET_POPUP_KEY,
-      logText: "Your preset was updated on another device. The library has been updated."
+      key: YOUR_PRESET_POPUP_KEY
     });
   }
   return popups;

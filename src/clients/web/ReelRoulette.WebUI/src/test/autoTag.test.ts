@@ -11,6 +11,7 @@ import { createTagEditor } from "../tags/tagEditor";
 import { json } from "./fakeResponses";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 /** The server's reason when Auto Tag's Apply names a tag another device deleted (409), word for word. */
 const TAG_GONE = "One of the tags no longer exists.";
@@ -86,7 +87,7 @@ function setup(options: { throughEditor?: boolean } = {}) {
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: profileValues().values,
-    relay: () => {}
+    log: capturedLog().log
   });
   const api = createAppApi("http://server", { onUnauthorized: () => {}, fetch: fetchImpl });
   /** Sends each event to every service that listens for it, as the connection does. */

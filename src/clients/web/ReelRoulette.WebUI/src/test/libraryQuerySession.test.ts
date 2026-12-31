@@ -573,9 +573,9 @@ describe("libraryQuerySession", () => {
     expect(calls.filter((offset) => offset === 0).length).toBeGreaterThan(1);
   });
 
-  it("keeps a failed load's text and the status its error carries, relays its log line, and clears both once a load succeeds", async () => {
+  it("keeps a failed load's text and the status its error carries, and clears both once a load succeeds", async () => {
     const failures: unknown[] = [new HttpStatusError(408), new HttpStatusError(403, REMOTE_CONNECTIONS_OFF), new ServerUnreachableError()];
-    const statusMessages: Array<[string | null, string | undefined]> = [];
+    const events: Array<[string | null, number | null | undefined]> = [];
     const session = createLibraryQuerySession(async () => {
       const failure = failures.shift();
       if (failure) {
@@ -583,7 +583,7 @@ describe("libraryQuerySession", () => {
       }
       return page([item("a")], 1, 1);
     });
-    session.setListener((event) => statusMessages.push([event.statusMessage, event.failure]));
+    session.setListener((event) => events.push([event.statusMessage, event.failureStatus]));
 
     await session.resetQuery(createDefaultFilterState(), controls());
     expect(session.snapshot()).toMatchObject({ phase: "error", failureText: "Library load failed.", errorStatus: 408 });
@@ -593,17 +593,14 @@ describe("libraryQuerySession", () => {
     expect(session.snapshot()).toMatchObject({ phase: "error", failureText: "Library load failed: Couldn't reach the server.", errorStatus: null });
     await session.resetQuery(createDefaultFilterState(), controls());
     expect(session.snapshot()).toMatchObject({ phase: "ready", failureText: null, errorStatus: null });
-    expect(statusMessages.filter(([message]) => message)).toEqual([
-      ["Library load failed (HTTP 408).", "load"],
-      ["Library load failed (HTTP 403).", "load"],
-      ["Library load failed: Couldn't reach the server.", "load"]
-    ]);
+    // The body shows each, so none pops up.
+    expect(events.filter(([, status]) => status !== undefined)).toEqual([[null, 408], [null, 403], [null, null]]);
   });
 
   it("retries a failed further page after the scroll position changes, having said the browse failed", async () => {
     let failAppend = true;
     const calls: number[] = [];
-    const failures: Array<[string | null, string | undefined, string | undefined]> = [];
+    const failures: Array<[string | null, number | null | undefined]> = [];
     const session = createLibraryQuerySession(async (request) => {
       calls.push(request.offset);
       if (request.offset > 0 && failAppend) {
@@ -617,7 +614,7 @@ describe("libraryQuerySession", () => {
     });
     session.setListener((event) => {
       if (event.statusMessage) {
-        failures.push([event.statusMessage, event.logText, event.failure]);
+        failures.push([event.statusMessage, event.failureStatus]);
       }
     });
     await session.ensureLoaded(createDefaultFilterState(), controls());
@@ -627,13 +624,11 @@ describe("libraryQuerySession", () => {
     await session.considerFill(100, 0, LAST_PAGE_HEIGHT);
     const failedAppends = calls.filter((offset) => offset > 0).length;
     expect(failedAppends).toBe(1);
-    // The tiles already loaded stay, so it isn't the first page's failure, which the body shows. The server's reason can
-    // name a file, so the log names only the status.
+    // The tiles already loaded stay, so it isn't the first page's failure, which the body shows.
     expect(failures).toEqual([
       [
         "Library browse failed: The library is missing. Showing the tiles already loaded.",
-        "Library browse failed (HTTP 503). Showing the tiles already loaded.",
-        "browse"
+        503
       ]
     ]);
     await session.considerFill(100, 0, LAST_PAGE_HEIGHT);

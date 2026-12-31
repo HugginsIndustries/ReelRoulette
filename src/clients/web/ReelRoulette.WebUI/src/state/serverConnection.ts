@@ -1,11 +1,12 @@
 import { batch, signal, type ReadonlySignal } from "@preact/signals";
 import { newRefreshCompletionRunId, refreshOutcome, refreshProgress, settledKeptSources } from "../events/refreshStatusProjection";
-import { errorText, noticeRequestFailure, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
+import { noticeRequestFailure, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { recordSavedEvent } from "../saved/savedEvents";
 import { findById } from "../saved/savedNames";
 import { presetChanges, presetPopups, type PresetEventRecord } from "../filter/presetEvents";
 import { createSseClient, SSE_QUIET_RECONNECT_MS, type EventSourceLike, type SseClient } from "../events/sseClient";
+import { newTrace } from "../logging/trace";
 import type { Notifications } from "../notifications/notifications";
 import { showsPreset } from "../profiles/profileVisibility";
 import type { RefreshKeptSource, RefreshStatusSnapshot, ServerEventPayloads } from "../types/serverContracts";
@@ -207,6 +208,12 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   let lastCheck: VersionCheckResult = "none";
   /** The event stream has failed since it last opened. */
   let streamFailed = false;
+  /** When the event stream was lost, or null while it's open or first connecting, and how often it has failed since. */
+  let lostAt: number | null = null;
+  let failedOpens = 0;
+  /** The startup's trace, which its entries and its version checks share, until the server has first been ready. */
+  const startTrace = newTrace();
+  let bootstrapped = false;
   /** The connection has stopped, as when the app unmounts, so a failed check asks for no other. */
   let stopped = false;
   const streamState = signal<EventStreamState>("connecting");
@@ -250,7 +257,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
   /**
    * How a refresh that isn't running ended: finished, with its summary, or failed, a warning that stays until closed.
    * An automatic refresh whose summary names no library change goes only to the list, since the problems it can name
-   * come back on every refresh until they're fixed. A cancelled run says nothing, and only relays.
+   * come back on every refresh until they're fixed. A cancelled run says nothing.
    */
   function showRefreshOutcome(snapshot: RefreshStatusSnapshot): void {
     const outcome = refreshOutcome(snapshot);
@@ -260,11 +267,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         text: "Library refresh finished",
         detail: outcome.summary,
         key: "refresh",
-        logText: `Library refresh finished: ${outcome.summary}`,
         quiet: snapshot.trigger === "auto" && !outcome.changed
       });
     } else if (outcome.result === "failed") {
-      // The server writes the failure to last.log itself, with its error, so the relay sends only the first line.
       notifications.notify({
         kind: "refresh",
         text: "Library refresh failed",
@@ -272,8 +277,6 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         key: "refresh",
         warning: true
       });
-    } else {
-      store.relayStatus("Core refresh idle.");
     }
   }
 
@@ -332,14 +335,10 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       take(list);
       return true;
     } catch (error) {
-      // A 401 shows only the pairing prompt, which the request has asked for, and sent its line: the preset dropdown
-      // keeps what it shows.
-      if (error instanceof UnauthorizedError) {
-        return false;
+      // A 401 shows only the pairing prompt, which the request has asked for: the preset dropdown keeps what it shows.
+      if (!(error instanceof UnauthorizedError)) {
+        store.showPresetMenuMessage(PRESET_MENU_LOAD_FAILED);
       }
-      store.showPresetMenuMessage(PRESET_MENU_LOAD_FAILED);
-      // The preset dropdown shows it in place, so it only relays.
-      store.relayStatus(`Error loading presets: ${errorText(error)}`);
       return false;
     }
   }
@@ -404,7 +403,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
 
   /** One version check, which updates the server's version, library state, and readiness it finds. */
   async function checkVersionOnce(): Promise<void> {
-    const outcome = await withTimeout((signal) => api.getJson("/api/version", { signal }), VERSION_CHECK_TIMEOUT_MS);
+    // The checks until the server is first ready are the startup's.
+    const trace = bootstrapped ? newTrace() : startTrace;
+    const outcome = await withTimeout((signal) => api.getJson("/api/version", { signal, trace }), VERSION_CHECK_TIMEOUT_MS);
     if (outcome.kind !== "answered") {
       // A 401 shows only the pairing prompt, which the request has asked for: the server answered, so it is reachable.
       // It isn't ready until the device pairs, so the check after pairing loads again what the 401s refused.
@@ -444,7 +445,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     }
     if (!serverReady) {
       serverReady = true;
-      store.relayStatus("Server ready");
+      bootstrapped = true;
+      void api.log.info({ comp: "web.app", op: "BootstrapSession", cat: "lifecycle", msg: "Server ready.", context: { ...trace } });
       emit("serverReady");
       void loadPresets();
     }
@@ -475,7 +477,13 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       return;
     }
     store.differentBuild.value = true;
-    store.relayStatus(`Server has a different WebUI build: ${webUiBuildScriptName(served)}, this page ${webUiBuildScriptName(pageBuild)}`);
+    void api.log.info({
+      comp: "web.app",
+      op: "CheckBuild",
+      cat: "lifecycle",
+      msg: "The server has a different WebUI build than this page.",
+      context: { build: webUiBuildScriptName(pageBuild) }
+    });
   }
 
   /**
@@ -512,16 +520,30 @@ export function createServerConnection(options: ServerConnectionOptions): Server
       identity: store.identity,
       createEventSource: options.createEventSource,
       onOpen() {
+        void api.log.info({
+          comp: "web.sse",
+          op: "SseLifecycle",
+          cat: "connection",
+          msg: "Event stream connected.",
+          data: { failedTries: failedOpens, downMs: lostAt === null ? undefined : Math.round(performance.now() - lostAt) }
+        });
+        failedOpens = 0;
+        lostAt = null;
         streamFailed = false;
         streamState.value = "open";
         updateReconnecting();
         // The normal state shows nothing; Reconnected. pops up when Reconnecting… ends, here when only the stream had
         // failed, or once a check reaches the server.
-        store.relayStatus("SSE connected");
         // The server may have come back, restarted, or found its library since the last check, so it checks again.
         void checkVersion();
       },
       onError() {
+        // One entry for each time it's lost, however many tries it takes to come back.
+        failedOpens += 1;
+        if (lostAt === null) {
+          lostAt = performance.now();
+          void api.log.warn({ comp: "web.sse", op: "SseLifecycle", cat: "connection", msg: "Event stream lost, retrying.", data: { wasOpen: streamState.peek() === "open" } });
+        }
         streamFailed = true;
         streamState.value = "reconnecting";
         cancelRecheck();
@@ -536,8 +558,8 @@ export function createServerConnection(options: ServerConnectionOptions): Server
         lastEventRevision.value = revision;
       },
       onQuiet() {
-        // The stream reopens as on focus, so it stays open unless the reopen fails, and only relays.
-        store.relayStatus(`SSE quiet for ${SSE_QUIET_RECONNECT_MS / 1000} seconds; reconnecting`);
+        // The stream reopens as on focus, so it stays open unless the reopen fails.
+        void api.log.info({ comp: "web.sse", op: "SseLifecycle", cat: "connection", msg: "Event stream went quiet, reopening.", data: { quietMs: SSE_QUIET_RECONNECT_MS } });
       },
       handlers: {
         itemStateChanged(payload) {
@@ -644,7 +666,7 @@ export function createServerConnection(options: ServerConnectionOptions): Server
 
   /**
    * The header's Pair pops up "Paired.". Pairing on start with the config's token, which the server gives only a
-   * device it already accepts, isn't the user's action, so it only relays it.
+   * device it already accepts, isn't the user's action, so it pops up nothing.
    */
   async function pair(token: string, fromPairButton: boolean): Promise<void> {
     // Pair is disabled while the token is empty, so this sends nothing and says nothing.
@@ -652,10 +674,11 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     if (!trimmed) {
       return;
     }
+    const trace = newTrace();
     // Around the pairing prompt, since a 401 here is a wrong token, which says so rather than asking for pairing.
     let response: Response;
     try {
-      response = await api.requestAroundPairing("/api/pair", jsonPost({ token: trimmed }));
+      response = await api.requestAroundPairing("/api/pair", (answer) => answer, { ...jsonPost({ token: trimmed }), trace });
     } catch (error) {
       noticeRequestFailure(dialogs, "Pairing failed", error);
       return;
@@ -669,10 +692,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     streamFailed = false;
     updateReconnecting();
     store.pairingRequired.value = false;
+    void api.log.info({ comp: "web.app", op: "PairDevice", cat: "access", msg: "Paired.", data: { fromPrompt: fromPairButton }, context: { ...trace } });
     if (fromPairButton) {
       notifications.notify({ kind: "actions", text: "Paired.", key: "pair" });
-    } else {
-      store.relayStatus("Paired.");
     }
     await checkVersion();
     if (lastCheck !== "reached") {
@@ -705,9 +727,15 @@ export function createServerConnection(options: ServerConnectionOptions): Server
     resyncs,
     start() {
       addReconnectListeners();
+      void api.log.info({
+        comp: "web.app",
+        op: "BootstrapSession",
+        cat: "lifecycle",
+        msg: "WebUI started.",
+        context: { ...startTrace, build: options.pageBuild ? webUiBuildScriptName(options.pageBuild) : undefined }
+      });
       void checkVersion();
       connectEvents();
-      store.relayStatus("Ready");
       if (options.pairToken) {
         void pair(options.pairToken, false);
       }

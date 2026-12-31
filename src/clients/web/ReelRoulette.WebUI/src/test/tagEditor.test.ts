@@ -4,7 +4,6 @@ import { createDefaultFilterState } from "../filter/filterStateModel";
 import { NO_METADATA } from "../library/itemMetadata";
 import { createLibrarySelection } from "../library/librarySelection";
 import type { NotifyRequest } from "../notifications/notifications";
-import { statusLogLine } from "../logging/relayLogLines";
 import { createAppApi } from "../state/appApi";
 import { createAppStore, type PlayingItem } from "../state/appStore";
 import { createDeviceStore } from "../state/deviceStore";
@@ -18,6 +17,7 @@ import { createTagEditor, type TagEditor } from "../tags/tagEditor";
 import { tagNameTakenMessage, type TagEditorModel } from "../tags/tagEditorModel";
 import { EMPTY_FIELD } from "../validation/fieldValidation";
 import { REMOTE_CONNECTIONS_OFF, TAG_GONE } from "./serverReasons";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
 
 /** A landed save's message, Auto Tag's Apply's too. */
 const APPLIED: NotifyRequest = { kind: "actions", text: "Tag editor changes applied", key: "tags" };
@@ -78,7 +78,8 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     held: new Map<string, Array<() => void>>(),
     posts: [] as Array<{ path: string; body: any }>,
     /** The lines the editor sent to the log, as level and message. */
-    relayed: [] as string[]
+    /** The entries the page sent to `last.log`. */
+    logged: [] as LoggedEntry[]
   };
   /** A failure, with `failureReason` when it is set. */
   const refused = (status: number) => json(server.failureReason ? { error: server.failureReason } : {}, status);
@@ -94,7 +95,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
     const path = new URL(String(input)).pathname;
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (path === "/api/logs/client") {
-      server.relayed.push(`${body.lvl} ${body.msg}`);
+      server.logged.push(body);
       return json({});
     }
     server.posts.push({ path, body });
@@ -138,15 +139,11 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
       notified.push(request);
     }
   };
-  /** The status lines the store relayed to the log. */
-  const statuses: string[] = [];
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values: profileValues().values,
-    relay: (_level, message) => {
-      statuses.push(message);
-    }
+    log: capturedLog().log
   });
   const api = createAppApi("http://server", {
     onUnauthorized: () => {
@@ -194,12 +191,10 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   }
   const confirm = vi.fn(async (_request: ConfirmRequest) => true);
   const selection = createLibrarySelection();
-  /** The messages shown in the in-app notice, in order, and the line each sent to the log. */
+  /** The messages shown in the in-app notice, in order. */
   const notices: string[] = [];
-  const noticeLogs: string[] = [];
-  const notice = async (message: string, logText = message) => {
+  const notice = async (message: string) => {
     notices.push(message);
-    noticeLogs.push(logText);
   };
   const device = createDeviceStore(remembered);
   // A tile the grid has loaded, as the library's lookup gives it.
@@ -239,7 +234,7 @@ function setup(options: { scanFullLibrary?: boolean } = {}) {
   const modelRequests = () => server.posts.filter((post) => post.path === "/api/tag-editor/model").map((post) => post.body.itemIds);
   /** The requests saves sent, in order. */
   const saveRequests = () => server.posts.filter((post) => post.path !== "/api/tag-editor/model");
-  return { editor, autoTag, view, titles, store, server, notified, notices, noticeLogs, statuses, steps, listeners, tiles, session, selection, remembered, confirm, models, modelRequests, saveRequests };
+  return { editor, autoTag, view, titles, store, server, notified, notices, steps, listeners, tiles, session, selection, remembered, confirm, models, modelRequests, saveRequests };
 }
 
 /** Lets fetch replies finish. */
@@ -382,7 +377,6 @@ describe("opening and closing", () => {
     context.server.modelStatus = 500;
     await openOn(context);
     expect(context.notices).toEqual(["Tag editor unavailable."]);
-    expect(context.noticeLogs).toEqual(["Tag editor unavailable (HTTP 500)."]);
     expect(context.notified).toEqual([]);
     expect(context.editor.isOpen.value).toBe(true);
     expect(context.view().categories).toBeNull();
@@ -411,10 +405,6 @@ describe("opening and closing", () => {
       `Tag load failed: ${REMOTE_CONNECTIONS_OFF}`,
       "Tag load failed: The server sent an unexpected response."
     ]);
-    expect(context.noticeLogs).toEqual([
-      "Tag load failed (HTTP 403).",
-      "Tag load failed: The server sent an unexpected response (text/html)."
-    ]);
     expect(context.notified).toEqual([]);
   });
 
@@ -427,7 +417,7 @@ describe("opening and closing", () => {
     expect(context.store.pairingRequired.value).toBe(true);
     expect(context.notices).toEqual([]);
     expect(context.notified).toEqual([]);
-    expect(context.server.relayed).toEqual([]);
+    expect(context.server.logged).toEqual([]);
     expect(context.view().categories).toBeNull();
   });
 
@@ -1574,7 +1564,6 @@ describe("saving", () => {
     expect(context.tiles[0]!.tagIds).toEqual([]);
     await settle();
     expect(context.notices).toEqual(["Tag apply failed."]);
-    expect(context.noticeLogs).toEqual(["Tag apply failed (HTTP 500)."]);
     expect(context.notified).toEqual([]);
     expect(context.tiles[0]!.tagIds).toEqual(["t-beach"]);
   });
@@ -1600,7 +1589,6 @@ describe("saving", () => {
       `Tag delete failed: ${TAG_GONE}`,
       "Tag delete failed: Couldn't reach the server."
     ]);
-    expect(context.noticeLogs[1]).toBe("Tag delete failed (HTTP 409).");
     expect(context.notified).toEqual([]);
   });
 
@@ -1903,20 +1891,19 @@ describe("Auto Tag", () => {
   });
 
   it.each([
-    ["the server refuses it", 500, null, "application/json", "Scan failed.", "Scan failed (HTTP 500)."],
-    ["the server refuses it with a reason", 403, REMOTE_CONNECTIONS_OFF, "application/json", `Scan failed: ${REMOTE_CONNECTIONS_OFF}`, "Scan failed (HTTP 403)."],
-    ["it can't reach the server", 0, null, "application/json", "Scan failed: Couldn't reach the server.", "Scan failed: Couldn't reach the server."],
+    ["the server refuses it", 500, null, "application/json", "Scan failed."],
+    ["the server refuses it with a reason", 403, REMOTE_CONNECTIONS_OFF, "application/json", `Scan failed: ${REMOTE_CONNECTIONS_OFF}`],
+    ["it can't reach the server", 0, null, "application/json", "Scan failed: Couldn't reach the server."],
     // A 401 shows nothing in place, since the pairing prompt is the only thing to show.
-    ["the server answers 401", 401, null, "application/json", "", null],
+    ["the server answers 401", 401, null, "application/json", ""],
     [
       "the reply isn't JSON",
       200,
       null,
       "text/html",
-      "Scan failed: The server sent an unexpected response.",
-      "Scan failed: The server sent an unexpected response (text/html)."
+      "Scan failed: The server sent an unexpected response."
     ]
-  ])("shows a failed scan's failure in place, relaying its log line, with nothing to apply, when %s", async (_name, status, reason, type, error, logText) => {
+  ])("shows a failed scan's failure in place, with nothing to apply, when %s", async (_name, status, reason, type, error) => {
     const context = setup();
     const { autoTag, server } = context;
     server.scan = SCAN;
@@ -1931,9 +1918,6 @@ describe("Auto Tag", () => {
     server.replyType = type;
     await autoTag.scan();
     expect(autoTag.view.value).toMatchObject({ scanning: false, hasRun: false, rows: [], status: error });
-    expect(context.statuses.filter((line) => line.startsWith("status=Scan failed"))).toEqual(
-      logText === null ? [] : [statusLogLine(logText, context.store.current.peek(), 0)]
-    );
     expect(autoTag.view.value.results).toEqual({ kind: "placeholder", text: "Scan to find files whose names contain a tag's name." });
     expect(autoTag.view.value.applyPending).toBe(false);
     expect(context.store.pairingRequired.value).toBe(status === 401);
@@ -2072,18 +2056,18 @@ describe("server events", () => {
     expect(context.modelRequests()).toHaveLength(loads + 1);
   });
 
-  it("a load that fails keeps what the tab shows, says nothing, and logs one line with only the status or the error's kind", async () => {
+  it("a load that fails keeps what the tab shows, says nothing, and logs one entry with only the status or the error's kind", async () => {
     const context = setup();
     await openOn(context);
     context.server.modelStatus = 503;
 
     await serverEvents(context, ["tagCatalogChanged"]);
-    expect(context.server.relayed).toEqual(["warn tags=event-load-failed status=503"]);
+    expect(said(context.server.logged, "API request failed.")).toMatchObject([{ endpoint: "api-tag-editor-model", ex: { type: "HttpStatusError", code: "503" } }]);
 
     context.server.modelStatus = 200;
     context.server.replyType = "text/html";
     await serverEvents(context, ["resyncRequired"]);
-    expect(context.server.relayed).toEqual(["warn tags=event-load-failed status=503", "warn tags=event-load-failed error=UnexpectedResponseError"]);
+    expect(said(context.server.logged, "API request failed.")[1]).toMatchObject({ ex: { type: "UnexpectedResponseError" } });
 
     expect(context.notices).toEqual([]);
     expect(context.notified).toEqual([]);

@@ -9,8 +9,8 @@ const PATH = "/home/user/Videos/private.mp4";
 function recordingLog() {
   const sent: ClientLogRequest[] = [];
   // Through JSON, as the request's body is, so a field left undefined isn't sent.
-  const { log, relay } = createLog(async (entry) => void sent.push(JSON.parse(JSON.stringify(entry))));
-  return { log, relay, sent };
+  const log = createLog(async (entry) => void sent.push(JSON.parse(JSON.stringify(entry))));
+  return { log, sent };
 }
 
 /** The `info` method as code that gets past the types sees it, such as code that casts a value to another type. */
@@ -274,21 +274,6 @@ describe("log", () => {
       refusal("evt"),
       refusal("evt")
     ]);
-    expect(sent.some((entry) => entry.comp === "legacy")).toBe(false);
-  });
-
-  it("relays a line as it is, at its own level, as the only entry with comp legacy", async () => {
-    const { relay, sent } = recordingLog();
-
-    await relay("warn", "library=item-read-failed status=404");
-    await relay("error", "ui-error screen=player error=TypeError");
-    await relay("", "status=Ready");
-
-    expect(sent).toEqual([
-      { lvl: "warn", svc: "webui", comp: "legacy", op: "unmigrated", msg: "library=item-read-failed status=404" },
-      { lvl: "error", svc: "webui", comp: "legacy", op: "unmigrated", msg: "ui-error screen=player error=TypeError" },
-      { lvl: "info", svc: "webui", comp: "legacy", op: "unmigrated", msg: "status=Ready" }
-    ]);
   });
 
   it("posts each entry to the server's client log, and ignores a failure to send it", async () => {
@@ -310,14 +295,14 @@ describe("log", () => {
     const failing = createLog(async () => {
       throw new TypeError("Failed to fetch");
     });
-    await expect(failing.log.error({ ...BASE, ex: new Error("x") })).resolves.toBeUndefined();
+    await expect(failing.error({ ...BASE, ex: new Error("x") })).resolves.toBeUndefined();
   });
 });
 
 /**
  * What the types refuse, which the typecheck `npm run verify` runs checks: text built at run time in `msg`, `op`,
- * `evt`, or `data`, a key built at run time, `comp` `legacy`, a field the server adds, and `ex` outside `error` and
- * `fatal`. Never called.
+ * `evt`, or `data`, a key built at run time, a `comp` the schema doesn't have, a field the server adds, and `ex` on an entry
+ * that isn't of a problem. Never called.
  */
 export function refusedAtCompileTime(log: Log, tagName: string, count: number, read: any, maybe: boolean): void {
   let message = "Saved.";
@@ -340,8 +325,8 @@ export function refusedAtCompileTime(log: Log, tagName: string, count: number, r
   void log.info({ ...BASE, data: { counts: [count] } });
   // @ts-expect-error an object two levels deep
   void log.info({ ...BASE, data: { a: { b: { count } } } });
-  // @ts-expect-error comp legacy, which only the relay sends
-  void log.info({ ...BASE, comp: "legacy" });
+  // @ts-expect-error a comp the schema doesn't have
+  void log.info({ ...BASE, comp: "web.other" });
   // @ts-expect-error a level as a field
   void log.info({ ...BASE, lvl: "error" });
   // @ts-expect-error a field the server adds
@@ -350,8 +335,8 @@ export function refusedAtCompileTime(log: Log, tagName: string, count: number, r
   void log.info({ ...BASE, context: { userAgent: "curl" } });
   // @ts-expect-error a field the server adds
   void log.info({ ...BASE, context: { ingestReqId: "1" } });
-  // @ts-expect-error an error outside error and fatal
-  void log.warn({ ...BASE, ex: new Error("x") });
+  // @ts-expect-error an error on an entry that isn't of a problem
+  void log.info({ ...BASE, ex: new Error("x") });
   // @ts-expect-error no comp
   void log.info({ op: "Refresh", msg: "Library refreshed." });
   // @ts-expect-error no op

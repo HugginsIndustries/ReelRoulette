@@ -31,7 +31,7 @@ export interface WebLogEntry {
   context?: LogContext;
 }
 
-/** An entry for `error` and `fatal`, which can also take the error. */
+/** An entry for `warn`, `error`, and `fatal`, which can also take the error. */
 export interface WebLogErrorEntry extends WebLogEntry {
   /** Sent as the entry's `ex`, with its type and code only, which the server writes as `data.error`. */
   ex?: unknown;
@@ -53,7 +53,7 @@ type FixedData<D> = IsAny<D> extends true ? never : { [K in keyof D]: {} extends
 type FixedValue<V> = V extends object ? FixedData<V> : Fixed<V>;
 
 /** The entry with every field it can't take, a field outside `Allowed` or text built at run time, made `never`. */
-type Checked<E, Allowed> = {
+export type Checked<E, Allowed> = {
   [K in keyof E]: K extends "data"
     ? FixedData<E[K]>
     : K extends "msg" | "op" | "evt"
@@ -73,7 +73,7 @@ export interface Log {
   trace: LogMethod;
   debug: LogMethod;
   info: LogMethod;
-  warn: LogMethod;
+  warn: ErrorLogMethod;
   error: ErrorLogMethod;
   fatal: ErrorLogMethod;
 }
@@ -84,14 +84,8 @@ export const REFUSED_MESSAGE = "Refused a log entry that broke the privacy rules
 /** An error's name, which `ex` keeps only when it is a plain identifier. */
 const ERROR_TYPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/**
- * The log API, and the relay, which sends a text line as it is, with `comp` `legacy` and `op` `unmigrated`, without
- * the API's checks, which can't tell every name in it. The relay is temporary, until every line moves to the API.
- */
-export function createLog(post: (entry: ClientLogRequest) => Promise<unknown>): {
-  log: Log;
-  relay(level: string, message: string): Promise<void>;
-} {
+/** The log API, sending each entry with `post`. */
+export function createLog(post: (entry: ClientLogRequest) => Promise<unknown>): Log {
   async function send(entry: ClientLogRequest): Promise<void> {
     try {
       await post(entry);
@@ -108,23 +102,12 @@ export function createLog(post: (entry: ClientLogRequest) => Promise<unknown>): 
     };
 
   return {
-    log: {
-      trace: method("trace"),
-      debug: method("debug"),
-      info: method("info"),
-      warn: method("warn"),
-      error: method("error"),
-      fatal: method("fatal")
-    },
-    relay(level, message) {
-      return send({
-        lvl: (level || "info") as LogLevel,
-        svc: "webui",
-        comp: "legacy",
-        op: "unmigrated",
-        msg: String(message || "")
-      });
-    }
+    trace: method("trace"),
+    debug: method("debug"),
+    info: method("info"),
+    warn: method("warn"),
+    error: method("error"),
+    fatal: method("fatal")
   };
 }
 

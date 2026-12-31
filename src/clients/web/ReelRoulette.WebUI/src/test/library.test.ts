@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HttpStatusError, requestFailure, unauthorizedLogText } from "../api/serverRequest";
+import { HttpStatusError, requestFailure } from "../api/serverRequest";
 import { createDefaultFilterState, serializeFilterStateForApi } from "../filter/filterStateModel";
 import { CLEAR_PLAYBACK_STATS, CLEAR_RESUME_POINTS, QUEUE_FAILED, type BulkTarget, type ClearAction, type InfoTarget } from "../library/bulkActions";
 import { createFileLocation } from "../library/fileLocation";
@@ -33,6 +33,8 @@ import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 import type { components } from "../types/openapi.generated";
 import { testItemResponse, testSource } from "./contractFixtures";
 import { progressive, sessionAnswer } from "./sessionAnswer";
+import { capturedLog, said, type LoggedEntry } from "./capturedLog";
+import { newTrace } from "../logging/trace";
 
 /** A clear action as a menu lists it while it is disabled, with its reason. */
 function disabledLabel(action: ClearAction): string {
@@ -162,27 +164,18 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     }
     return (await replies.get(path)?.()) ?? json({});
   }) as typeof fetch;
-  const relayed: string[] = [];
-  /** The store's clock, which a test moves on to relay a line again. */
-  const clock = { ms: 0 };
+  /** The entries the page sent to `last.log`. */
+  const logged = () => requests.filter((request) => request.path === "/api/logs/client").map((request) => request.body as LoggedEntry);
   const { values } = profileValues();
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device: createDeviceStore(null),
     values,
-    relay: (_level, message) => relayed.push(message),
-    now: () => clock.ms
+    log: capturedLog().log
   });
   if (!options.unloaded) {
     enterProfile(store);
   }
-  /** The texts relayed without a message, as an error shown in place is. */
-  const statuses: string[] = [];
-  const relayStatus = store.relayStatus;
-  store.relayStatus = (logText) => {
-    statuses.push(logText);
-    relayStatus(logText);
-  };
   /** The one-off messages, which pop up and which the list keeps. */
   const notified: NotifyRequest[] = [];
   const notifications = {
@@ -190,17 +183,13 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
       notified.push(request);
     }
   };
-  // As the page does: a 401 on any request shows the pairing prompt and relays one line naming its route.
+  // As the page does: a 401 on any request shows the pairing prompt.
   const api = createAppApi("http://server", {
-    onUnauthorized: (route) => {
+    onUnauthorized: () => {
       store.pairingRequired.value = true;
-      store.relayStatus(unauthorizedLogText(route));
     },
     fetch: fetchImpl
   });
-  api.relayLog = async (_level, message) => {
-    relayed.push(message);
-  };
   const listeners: Partial<Record<keyof ServerConnectionEvents, Array<(payload: any) => void>>> = {};
   const connection = {
     on(event: keyof ServerConnectionEvents, listener: (payload: any) => void) {
@@ -217,20 +206,18 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     noteUserPlay: vi.fn(),
     next: vi.fn(),
     // As the player does: a choice starts its session with the browser's hints.
-    startChoice: vi.fn((itemId: string) => startPlaybackSession(api, { itemId, hints: HINTS, clientId: store.identity.clientId, sessionId: store.identity.sessionId }))
+    startChoice: vi.fn((itemId: string) => startPlaybackSession(api, { itemId, hints: HINTS, clientId: store.identity.clientId, sessionId: store.identity.sessionId }, newTrace()))
   };
   const grids: Array<ReturnType<typeof fakeGrid>> = [];
   const frames: Array<() => void> = [];
   const contextMenu = createContextMenu();
   /** The questions asked with a choice of actions, and the action each is answered with. */
   const choosing = { asked: [] as ChoiceRequest<string>[], answer: ADD_ANYWAY as string | null };
-  /** Each notice's message, and the text it relays when that differs. */
+  /** Each notice's message. */
   const notices: string[] = [];
-  const noticeLogs: string[] = [];
   const dialogs = {
-    notice(message: string, logText = message) {
+    notice(message: string) {
       notices.push(message);
-      noticeLogs.push(logText);
       return Promise.resolve();
     },
     // No test here confirms a bulk action.
@@ -247,7 +234,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
   const showInfo = vi.fn((_target: InfoTarget) => {});
   /** The Info tab's Edit metadata…, which points its selected file at the items, ready to edit. */
   const editMetadata = vi.fn(async (_target: InfoTarget) => {});
-  const queueFull = createQueueFull({ store, relay: () => {} });
+  const queueFull = createQueueFull({ store, log: capturedLog().log });
   const service = createLibrary({
     config: { apiBaseUrl: "http://server/", sseUrl: "http://server/api/events" },
     store,
@@ -259,7 +246,7 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     dialogs,
     notifications,
     queueFull,
-    queueAdds: createQueueAdds({ store, queueFull, dialogs, notifications, relay: (_level, message) => relayed.push(message) }),
+    queueAdds: createQueueAdds({ store, queueFull, dialogs, notifications, log: api.log }),
     controlAccess: { ensure: () => Promise.resolve(true) },
     fileLocation: createFileLocation({
       api,
@@ -297,12 +284,11 @@ function setup(options: { storage?: DeviceStorage; unloaded?: boolean; profileLo
     panel,
     player,
     playCalls,
-    relayed,
-    statuses,
+    logged,
+    /** The data of each entry it sent whose message is `msg`. */
+    said: (msg: string) => said(logged(), msg),
     notified,
-    clock,
     notices,
-    noticeLogs,
     choosing,
     replies,
     grids,
@@ -406,8 +392,7 @@ describe("library window", () => {
       kind: "message",
       message: { text: "Library load failed.", error: true }
     });
-    // The body shows it, so it only relays, with the status in place of the text.
-    expect(t.statuses).toEqual(["Library load failed (HTTP 500)."]);
+    // The body shows it, so nothing pops up.
     expect(t.notified).toEqual([]);
 
     t.replies.set("/api/library/query", () => json({ error: REMOTE_CONNECTIONS_OFF }, 403));
@@ -416,7 +401,6 @@ describe("library window", () => {
       kind: "message",
       message: { text: `Library load failed: ${REMOTE_CONNECTIONS_OFF}`, error: true }
     });
-    expect(t.statuses).toEqual(["Library load failed (HTTP 500).", "Library load failed (HTTP 403)."]);
     t.replies.delete("/api/library/query");
 
     t.fakeLibrary.items = [];
@@ -428,7 +412,7 @@ describe("library window", () => {
     expect(t.grids).toHaveLength(0);
   });
 
-  it.each([408, 504])("says a load answered with %i timed out in the body, and relays its status", async (failure) => {
+  it.each([408, 504])("says a load answered with %i timed out in the body", async (failure) => {
     const t = setup();
     t.fakeLibrary.failures.push(failure);
     t.emit("serverReady");
@@ -439,11 +423,10 @@ describe("library window", () => {
       kind: "message",
       message: { text: LIBRARY_LOAD_TIMEOUT_MESSAGE, error: true }
     });
-    expect(t.statuses).toEqual([`Library load failed (HTTP ${failure}).`]);
     expect(t.notified).toEqual([]);
   });
 
-  it("shows no failure for a load or a browse answered with 401, only logs it, and asks for pairing", async () => {
+  it("shows no failure for a load or a browse answered with 401, logs none, and asks for pairing", async () => {
     const t = setup();
     t.fakeLibrary.failures.push(401);
     t.emit("serverReady");
@@ -453,24 +436,20 @@ describe("library window", () => {
     expect(t.library.body.peek()).toEqual({ kind: "message", message: { text: "", error: false } });
     expect(t.notified).toEqual([]);
     expect(t.store.pairingRequired.peek()).toBe(true);
-    // One line, the request's, which names its route.
-    const line = "status=Unauthorized. Pair first. (POST /api/library/query) hasCurrent=false attempt=0";
-    expect(t.relayed.filter((relayed) => relayed.startsWith("status="))).toEqual([line]);
+    expect(t.logged()).toEqual([]);
 
     // Once it loads, a reload the server answers with 401 keeps the tiles and shows no failure either.
     t.store.pairingRequired.value = false;
     t.library.open();
     await settle();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
-    t.clock.ms += 2000;
-    t.relayed.length = 0;
     t.fakeLibrary.failures.push(401);
     t.emit("refreshCompleted");
     await gathered();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
     expect(t.notified).toEqual([]);
     expect(t.store.pairingRequired.peek()).toBe(true);
-    expect(t.relayed.filter((relayed) => relayed.startsWith("status="))).toEqual([line]);
+    expect(t.logged()).toEqual([]);
   });
 
   it("pops up a reload that fails while the tiles stay, with its own icon, and doesn't show it in the body", async () => {
@@ -484,20 +463,17 @@ describe("library window", () => {
     t.emit("refreshCompleted");
     await gathered();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
-    // It relays its log text when it pops up, which leaves the server's reason out; the fake here relays nothing.
-    expect(t.statuses).toEqual([]);
     expect(t.notified).toEqual([
       {
         kind: "connection",
         text: "Library browse failed: The library is missing. Showing the tiles already loaded.",
-        logText: "Library browse failed (HTTP 503). Showing the tiles already loaded.",
         icon: "sync_problem",
         key: "browse"
       }
     ]);
   });
 
-  it("says a load answered with a page that isn't JSON failed, naming its content type only in the log", async () => {
+  it("says a load answered with a page that isn't JSON failed", async () => {
     const t = setup();
     t.replies.set("/api/library/query", () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }));
     t.emit("serverReady");
@@ -507,7 +483,6 @@ describe("library window", () => {
     expect(t.library.body.peek()).toMatchObject({
       message: { text: "Library load failed: The server sent an unexpected response." }
     });
-    expect(t.statuses).toEqual(["Library load failed: The server sent an unexpected response (text/html)."]);
   });
 
   it("keeps the grid while hidden when a query fails, and opening loads again with a message in its place", async () => {
@@ -522,7 +497,6 @@ describe("library window", () => {
     await t.library.commitQuery();
     expect(t.library.body.peek()).toEqual({ kind: "grid" });
     expect(t.library.summary.peek()).toBe("3 / 3 shown");
-    expect(t.statuses).toEqual(["Library load failed (HTTP 503)."]);
 
     t.showTab();
     expect(t.library.body.peek()).toMatchObject({ kind: "message", message: { text: "Loading library…" } });
@@ -861,13 +835,13 @@ describe("play", () => {
     const loads: ((load: ProfileLoad) => void)[] = [];
     const t = setup({ unloaded: true, profileLoader: { ensureLoaded: () => new Promise((resolve) => loads.push(resolve)) } });
     t.replies.set("/api/playback/sessions", () => sessionAnswer(PLAYED));
-    const failure = { text: "Profile load failed: Couldn't reach the server.", logText: "Profile load failed: Couldn't reach the server." };
+    const failure = "Profile load failed: Couldn't reach the server.";
     for (const failed of [failure, null]) {
       t.library.clickTile("item-1", PLAIN);
       loads.at(-1)!({ loaded: false, failure: failed });
       await settle();
     }
-    expect([t.notices, t.sessionStarts("item-1"), t.player.playCurrent.mock.calls]).toEqual([[failure.text], [], []]);
+    expect([t.notices, t.sessionStarts("item-1"), t.player.playCurrent.mock.calls]).toEqual([[failure], [], []]);
 
     t.library.clickTile("item-1", PLAIN);
     t.library.clickTile("item-1", PLAIN);
@@ -908,10 +882,6 @@ describe("play", () => {
     expect(t.sessionStarts("item-1")).toHaveLength(1);
     expect(t.playCalls).toEqual(["current=item-1 closeIfOverlay=1 origin=library"]);
     expect(t.store.queue.peek()).toHaveLength(1);
-    expect(t.relayed.filter((line) => line.startsWith("playback="))).toEqual([
-      "playback=library-play-start attempt=0 hasCurrent=false",
-      "playback=library-play-success attempt=0 hasCurrent=true"
-    ]);
   });
 
   it("a tile's play opens the Queue is full dialog in place of starting while the queue has no room", async () => {
@@ -966,7 +936,6 @@ describe("play", () => {
     t.store.loading.release("media");
     expect(t.store.loading.shown.value).toBe(false);
     expect(shown).toEqual([false, true, false]);
-    expect(t.statuses).toEqual([]);
     expect(t.notified).toEqual([]);
   });
 
@@ -997,8 +966,6 @@ describe("play", () => {
     await vi.advanceTimersByTimeAsync(1);
     await play;
     expect(t.notices).toEqual(["Playback failed: The server didn't answer in time."]);
-    expect(t.noticeLogs).toEqual(["Playback failed: no answer within 20000 ms."]);
-    expect(t.relayed).toContain("playback=library-play-timeout attempt=0 hasCurrent=false timeoutMs=20000");
     expect(t.store.loading.shown.value).toBe(false);
     expect(t.player.playCurrent).not.toHaveBeenCalled();
 
@@ -1011,35 +978,27 @@ describe("play", () => {
     const t = setup();
     t.showTab();
 
-    const plays: Array<[number, () => Response, string]> = [
-      [404, () => json({ error: "gone", code: "play_item_not_found" }, 404), "Media not found. The file may have moved or been deleted."],
-      [409, () => json({ error: "disabled" }, 409), "This item is unavailable."],
-      [415, () => json({}, 415), "This file type is not supported."],
+    const plays: Array<[() => Response, string]> = [
+      [() => json({ error: "gone", code: "play_item_not_found" }, 404), "Media not found. The file may have moved or been deleted."],
+      [() => json({ error: "disabled" }, 409), "This item is unavailable."],
+      [() => json({}, 415), "This file type is not supported."],
       [
-        503,
         () => json({ error: "Media can't be read", code: "play_media_unreadable" }, 503),
         "This video couldn't load. The server may be waiting on a slow or disconnected drive or share."
       ],
-      [503, () => json({ error: "The library is missing.", code: "library_missing" }, 503), "Playback failed: The library is missing."],
-      [500, () => json({ error: "Server exploded" }, 500), "Playback failed: Server exploded"],
-      [500, () => json({}, 500), "Playback failed."]
+      [() => json({ error: "The library is missing.", code: "library_missing" }, 503), "Playback failed: The library is missing."],
+      [() => json({ error: "Server exploded" }, 500), "Playback failed: Server exploded"],
+      [() => json({}, 500), "Playback failed."]
     ];
-    for (const [status, answer, notice] of plays) {
+    for (const [answer, notice] of plays) {
       t.replies.set("/api/playback/sessions", answer);
       await t.library.clickTile("item-1", PLAIN);
       expect(t.notices.at(-1)).toBe(notice);
-      // The server's text can name a file, so the log names only the status.
-      expect(t.noticeLogs.at(-1)).toBe(`Playback failed (HTTP ${status}).`);
     }
-    expect(t.relayed).toContain("playback=library-play-failed attempt=0 hasCurrent=false statusCode=404 code=play_item_not_found");
 
     t.replies.set("/api/playback/sessions", () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }));
     await t.library.clickTile("item-1", PLAIN);
-    expect([t.notices.at(-1), t.noticeLogs.at(-1)]).toEqual([
-      "Playback failed: The server sent an unexpected response.",
-      "Playback failed: The server sent an unexpected response (text/html)."
-    ]);
-    expect(t.statuses).toEqual([]);
+    expect(t.notices.at(-1)).toBe("Playback failed: The server sent an unexpected response.");
     expect(t.notified).toEqual([]);
 
     expect(t.panel.closeIfOverlay).not.toHaveBeenCalled();
@@ -1057,7 +1016,6 @@ describe("play", () => {
     await t.library.clickTile("item-1", PLAIN);
 
     expect(t.notices).toEqual(["This photo couldn't load. The server may be waiting on a slow or disconnected drive or share."]);
-    expect(t.noticeLogs).toEqual(["Playback failed (HTTP 503)."]);
   });
 
   it.each(["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."])(
@@ -1069,13 +1027,12 @@ describe("play", () => {
       });
       await t.library.clickTile("item-1", PLAIN);
       expect(t.notices).toEqual(["Playback failed: Couldn't reach the server."]);
-      expect(t.relayed).toContain("playback=library-play-error attempt=0 hasCurrent=false message=Couldn't reach the server.");
-      expect(t.statuses).toEqual([]);
+      expect(t.said("API request failed.")).toMatchObject([{ endpoint: "api-playback-sessions", ex: { type: "ServerUnreachableError" } }]);
       expect(t.notified).toEqual([]);
     }
   );
 
-  it("shows only the pairing prompt for a play the server answers with 401, and still relays its line", async () => {
+  it("shows only the pairing prompt for a play the server answers with 401, and logs none", async () => {
     const t = setup();
     t.replies.set("/api/playback/sessions", () => json({}, 401));
     await t.library.clickTile("item-1", PLAIN);
@@ -1083,9 +1040,7 @@ describe("play", () => {
     expect(t.store.pairingRequired.peek()).toBe(true);
     expect(t.notices).toEqual([]);
     expect(t.notified).toEqual([]);
-    expect(t.relayed.filter((relayed) => relayed.includes("Unauthorized"))).toEqual([
-      "status=Unauthorized. Pair first. (POST /api/playback/sessions) hasCurrent=false attempt=0"
-    ]);
+    expect(t.logged()).toEqual([]);
   });
 });
 
@@ -1257,7 +1212,6 @@ describe("kept sources", () => {
   const CAMERA = testSource({ id: "src-camera", displayName: "Camera", rootPath: "/media/camera" });
   const PHONE_NOTICE =
     "Library refresh found no media files in Phone backup (/media/phone), so it kept the library's 2 items from there. If the folder is on a drive or share, check that it's connected.";
-  const LOG_TEXT = "Library refresh kept the items of sources whose folder listed no media files";
 
   it("names the folder from the source list already loaded, without loading it again, and its log line names none", async () => {
     const t = setup();
@@ -1267,7 +1221,6 @@ describe("kept sources", () => {
     await settle();
 
     expect(t.notices).toEqual([PHONE_NOTICE]);
-    expect(t.noticeLogs).toEqual([LOG_TEXT]);
     expect(t.requests("/api/sources")).toHaveLength(0);
   });
 
@@ -1336,7 +1289,7 @@ describe("kept sources", () => {
     t.emit("refreshKeptSources", [{ sourceId: "src-phone", itemCount: 2 }]);
     await settle();
     expect(t.notices).toEqual([]);
-    expect(t.relayed).toContain("library=kept-sources-list-failed");
+    expect(t.said("API request failed.")).toMatchObject([{ endpoint: "api-sources" }]);
 
     answer = () => json([PHONE]);
     t.emit("refreshKeptSources", [{ sourceId: "src-phone", itemCount: 2 }]);
@@ -1344,7 +1297,7 @@ describe("kept sources", () => {
     expect(t.notices).toEqual([PHONE_NOTICE]);
   });
 
-  it("logs only the request's line when the source list needs pairing, for the notice and the Filters line", async () => {
+  it("logs nothing when the source list needs pairing, for the notice and the Filters line", async () => {
     const t = setup();
     t.replies.set("/api/sources", () => json({}, 401));
 
@@ -1352,15 +1305,13 @@ describe("kept sources", () => {
     await settle();
     expect(t.store.pairingRequired.peek()).toBe(true);
     expect(t.notices).toEqual([]);
-    expect(t.relayed).not.toContain("library=kept-sources-list-failed");
 
     // The Filters line loads the list for a source filter once the server is ready.
     t.store.appliedFilter.value = { ...createDefaultFilterState(), includedSourceIds: ["src-phone"] };
     t.emit("serverReady");
     await settle();
     expect(t.requests("/api/sources")).toHaveLength(2);
-    expect(t.relayed).not.toContain("library=filter-summary-sources-failed");
-    expect(t.relayed).toContain("status=Unauthorized. Pair first. (GET /api/sources) hasCurrent=false attempt=0");
+    expect(t.logged()).toEqual([]);
   });
 });
 
@@ -1484,7 +1435,6 @@ describe("selection", () => {
     await t.library.selectAll();
 
     expect(t.notices).toEqual(["Select all failed: The library is busy."]);
-    expect(t.noticeLogs).toEqual(["Select all failed (HTTP 503)."]);
     expect(t.library.selection.ids()).toEqual(["item-1"]);
   });
 
@@ -1601,11 +1551,12 @@ describe("selection", () => {
 
     expect(t.library.selection.ids()).toEqual(["item-1"]);
     expect([t.notices, t.notified]).toEqual([[], []]);
-    expect(t.relayed).toContain("library=selection-check-failed status=503");
+    expect(t.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query-ids", ex: { code: "503" } }]);
   });
 
   it("hiding the tab closes the Selection actions menu and keeps the selection", async () => {
     const t = await shown();
+    t.replies.set("/api/sources", () => json([]));
     t.library.clickTile("item-1", { ...PLAIN, onCheck: true });
     await t.library.toggleSelectionMenu();
     expect(t.library.selection.menuOpen.peek()).toBe(true);
@@ -2017,7 +1968,7 @@ describe("menus", () => {
       await settle();
       expect(t.choosing.asked).toEqual([{ message: duplicatesQuestion(1, 1), choices: [ADD_ANYWAY] }]);
       expect([queued(t).map(([itemId]) => itemId), t.notified]).toEqual([["item-9", "item-2"], []]);
-      expect(t.relayed).toContain("queue=duplicates count=1 files=1 answer=cancel");
+      expect(t.said("Asked about files already in the queue.")).toEqual([{ duplicates: 1, count: 1, answer: "cancel" }]);
 
       t.choosing.answer = ADD_ANYWAY;
       await t.library.openTileMenu("item-2", POINT);
@@ -2061,7 +2012,7 @@ describe("menus", () => {
       pickInSelectionMenu(t, "Add to queue");
       await settle();
 
-      expect(t.notices).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, "The library is busy.")).text]);
+      expect(t.notices).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, "The library is busy."))]);
       expect([t.store.queue.peek(), t.notified.length]).toEqual([[], before]);
     });
   });
@@ -2119,7 +2070,7 @@ describe("menus", () => {
         "Copy path",
         "Delete file…"
       ]);
-      expect(t.relayed).toContain("library=menu-sources-failed");
+      expect(t.said("API request failed.")).toMatchObject([{ endpoint: "api-sources" }]);
       expect(t.notices).toEqual([]);
     });
 
@@ -2247,7 +2198,7 @@ describe("menus", () => {
       "Clear resume points…",
       "Delete files…"
     ]);
-    expect(t.relayed).toContain("library=item-summary-failed status=503");
+    expect(t.said("API request failed.")).toMatchObject([{ ex: { code: "503" } }]);
     expect(t.notices).toEqual([]);
 
     await t.library.toggleSelectionMenu();

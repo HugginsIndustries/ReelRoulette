@@ -226,14 +226,12 @@ export function createAutoTag(options: AutoTagOptions): AutoTag {
         if (scans !== started) {
           return;
         }
-        // A failed scan shows its failure in place, and relays it, with the results as before any scan and nothing to
+        // A failed scan shows its failure in place, with the results as before any scan and nothing to
         // apply. A 401 shows nothing there, since the pairing prompt, which the request has asked for, is the only thing
         // to show.
         clearScan();
         if (!(error instanceof UnauthorizedError)) {
-          const failure = requestFailure("Scan failed", error);
-          update({ status: failure.text });
-          store.relayStatus(failure.logText);
+          update({ status: requestFailure("Scan failed", error) });
         }
         return;
       }

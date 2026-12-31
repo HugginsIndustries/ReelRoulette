@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { firstLayout, PANEL_TABS, showTab, toggleAll, type PanelLayout, type PanelTab } from "../../panel/panelLayout";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import {
@@ -32,7 +31,8 @@ import {
   stubLayoutSize,
   stubReducedMotion,
   useStylesheet,
-  VERSION_ANSWER
+  VERSION_ANSWER,
+  popupTexts
 } from "./pageHarness";
 
 const VIDEO_ITEM = {
@@ -151,11 +151,6 @@ function icon(button: HTMLElement): string {
 /** Whether the stylesheet places the open panel over the page as the overlay. */
 function coversPage(): boolean {
   return getComputedStyle(panel()).position === "fixed";
-}
-
-/** Whether the page has relayed `text`, a message or a state with no message, whatever was playing. */
-function relayed(server: FakeServer, text: string): boolean {
-  return server.logLines().some((line) => line.startsWith(`status=${text} hasCurrent=`));
 }
 
 function topDialog(): HTMLDialogElement | null {
@@ -995,7 +990,7 @@ describe("Filter tab's Apply and Discard changes", () => {
 
     await click(applyButton());
 
-    await waitFor(() => expect(relayed(page.server, "Filters applied.")).toBe(true));
+    await waitFor(() => expect(popupTexts()).toContain("Filters applied."));
     expect(page.server.requests("POST", "/api/library/query")).toHaveLength(queries + 1);
     expect(page.server.requests("POST", "/api/library/query").at(-1)!.body.filterState.onlyNeverPlayed).toBe(true);
     expect(isOpen()).toBe(true);
@@ -1018,9 +1013,9 @@ describe("Filter tab's Apply and Discard changes", () => {
   it("Apply closes the overlay, and Discard changes leaves it open", async () => {
     useStylesheet();
     setViewport({ width: 600, height: 800 });
-    const page = await openFilter();
+    await openFilter();
     await click(applyButton());
-    await waitFor(() => expect(relayed(page.server, "Filters applied.")).toBe(true));
+    await waitFor(() => expect(popupTexts()).toContain("Filters applied."));
     expect(isOpen()).toBe(false);
 
     await click(panelButton());
@@ -1042,7 +1037,6 @@ describe("Filter tab's Apply and Discard changes", () => {
     await click(panelButton());
     await click(tab("Filter"));
     await waitFor(() => expect(openNotices()).toEqual(["Filter load failed."]));
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Filter load failed (HTTP 503).", null, 0)));
     await closeNotices();
 
     sources = 200;
@@ -1090,24 +1084,24 @@ describe("Tags tab", () => {
   });
 
   it("Save leaves the panel open beside the player", async () => {
-    const page = await openTagsWithChange();
+    await openTagsWithChange();
     expect(stage().dataset.panelMode).toBe("merged");
 
     await click(document.getElementById("tag-editor-apply-btn")!);
 
-    await waitFor(() => expect(relayed(page.server, "Tag editor changes applied")).toBe(true));
+    await waitFor(() => expect(popupTexts()).toContain("Tag editor changes applied"));
     expect(isOpen()).toBe(true);
     expect(shownPages()).toEqual(["Tags"]);
   });
 
   it("Save leaves the panel open as the overlay", async () => {
     setViewport({ width: 600, height: 800 });
-    const page = await openTagsWithChange();
+    await openTagsWithChange();
     expect(stage().dataset.panelMode).toBe("overlay");
 
     await click(document.getElementById("tag-editor-apply-btn")!);
 
-    await waitFor(() => expect(relayed(page.server, "Tag editor changes applied")).toBe(true));
+    await waitFor(() => expect(popupTexts()).toContain("Tag editor changes applied"));
     expect(isOpen()).toBe(true);
     expect(shownPages()).toEqual(["Tags"]);
   });

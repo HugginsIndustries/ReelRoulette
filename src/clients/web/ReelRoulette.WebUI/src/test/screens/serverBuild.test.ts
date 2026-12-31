@@ -1,11 +1,9 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { activeLastingStates } from "../../state/lastingStates";
 import type { AppServices } from "../../state/appServices";
 import { RELOAD_PLACE_KEY } from "../../state/reloadPlace";
-import { SERVER_BUILD_RELOAD_TEXT } from "../../state/serverBuildReload";
 import {
   buttonIn,
   click,
@@ -41,30 +39,30 @@ const CATALOG = {
   itemCount: 0
 };
 
-const RELOAD_LINE = statusLogLine(SERVER_BUILD_RELOAD_TEXT, null, 0);
+const RELOAD_ENTRY = "Reloading the page for the server's WebUI build.";
 
 interface FollowingPage {
   services: AppServices;
   server: FakeServer;
   reloadPage: ReturnType<typeof vi.fn<() => void>>;
-  /** The lines the page had relayed to `last.log` as it reloaded, or null before it reloaded. */
-  linesAtReload: () => string[] | null;
+  /** What each entry the page had sent to `last.log` says as it reloaded, or null before it reloaded. */
+  messagesAtReload: () => string[] | null;
 }
 
-/** Mounts a connected page whose reload is a stand-in, which notes the `last.log` lines the page had sent by then. */
+/** Mounts a connected page whose reload is a stand-in, which notes the `last.log` entries the page had sent by then. */
 async function mountFollowing(setup: (server: FakeServer) => void = () => {}): Promise<FollowingPage> {
   const server = new FakeServer().startsSessionsFor(VIDEO);
   server.on("POST", "/api/random", () => randomAnswer(VIDEO));
   server.on("POST", "/api/tag-editor/model", () => json(CATALOG));
   server.on("GET", "/api/sources", () => json([]));
   setup(server);
-  let lines: string[] | null = null;
+  let messages: string[] | null = null;
   const reloadPage = vi.fn<() => void>(() => {
-    lines = server.logLines();
+    messages = server.logged().map(({ msg }) => msg);
   });
   const services = await mountWithServices(server, { reloadPage, connect: true });
   await pageReady(server);
-  return { services, server, reloadPage, linesAtReload: () => lines };
+  return { services, server, reloadPage, messagesAtReload: () => messages };
 }
 
 /** The server serves another build, as the build check finds after an update. */
@@ -90,14 +88,14 @@ beforeEach(() => {
 });
 
 describe("a page following the server's build", () => {
-  it("reloads itself once the server serves another build and nothing holds it, sending its line first", async () => {
-    const { services, reloadPage, linesAtReload } = await mountFollowing();
+  it("reloads itself once the server serves another build and nothing holds it, sending its entry first", async () => {
+    const { services, reloadPage, messagesAtReload } = await mountFollowing();
     expect(services.reloadLoses.value).toBe(false);
 
     await serveNewBuild(services);
 
     expect(reloadPage).toHaveBeenCalledTimes(1);
-    expect(linesAtReload()).toContain(RELOAD_LINE);
+    expect(messagesAtReload()).toContain(RELOAD_ENTRY);
   });
 
   it("reloads while a video plays, keeping its place for the reload to reopen", async () => {
@@ -123,7 +121,7 @@ describe("a page following the server's build", () => {
     expect(reloadPage).toHaveBeenCalledTimes(1);
   });
 
-  it("waits for its line a request's time limit at most, and checks again that nothing holds it before it reloads", async () => {
+  it("waits for its entry a request's time limit at most, and checks again that nothing holds it before it reloads", async () => {
     const { services, server, reloadPage } = await mountFollowing();
     server.on("POST", "/api/logs/client", () => new Promise<Response>(() => {}));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -134,7 +132,7 @@ describe("a page following the server's build", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(reloadPage).toHaveBeenCalledTimes(1);
 
-    // A hold that comes while the line waits keeps the page until it goes.
+    // A hold that comes while the entry waits keeps the page until it goes.
     reloadPage.mockClear();
     const reloads = await mountFollowing();
     reloads.server.on("POST", "/api/logs/client", () => new Promise<Response>(() => {}));

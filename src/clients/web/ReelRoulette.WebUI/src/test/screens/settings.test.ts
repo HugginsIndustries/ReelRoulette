@@ -1572,9 +1572,9 @@ describe("the Developer section", () => {
   const DONT_RECORD_PLAYS = "Don't record plays in this profile";
   const LAYOUT_MEASUREMENTS = "Show layout measurements";
 
-  /** The lines the page relayed about the Developer settings. */
-  function developerLines(page: MountedPage): string[] {
-    return page.server.logLines().filter((line) => line.startsWith("developer="));
+  /** What each entry about Don't record plays says. */
+  function dontRecordPlaysEntries(page: MountedPage): unknown[] {
+    return page.server.said("Don't record plays changed.");
   }
 
   it("has Don't record plays and Show layout measurements off by default, each with its hint", async () => {
@@ -1594,7 +1594,7 @@ describe("the Developer section", () => {
   it("writes a last.log line each time Don't record plays changes, keeps it in the profile, and writes one when a page loads with it on", async () => {
     const page = await mount();
     await openSettings();
-    expect(developerLines(page)).toEqual([]);
+    expect(dontRecordPlaysEntries(page)).toEqual([]);
 
     await click(checkbox(DONT_RECORD_PLAYS));
     await apply();
@@ -1604,22 +1604,22 @@ describe("the Developer section", () => {
     expect(keptSetting("developer.dontRecordPlays")).toBe(false);
     await click(checkbox(DONT_RECORD_PLAYS));
     await waitFor(() =>
-      expect(developerLines(page)).toEqual([
-        "developer=dont-record-plays-changed on=true",
-        "developer=dont-record-plays-changed on=false",
-        "developer=dont-record-plays-changed on=true"
+      expect(dontRecordPlaysEntries(page)).toEqual([
+        { on: true },
+        { on: false },
+        { on: true }
       ])
     );
     await apply();
     page.unmount();
 
     const again = await mount();
-    expect(developerLines(again)).toEqual(["developer=dont-record-plays-changed on=true"]);
+    expect(dontRecordPlaysEntries(again)).toEqual([{ on: true }]);
     await openSettings();
     expect(checkbox(DONT_RECORD_PLAYS).checked).toBe(true);
   });
 
-  it("shows the layout measurements while Show layout measurements is on, keeping it in the profile, with no last.log line", async () => {
+  it("shows the layout measurements while Show layout measurements is on, keeping it in the profile, with no last.log entry", async () => {
     const page = await mount();
     await openSettings();
     expect(document.getElementById("layout-measurements")).toBeNull();
@@ -1640,13 +1640,13 @@ describe("the Developer section", () => {
     expect(document.getElementById("layout-measurements")).not.toBeNull();
     await openSettings();
     expect(checkbox(LAYOUT_MEASUREMENTS).checked).toBe(true);
-    expect([...page.server.logLines(), ...again.server.logLines()].filter((line) => line.startsWith("developer="))).toEqual([]);
+    expect([...page.server.logLines(), ...again.server.logLines()].some((line) => /measurement/i.test(line))).toBe(false);
   });
 
   it("writes no line when a page loads with it off", async () => {
     keepSetting("developer.dontRecordPlays", false);
     const page = await mount();
-    expect(developerLines(page)).toEqual([]);
+    expect(dontRecordPlaysEntries(page)).toEqual([]);
   });
 });
 
@@ -2366,7 +2366,7 @@ describe("kept in the profile", () => {
     keepSetting("playback.pickAhead", 0);
     const page = await mount();
     await openSettings();
-    // The page's first tap starts the gain stage, which relays a line of its own.
+    // The page's first tap starts the gain stage, which logs an entry of its own.
     await tapPage();
     const keysBefore = storageKeys();
     const requestsBefore = page.server.calls.length;

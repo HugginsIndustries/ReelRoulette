@@ -1,10 +1,13 @@
 import { signal } from "@preact/signals";
 import { describe, expect, it, vi } from "vitest";
+import { createPlaybackLog, type PlaybackFlow } from "../logging/playbackLog";
+import { newTrace } from "../logging/trace";
 import { createLoadingHolds } from "../playback/loadingHolds";
 import type { MediaFailure } from "../playback/mediaFailure";
 import { createPlaybackRecovery, SAME_PLACE_SECONDS } from "../playback/playbackRecovery";
 import type { ArmedAttempt, SessionAnswer } from "../playback/player";
 import type { PlayingItem } from "../state/appStore";
+import { capturedLog } from "./capturedLog";
 import { progressive, startedBody } from "./sessionAnswer";
 
 const VIDEO: PlayingItem = {
@@ -20,7 +23,8 @@ const VIDEO: PlayingItem = {
   resumePosition: null
 };
 
-const ATTEMPT: ArmedAttempt = { mediaType: "video", itemId: "item-video", attemptId: 1 };
+const FLOW: PlaybackFlow = { op: "PlayItem", trace: newTrace() };
+const ATTEMPT: ArmedAttempt = { mediaType: "video", itemId: "item-video", attemptId: 1, flow: FLOW };
 
 /** The server's reason for a stream it can't make. */
 const NO_ENCODER = "The server's FFmpeg has no H.264 encoder (libx264), so it can't convert this video.";
@@ -59,7 +63,7 @@ function setup() {
         return new Response("x", { status: server.probeStatus });
       }) as typeof fetch
     },
-    trace: () => {},
+    log: createPlaybackLog({ current: signal(null), playAttemptId: signal(1) }, capturedLog().log, () => FLOW),
     async renew(_itemId, { playbackFailed }): Promise<SessionAnswer> {
       renewals.push(playbackFailed ? "playbackFailed" : "fresh");
       fresh += 1;
@@ -78,7 +82,7 @@ function setup() {
   /** The video fails at `position`, as its element's error event says. */
   function failAt(position: number) {
     video.position = position;
-    recovery.handleFailure(ATTEMPT);
+    recovery.handleFailure(ATTEMPT, { kind: "element" });
   }
   /** The fresh source loads at its place, or plays, as its `seeked` or `playing` event says. */
   function plays() {

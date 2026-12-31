@@ -10,6 +10,7 @@ import { playbackItemOf, type QueuedItem } from "../state/playQueue";
 import { countText } from "../text/countText";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 function queued(itemId: string): QueuedItem {
   return {
@@ -35,14 +36,13 @@ function queued(itemId: string): QueuedItem {
 function setup(itemIds: string[], { limit = 999, answer = null as string | null, whileAsking = () => {} } = {}) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: () => {},
-    now: () => 0,
+    log: capturedLog().log,
     values: profileValues().values,
     device: createDeviceStore(memoryStorage())
   });
   store.setQueueLimit(limit);
   store.addToQueue(itemIds.map(queued), "end");
-  const queueFull = createQueueFull({ store, relay: () => {} });
+  const queueFull = createQueueFull({ store, log: capturedLog().log });
   const asked: string[] = [];
   const popups: string[] = [];
   const dialogs = {
@@ -53,7 +53,7 @@ function setup(itemIds: string[], { limit = 999, answer = null as string | null,
     }
   };
   const notifications = { notify: (request: NotifyRequest) => popups.push(request.text) };
-  const adds = createQueueAdds({ store, queueFull, dialogs, notifications, relay: () => {} });
+  const adds = createQueueAdds({ store, queueFull, dialogs, notifications, log: capturedLog().log });
   return { store, queueFull, adds, asked, popups, queuedIds: () => store.queue.peek().map((entry) => entry.item.itemId) };
 }
 

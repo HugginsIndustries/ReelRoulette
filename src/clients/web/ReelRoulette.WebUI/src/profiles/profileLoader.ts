@@ -1,12 +1,10 @@
 import {
-  errorText,
   HttpStatusError,
   noAnswerFailure,
   PLAYBACK_REQUEST_TIMEOUT_MS,
   requestFailure,
   UnauthorizedError,
-  withTimeout,
-  type RequestFailure
+  withTimeout
 } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
@@ -21,12 +19,12 @@ import type { NewProfiles } from "./profileVisibility";
  * Whether the page holds the profile's values. When they couldn't be read, `failure` words why, or is null for a 401,
  * whose pairing prompt is the only thing to show.
  */
-export type ProfileLoad = { loaded: true } | { loaded: false; failure: RequestFailure | null };
+export type ProfileLoad = { loaded: true } | { loaded: false; failure: string | null };
 
 /** Says whether the values loaded, showing why they didn't in `dialogs`' notice, except for a 401. */
 export function loadedOrNotice(dialogs: Pick<Dialogs, "notice">, load: ProfileLoad): boolean {
   if (!load.loaded && load.failure) {
-    void dialogs.notice(load.failure.text, load.failure.logText);
+    void dialogs.notice(load.failure);
   }
   return load.loaded;
 }
@@ -61,7 +59,7 @@ export interface ProfileLoader {
 
 export interface ProfileLoaderOptions {
   store: AppStore;
-  api: Pick<AppApi, "getJson" | "relayLog">;
+  api: Pick<AppApi, "getJson" | "log">;
   connection: Pick<ServerConnection, "on">;
   notifications: Pick<Notifications, "notify">;
   saves: Pick<ProfileSaves, "settled">;
@@ -85,13 +83,6 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
     return api.getJson("/api/profiles/{profileId}/state", { params: { profileId: id }, signal });
   }
 
-  function enter(id: string, state: ProfileState, logText: string | null): void {
-    store.enterProfile(id, state);
-    if (logText !== null) {
-      void api.relayLog("info", logText);
-    }
-  }
-
   function takeList(list: Profile[], clientId: string | null, newProfiles?: NewProfiles): void {
     const held = store.profileReady.peek();
     const name = store.activeProfileName.peek();
@@ -101,12 +92,10 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
     store.takeProfiles(list, newProfiles);
     const fallback = defaultProfileOf(list);
     if (gone && fallback && clientId !== store.identity.clientId) {
-      // The log leaves the profiles' names out.
       notifications.notify({
         kind: "devices",
         text: `Your profile "${name}" was deleted on another device. This device now shows "${fallback.name}".`,
-        key: "profile-deleted",
-        logText: "Your profile was deleted on another device. This device now shows the default profile."
+        key: "profile-deleted"
       });
     }
     // Only a page that held the profile's values: otherwise a load of the active profile is under way, or failed.
@@ -156,7 +145,11 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
     }
     const own = state && active === id ? state : await readState(active, signal);
     if (!store.profileReady.peek()) {
-      enter(active, own, active === store.activeProfileId.peek() ? null : "profile=fallback-deleted");
+      const fellBack = active !== store.activeProfileId.peek();
+      store.enterProfile(active, own);
+      if (fellBack) {
+        void api.log.info({ comp: "web.app", op: "SwitchProfile", cat: "action", msg: "Moved to the default profile, since the active one was deleted." });
+      }
     }
   }
 
@@ -175,7 +168,7 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
       case "answered":
         return { loaded: true };
       case "timedOut":
-        return { loaded: false, failure: noAnswerFailure(failed, PLAYBACK_REQUEST_TIMEOUT_MS) };
+        return { loaded: false, failure: noAnswerFailure(failed) };
       case "failed":
         // Pairing loads them again once the server is ready.
         return { loaded: false, failure: outcome.error instanceof UnauthorizedError ? null : requestFailure(failed, outcome.error) };
@@ -189,8 +182,7 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
       return { loaded: true };
     }
     if (!result.loaded && result.failure) {
-      store.profileFailure.value = result.failure.text;
-      store.relayStatus(result.failure.logText);
+      store.profileFailure.value = result.failure;
     }
     return result;
   }
@@ -217,12 +209,8 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
       return;
     }
     if (store.profiles.peek() !== null) {
-      loadList().catch((error: unknown) => {
-        // A 401 shows only the pairing prompt, and pairing loads them again once the server is ready.
-        if (!(error instanceof UnauthorizedError)) {
-          void api.relayLog("warn", `profiles=load-failed reason=${errorText(error)}`);
-        }
-      });
+      // The page keeps the list it had.
+      loadList().catch(() => {});
     }
     void ensureLoaded();
   }
@@ -244,7 +232,8 @@ export function createProfileLoader(options: ProfileLoaderOptions): ProfileLoade
         const state = await readState(id, signal);
         if (asked === switches) {
           entering?.();
-          enter(id, state, "profile=switched");
+          store.enterProfile(id, state);
+          void api.log.info({ comp: "web.app", op: "SwitchProfile", cat: "action", msg: "Switched profile." });
         }
       });
       if (asked !== switches) {

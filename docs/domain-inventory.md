@@ -616,11 +616,11 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/stats/libraryBaseline.ts`
   - the library's baseline loudness, loudness normalization's Automatic target:
     - loads `GET /api/library/stats` for its `baselineLoudnessLufs` once the server is ready and after each refresh, removal of items, source turned on or off, and resync, one load at a time and without a wait, and not while the server runs without a library or asks for pairing.
-    - a failed load keeps the baseline it has, relays `audio=baseline-load-failed error=<reason>`, and is tried again every 5 seconds, relaying nothing more, until one succeeds, the server runs without a library or asks for pairing, or the connection stops.
-    - a 401 relays nothing and isn't tried again.
+    - a failed load keeps the baseline it has and is tried again every 5 seconds until one succeeds, the server runs without a library or asks for pairing, or the connection stops.
+    - a 401 isn't tried again.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagCatalog.ts`
   - the tag catalog the Tags, Filter, Info, and Randomization tabs, the Library tab's Random line, Auto Tag, duplicate review, and Add Profile and Edit Profile share, kept in the store's signal so what the active profile hides can place tags in their categories: the Tags and Filter tabs give it each catalog they load, `tagCatalogChanged` brings the new one, a resync drops it, and it loads `POST /api/tag-editor/model` with no items when asked, or, while none has loaded, while the active profile hides a category, whose tags only it places, or Auto Tag's rows or duplicate review's cards show, whose tags only it names, and afresh for the Filter tab, either load sharing one already on its way.
-  - after each resync, which may have missed a delete or merge, the catalog given to what holds tag ids once the connection says the presets reload the resync asked for has ended, loaded or not, so the applied preset follows a missed merge first: the one loaded since the resync, or one it loads. A load that fails gives nothing and relays `tags=resync-load-failed`, unless it was a 401, which relayed its own line.
+  - after each resync, which may have missed a delete or merge, the catalog given to what holds tag ids once the connection says the presets reload the resync asked for has ended, loaded or not, so the applied preset follows a missed merge first: the one loaded since the resync, or one it loads. A load that fails gives nothing.
   - the catalog's tags by id, and the tags of a list of ids, leaving out an id it lacks, which the Info tab, Auto Tag, and duplicate review name tags by.
   - grouping by category, the one rule every list of tags by category follows, as the Tags tab shows them: the categories in saved order with Uncategorized last, each one's items by name, and an item of a category the list lacks under Uncategorized; the Filter and Randomization tabs, the profile dialog's Tags page with every category, the Info tab's tags, and Auto Tag's rows use it.
 - `src/clients/web/ReelRoulette.WebUI/src/tags/tagNameFold.ts`
@@ -702,12 +702,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - keeping a box placed by script 8 px inside the window less the safe-area insets (`windowRoom`), for the context menu, the bell's list, the profile picker, the color picker, and the field validation tooltip, placing a box at a point as a context menu opens, and placing a list under the button that opens it, as the bell's list and the profile picker open.
 - `src/clients/web/ReelRoulette.WebUI/src/dialogs/dialogs.ts`
   - the "Discard changes?" confirmation, with a red Discard, that the Tags tab and the update notice's reload ask.
-  - the page's confirmations, choices, and notices: each one asked for opens above the last and settles with its answer, a choice settling with the action chosen or null for Cancel, a notice that offers an action settling true for it and false for OK, and a notice's text is relayed to `last.log` as a popup's is and kept in the list behind the bell. A notice whose message is already open doesn't open again; it is still relayed, and settles when the one showing closes.
+  - the page's confirmations, choices, and notices: each one asked for opens above the last and settles with its answer, a choice settling with the action chosen or null for Cancel, a notice that offers an action settling true for it and false for OK, and a notice's text is kept in the list behind the bell. A notice whose message is already open doesn't open again, and settles when the one showing closes.
 - `src/clients/web/ReelRoulette.WebUI/src/notifications/notificationMenus.ts`
   - the menus on the bell's list rows and the popups: Copy text, which copies the message with its second line on a line of its own, and Dismiss, which takes a message out of the list or closes a popup, which a lasting state's row leaves out.
 - `src/clients/web/ReelRoulette.WebUI/src/notifications/notifications.ts`
   - the page's one-off messages:
-    - each relays its text, or a log text that leaves out a file or preset name, to `last.log`, pops up if the popup settings allow, at most three at once, the cap never closing a warning, one with the same key replacing the one showing, a warning staying until closed, and the time pausing while a pointer or its menu holds it, with a floor.
+    - each pops up if the popup settings allow, at most three at once, the cap never closing a warning, one with the same key replacing the one showing, a warning staying until closed, and the time pausing while a pointer or its menu holds it, with a floor.
     - the list keeps it, the last 50, with in-app notices kept unmarked, until Clear or its menu's Dismiss takes it out.
     - a quiet one, as an automatic refresh with no library changes, goes only to the list, unmarked and uncounted.
   - The list kept per device as `notifications.recent`, with whether each message is unread but not its id or the open list's mark, read as the page starts with each message's fields checked, and written as a message joins it, the list opens, Clear empties it, or Dismiss takes one out.
@@ -778,7 +778,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
       - says for about two seconds, or until it is typed in again, that a save changed the value, but not when the value stays as it was or a value that is not valid goes back to the one saved.
       - shows the value saved again when asked, dropping what was typed, as after Reset to defaults.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ScreenBoundary.tsx`
-  - per-screen error boundary: a screen that fails to render stops showing and relays `ui-error screen=<name> error=<type>` to `last.log`.
+  - per-screen error boundary: a screen that fails to render stops showing and logs the screen's name and the error's type.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appStore.ts`
   - shared state as signals:
     - playing item and its id, the queue and its index, the playlist it was loaded from or saved as, Repeat and Autoplay, every kind's presets, the filter presets alone, which all the filter code uses, and those the active profile shows, whether they have loaded, and the preset menu, applied filter and the same without its conditions on the tags the active profile hides, active preset by id, the random pick options, the profile's Shuffle cycle numbers as the last pick or cycle read answered them.
@@ -849,13 +849,12 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - files joining the queue split by whether it already holds them, anywhere in it (`splitQueued`).
   - the queue's duplicates, which Remove duplicates removes: each copy of a file after its first, though the playing entry is its file's kept copy wherever it sits (`duplicateKeys`).
   - where Repeat all takes a step past either end (`wrapTarget`): forward to the first entry, and back to the last once the queue has started.
-  - messages' text, and texts that show nothing, relay to `last.log` as `status=` lines, a repeat at most once a second.
   - `keepFilter` sends `filterChosen` with the applied filter, its preset, and whether it is that preset's own, or null on **Default** with the default filter, once the user changed either, from a dropdown pick or the Filter tab's Apply. Nothing else keeps the filter.
   - `takeProfiles` takes a profile list, counted by `profileListsTaken` so a load a newer list overtook is dropped: the first gives a device without an active profile the default one, a page on Default follows its profile's new default filter, a whole list's `newProfiles` is kept, and a change to the active profile's sources, or to the tags and categories it hides, sends `profileViewChanged`.
   - `takeSavedProfile` takes a profile a write saved, as Edit Profile's save and the Filter tab's Apply of a default filter do, and `reviseDefaultFilters` takes a renamed or deleted tag into each profile's default filter.
   - `enterProfile` makes a profile the active one with what it keeps, its values and its current filter and preset, or its default filter, in one batch, and sends `profileRead` the first time and `profileSwitched` after it. The preset dropdown shows "Loading…" until both the presets and the profile's filter are there.
   - The page holds the active profile's values once it has entered it, while the last list has it, and plays count only while it does and Don't record plays is off.
-  - It keeps Repeat, off until set, and Autoplay in the per-device store, with the Repeats the button steps through for the queue (`repeatStates`) and the one in effect (`repeatInEffect`), Repeat one for Repeat all with one file queued, and in the profile the random pick options, the Settings tab's Advance after, 10 seconds until set, Autoplay mode, Normal until set, Repeat one stops autoplay, on until set, Play behavior, Insert until set, and Don't record plays, off until set, whose changes relay a `developer=` line to `last.log`, one a page load or a switch brings included.
+  - It keeps Repeat, off until set, and Autoplay in the per-device store, with the Repeats the button steps through for the queue (`repeatStates`) and the one in effect (`repeatInEffect`), Repeat one for Repeat all with one file queued, and in the profile the random pick options, the Settings tab's Advance after, 10 seconds until set, Autoplay mode, Normal until set, Repeat one stops autoplay, on until set, Play behavior, Insert until set, and Don't record plays, off until set, whose changes log an entry, one a page load or a switch brings included.
   - Presets reloaded for a preset event or a resync are taken in one batch with the applied filter following the active preset's new filter, when another device changed it while it applied unchanged, without a dropdown pick's `headerFilterChanged`, which `appliedFilterFollowed` stands in for, so the library starts over and the Filter tab keeps its changes.
 - `src/clients/web/ReelRoulette.WebUI/src/profiles/profiles.ts`
   - the profiles service: switching, through the profile loader, after "Discard changes?" while any tab holds unsaved changes and the Queue tab's `confirmClear`, stopping playback and emptying the queue, with no playlist loaded, as it enters the new profile, why the picker's profiles are disabled while a tab's Apply is saving, the picker's open state, closing it as the panel opens over the screen and as the header hides, Add Profile's and Edit Profile's target, the sources they load and the playlists they ask for, their saves, with what the profile hides, and deletes with their popups and notices, and a picker row's menu.
@@ -879,7 +878,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/lastingStates.ts`
   - the lasting states in their precedence order (Reconnecting…, the update notice, Running without a library, Running with default settings, Loading…, a library refresh), each with its icon, text, whether it warns, spins, or follows the player's controls, the second line the list's Now shows, whether a tap on it reloads the page, which only the update notice's does, and whether it shows only in the list, which only Running with default settings does.
   - the update notice while the store's `differentBuild` is on and Reconnecting… doesn't show.
-  - the player's indicator, the first active one that isn't list-only, or none while the server asks for pairing, relaying each state's text to `last.log` once when it starts showing.
+  - the player's indicator, the first active one that isn't list-only, or none while the server asks for pairing.
   - the no-library text, with the server's message when there is one, for admin's tooltips.
   - the same text, while the server runs without a library, for the Library, Info, and Randomization tabs.
   - the notice Play, or a tile's play, shows while the server runs without a library.
@@ -891,7 +890,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - after each check the server answers, the build check, which fetches `/index.html` and, once the build it names differs from the page's own, says the server serves a different build, with one `last.log` line.
   - a running refresh's progress, cleared once it stops and on `resyncRequired`, and how a refresh ended as a popup, finished with its summary or failed as a warning.
   - "Reconnected." when Reconnecting… ends.
-  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server runs without a library in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online, and relaying a line when the stream reopens after going quiet.
+  - pairing, whose success pops up and whose failure shows in a notice, preset loading, with the preset dropdown saying the server runs without a library in place of the presets, also when they arrive after it, the event stream and whether it is reconnecting, and reconnecting on focus, visibility, page show, and coming online, with the `BootstrapSession` and `SseLifecycle` log entries.
   - the event stream's state, its last event number, and the resyncs since the page loaded, as signals for Diagnostics.
   - reloads the presets once for each burst of `presetCatalogChanged` events and `resyncRequired`, through `coalescedRefresh.ts`, keeping each event's preset as the page held it when the event came, so the store can follow the active preset and another device's changes pop up, sending `presetsReloaded` once the store has them.
   - passes server events to the player, the library, the tag editor, the ratings, the profiles, and the playlists, `itemRatingChanged`, `profilesChanged`, and `playlistCatalogChanged` among them, and the sources a refresh kept, by id, once the run's source stage has finished, and again only when a run's list changes.
@@ -899,7 +898,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/state/webUiBuild.ts`
   - a WebUI build as a page names it, the `/assets/` addresses of its module script and stylesheets, read from the page's own document or from a fetched `index.html` through the browser's `DOMParser`, or none for a page that loads no module script from `/assets/`, as one from Vite's dev server; whether two builds are the same; and the module script's file name, which a log line names.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appApi.ts`
-  - API URLs, the page's requests through the shared request helper (`request`), posts (`post`, which answers the server's response), JSON reads (`getJson` and `postJson`, which answer with the route's generated type and throw an `HttpStatusError` for a failed status), each named by its route in the contract, and the log API (`log`) and the temporary log relay (`relayLog`), both from `logging/log.ts`, which send past the helper. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`), named by their route as well.
+  - API URLs, the page's requests through the shared request helper (`request`), posts (`post`, which answers the server's response), JSON reads (`getJson` and `postJson`, which answer with the route's generated type and throw an `HttpStatusError` for a failed status), each named by its route in the contract, and the log API (`log`), from `logging/log.ts`, which sends past the helper. Each carries its step's trace, or its own, in `traceparent`, and a failed one, or one whose answer can't be read, logs one entry, not again within a minute. Requests whose 401 isn't a device that needs pairing, pairing's own and the `/control` routes', go around the helper's pairing prompt (`requestAroundPairing`), named by their route as well, each caller giving how to read the answer.
   - the count of POSTs sent through it and not yet answered (`postsInFlight`), which holds a reload, without the `last.log` lines.
 - `src/clients/web/ReelRoulette.WebUI/src/state/appServices.ts`
   - builds one page's:
@@ -981,7 +980,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - A play while the server runs without a library shows the in-app notice.
   - Each play records where it came from: a library choice, forward (autoplay, Next, or a random pick), or back (Previous).
   - Every play starts a fresh session with `playbackSessions.ts`, which counts no play: a random pick once it joins the queue, a step through the queue, a recovery, a recheck, and a reopen, and a library choice through `startChoice` while the playing item goes on, holding that item's failure until the start answers. The favorite, blacklist, and rating its item carries become the item's read.
-  - It reads the browser's hints with `playbackHints.ts` once, at the first session start, and relays them once to `last.log`.
+  - It reads the browser's hints with `playbackHints.ts` once, at the first session start, and logs them once.
   - It plays each stream through `videoSource.ts`, which loads hls.js before a stream that needs it plays, and fails the video when hls.js gives up, as its element's error does.
   - A video playing its file directly fails once its metadata hasn't loaded within 10 s, as its element's error does, and a stream that copies the video once it hasn't started at its place within 10 s, its resume seek done, or, held paused, its seek ended with the picture there.
   - A copied stream starting partway where the browser plays HLS itself, as a resume, a reload's reopen, or a new element's takeover does, plays hidden and silent from its start and jumps to its place once it plays, or at once when it's paused first. The time, the bar, a skip, the loop markers, and the place saved go by where it jumps to (`videoPosition`).
@@ -989,7 +988,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - When an item's media fails, it holds the item's timers and Loading…, lets `playbackRecovery.ts` decide what follows, and plays the fresh session's stream from where the video was, its picture held over it through `heldFrame.ts` until the new source plays or seeks to its place.
   - A file this browser can't play, or a missing one, reached forward or back is skipped in the same direction with a Skipped files popup, up to ten in a row, and any other failure stops on its message.
   - It holds Loading… while a pick waits, while a pick or queue step waits for its session, through Auto-Pause too, and while the media loads, until its `playing` or load, a rejected `play()`, or a pause by the user or Auto-Pause, and after its error until the server's answer has stopped it, skipped it, or started a fresh session.
-  - Records each play once enough of it has been watched, through `POST /api/record-playback`, unless Don't record plays is on, and relays playback steps to `last.log` without file names.
+  - Records each play once enough of it has been watched, through `POST /api/record-playback`, unless Don't record plays is on, and logs playback steps under their play's trace, without file names.
   - Each session start's favorite, blacklist, and rating decide its item's, and on `resyncRequired` it reads the playing item again (`POST /api/library/item`).
   - Drops a random pick that answers after the user started another play since it was last asked for, counted as each press that starts one, or a library tile, asks for it, not autoplay or a skip.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/playbackSessions.ts`
@@ -1052,7 +1051,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the volume slider showing unless Enhanced audio is off where a media element's volume is read-only, found by a probe element.
     - the notice, once, when the stage can't start, whose action turns Enhanced audio off.
     - once it is off, closing the stage and asking for a new video element, since one that played through it never leaves it.
-  - It relays the stage's start and failure, and a stage started without the fold, to `last.log`.
+  - It logs the stage's start and failure, and a stage started without the fold.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/surroundFold.ts`
   - the gain stage's fold of 7.1 sound into stereo, block by block: the center and both surround pairs at −3 dB into their sides and the LFE dropped, and any other channel count passed on unchanged for Web Audio's own fold.
   - the name its processor registers under.
@@ -1184,7 +1183,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the fields' problems and whether each action is disabled or held, with Add Preset and Update disabled while the filter is the profile's default one, the built-in one, or a preset's, and Update on Default while it is the default one or a preset's, saying why, a held one moving to the field that holds it, within the press, after showing its section.
     - Load, which puts the chosen preset's filter in the tab.
     - the tag categories expanded, remembered in the per-device store, and each category's search, kept while the page is.
-    - the loads for a tag catalog change, a source enabled or disabled, or a resync while it shows, once for a burst and without starting over, failing quietly with one relayed line.
+    - the loads for a tag catalog change, a source enabled or disabled, or a resync while it shows, once for a burst and without starting over, failing quietly.
     - the presets reloaded for a preset event or a resync, whether it shows or not, which take the loaded preset list by the merge that keeps the tab's preset changes and takes the server's version of every other preset, the working filter taking the applied preset's new filter from another device only while it is the applied filter.
     - nothing loading, and Apply and the loads for server events doing nothing, while the server runs without a library, or while Apply's preset writes are being sent.
     - a tab that shows loading once the server is ready, keeping its changes.
@@ -1214,13 +1213,13 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/saved/savedHeading.ts`
   - the entry a heading or a dropdown names, by id, starred or not, with the kind's name for none, and the heading's words.
 - `src/clients/web/ReelRoulette.WebUI/src/saved/savedEvents.ts`
-  - each event's entry as the page held it when the event came, and the entries another device added, renamed, updated, or deleted, told apart by comparing a reloaded list with them, and their Other devices popup: one for a single change or one counting several, logged without the entries' names.
+  - each event's entry as the page held it when the event came, and the entries another device added, renamed, updated, or deleted, told apart by comparing a reloaded list with them, and their Other devices popup: one for a single change or one counting several.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetNames.ts`
   - Default's name and the presets' words for the name problems in `savedNames.ts`.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetHeading.ts`
   - the preset a tab's contents are on, for its heading and the preset dropdown: Default or the first preset that holds them, or else the last one, starred.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetWrites.ts`
-  - the writes a tab's Apply sends for its preset changes, by id and in an order the server takes, with each rename and update after the one that frees its name or what it holds, the loop of presets that would take each other's names or what they hold, which no order can send, why it blocks Apply, with a log line that leaves their names out (`presetLoopReason`), and the merge by which the tab takes a loaded preset list, keeping its own changes. Each tab says how to compare what its presets hold.
+  - the writes a tab's Apply sends for its preset changes, by id and in an order the server takes, with each rename and update after the one that frees its name or what it holds, the loop of presets that would take each other's names or what they hold, which no order can send, why it blocks Apply (`presetLoopReason`), and the merge by which the tab takes a loaded preset list, keeping its own changes. Each tab says how to compare what its presets hold.
 - `src/clients/web/ReelRoulette.WebUI/src/presets/presetDrafts.ts`
   - the preset changes the Filter, Settings, and Randomization tabs hold until Apply:
     - Edit Preset with its rename, its Show in, and its Delete, which asks first.
@@ -1243,8 +1242,8 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - a preset row's Apply, which replaces every value in one save before they take effect.
     - Discard changes, and starting over with another profile's values.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/presetEvents.ts`
-  - the presets another device added, renamed, updated, or deleted, told apart through `savedEvents.ts` by comparing the reloaded list with each preset as the page held it when its `presetCatalogChanged` came, and their Other devices popups: one for a single change, one counting several, and the applied preset's own for an update it followed or a delete, each logged without the presets' names, the ordinary ones under one key and the applied preset's under its own, leaving out a preset the active profile hid when its event came or hides when the popups show, and comparing filters as the profile sees them.
-  - Each popup and log line names a settings or randomization preset's kind, and compares what one holds whatever the order of its values.
+  - the presets another device added, renamed, updated, or deleted, told apart through `savedEvents.ts` by comparing the reloaded list with each preset as the page held it when its `presetCatalogChanged` came, and their Other devices popups: one for a single change, one counting several, and the applied preset's own for an update it followed or a delete, the ordinary ones under one key and the applied preset's under its own, leaving out a preset the active profile hid when its event came or hides when the popups show, and comparing filters as the profile sees them.
+  - Each popup names a settings or randomization preset's kind, and compares what one holds whatever the order of its values.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/filterSummaryModel.ts`
   - the Library tab's Filters line: the applied filters it names, in order, by the Filter tab's labels, with the minimum rating in stars, the chosen sources counted out of those listed, and a custom date range in the device's own date format, and what goes before and between them.
 - `src/clients/web/ReelRoulette.WebUI/src/filter/catalogFilters.ts`
@@ -1255,7 +1254,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
     - the tag counts it reads for its items, one item's too, which give each chip's state and the add and remove it shows.
     - loading the tag model again while it shows and only taking the latest load, and none while a save is on its way.
     - open (loads the tag model for its item), close, which keeps its changes, Discard changes (dropping the changes at once, then following the playing item and loading again).
-    - the loads for a tag catalog change or a resync while it shows without changes, once for a burst, failing quietly with one relayed line.
+    - the loads for a tag catalog change or a resync while it shows without changes, once for a burst, failing quietly.
     - the categories expanded, remembered in the per-device store, a category expanding when a tag is added to it or moved into it, and Uncategorized when a deleted category's tags move into it.
     - category and tag edits held until Save, with the Show in choices of Edit Tag, Edit {n} Tags, and Edit Category, a renamed tag's held add or remove following it to its new name, and a deleted tag's renames kept for Save to send first, or dropped with a tag Save hasn't created.
     - the categories and tags the active profile shows, by what it hides or a held Show in, the full catalog kept for the order and the name checks, a drag moving only the dragged category among them.
@@ -1384,10 +1383,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - the display order of tag and category names, by the shared fold, matching the server's comparison and locked to `shared/fixtures/tag-name-order.json`.
 - `src/clients/web/ReelRoulette.WebUI/src/playback/randomPick.ts`
   - the random pick request body, with the applied filter and the Randomization tab's options, built from the store as it is now for a pick and a cycle read, and for a pick also the queue's items, which it avoids (`currentRandomPickRequest`), and random pick and look-ahead requests, whose answer's items and cycle numbers it reads, cancelled after 10 seconds without an answer; an answer that arrives after that is not used.
-- `src/clients/web/ReelRoulette.WebUI/src/playback/playbackTrace.ts`
-  - the `last.log` line for a playback step, which the player and the library send.
-- `src/clients/web/ReelRoulette.WebUI/src/playback/videoEventTrace.ts`
-  - the lines for a video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, with its place, `readyState`, and the buffered ranges around the place, a burst of them each play and one more every 10 s.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/playbackLog.ts`
+  - the player's log entries, each with its play's trace and operation, its attempt's number, and whether an item plays.
+- `src/clients/web/ReelRoulette.WebUI/src/playback/videoEventLog.ts`
+  - the log entries for a video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, with its place, `readyState`, and the buffered ranges around the place, a burst of them each play and one more every 10 s.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryItemRead.ts`
   - the read of one item with `POST /api/library/item`, null for a 404, for the player, the Info tab, and the library, which each handle other failures their own way.
   - the read of named items with `POST /api/library/items` (`readLibraryItems`), in the Library's sort when given or the order first named, for the library menus' Play next and Add to queue and the queue's restore after a reload.
@@ -1403,10 +1402,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - client and session ids (`rr_clientId` in `localStorage`, `rr_sessionId` in `sessionStorage`, reached through `browserStorage`), client type and device name.
 - `src/clients/web/ReelRoulette.WebUI/src/api/serverRequest.ts`
   - sending requests and reading their JSON, with one wording for each way they fail: a request that couldn't reach the server, whatever the browser calls it, a success whose body isn't JSON, which names its content type, and a failed status, which carries the server's reason and code for a refusal read from its `{ "error": ..., "code": ... }` body (`refusalError`), as a refused play's result does too.
-  - Every 401 is handled here once: it asks for pairing with the request's route without item, preset, or profile ids or a media token, for the one `last.log` line the page sends, which the server refuses from a device that isn't paired, and throws an `UnauthorizedError`, for which no screen shows or logs a failure of its own.
-  - `requestFailure` words every failed request the user sees: "{what failed}: {the server's reason}", or "{what failed}." when it gave none, never with a status code or a content type, which only its `last.log` line names, leaving out the reason, which can name a file or a preset.
+  - Every 401 is handled here once: it asks for pairing and throws an `UnauthorizedError`, for which no screen shows a failure of its own and nothing is logged.
+  - `requestFailure` words every failed request the user sees: "{what failed}: {the server's reason}", or "{what failed}." when it gave none, never with a status code or a content type.
   - `noticeRequestFailure` shows that in the notice.
-  - `noAnswerFailure` words a request the server didn't answer in time: "{what failed}: The server didn't answer in time.", with the time limit in its `last.log` line.
+  - `noAnswerFailure` words a request the server didn't answer in time: "{what failed}: The server didn't answer in time."
   - `readWithNotice` sends a request and answers what it read, or null once its failure shows, for the bulk actions, and `requestWithNotice`, built on it, sends a change and says whether the server took it, for the rating, Shuffle reset, and Show in File Manager requests.
   - `withTimeout` cancels a request that doesn't settle in time and never uses its late answer, with the 10 s limit a random pick, the range request about a file whose media failed, and every play request, the library's tile play included, wait for.
 - `src/clients/web/ReelRoulette.WebUI/src/api/upload.ts`
@@ -1448,13 +1447,15 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/config/appVersion.ts`
   - the app's version, which the build sets from the repository's `.version` file, without its leading `v`, through `scripts/app-version.mjs`.
 - `src/clients/web/ReelRoulette.WebUI/src/logging/log.ts`
-  - the WebUI's log API, a method per level whose types take only text written in the source, which sends checked entries to `POST /api/logs/client`, an error as `ex`, and the temporary relay's lines as `comp` `legacy`.
+  - the WebUI's log API, a method per level whose types take only text written in the source, which sends checked entries to `POST /api/logs/client`, an error as `ex`.
 - `src/clients/web/ReelRoulette.WebUI/src/logging/logRules.ts`
   - the WebUI's components and the log API's privacy, size, and shape checks, which name the rule an entry breaks.
 - `src/clients/web/ReelRoulette.WebUI/src/logging/logSchema.ts`
   - the log's levels, categories, and sources, each a list the typecheck holds to the contract.
-- `src/clients/web/ReelRoulette.WebUI/src/logging/relayLogLines.ts`
-  - the lines the WebUI relays to `last.log`, which never carry item ids, file names, or media URLs, and name an error only by its type.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/trace.ts`
+  - a step's W3C trace ids, and the `traceparent` its requests carry.
+- `src/clients/web/ReelRoulette.WebUI/src/logging/itemStateLog.ts`
+  - a change to items' favorite, blacklist, or tags, sent under a trace of its own and logged as one `MutateItemState` entry, taken or refused.
 - `src/clients/web/ReelRoulette.WebUI/src/types/openapi.generated.ts`
   - generated TS contracts from OpenAPI.
 - `src/clients/web/ReelRoulette.WebUI/src/types/serverContracts.ts`

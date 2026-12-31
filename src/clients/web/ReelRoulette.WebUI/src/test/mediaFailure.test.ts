@@ -7,6 +7,7 @@ import {
   probeMedia,
   skipText
 } from "../playback/mediaFailure";
+import { newTrace } from "../logging/trace";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -35,6 +36,8 @@ describe("media failure messages", () => {
 });
 
 describe("probeMedia", () => {
+  const TRACE = newTrace();
+
   function sending(answer: () => Promise<Response>) {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -50,7 +53,7 @@ describe("probeMedia", () => {
     Object.defineProperty(response, "body", { value: { cancel } });
     const { send, calls } = sending(async () => response);
 
-    expect(await probeMedia(send, "http://server/api/media/tok")).toEqual({ outcome: "format", statusCode: 206 });
+    expect(await probeMedia(send, "http://server/api/media/tok", TRACE)).toEqual({ outcome: "format", statusCode: 206 });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("http://server/api/media/tok");
     expect(calls[0]!.init.method).toBe("GET");
@@ -67,7 +70,7 @@ describe("probeMedia", () => {
     [416, "unreadable"]
   ])("reads a %i as %s", async (statusCode, outcome) => {
     const { send } = sending(async () => new Response(null, { status: statusCode }));
-    expect(await probeMedia(send, "http://server/api/media/tok")).toEqual({ outcome, statusCode });
+    expect(await probeMedia(send, "http://server/api/media/tok", TRACE)).toEqual({ outcome, statusCode });
   });
 
   it("reads a 503 whose code says the server can't make the stream as that, with the server's reason", async () => {
@@ -80,7 +83,7 @@ describe("probeMedia", () => {
         })
     );
 
-    const result = await probeMedia(send, "http://server/api/media/tok/index.m3u8");
+    const result = await probeMedia(send, "http://server/api/media/tok/index.m3u8", TRACE);
 
     expect(result.outcome === "streamFailed" && [result.statusCode, result.refusal.reason, result.refusal.code]).toEqual([
       503,
@@ -97,7 +100,7 @@ describe("probeMedia", () => {
       return new Promise<Response>(() => {});
     }) as typeof fetch;
 
-    const probe = probeMedia(send, "http://server/api/media/tok");
+    const probe = probeMedia(send, "http://server/api/media/tok", TRACE);
     await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS - 1);
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -105,12 +108,12 @@ describe("probeMedia", () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it("reads a request that couldn't reach the server as couldn't load, naming only the error's type, and a 401 as pairing", async () => {
-    expect(await probeMedia(sending(() => Promise.reject(new ServerUnreachableError())).send, "http://server/api/media/tok")).toEqual({
+  it("reads a request that couldn't reach the server as couldn't load, saying so, and a 401 as pairing", async () => {
+    expect(await probeMedia(sending(() => Promise.reject(new ServerUnreachableError())).send, "http://server/api/media/tok", TRACE)).toEqual({
       outcome: "unreadable",
-      error: "ServerUnreachableError"
+      unreachable: true
     });
-    expect(await probeMedia(sending(() => Promise.reject(new UnauthorizedError())).send, "http://server/api/media/tok")).toEqual({
+    expect(await probeMedia(sending(() => Promise.reject(new UnauthorizedError())).send, "http://server/api/media/tok", TRACE)).toEqual({
       outcome: "unauthorized"
     });
   });

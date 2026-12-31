@@ -155,7 +155,7 @@ describe("a full queue", () => {
 
       expect(findDialog(QUEUE_FULL)).not.toBeNull();
       expect([randomPicks(server), queued(services).length]).toEqual([0, STARTING_QUEUE_LIMIT]);
-      await waitFor(() => expect(server.logLines()).toContain(`queue=full count=1 room=0`));
+      await waitFor(() => expect(server.said("The queue had no room for more files.")).toEqual([{ count: 1, room: 0 }]));
     });
   }
 
@@ -261,7 +261,7 @@ describe("the queue's limit, Admin's Max queue size", () => {
 
     server.on("GET", "/api/playback/settings", () => json({ error: "The settings could not be read." }, 500));
     latestStream().emit("resyncRequired", 3, { reason: "gap" });
-    await waitFor(() => expect(server.logLines().some((line) => line.startsWith("queue=limit-read-failed"))).toBe(true));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-playback-settings", ex: { code: "500" } }]));
     expect([store.queueLimit.value, server.requests("GET", "/api/playback/settings").length]).toEqual([250, 3]);
   });
 

@@ -18,6 +18,7 @@ import { COMPRESSION_PRESETS, compressionGainDb, type CompressorSetting } from "
 import { createDeviceStore } from "../state/deviceStore";
 import { memoryStorage } from "./memoryStorage";
 import { profileState, profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 /** A stand-in for the `<video>` element: `play` and `pause` fire their events as a browser does. */
 function fakeVideo() {
@@ -226,7 +227,7 @@ function fakeContext(options: { refuse?: boolean; module?: ModuleLoad } = {}) {
 
 /**
  * An audio stage on a device whose store starts with `saved` and whose profile keeps `settings`, with each context it
- * builds, the notices it shows, and the lines it relays.
+ * builds, the notices it shows, and the entries it logs.
  */
 function setup(
   options: {
@@ -246,7 +247,7 @@ function setup(
   const profile = profileValues(options.settings);
   const contexts: Array<ReturnType<typeof fakeContext>> = [];
   const notices: Array<{ message: string; action: string }> = [];
-  const relayed: string[] = [];
+  const { log, entries } = capturedLog();
   let renewals = 0;
   const activation = new EventTarget();
   const normalizationGainDb = signal(options.normalizationGainDb ?? 0);
@@ -260,7 +261,7 @@ function setup(
         return Promise.resolve(options.turnOff ?? false);
       }
     },
-    relay: (_level, message) => relayed.push(message),
+    log,
     renewVideo: () => void (renewals += 1),
     normalizationGainDb,
     compressor,
@@ -284,7 +285,8 @@ function setup(
     profile,
     contexts,
     notices,
-    relayed,
+    /** What each entry says, with its error. */
+    logged: () => entries.map(({ msg, ex }) => (ex ? `${msg} ${ex.type}` : msg)),
     normalizationGainDb,
     compressor,
     renewals: () => renewals,
@@ -316,7 +318,7 @@ describe("createAudioStage", () => {
     expect(page.contexts[0]!.routed).toEqual([page.video]);
     expect(page.contexts[0]!.calls).toEqual([["set", 0]]);
     expect(page.audio.running.value).toBe(true);
-    expect(page.relayed).toEqual(["audio=gain-stage-started"]);
+    expect(page.logged()).toEqual(["Enhanced audio started."]);
 
     // Once it runs, a tap only resumes it after the browser suspends it.
     await page.tap("pointerup");
@@ -479,14 +481,14 @@ describe("createAudioStage", () => {
     expect(unavailable.notices).toEqual([{ message: GAIN_STAGE_FAILED_NOTICE, action: TURN_OFF_ENHANCED_AUDIO }]);
     // It names no device, since the app finds a read-only volume at runtime.
     expect(GAIN_STAGE_FAILED_NOTICE).toBe("Audio processing couldn't start on this device. Turn off Enhanced audio to play sound directly.");
-    expect(unavailable.relayed).toEqual(["audio=gain-stage-failed error=Error"]);
+    expect(unavailable.logged()).toEqual(["Enhanced audio could not start. Error"]);
     expect(unavailable.audio.enhanced.value).toBe(true);
 
     const refused = setup({ refuse: true, turnOff: true });
     await refused.tap();
     await Promise.resolve();
     expect(refused.notices).toHaveLength(1);
-    expect(refused.relayed).toEqual(["audio=gain-stage-failed error=NotAllowedError"]);
+    expect(refused.logged()).toEqual(["Enhanced audio could not start. NotAllowedError"]);
     expect(refused.audio.enhanced.value).toBe(false);
     expect(refused.profile.kept.settings).toEqual({ [ENHANCED_AUDIO_KEY]: false });
     // The video went through the stage before it failed, so a new element takes over.
@@ -559,13 +561,13 @@ describe("loudness normalization's chain", () => {
     expect([context.resumes, context.modules.length]).toEqual([1, 1]);
     expect(context.chain()).toEqual([]);
     expect(page.audio.running.value).toBe(false);
-    expect(page.relayed).toEqual([]);
+    expect(page.logged()).toEqual([]);
 
     context.loadModule();
     await settle();
     expect(context.chain().map((node) => node.kind)).toEqual(CHAIN);
     expect(page.audio.running.value).toBe(true);
-    expect(page.relayed).toEqual(["audio=gain-stage-started"]);
+    expect(page.logged()).toEqual(["Enhanced audio started."]);
   });
 
   it("builds nothing more for a gain stage closed while its fold's module loads", async () => {
@@ -577,7 +579,7 @@ describe("loudness normalization's chain", () => {
     await settle();
     expect([context.state, context.folds.length, context.chain().length]).toEqual(["closed", 0, 0]);
     expect(page.audio.running.value).toBe(false);
-    expect(page.relayed).toEqual([]);
+    expect(page.logged()).toEqual([]);
   });
 
   it("runs without the fold when the fold's module can't load, as where there are no worklets, keeping the rest", async () => {
@@ -586,7 +588,7 @@ describe("loudness normalization's chain", () => {
     const context = page.contexts[0]!;
     expect(context.chain().map((node) => node.kind)).toEqual(CHAIN_WITHOUT_FOLD);
     expect([context.state, page.audio.running.value]).toEqual(["running", true]);
-    expect(page.relayed).toEqual(["audio=surround-fold-unavailable", "audio=gain-stage-started"]);
+    expect(page.logged()).toEqual(["Enhanced audio plays without its surround fold.", "Enhanced audio started."]);
     expect(page.notices).toEqual([]);
   });
 
@@ -596,7 +598,7 @@ describe("loudness normalization's chain", () => {
     const context = page.contexts[0]!;
     expect(context.chain().map((node) => node.kind)).toEqual(CHAIN_WITHOUT_FOLD);
     expect(page.audio.running.value).toBe(true);
-    expect(page.relayed).toEqual(["audio=surround-fold-unavailable", "audio=gain-stage-started"]);
+    expect(page.logged()).toEqual(["Enhanced audio plays without its surround fold.", "Enhanced audio started."]);
     expect(page.notices).toEqual([]);
   });
 

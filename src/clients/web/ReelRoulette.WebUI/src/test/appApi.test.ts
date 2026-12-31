@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { HttpStatusError, ServerUnreachableError, UnauthorizedError } from "../api/serverRequest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createControlRequests } from "../api/controlRequest";
+import { HttpStatusError, ServerUnreachableError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import { createAppApi } from "../state/appApi";
+import { said, type LoggedEntry } from "./capturedLog";
+import { json } from "./fakeResponses";
 import { REMOTE_CONNECTIONS_OFF } from "./serverReasons";
 
 function recordingFetch(reply: () => Response | Promise<Response>) {
@@ -97,7 +100,7 @@ describe("createAppApi", () => {
     await expect(api.getJson("/api/presets")).rejects.toThrow("The server sent an unexpected response (text/html).");
   });
 
-  it("asks for pairing on a 401 to a post or any request, naming its route, and throws an UnauthorizedError", async () => {
+  it("asks for pairing on a 401 to a post or any request, and throws an UnauthorizedError", async () => {
     const onUnauthorized = vi.fn();
     const { fetchImpl } = recordingFetch(() => new Response("{}", { status: 401 }));
     const api = createAppApi("http://localhost:51301", { onUnauthorized, fetch: fetchImpl });
@@ -105,7 +108,7 @@ describe("createAppApi", () => {
     await expect(api.post("/api/favorite", {})).rejects.toBeInstanceOf(UnauthorizedError);
     await expect(api.request(api.url("/api/random"), { method: "POST" })).rejects.toBeInstanceOf(UnauthorizedError);
     await expect(api.getJson("/api/sources")).rejects.toBeInstanceOf(UnauthorizedError);
-    expect(onUnauthorized.mock.calls).toEqual([["POST /api/favorite"], ["POST /api/random"], ["GET /api/sources"]]);
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
   });
 
   it("says the server couldn't be reached, whatever the browser calls it", async () => {
@@ -126,19 +129,19 @@ describe("createAppApi", () => {
     const { calls, fetchImpl } = recordingFetch(() => reply());
     const api = createAppApi("http://localhost:51301", { onUnauthorized, fetch: fetchImpl });
 
-    const refused = await api.requestAroundPairing("/control/pair", { method: "POST", body: JSON.stringify({ token: "wrong" }) });
+    const refused = await api.requestAroundPairing("/control/pair", (answer) => answer, { method: "POST", body: JSON.stringify({ token: "wrong" }) });
     expect(refused.status).toBe(401);
     expect(calls[0]).toMatchObject({ url: "http://localhost:51301/control/pair", init: { method: "POST", body: JSON.stringify({ token: "wrong" }) } });
     reply = () => new Response(null, { status: 204 });
-    expect((await api.requestAroundPairing("/control/access")).status).toBe(204);
+    expect((await api.requestAroundPairing("/control/access", (answer) => answer)).status).toBe(204);
     expect(calls[1]!.url).toBe("http://localhost:51301/control/access");
     expect(onUnauthorized).not.toHaveBeenCalled();
 
     const unreachable = createAppApi("http://localhost:51301", { onUnauthorized, fetch: failingFetch(new TypeError("Load failed")) });
-    await expect(unreachable.requestAroundPairing("/control/access")).rejects.toBeInstanceOf(ServerUnreachableError);
+    await expect(unreachable.requestAroundPairing("/control/access", (answer) => answer)).rejects.toBeInstanceOf(ServerUnreachableError);
   });
 
-  it("counts each POST until it is answered or fails, but not a GET or a log line", async () => {
+  it("counts each POST until it is answered or fails, but not a GET or a log entry", async () => {
     const held: Array<{ url: string; settle: (response: Response | Error) => void }> = [];
     const fetchImpl = ((input: RequestInfo | URL) =>
       new Promise<Response>((resolve, reject) => {
@@ -153,9 +156,9 @@ describe("createAppApi", () => {
     const writes = [
       api.post("/api/favorite", { itemId: "item-1", isFavorite: true }),
       api.postJson("/api/random", {}).catch(() => {}),
-      api.requestAroundPairing("/control/restart", { method: "POST" })
+      api.requestAroundPairing("/control/restart", (answer) => answer, { method: "POST" })
     ];
-    const reads = [api.getJson("/api/version").catch(() => {}), api.relayLog("info", "status=Ready")];
+    const reads = [api.getJson("/api/version").catch(() => {}), api.log.info({ comp: "web.app", op: "Test", msg: "Ready." })];
     expect(api.postsInFlight.value).toBe(3);
 
     await answer("/api/favorite", new Response("{}"));
@@ -167,22 +170,103 @@ describe("createAppApi", () => {
     await answer("/api/logs/client", new Response(null, { status: 204 }));
     await Promise.all([...writes, ...reads]);
   });
+});
 
-  it("relays a log line as a structured entry with its own level, and ignores a failure to send it", async () => {
-    const { calls, fetchImpl } = recordingFetch(() => new Response(null, { status: 204 }));
+describe("the entries of failed requests", () => {
+  /** An API whose requests get `reply`, and the entries it logged. */
+  function loggingApi(reply: (init: RequestInit | undefined) => Response | Promise<Response>) {
+    const entries: LoggedEntry[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/logs/client")) {
+        entries.push(JSON.parse(String(init?.body)) as LoggedEntry);
+        return new Response(null, { status: 204 });
+      }
+      return reply(init);
+    }) as typeof fetch;
     const api = createAppApi("http://localhost:51301", { onUnauthorized: () => {}, fetch: fetchImpl });
-    const entry = { svc: "webui", comp: "legacy", op: "unmigrated" };
-    for (const [index, lvl] of ["info", "warn", "error"].entries()) {
-      await api.relayLog(lvl, "playback=start");
-      expect(JSON.parse(String(calls[index]!.init?.body))).toEqual({ ...entry, lvl, msg: "playback=start" });
-    }
+    return { api, entries, failures: () => said(entries, "API request failed.") };
+  }
 
-    const failing = createAppApi("http://localhost:51301", {
-      onUnauthorized: () => {},
-      fetch: (async () => {
-        throw new TypeError("Failed to fetch");
-      }) as typeof fetch
+  /** A request the server never answers, which fails with its signal's reason once that is aborted, as a browser's does. */
+  function unanswered(init: RequestInit | undefined): Promise<Response> {
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
     });
-    await expect(failing.relayLog("info", "status=Ready")).resolves.toBeUndefined();
+  }
+
+  /** An answer whose connection drops after its headers and the start of its body. */
+  function droppedAnswer(): Response {
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        stream.error(new TypeError("network error"));
+      }
+    });
+    return new Response(body, { headers: { "Content-Type": "application/json" } });
+  }
+
+  async function settled(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("logs the same failure once within a minute, and again after it, while another failure logs its own", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    let status = 500;
+    const { api, failures } = loggingApi(() => json({}, status));
+    const read = () => api.getJson("/api/presets").catch(() => {});
+
+    await read();
+    vi.advanceTimersByTime(59_999);
+    await read();
+    expect(failures()).toHaveLength(1);
+    status = 503;
+    await read();
+    expect(failures().map(({ ex }) => ex)).toEqual([{ type: "HttpStatusError", code: "500" }, { type: "HttpStatusError", code: "503" }]);
+
+    status = 500;
+    vi.advanceTimersByTime(1);
+    await read();
+    expect(failures()).toHaveLength(3);
+  });
+
+  it("logs a request cancelled past its time limit", async () => {
+    const { api, failures } = loggingApi(unanswered);
+    await withTimeout((signal) => api.getJson("/api/presets", { signal }), 1);
+    await settled();
+    expect(failures()).toMatchObject([{ endpoint: "api-presets", ex: { type: "TimeoutError" } }]);
+  });
+
+  it("logs nothing for a request the page gave up on itself", async () => {
+    const { api, entries } = loggingApi(unanswered);
+    const controller = new AbortController();
+    const read = api.getJson("/api/presets", { signal: controller.signal }).catch(() => {});
+    controller.abort();
+    await read;
+    expect(entries).toEqual([]);
+  });
+
+  it("logs a refused permission as access, and nothing for a 403 that asks for the control token", async () => {
+    let code: string | undefined = "control_token_required";
+    const { api, entries } = loggingApi(() => json({ error: REMOTE_CONNECTIONS_OFF, code }, 403));
+    await api.getJson("/api/presets").catch(() => {});
+    await settled();
+    expect(entries).toEqual([]);
+
+    code = undefined;
+    await api.getJson("/api/presets").catch(() => {});
+    await settled();
+    expect(entries).toMatchObject([{ cat: "access", ex: { type: "HttpStatusError", code: "403" } }]);
+  });
+
+  it("logs an admin request whose answer drops after its headers", async () => {
+    const { api, failures } = loggingApi(droppedAnswer);
+    const control = createControlRequests(api);
+    await expect(control.get("/control/settings")).rejects.toBeInstanceOf(TypeError);
+    await expect(control.post("/api/refresh/start")).rejects.toBeInstanceOf(TypeError);
+    await expect(control.file("/api/library/catalog-checkpoint", (response) => response.blob())).rejects.toBeInstanceOf(TypeError);
+    expect(failures().map(({ endpoint }) => endpoint)).toEqual(["control-settings", "api-refresh-start", "api-library-catalog-checkpoint"]);
   });
 });

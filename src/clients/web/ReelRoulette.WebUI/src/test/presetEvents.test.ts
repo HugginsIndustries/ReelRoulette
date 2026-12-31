@@ -87,27 +87,26 @@ describe("presetPopups", () => {
   const updated: PresetChange = { kind: "updated", presetKind: "filter", id: DOGS.id, name: "Dogs" };
   const deleted: PresetChange = { kind: "deleted", presetKind: "filter", id: DOGS.id, name: "Dogs" };
 
-  it("names the other kinds, in the popup and the log", () => {
+  it("names the other kinds", () => {
     const night: PresetChange = { kind: "updated", presetKind: "settings", id: "preset-night", name: "Night" };
     const wild: PresetChange = { kind: "renamed", presetKind: "randomization", id: "preset-wild", name: "Wild", to: "Wilder" };
-    expect([night, wild].map((change) => presetPopups([change], null, false)).flat().map(({ text, logText }) => [text, logText])).toEqual([
-      ['Settings preset "Night" updated on another device', "Settings preset updated on another device"],
-      ['Randomization preset "Wild" renamed to "Wilder" on another device', "Randomization preset renamed on another device"]
+    expect([night, wild].map((change) => presetPopups([change], null, false)).flat().map(({ text }) => text)).toEqual([
+      'Settings preset "Night" updated on another device',
+      'Randomization preset "Wild" renamed to "Wilder" on another device'
     ]);
     expect(presetPopups([night, wild], null, false).map(({ text }) => text)).toEqual(["2 presets changed on another device"]);
   });
 
-  it("names one change, under the shared key, and logs it without the preset's names", () => {
+  it("names one change, under the shared key", () => {
     expect([added, renamed, updated, deleted].map((change) => presetPopups([change], null, false)).flat()).toEqual([
-      { kind: "devices", text: 'Preset "Dogs" added on another device', key: "presets", logText: "Preset added on another device" },
+      { kind: "devices", text: 'Preset "Dogs" added on another device', key: "presets" },
       {
         kind: "devices",
         text: 'Preset "Dogs" renamed to "Puppies" on another device',
-        key: "presets",
-        logText: "Preset renamed on another device"
+        key: "presets"
       },
-      { kind: "devices", text: 'Preset "Dogs" updated on another device', key: "presets", logText: "Preset updated on another device" },
-      { kind: "devices", text: 'Preset "Dogs" deleted on another device', key: "presets", logText: "Preset deleted on another device" }
+      { kind: "devices", text: 'Preset "Dogs" updated on another device', key: "presets" },
+      { kind: "devices", text: 'Preset "Dogs" deleted on another device', key: "presets" }
     ]);
     expect(presetPopups([], null, false)).toEqual([]);
   });
@@ -119,16 +118,15 @@ describe("presetPopups", () => {
       { kind: "deleted", presetKind: "filter", id: "preset-old", name: "Boats" }
     ];
     expect(presetPopups(others, null, false)).toEqual([
-      { kind: "devices", text: "3 presets changed on another device", key: "presets", logText: "3 presets changed on another device" }
+      { kind: "devices", text: "3 presets changed on another device", key: "presets" }
     ]);
     const yours: PresetChange = { kind: "updated", presetKind: "filter", id: CATS.id, name: "Cats" };
     expect(presetPopups([...others, yours], CATS.id, true)).toEqual([
-      { kind: "devices", text: "3 presets changed on another device", key: "presets", logText: "3 presets changed on another device" },
+      { kind: "devices", text: "3 presets changed on another device", key: "presets" },
       {
         kind: "devices",
         text: 'Your preset "Cats" was updated on another device. The library has been updated.',
-        key: "your-preset",
-        logText: "Your preset was updated on another device. The library has been updated."
+        key: "your-preset"
       }
     ]);
   });
@@ -138,16 +136,14 @@ describe("presetPopups", () => {
       {
         kind: "devices",
         text: 'Your preset "Dogs" was updated on another device. The library has been updated.',
-        key: "your-preset",
-        logText: "Your preset was updated on another device. The library has been updated."
+        key: "your-preset"
       }
     ]);
     expect(presetPopups([deleted], DOGS.id, false)).toEqual([
       {
         kind: "devices",
         text: 'Your preset "Dogs" was deleted on another device. Its filter is still applied.',
-        key: "your-preset",
-        logText: "Your preset was deleted on another device. Its filter is still applied."
+        key: "your-preset"
       }
     ]);
   });
@@ -157,7 +153,7 @@ describe("presetPopups", () => {
     expect(presetPopups([renamed], DOGS.id, false)).toEqual(presetPopups([renamed], null, false));
     expect(presetPopups([updated], DOGS.id, false)).toEqual(presetPopups([updated], null, false));
     expect(presetPopups([...others, updated], DOGS.id, false)).toEqual([
-      { kind: "devices", text: "2 presets changed on another device", key: "presets", logText: "2 presets changed on another device" }
+      { kind: "devices", text: "2 presets changed on another device", key: "presets" }
     ]);
   });
 

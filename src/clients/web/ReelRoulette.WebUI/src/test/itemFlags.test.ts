@@ -5,6 +5,7 @@ import { fileNameStem } from "../library/itemMetadata";
 import type { NotifyRequest } from "../notifications/notifications";
 import { createItemFlags } from "../rating/itemFlags";
 import type { PlayingItem } from "../state/appStore";
+import { capturedLog } from "./capturedLog";
 
 const CLIP = { id: "/media/clip.mp4", itemId: "clip", fileName: "clip.mp4", isFavorite: false, isBlacklisted: true } as PlayingItem;
 const OTHER = { ...CLIP, id: "/media/other.mp4", itemId: "other", fileName: "other.mp4", isFavorite: true, isBlacklisted: false };
@@ -13,6 +14,7 @@ const OTHER = { ...CLIP, id: "/media/other.mp4", itemId: "other", fileName: "oth
 function setup(playing: PlayingItem | null = null, onlyVideos = false) {
   const current = signal(playing && { ...playing });
   const requests: unknown[] = [];
+  const { log, entries } = capturedLog();
   const notified: NotifyRequest[] = [];
   const notices: string[] = [];
   const listeners: Record<string, (payload: any) => void> = {};
@@ -28,13 +30,14 @@ function setup(playing: PlayingItem | null = null, onlyVideos = false) {
       async postJson(path: string, body?: unknown) {
         requests.push([path, body]);
         return (await server.answer(body)) as any;
-      }
+      },
+      log
     },
     connection: { on: (event, listener) => void (listeners[event] = listener as (payload: any) => void) },
     dialogs: { notice: async (message) => void notices.push(message) },
     notifications: { notify: (request) => void notified.push(request) }
   });
-  return { current, flags, requests, notified, notices, listeners, server, shown: () => [flags.favorite.value, flags.blacklisted.value] };
+  return { current, flags, entries, requests, notified, notices, listeners, server, shown: () => [flags.favorite.value, flags.blacklisted.value] };
 }
 
 describe("the flags shown", () => {

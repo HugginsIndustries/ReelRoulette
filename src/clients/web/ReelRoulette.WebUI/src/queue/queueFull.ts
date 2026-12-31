@@ -1,4 +1,5 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
+import type { Log } from "../logging/log";
 import type { AppStore } from "../state/appStore";
 import { countText } from "../text/countText";
 
@@ -38,11 +39,10 @@ export interface QueueFull {
 
 export interface QueueFullOptions {
   store: Pick<AppStore, "queueRoom">;
-  /** Writes a line to `last.log`. */
-  relay: (level: string, message: string) => void;
+  log: Log;
 }
 
-export function createQueueFull({ store, relay }: QueueFullOptions): QueueFull {
+export function createQueueFull({ store, log }: QueueFullOptions): QueueFull {
   const shown = signal(false);
   return {
     shown,
@@ -52,7 +52,7 @@ export function createQueueFull({ store, relay }: QueueFullOptions): QueueFull {
       if (count <= room) {
         return false;
       }
-      relay("info", `queue=full count=${count} room=${Math.max(0, room)}`);
+      void log.info({ comp: "web.player", op: "AddToQueue", cat: "action", msg: "The queue had no room for more files.", data: { count, room: Math.max(0, room) } });
       shown.value = true;
       return true;
     },

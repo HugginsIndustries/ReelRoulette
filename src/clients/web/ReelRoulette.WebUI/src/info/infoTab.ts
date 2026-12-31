@@ -309,10 +309,8 @@ export function createInfoTab(options: InfoTabOptions): InfoTab {
       if (error instanceof UnauthorizedError) {
         return;
       }
-      const { text, logText } = requestFailure("Info load failed", error);
       loadFailed.value = true;
-      failure.value = text;
-      store.relayStatus(logText);
+      failure.value = requestFailure("Info load failed", error);
     }
   }
 

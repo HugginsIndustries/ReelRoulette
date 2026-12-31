@@ -288,7 +288,7 @@ Control-plane endpoints under `/control/*` provide:
 - The writer reports its own failures on standard error, never through `ILogger`, whose entries come back to it, and drops the entry.
 - Each run starts with a `lifecycle` entry giving its version, process id, and listen URL, before the library opens. A failure to start is logged as an error, by `ServerAppHost` before the .NET host runs and by the host after that, such as for a listen port already in use.
 - The console has its own provider and levels, so of what's logged through `ILogger` it shows only `Microsoft.Hosting.Lifetime`, the server's lifecycle entries (`ServerLifecycleLog`), warnings, and errors. The settings service's, Avalonia's, and clients' entries, and Kestrel's request timeouts, go only to `last.log`. A restart's replacement server has no console.
-- The WebUI has a log API (`src/logging/log.ts`), `api.log`, which new code logs through, with a method for each level. Each takes an entry with `comp`, `op`, and `msg`, and optionally `evt`, `data`, `cat`, and `context`, and `error` and `fatal` also take the error as `ex`.
+- The WebUI logs only through a log API (`src/logging/log.ts`), `api.log`, with a method for each level. Each takes an entry with `comp`, `op`, and `msg`, and optionally `evt`, `data`, `cat`, and `context`, and `warn`, `error` and `fatal` also take the error as `ex`.
   - `cat` is sent only when given, and the server writes `general` for an entry without one.
   - `context`'s fields, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs`, are sent as the entry's own. The server adds `ingestReqId`, `srcIp`, and `userAgent`.
   - `ex` is sent as the entry's own field, with the error's type and its code, which is a failed request's status or the error's own number, never its message or stack, and the server writes it as `data.error`.
@@ -304,7 +304,7 @@ Control-plane endpoints under `/control/*` provide:
   - Numbers under a name's key, booleans and null under any key, and text under a key whose last word names neither, such as `sourceType` or `pinAttempts`, are sent.
   - `context` has only its eight fields, each up to 128 letters, digits, and `.:_+-`.
   - An entry that breaks a rule is replaced by one at its level, with the message "Refused a log entry that broke the privacy rules." and the rule's name as `data.rule`, so nothing of it is sent. It keeps its `comp` and `op` once they've passed their checks, so the Log Viewer shows which code to fix.
-- The WebUI's log relay (`relayLog`) sends the WebUI's text lines, many of which `relayLogLines.ts` builds, as they are, with `comp` `legacy` and `op` `unmigrated` and each line's own level, without the log API's checks, which can't tell every name in them.
+- Each API request the WebUI sends carries a W3C `traceparent`, and a failed one logs one entry with the same ids (`appApi.ts`), which a flow's other entries share. `EventSource` and media elements can't send it.
 - Connected-client/session diagnostics are exposed through control-plane APIs.
 
 ## Packaging and Delivery

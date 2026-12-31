@@ -17,7 +17,7 @@ import {
   type HeaderPresetList,
   type PresetListEntry
 } from "../filter/filterStateModel";
-import { statusLogLine } from "../logging/relayLogLines";
+import type { Log } from "../logging/log";
 import { createLoadingHolds, type LoadingHolds } from "../playback/loadingHolds";
 import { findById } from "../saved/savedNames";
 import { defaultProfileOf, shownSourceIds, type Profile, type ProfileState } from "../profiles/profileModel";
@@ -81,8 +81,6 @@ export const PICK_AHEAD_RANGE = { min: 0, max: 50 } as const;
 const DEFAULT_PICK_AHEAD = 13;
 /** This device's active profile. */
 const ACTIVE_PROFILE_KEY = "profiles.active";
-/** A repeated message is relayed to the server log at most once in this window. */
-const STATUS_RELAY_REPEAT_MS = 1000;
 
 /** What the preset menus and lists of the playlists say before their first read. */
 export const LIST_LOADING_TEXT = "Loading…";
@@ -240,7 +238,7 @@ export interface AppStore {
    * answer refreshes the same item's details, so what belongs to the item playing, such as its menus, follows it.
    */
   readonly playingItemId: ReadonlySignal<string | null>;
-  /** Counts playback attempts, so relayed lines from one attempt can be told apart. */
+  /** Counts playback attempts, so the log entries of one attempt can be told apart. */
   readonly playAttemptId: Signal<number>;
   /**
    * The queue's entries, as `QueueState` says: what has played, oldest first, the playing entry, and what's queued after
@@ -434,11 +432,6 @@ export interface AppStore {
   /** What the player is waiting for, which shows Loading… once it has waited half a second. */
   readonly loading: LoadingHolds;
 
-  /**
-   * Relays a message's text to the server log as a `status=` line: a popup's, a notice's, a lasting state's, and the
-   * texts that show nothing, such as "Server ready". A repeat within a second is relayed once.
-   */
-  relayStatus(logText: string): void;
   /** Rebuilds the preset dropdown from the presets and the applied filter. */
   syncHeaderPresets(): void;
   /** The saved presets have loaded, so the preset dropdown is rebuilt, once the page holds the profile's filter too. */
@@ -616,9 +609,7 @@ export interface AppStoreOptions {
   device: DeviceStore;
   /** Keeps Advance after, the autoplay settings, Play behavior, Don't record plays, and the random pick options in the profile. */
   values: Pick<ProfileValues, "setting" | "randomOptions" | "take" | "kinds">;
-  /** Sends one line to the server log. */
-  relay: (level: string, message: string) => void;
-  now?: () => number;
+  log: Log;
 }
 
 function isAdvanceAfter(value: unknown): value is number {
@@ -664,7 +655,6 @@ function sameView(a: Profile, b: Profile): boolean {
 }
 
 export function createAppStore(options: AppStoreOptions): AppStore {
-  const now = options.now ?? (() => Date.now());
   const listeners: { [K in keyof AppStoreEvents]: AppStoreEvents[K][] } = {
     headerFilterChanged: [],
     appliedFilterFollowed: [],
@@ -678,8 +668,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     queueReplaced: [],
     picksJoined: []
   };
-  let lastRelayedStatus = "";
-  let lastRelayedStatusAtMs = 0;
   let activeKept = options.device.read<ActiveProfile | null>(ACTIVE_PROFILE_KEY, null, isActiveProfile);
   /** The current filter the active profile keeps, as JSON, as far as this page knows. */
   let keptFilter = "";
@@ -781,7 +769,7 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     const roomy = withRoom(queue, count, queueLimit.peek());
     const dropped = queue.entries.length - roomy.entries.length;
     if (dropped > 0) {
-      options.relay("info", `queue=dropped-oldest count=${dropped}`);
+      void options.log.info({ comp: "web.player", op: "DropOldest", cat: "action", msg: "Dropped the queue's oldest played files to make room.", data: { count: dropped } });
     }
     return roomy;
   }
@@ -887,16 +875,6 @@ export function createAppStore(options: AppStoreOptions): AppStore {
     noLibrary,
     refreshProgress: signal<RefreshProgress | null>(null),
     loading: createLoadingHolds(),
-
-    relayStatus(logText) {
-      const at = now();
-      const line = String(logText || "");
-      if (line !== lastRelayedStatus || at - lastRelayedStatusAtMs > STATUS_RELAY_REPEAT_MS) {
-        lastRelayedStatus = line;
-        lastRelayedStatusAtMs = at;
-        options.relay("info", statusLogLine(line, store.current.peek(), store.playAttemptId.peek()));
-      }
-    },
 
     syncHeaderPresets() {
       showPresetList(headerPresetListForFilter(store.appliedFilter.peek(), shownFilterPresets.peek(), store.activePresetId.peek(), defaultFilter.peek(), filterView.peek()));
@@ -1308,7 +1286,9 @@ export function createAppStore(options: AppStoreOptions): AppStore {
   followChanges(repeatOneStopsAutoplay.value, () => emit("autoplaySettingsChanged"));
   followChanges(repeatNow, () => emit("repeatChanged"));
   // Off until the profile's values are read, so a page that loads with it on says so too.
-  followChanges(dontRecordPlays.value, (on) => options.relay("info", `developer=dont-record-plays-changed on=${on}`));
+  followChanges(dontRecordPlays.value, (on) => {
+    void options.log.info({ comp: "web.player", op: "SetDontRecordPlays", cat: "action", msg: "Don't record plays changed.", data: { on } });
+  });
 
   // What the active profile hides changes which presets the dropdown lists and what its matches compare, as when the
   // tag catalog that places a hidden category's tags loads after the presets, so the dropdown is built again.

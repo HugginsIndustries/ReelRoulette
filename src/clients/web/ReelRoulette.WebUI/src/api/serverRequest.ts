@@ -1,7 +1,7 @@
 /**
  * Sending requests to the server and reading their JSON, with one wording for each way they fail, whatever the
- * browser or a proxy in between says. An error's message is what `last.log` gets; `requestFailure` words it for the
- * user, without a status code or a content type.
+ * browser or a proxy in between says. `requestFailure` words an error for the user, without a status code or a content
+ * type. `last.log` gets an error's type and status from `state/appApi.ts`, never its message.
  */
 
 /** The one message for a request that couldn't reach the server, in every browser. */
@@ -20,8 +20,7 @@ export class ServerUnreachableError extends Error {
 
 /**
  * The server answered with a status that isn't a success, with its reason and its code, such as
- * "play_media_unreadable", when it gave them. Its message is "HTTP {status}", for `last.log`, since the reason can name
- * a file or a preset.
+ * "play_media_unreadable", when it gave them. Its message is "HTTP {status}".
  */
 export class HttpStatusError extends Error {
   constructor(
@@ -43,7 +42,7 @@ export class UnauthorizedError extends HttpStatusError {
   }
 }
 
-/** A success whose body isn't JSON, such as a proxy's HTML page. Its message names the content type, for `last.log`. */
+/** A success whose body isn't JSON, such as a proxy's HTML page. Its message names the content type. */
 export class UnexpectedResponseError extends Error {
   constructor(contentType: string) {
     super(`The server sent an unexpected response (${contentType}).`);
@@ -69,67 +68,19 @@ export async function sendRequest(send: typeof fetch, input: RequestInfo | URL, 
 
 /**
  * Sends requests to the server as `sendRequest` does, and answers every 401 in one place: it asks for pairing, whose
- * prompt is the only thing to act on, with the request's route as `requestRoute` names it, for the one `last.log` line
- * the page sends, which the server refuses from a device that isn't paired, and throws an `UnauthorizedError`, for
- * which callers show and log no failure of their own. Pairing itself, whose 401 means a wrong token, and the `/control`
- * routes, whose 401 means the control token is needed, go around it through `AppApi.requestAroundPairing`.
+ * prompt is the only thing to act on, and throws an `UnauthorizedError`, for which callers show no failure of their own.
+ * Pairing itself, whose 401 means a wrong token, and the `/control` routes, whose 401 means the control token is needed,
+ * go around it through `AppApi.requestAroundPairing`.
  */
-export function createServerRequester(send: typeof fetch, onUnauthorized: (route: string) => void): typeof fetch {
+export function createServerRequester(send: typeof fetch, onUnauthorized: () => void): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await sendRequest(send, input, init);
     if (response.status === 401) {
-      onUnauthorized(requestRoute(input, init));
+      onUnauthorized();
       throw new UnauthorizedError();
     }
     return response;
   }) as typeof fetch;
-}
-
-/** Routes that end in an item id, which `requestRoute` names as `{itemId}`. */
-const ITEM_ID_ROUTES: readonly string[] = ["/api/show-in-file-manager/"];
-
-/**
- * The media route, whose token `requestRoute` names as `{token}`, so a log line never carries one, keeping the name of
- * a remux or transcode stream's file beneath it, such as `index.m3u8`.
- */
-const MEDIA_ROUTE = "/api/media/";
-
-/** The routes that name a preset by id, which `requestRoute` names as `{presetId}`. */
-const PRESET_ID_ROUTE = /^\/api\/presets\/[^/]+\/(update|rename|delete)$/;
-
-/** The routes that name a profile by id, which `requestRoute` names as `{profileId}`. */
-const PROFILE_ID_ROUTE = /^\/api\/profiles\/[^/]+\/(update|delete|state|values|filter)$/;
-
-/**
- * The request's method and route, such as "POST /api/show-in-file-manager/{itemId}": without the server, any path the
- * server is reached under before `/api/`, the query, an item, preset, or profile id, or a media token, so a log line can
- * name it.
- */
-export function requestRoute(input: RequestInfo | URL, init?: RequestInit): string {
-  const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
-  const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
-  const path = new URL(request ? request.url : String(input), "http://localhost").pathname;
-  const apiStart = path.indexOf("/api/");
-  const route = apiStart >= 0 ? path.slice(apiStart) : path;
-  const idRoute = ITEM_ID_ROUTES.find((prefix) => route.startsWith(prefix));
-  if (idRoute) {
-    return `${method} ${idRoute}{itemId}`;
-  }
-  if (route.startsWith(MEDIA_ROUTE)) {
-    const file = route.indexOf("/", MEDIA_ROUTE.length);
-    return `${method} ${MEDIA_ROUTE}{token}${file >= 0 ? route.slice(file) : ""}`;
-  }
-  const presetRoute = PRESET_ID_ROUTE.exec(route);
-  if (presetRoute) {
-    return `${method} /api/presets/{presetId}/${presetRoute[1]}`;
-  }
-  const profileRoute = PROFILE_ID_ROUTE.exec(route);
-  return `${method} ${profileRoute ? `/api/profiles/{profileId}/${profileRoute[1]}` : route}`;
-}
-
-/** The one `last.log` line for a 401, naming the request's route as `requestRoute` does. */
-export function unauthorizedLogText(route: string): string {
-  return `Unauthorized. Pair first. (${route})`;
 }
 
 /** The response's media type without its parameters, lower-cased, or empty when it has none. */
@@ -181,35 +132,23 @@ export function errorText(error: unknown): string {
   return (error instanceof Error && error.message) || String(error);
 }
 
-/** Where a failure shows: the in-app notice, which relays `logText` to `last.log` in place of the message. */
-type NoticeDialogs = { notice(message: string, logText?: string): Promise<void> };
-
-/** A failed request, worded for the user and for `last.log`. */
-export interface RequestFailure {
-  text: string;
-  logText: string;
-}
+/** Where a failure shows: the in-app notice. */
+type NoticeDialogs = { notice(message: string): Promise<void> };
 
 /**
  * Words a failed request, with `failed` naming what failed, such as "Saving presets failed". A refusal reads
- * "{failed}: {the server's reason}", or "{failed}." without one, and is logged as "{failed} (HTTP {status}).", without
- * the reason, which can name a file or a preset. Any other failure reads "{failed}: {why}", and only the log names a
- * response's content type.
+ * "{failed}: {the server's reason}", or "{failed}." without one. Any other failure reads "{failed}: {why}".
  */
-export function requestFailure(failed: string, error: unknown): RequestFailure {
+export function requestFailure(failed: string, error: unknown): string {
   if (error instanceof HttpStatusError) {
-    return { text: error.reason ? `${failed}: ${error.reason}` : `${failed}.`, logText: `${failed} (HTTP ${error.status}).` };
+    return error.reason ? `${failed}: ${error.reason}` : `${failed}.`;
   }
-  const logText = `${failed}: ${errorText(error)}`;
-  return { text: error instanceof UnexpectedResponseError ? `${failed}: ${UNEXPECTED_RESPONSE_MESSAGE}` : logText, logText };
+  return `${failed}: ${error instanceof UnexpectedResponseError ? UNEXPECTED_RESPONSE_MESSAGE : errorText(error)}`;
 }
 
-/**
- * Words a request the server didn't answer within `timeoutMs`, with `failed` naming what failed as for
- * `requestFailure`. It reads "{failed}: The server didn't answer in time.", and the log names the limit.
- */
-export function noAnswerFailure(failed: string, timeoutMs: number): RequestFailure {
-  return { text: `${failed}: The server didn't answer in time.`, logText: `${failed}: no answer within ${timeoutMs} ms.` };
+/** Words a request the server didn't answer in time, with `failed` naming what failed as for `requestFailure`. */
+export function noAnswerFailure(failed: string): string {
+  return `${failed}: The server didn't answer in time.`;
 }
 
 /**
@@ -220,8 +159,7 @@ export function noticeRequestFailure(dialogs: NoticeDialogs, failed: string, err
   if (error instanceof UnauthorizedError) {
     return;
   }
-  const { text, logText } = requestFailure(failed, error);
-  void dialogs.notice(text, logText);
+  void dialogs.notice(requestFailure(failed, error));
 }
 
 /**
@@ -265,9 +203,22 @@ export type TimedOutcome<T> =
   /** No answer within the limit, and the request was cancelled. */
   | { kind: "timedOut" };
 
+/** The name of the reason a request past its time limit is cancelled with, which tells it from one the page gave up. */
+const TIMED_OUT = "TimeoutError";
+
+/** The reason to cancel a request past its time limit with, so its failure is logged as one the server didn't answer. */
+export function timeLimitReason(): DOMException {
+  return new DOMException("The server didn't answer in time.", TIMED_OUT);
+}
+
+/** Whether the page gave up on a request itself, rather than cancelling it past its time limit. */
+export function gaveUp(signal: AbortSignal | null | undefined): boolean {
+  return signal?.aborted === true && (signal.reason as { name?: unknown } | undefined)?.name !== TIMED_OUT;
+}
+
 /**
- * Runs one request with a time limit: one that doesn't settle in time is cancelled through its signal, and its answer
- * is never used, even when it arrives later.
+ * Runs one request with a time limit: one that doesn't settle in time is cancelled through its signal, with
+ * `timeLimitReason`, and its answer is never used, even when it arrives later.
  */
 export async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<TimedOutcome<T>> {
   const controller = new AbortController();
@@ -282,7 +233,7 @@ export async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, t
   try {
     const outcome = await Promise.race([settled, timedOut]);
     if (outcome.kind === "timedOut") {
-      controller.abort();
+      controller.abort(timeLimitReason());
     }
     return outcome;
   } finally {

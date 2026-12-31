@@ -8,9 +8,6 @@ export interface KeptSourceFolder {
   itemCount: number;
 }
 
-/** The kept-source notice's `last.log` text, which names no folder, since relayed lines carry no paths. */
-export const KEPT_SOURCES_LOG_TEXT = "Library refresh kept the items of sources whose folder listed no media files";
-
 /** "a", "a and b", or "a, b and c". */
 function joinNames(names: readonly string[]): string {
   if (names.length <= 1) {

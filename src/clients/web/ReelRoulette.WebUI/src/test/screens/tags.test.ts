@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import type { Profile } from "../../profiles/profileModel";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { NOTHING_HIDDEN } from "../profileFixtures";
@@ -48,9 +47,9 @@ import {
   stubScroller,
   tapPage,
   TRAVEL_PROFILE,
-  unauthorizedLogLine,
   useStylesheet,
-  VERSION_ANSWER
+  VERSION_ANSWER,
+  popupTexts
 } from "./pageHarness";
 
 /** The fake server's catalog and each item's tags, by id, which its tag model counts across the items a load names. */
@@ -679,26 +678,18 @@ async function newCategory(): Promise<void> {
   await press(within(editor()).getByRole("button", { name: "Add category" }));
 }
 
-/** The lines the mounted page relayed starting with `text`, a message or a state with no message, whatever was playing. */
-function relayedLines(text: string): string[] {
-  return mountedServer!.logLines().filter((line) => line.startsWith(`status=${text}`));
-}
-
 /**
- * Waits until a save that landed has said so, which pops up and relays its text. The relay holds back a repeat within
- * a second, so a second save soon after relays nothing more.
+ * Waits until a save that landed has said so, which pops up.
  */
 async function expectSaved(): Promise<void> {
-  await waitFor(() => expect(relayedLines("Tag editor changes applied hasCurrent=")).not.toEqual([]));
+  await waitFor(() => expect(popupTexts()).toContain("Tag editor changes applied"));
 }
 
 /**
- * Expects the in-app notice to show `message`, alone, with the `last.log` line a message gets while the video
- * `mountTags` plays is current, then closes it.
+ * Expects the in-app notice to show `message`, alone, then closes it.
  */
-async function expectNotice(server: FakeServer, message: string, logText = message): Promise<void> {
+async function expectNotice(message: string): Promise<void> {
   await waitFor(() => expect(openNotices()).toEqual([message]));
-  await waitFor(() => expect(server.logLines()).toContain(statusLogLine(logText, { id: VIDEO_ITEM.id }, 1)));
   await closeNotices();
   expect(openNotices()).toEqual([]);
 }
@@ -929,9 +920,9 @@ describe("opening and closing", () => {
   });
 
   it("stays open and says why when the tags cannot load", async () => {
-    const { server, tags } = await mountTags({ setup: (_server, fake) => (fake.modelStatus = 500) });
+    const { tags } = await mountTags({ setup: (_server, fake) => (fake.modelStatus = 500) });
     await openEditor();
-    await expectNotice(server, "Tag editor unavailable.", "Tag editor unavailable (HTTP 500).");
+    await expectNotice("Tag editor unavailable.");
     expect(body().textContent).toBe("");
 
     tags.modelStatus = 200;
@@ -941,22 +932,18 @@ describe("opening and closing", () => {
     await click(chipButton("Calm", "Add"));
     tags.modelStatus = 503;
     await press(discardButton());
-    await expectNotice(server, "Tag load failed.", "Tag load failed (HTTP 503).");
+    await expectNotice("Tag load failed.");
     expect(isOpen()).toBe(true);
   });
 
   it("says tags that aren't JSON, such as a proxy's page, are an unexpected response, naming the content type only in the log", async () => {
-    const { server } = await mountTags({ setup: (fake) => fake.on("POST", "/api/tag-editor/model", () => htmlPage()) });
+    await mountTags({ setup: (fake) => fake.on("POST", "/api/tag-editor/model", () => htmlPage()) });
     await openEditor();
-    await expectNotice(
-      server,
-      "Tag editor unavailable: The server sent an unexpected response.",
-      "Tag editor unavailable: The server sent an unexpected response (text/html)."
-    );
+    await expectNotice("Tag editor unavailable: The server sent an unexpected response.");
     expect(body().textContent).toBe("");
   });
 
-  it("shows only the pairing prompt when the tags answer 401, and logs it", async () => {
+  it("shows only the pairing prompt when the tags answer 401, and logs no failure", async () => {
     const { server, tags } = await mountTags({ setup: (_server, fake) => (fake.modelStatus = 401) });
     expect(pairingPrompt().style.display).toBe("none");
     await openEditor();
@@ -965,11 +952,8 @@ describe("opening and closing", () => {
     await click(panelTab("Tags"));
     expect(tags.modelRequests()).toHaveLength(2);
     expect(openNotices()).toEqual([]);
-    expect([...relayedLines("Tag editor unavailable"), ...relayedLines("Tag load failed")]).toEqual([]);
     expect(body().textContent).toBe("");
-    await waitFor(() =>
-      expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/tag-editor/model", { id: VIDEO_ITEM.id }, 1))
-    );
+    expect(server.said("API request failed.")).toEqual([]);
   });
 
   it("shows category, tag, and file names as text", async () => {
@@ -1077,6 +1061,21 @@ describe("following the playing item", () => {
     expect(tags.modelRequests().at(-1)).toEqual({ itemIds: ["item-other"] });
     expect(chipState("Beach").has).toBe("none");
     expect(chipState("Calm")).toEqual({ has: "all", pending: null });
+  });
+
+  it("logs a save's change to its file as an item state change, under the trace of its request, naming no tag or file", async () => {
+    const { server } = await mountTags();
+    await openEditor();
+    await click(chipButton("Calm", "Add"));
+    await save();
+
+    const [entry, ...more] = server.logged().filter(({ op }) => op === "MutateItemState");
+    expect(more).toEqual([]);
+    expect(entry).toMatchObject({ lvl: "info", cat: "action", comp: "web.library", msg: "Item state changed." });
+    expect(entry!.data).toEqual({ change: "tags", count: 1 });
+    const [request] = server.requests("POST", "/api/tag-editor/apply-item-tags");
+    expect(request!.headers.get("traceparent")).toBe(`00-${entry!.traceId}-${entry!.spanId}-01`);
+    expect(server.logLines().filter((line) => /calm|holiday|item-video/i.test(line))).toEqual([]);
   });
 
   it("follows the playing item once Discard changes drops its adds or removes", async () => {
@@ -1362,7 +1361,7 @@ describe("Edit Tags", () => {
   });
 
   it("says there is nothing to save when categories moved back, and stays open", async () => {
-    const { server, tags } = await mountTags();
+    const { tags } = await mountTags();
     await openEditor();
     await dragCategory("Mood", 1);
     await dragCategory("Mood", -1);
@@ -1370,7 +1369,7 @@ describe("Edit Tags", () => {
     expect(savePending()).toBe(true);
 
     await save();
-    await expectNotice(server, "No tag changes to save.");
+    await expectNotice("No tag changes to save.");
     expect(isOpen()).toBe(true);
     expect(tags.saves()).toEqual([]);
   });
@@ -1524,7 +1523,7 @@ describe("Edit Tags", () => {
   it("Edit Category opens on the name, flags a name another category has, and renames", async () => {
     const { tags } = await mountTags();
     await openEditor();
-    // The page's first tap starts the gain stage, which relays a line of its own.
+    // The page's first tap starts the gain stage, which logs an entry of its own.
     await tapPage();
     const logsBefore = mountedServer!.logLines().length;
 
@@ -1540,7 +1539,7 @@ describe("Edit Tags", () => {
     expect(disabledWithoutIcon(dialogSave)).toBe(true);
     await pressEnter(field);
     expect(appDialogs()).toEqual([nameDialog("Edit Category")]);
-    // A field problem shows in its field, and isn't relayed.
+    // A field problem shows in its field, and isn't logged.
     expect(mountedServer!.logLines().slice(logsBefore)).toEqual([]);
 
     await typeInto(field, "  ");
@@ -1914,7 +1913,7 @@ describe("Edit Tags", () => {
     expect(savePending()).toBe(false);
 
     await editTag("Beach");
-    // The page's first tap starts the gain stage, which relays a line of its own.
+    // The page's first tap starts the gain stage, which logs an entry of its own.
     await tapPage();
     const logsBefore = mountedServer!.logLines().length;
     await typeInto(modalName(), "   ");
@@ -2675,7 +2674,7 @@ describe("saving", () => {
     tags.holding = true;
     await save();
     expect(isOpen()).toBe(true);
-    expect(relayedLines("Tag editor changes applied")).toEqual([]);
+    expect(popupTexts()).not.toContain("Tag editor changes applied");
     expect(categoryTitles()).toEqual(["Scenery", "People", "Uncategorized"]);
     expect(chipNames("People")).toEqual(["Alice", "Sunset"]);
     expect(chipState("Shore").has).toBe("all");
@@ -2700,7 +2699,7 @@ describe("saving", () => {
   });
 
   it("stops at a step the server refuses, says which, and loads the tags again", async () => {
-    const { server, tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/update-tag", 500) });
+    const { tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/update-tag", 500) });
     await openEditor();
     await editTag("Beach");
     await typeInto(modalName(), "Shore");
@@ -2709,7 +2708,7 @@ describe("saving", () => {
     await click(chipButton("Alice", "Add"));
 
     await save();
-    await expectNotice(server, "Tag rename failed.", "Tag rename failed (HTTP 500).");
+    await expectNotice("Tag rename failed.");
     expect(isOpen()).toBe(true);
     expect(tags.saves().map((call) => call.path)).toEqual(["/api/tag-editor/update-tag"]);
     // The tags load again, so the tab shows the server's tags in place of the changes it showed as saved.
@@ -2719,7 +2718,7 @@ describe("saving", () => {
   });
 
   it("a failed save shows its own failure, whether the server couldn't be reached or refused it, with its reason when it gives one", async () => {
-    const { server, tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/delete-tag", 0) });
+    const { tags } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/delete-tag", 0) });
     const deleteAndSave = async (name: string) => {
       await openEditor();
       await deleteTag(name);
@@ -2728,25 +2727,25 @@ describe("saving", () => {
     };
 
     await deleteAndSave("Bob");
-    await expectNotice(server, "Tag delete failed: Couldn't reach the server.");
+    await expectNotice("Tag delete failed: Couldn't reach the server.");
     tags.failures.set("/api/tag-editor/delete-tag", 500);
     await deleteAndSave("Bob");
-    await expectNotice(server, "Tag delete failed.", "Tag delete failed (HTTP 500).");
+    await expectNotice("Tag delete failed.");
     tags.failures.set("/api/tag-editor/delete-tag", 409);
     tags.failureReason = TAG_GONE;
     await deleteAndSave("Bob");
-    await expectNotice(server, `Tag delete failed: ${TAG_GONE}`, "Tag delete failed (HTTP 409).");
+    await expectNotice(`Tag delete failed: ${TAG_GONE}`);
     tags.failures.set("/api/tag-editor/delete-tag", 0);
     await deleteAndSave("Alice");
-    await expectNotice(server, "Tag delete failed: Couldn't reach the server.");
+    await expectNotice("Tag delete failed: Couldn't reach the server.");
   });
 
   it("a tag apply that can't reach the server says so", async () => {
-    const { server } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/apply-item-tags", 0) });
+    await mountTags({ setup: (_server, fake) => fake.failures.set("/api/tag-editor/apply-item-tags", 0) });
     await openEditor();
     await click(chipButton("Alice", "Add"));
     await save();
-    await expectNotice(server, "Tag apply failed: Couldn't reach the server.");
+    await expectNotice("Tag apply failed: Couldn't reach the server.");
     expect(chipState("Alice").has).toBe("none");
   });
 
@@ -2760,12 +2759,10 @@ describe("saving", () => {
     await settle();
     expect(openNotices()).toEqual([]);
     expect(chipState("Alice").has).toBe("none");
-    await waitFor(() =>
-      expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/tag-editor/apply-item-tags", { id: VIDEO_ITEM.id }, 1))
-    );
+    expect(server.said("API request failed.")).toEqual([]);
   });
 
-  it("an Auto Tag Apply the server answers with 401 shows only the pairing prompt, puts its rows back, and logs it", async () => {
+  it("an Auto Tag Apply the server answers with 401 shows only the pairing prompt, puts its rows back, and logs no failure", async () => {
     const { server } = await mountTags({ setup: (_server, fake) => fake.failures.set("/api/autotag/apply", 401) });
     await openEditor();
     await openAutoTag();
@@ -2780,7 +2777,7 @@ describe("saving", () => {
     expect(openNotices()).toEqual([]);
     expect(autoTagStatus()).toBe(selected);
     expect(autoTagButton("Apply").disabled).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/autotag/apply", { id: VIDEO_ITEM.id }, 1)));
+    expect(server.said("API request failed.")).toEqual([]);
   });
 
   it("reloads the library once under a tag filter, and not for its own event", async () => {
@@ -3333,7 +3330,7 @@ describe("profiles", () => {
   });
 
   it("a Show in the server refuses says so, with its reason", async () => {
-    const { server, tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS], (_server, fake) => {
+    const { tags } = await mountIn(MAIN_PROFILE, [MAIN_PROFILE, KIDS], (_server, fake) => {
       fake.failures.set("/api/profiles/visibility", 409);
       fake.failureReason = "No profile has that id.";
     });
@@ -3341,13 +3338,13 @@ describe("profiles", () => {
     await toggleShowIn(modal(), "Kids");
     await click(modalButton("Save"));
     await save();
-    await expectNotice(server, "Visibility update failed: No profile has that id.", "Visibility update failed (HTTP 409).");
+    await expectNotice("Visibility update failed: No profile has that id.");
 
     await editCategory("Places");
     await toggleShowIn(nameDialog("Edit Category"), "Kids");
     await press(dialogButton(nameDialog("Edit Category"), "Save"));
     await save();
-    await expectNotice(server, "Visibility update failed: No profile has that id.", "Visibility update failed (HTTP 409).");
+    await expectNotice("Visibility update failed: No profile has that id.");
     expect(tags.saves()).toHaveLength(2);
   });
 
@@ -3714,7 +3711,7 @@ describe("Auto Tag", () => {
     expect(autoTagStatus()).toBe("Scan complete: 1 matching tags, 1 matches, 0/0 selected changes.");
   });
 
-  it("a failed scan shows its failure beside Scan Files, relaying it to the log, with the results as before any scan, until the next scan", async () => {
+  it("a failed scan shows its failure beside Scan Files, with the results as before any scan, until the next scan", async () => {
     const { tags } = await mountTags();
     await openEditor();
     await openAutoTag();
@@ -3730,7 +3727,7 @@ describe("Auto Tag", () => {
     expect(progressShown()).toBe(false);
     expect(scanButton().disabled).toBe(false);
     expect(openNotices()).toEqual([]);
-    await waitFor(() => expect(relayedLines("Scan")).toEqual([statusLogLine("Scan failed (HTTP 500).", { id: VIDEO_ITEM.id }, 1)]));
+    await waitFor(() => expect(mountedServer!.said("API request failed.")).toMatchObject([{ endpoint: "api-autotag-scan", ex: { code: "500" } }]));
 
     tags.scanStatus = 200;
     await scan();
@@ -3752,21 +3749,16 @@ describe("Auto Tag", () => {
     expect(autoTagStatus()).toBe("");
   });
 
-  it("a scan answered with a page that isn't JSON is an unexpected response, naming its content type only in the log", async () => {
+  it("a scan answered with a page that isn't JSON is an unexpected response", async () => {
     await mountTags({ setup: (fake) => fake.on("POST", "/api/autotag/scan", () => htmlPage()) });
     await openEditor();
     await openAutoTag();
     await scan();
     expect(autoTagStatus()).toBe("Scan failed: The server sent an unexpected response.");
-    await waitFor(() =>
-      expect(relayedLines("Scan")).toEqual([
-        statusLogLine("Scan failed: The server sent an unexpected response (text/html).", { id: VIDEO_ITEM.id }, 1)
-      ])
-    );
     expect(results().querySelector(".autotag-empty")?.textContent).toBe("Scan to find files whose names contain a tag's name.");
   });
 
-  it("a scan answered 401 shows only the pairing prompt, nothing in place or as a message, and logs it", async () => {
+  it("a scan answered 401 shows only the pairing prompt, nothing in place or as a message, and logs no failure", async () => {
     const { server } = await mountTags({ setup: (_server, tags) => (tags.scanStatus = 401) });
     await openEditor();
     await openAutoTag();
@@ -3775,8 +3767,7 @@ describe("Auto Tag", () => {
     expect(autoTagStatus()).toBe("");
     expect(results().querySelector(".autotag-empty")?.textContent).toBe("Scan to find files whose names contain a tag's name.");
     expect(openNotices()).toEqual([]);
-    expect(relayedLines("Scan")).toEqual([]);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/autotag/scan", { id: VIDEO_ITEM.id }, 1)));
+    expect(server.said("API request failed.")).toEqual([]);
   });
 });
 
@@ -3897,16 +3888,14 @@ describe("server events", () => {
     expect(savePending()).toBe(false);
   });
 
-  it("a load for an event that fails keeps the tags shown, says nothing, and logs one line with only its status", async () => {
+  it("a load for an event that fails keeps the tags shown, says nothing, and logs one entry with only its status", async () => {
     const { page, server, tags } = await mountTags();
     await openEditor();
     tags.modelStatus = 503;
     page.stream().emit("tagCatalogChanged", 40, catalogEvent(tags));
-    await waitFor(() => expect(server.logLines()).toContain("tags=event-load-failed status=503"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-tag-editor-model", ex: { code: "503" } }]));
     await settle();
-    expect(server.logLines().filter((line) => line.includes("event-load-failed"))).toEqual(["tags=event-load-failed status=503"]);
     expect(openNotices()).toEqual([]);
-    expect(relayedLines("Tag")).toEqual([]);
     expect(categoryTitles()).toEqual(["Places", "Mood", "People", "Uncategorized"]);
   });
 });

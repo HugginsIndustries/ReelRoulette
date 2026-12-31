@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gaveUp } from "../api/serverRequest";
 import { createResumeSaves, RESUME_SAVE_TIMEOUT_MS } from "../playback/resumeSaves";
 
 afterEach(() => {
@@ -137,6 +138,8 @@ describe("resume saves", () => {
 
     expect(sent.map((save) => save.at)).toEqual([100, 110]);
     expect(signals[0]?.aborted).toBe(true);
+    // Its failure is logged as one the server didn't answer, not as one the page gave up on.
+    expect(gaveUp(signals[0])).toBe(false);
   });
 
   it("goes on with the next save after one fails", async () => {

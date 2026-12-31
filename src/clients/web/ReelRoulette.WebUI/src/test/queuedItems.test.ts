@@ -6,6 +6,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { testItemResponse } from "./contractFixtures";
 import { memoryStorage } from "./memoryStorage";
 import { profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 function pick(itemId: string): PlayingItem {
   return {
@@ -28,13 +29,11 @@ function pick(itemId: string): PlayingItem {
 function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: () => {},
-    now: () => 0,
+    log: capturedLog().log,
     values: profileValues().values,
     device: createDeviceStore(memoryStorage())
   });
   const reads: string[][] = [];
-  const relayed: string[] = [];
   let release: () => void = () => {};
   let failing = false;
   /** Each movie's poster version, as the server keeps it. */
@@ -62,9 +61,6 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
           })
         );
       return { items };
-    },
-    async relayLog(_level: string, message: string) {
-      relayed.push(message);
     }
   };
   const connection = {
@@ -94,7 +90,7 @@ function setup(library: readonly string[] = ["a", "b", "c", "d"]) {
       await Promise.resolve();
     }
   }
-  return { store, reads, relayed, answer, stop, posters, favorites, emit, postersChanged, fail: (fails: boolean) => (failing = fails) };
+  return { store, reads, answer, stop, posters, favorites, emit, postersChanged, fail: (fails: boolean) => (failing = fails) };
 }
 
 function pictures(store: AppStore): Array<EntryPictures & { itemId: string }> {
@@ -158,13 +154,11 @@ describe("the queue's pictures", () => {
     expect(reads).toEqual([["x"], ["a"]]);
   });
 
-  it("are asked for again when the queue next changes after a read fails, which writes a log line", async () => {
-    const { store, reads, relayed, answer, fail } = setup();
+  it("are asked for again when the queue next changes after a read fails", async () => {
+    const { store, reads, answer, fail } = setup();
     fail(true);
     store.playItem(pick("a"), "end");
     await answer();
-    expect(relayed).toHaveLength(1);
-    expect(relayed[0]).toContain("queue=items-failed");
 
     fail(false);
     store.playItem(pick("b"), "end");

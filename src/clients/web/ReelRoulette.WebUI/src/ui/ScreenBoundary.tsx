@@ -1,10 +1,25 @@
 import { Component, type ComponentChildren } from "preact";
-import { screenErrorLine } from "../logging/relayLogLines";
+import type { Log } from "../logging/log";
+import type { PanelTab } from "../panel/panelLayout";
+
+type Screen =
+  | "header"
+  | "player"
+  | "popups"
+  | "panel"
+  | "notifications"
+  | "menu"
+  | "autotag"
+  | "admin"
+  | "profiles"
+  | "dialogs"
+  | "measurements"
+  | PanelTab;
 
 interface ScreenBoundaryProps {
-  /** Names the screen in the line relayed to the server log. */
-  screen: string;
-  relay: (level: string, message: string) => void;
+  /** Names the screen in its `last.log` entry. */
+  screen: Screen;
+  log: Log;
   children?: ComponentChildren;
 }
 
@@ -13,8 +28,8 @@ interface ScreenBoundaryState {
 }
 
 /**
- * A screen that throws while rendering stops showing and relays one line naming it to the server log. The
- * other screens keep working.
+ * A screen that throws while rendering stops showing and logs one entry naming it, with the error's type.
+ * The other screens keep working.
  */
 export class ScreenBoundary extends Component<ScreenBoundaryProps, ScreenBoundaryState> {
   state: ScreenBoundaryState = { failed: false };
@@ -24,7 +39,7 @@ export class ScreenBoundary extends Component<ScreenBoundaryProps, ScreenBoundar
   }
 
   componentDidCatch(error: unknown): void {
-    this.props.relay("error", screenErrorLine(this.props.screen, error));
+    void this.props.log.error({ comp: "web.app", op: "RenderScreen", cat: "general", msg: "A screen failed to render.", data: { screen: this.props.screen }, ex: error });
   }
 
   render() {

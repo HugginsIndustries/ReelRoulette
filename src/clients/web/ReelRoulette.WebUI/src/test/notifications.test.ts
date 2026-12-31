@@ -17,13 +17,12 @@ import { profileValues } from "./profileFixtures";
 
 /** The notifications of a page whose profile keeps the popup settings `saved`, with what it keeps now. */
 function setup(saved?: unknown) {
-  const relayed: string[] = [];
   const inFullscreen = signal(false);
   const { values, kept, take } = profileValues({ [POPUP_SETTINGS_KEY]: saved });
-  const notes = createNotifications({ relay: (line) => relayed.push(line), device: createDeviceStore(memoryStorage()), values, inFullscreen });
+  const notes = createNotifications({ device: createDeviceStore(memoryStorage()), values, inFullscreen });
   take();
   const shown = () => notes.popups.value.filter((popup) => !popup.leaving).map((popup) => popup.entry.text);
-  return { notes, relayed, inFullscreen, shown, kept };
+  return { notes, inFullscreen, shown, kept };
 }
 
 /** One device's storage, where each `page()`, whose profile keeps the popup settings `saved`, starts the notifications. */
@@ -32,7 +31,7 @@ function keptDevice(saved?: unknown) {
   const device = createDeviceStore(memoryStorage(values));
   const page = () => {
     const profile = profileValues({ [POPUP_SETTINGS_KEY]: saved });
-    const notes = createNotifications({ relay: () => {}, device, values: profile.values, inFullscreen: signal(false) });
+    const notes = createNotifications({ device, values: profile.values, inFullscreen: signal(false) });
     profile.take();
     return notes;
   };
@@ -50,17 +49,15 @@ describe("notifications", () => {
     vi.useRealTimers();
   });
 
-  it("pops a message up with its kind's icon, keeps it in the list, and relays its text without its second line", () => {
-    const { notes, relayed, shown } = setup();
+  it("pops a message up with its kind's icon, and keeps it in the list", () => {
+    const { notes, shown } = setup();
     notes.notify({ kind: "actions", text: "Added to favorites", detail: "clip.mp4", key: "flag" });
     expect(shown()).toEqual(["Added to favorites"]);
     expect(notes.popups.value[0]).toMatchObject({ key: "flag", entry: { icon: "check_circle", detail: "clip.mp4", warning: false } });
     expect(notes.entries.value.map((entry) => entry.text)).toEqual(["Added to favorites"]);
     expect(notes.unread.value).toBe(0);
-    expect(relayed).toEqual(["Added to favorites"]);
 
-    notes.notify({ kind: "devices", text: "Blacklisted on another device", detail: "clip.mp4", logText: "Synced elsewhere" });
-    expect(relayed.at(-1)).toBe("Synced elsewhere");
+    notes.notify({ kind: "devices", text: "Blacklisted on another device", detail: "clip.mp4" });
     expect(notes.popups.value[1]).toMatchObject({ key: "devices:Blacklisted on another device", entry: { icon: "devices" } });
   });
 
@@ -216,25 +213,23 @@ describe("notifications", () => {
     expect(off.notes.entries.value.every((entry) => !entry.highlight)).toBe(true);
   });
 
-  it("sends a quiet message only to the list, unmarked and uncounted, and relays it, whatever its kind's setting", () => {
+  it("sends a quiet message only to the list, unmarked and uncounted, whatever its kind's setting", () => {
     for (const saved of [undefined, { kinds: { refresh: false } }]) {
-      const { notes, relayed, shown } = setup(saved);
-      notes.notify({ kind: "refresh", text: "Library refresh finished", detail: "No changes", key: "refresh", logText: "Library refresh finished: No changes", quiet: true });
+      const { notes, shown } = setup(saved);
+      notes.notify({ kind: "refresh", text: "Library refresh finished", detail: "No changes", key: "refresh", quiet: true });
       expect(shown()).toEqual([]);
       expect(notes.unread.value).toBe(0);
       expect(notes.entries.value).toMatchObject([{ text: "Library refresh finished", detail: "No changes", unread: false }]);
-      expect(relayed).toEqual(["Library refresh finished: No changes"]);
       notes.openList();
       expect(notes.entries.value[0]!.highlight).toBe(false);
     }
   });
 
-  it("keeps a notice unmarked with the error icon, relaying nothing, and keeps the last 50 messages", () => {
-    const { notes, relayed } = setup();
+  it("keeps a notice unmarked with the error icon, and keeps the last 50 messages", () => {
+    const { notes } = setup();
     notes.record("Saving presets failed.");
     expect(notes.entries.value[0]).toMatchObject({ kind: "notice", icon: "error", text: "Saving presets failed.", unread: false });
     expect(notes.unread.value).toBe(0);
-    expect(relayed).toEqual([]);
 
     for (let i = 0; i < NOTIFICATIONS_KEPT + 5; i++) {
       notes.record(`Notice ${i}`);
@@ -437,8 +432,8 @@ describe("notifications", () => {
     expect(notes.popups.value.filter((popup) => !popup.leaving)).toHaveLength(0);
   });
 
-  it("shows a sample popup for the popup time, which a second one replaces, and which the list, the badge, and the log never get", () => {
-    const { notes, relayed, shown } = setup();
+  it("shows a sample popup for the popup time, which a second one replaces, and which the list and the badge never get", () => {
+    const { notes, shown } = setup();
     notes.preview();
     expect(notes.popups.value).toHaveLength(1);
     expect(notes.popups.value[0]).toMatchObject({
@@ -447,7 +442,6 @@ describe("notifications", () => {
     });
     expect(notes.entries.value).toEqual([]);
     expect(notes.unread.value).toBe(0);
-    expect(relayed).toEqual([]);
 
     vi.advanceTimersByTime(2_000);
     notes.updateSettings({ seconds: 3 });

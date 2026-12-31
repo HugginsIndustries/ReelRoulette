@@ -16,6 +16,7 @@ import type { ServerConnection } from "../state/serverConnection";
 import { enterProfile, LOADED_PROFILE, profileValues } from "./profileFixtures";
 import { randomAnswer } from "./randomAnswer";
 import { pickedItem, progressive, sessionAnswer } from "./sessionAnswer";
+import { capturedLog } from "./capturedLog";
 
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
@@ -122,7 +123,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
     device,
     values,
-    relay: () => {}
+    log: capturedLog().log
   });
   enterProfile(store);
   // Photos show for 15 seconds, the time these tests' photo timers assume.
@@ -134,7 +135,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     device,
     values,
     dialogs: { noticeWithAction: () => Promise.resolve(false) },
-    relay: () => {},
+    log: capturedLog().log,
     renewVideo: () => {},
     normalizationGainDb: signal(0),
     compressor: signal({ on: false, values: COMPRESSION_PRESETS.medium }),
@@ -148,7 +149,7 @@ function setup(mode: AutoPauseMode, size: Size, item: PlayingItem = VIDEO, layou
     connection,
     profileLoader: LOADED_PROFILE,
     dialogs: { notice: () => Promise.resolve() },
-    queueFull: createQueueFull({ store, relay: () => {} }),
+    queueFull: createQueueFull({ store, log: capturedLog().log }),
     notifications: { notify() {} },
     ratings: { takeRead() {} },
     playingDetails: { take() {} },

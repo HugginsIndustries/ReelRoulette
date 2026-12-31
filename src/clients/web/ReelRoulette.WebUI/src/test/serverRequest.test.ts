@@ -8,12 +8,10 @@ import {
   readWithNotice,
   refusalError,
   requestFailure,
-  requestRoute,
   requestWithNotice,
   sendRequest,
   SERVER_UNREACHABLE_MESSAGE,
   ServerUnreachableError,
-  unauthorizedLogText,
   UnauthorizedError,
   UnexpectedResponseError
 } from "../api/serverRequest";
@@ -56,76 +54,23 @@ describe("sendRequest", () => {
 });
 
 describe("createServerRequester", () => {
-  it("asks for pairing on every 401, naming the request's route, and throws an UnauthorizedError, and returns any other answer", async () => {
+  it("asks for pairing on every 401, and throws an UnauthorizedError, and returns any other answer", async () => {
     let answer = new Response(null, { status: 401 });
-    const asked: string[] = [];
-    const request = createServerRequester((async () => answer) as typeof fetch, (route) => asked.push(route));
+    const asked = vi.fn();
+    const request = createServerRequester((async () => answer) as typeof fetch, asked);
 
     await expect(request("http://server/api/favorite", { method: "POST" })).rejects.toBeInstanceOf(UnauthorizedError);
     await expect(request("http://server/api/presets")).rejects.toThrow("Unauthorized");
-    expect(asked).toEqual(["POST /api/favorite", "GET /api/presets"]);
+    expect(asked).toHaveBeenCalledTimes(2);
 
     answer = new Response(null, { status: 500 });
     await expect(request("http://server/api/favorite")).resolves.toBe(answer);
-    expect(asked).toHaveLength(2);
-  });
-
-  it("names a preset route's id as {presetId} for a 401 from it", async () => {
-    const asked: string[] = [];
-    const request = createServerRequester((async () => new Response(null, { status: 401 })) as typeof fetch, (route) => asked.push(route));
-    await expect(request("http://server/api/presets/0f8c2c1e-7a5b-4c1d-9e3f-2b6a8d4c5e7f/rename", { method: "POST" })).rejects.toBeInstanceOf(
-      UnauthorizedError
-    );
-    expect(asked).toEqual(["POST /api/presets/{presetId}/rename"]);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 
   it("says the server couldn't be reached, as sendRequest does", async () => {
     const request = createServerRequester(failingWith(new TypeError("Load failed")), () => {});
     await expect(request("http://server/api/favorite")).rejects.toBeInstanceOf(ServerUnreachableError);
-  });
-});
-
-describe("requestRoute", () => {
-  it("names the method and route, without the server, a path before the API, the query, or an item id", () => {
-    expect(requestRoute("http://server/api/presets")).toBe("GET /api/presets");
-    expect(requestRoute("http://server/api/presets/add", { method: "post" })).toBe("POST /api/presets/add");
-    expect(requestRoute("https://host/reelroulette/api/library/query?offset=200", { method: "POST" })).toBe(
-      "POST /api/library/query"
-    );
-    expect(requestRoute(new URL("http://server/api/version"))).toBe("GET /api/version");
-    expect(requestRoute(new Request("http://server/api/playback/sessions", { method: "POST" }))).toBe("POST /api/playback/sessions");
-    expect(requestRoute("https://host/reelroulette/api/show-in-file-manager/item%2F42", { method: "POST" })).toBe(
-      "POST /api/show-in-file-manager/{itemId}"
-    );
-  });
-
-  it("names a preset route's id as {presetId}, as it names an item id, and not create's or reorder's last part", () => {
-    for (const action of ["update", "rename", "delete"]) {
-      expect(requestRoute(`http://server/api/presets/0f8c2c1e-7a5b-4c1d-9e3f-2b6a8d4c5e7f/${action}`, { method: "POST" })).toBe(
-        `POST /api/presets/{presetId}/${action}`
-      );
-    }
-    expect(requestRoute("https://host/reelroulette/api/presets/unsaved%201/rename", { method: "POST" })).toBe("POST /api/presets/{presetId}/rename");
-    expect(requestRoute("http://server/api/presets/reorder", { method: "POST" })).toBe("POST /api/presets/reorder");
-  });
-
-  it("names a profile route's id as {profileId}, and not create's last part", () => {
-    for (const action of ["update", "delete", "state", "values", "filter"]) {
-      expect(requestRoute(`http://server/api/profiles/kids/${action}`, { method: "POST" })).toBe(`POST /api/profiles/{profileId}/${action}`);
-    }
-    expect(requestRoute("http://server/api/profiles/add", { method: "POST" })).toBe("POST /api/profiles/add");
-    expect(requestRoute("http://server/api/profiles")).toBe("GET /api/profiles");
-  });
-
-  it("names a media route's token as {token}, so a log line never carries it, keeping a stream file's name beneath it", () => {
-    expect(requestRoute("http://server/api/media/3f9a2c71-tok", { method: "GET" })).toBe("GET /api/media/{token}");
-    expect(requestRoute("https://host/reelroulette/api/media/3f9a2c71-tok?x=1")).toBe("GET /api/media/{token}");
-    expect(requestRoute("http://server/api/media/3f9a2c71-tok/index.m3u8")).toBe("GET /api/media/{token}/index.m3u8");
-    expect(requestRoute("http://server/api/media/3f9a2c71-tok/segment-12.m4s?x=1")).toBe("GET /api/media/{token}/segment-12.m4s");
-  });
-
-  it("logs a 401 with its route as the one line for it", () => {
-    expect(unauthorizedLogText("POST /api/autotag/scan")).toBe("Unauthorized. Pair first. (POST /api/autotag/scan)");
   });
 });
 
@@ -150,51 +95,36 @@ describe("refusalError", () => {
 });
 
 describe("requestFailure", () => {
-  it("gives the server's reason, or says what failed, and keeps the status for the log", () => {
-    expect(requestFailure("Saving presets failed", new HttpStatusError(409, 'Another preset is named "Cats".'))).toEqual({
-      text: 'Saving presets failed: Another preset is named "Cats".',
-      logText: "Saving presets failed (HTTP 409)."
-    });
-    expect(requestFailure("Saving presets failed", new HttpStatusError(500))).toEqual({
-      text: "Saving presets failed.",
-      logText: "Saving presets failed (HTTP 500)."
-    });
+  it("gives the server's reason, or only says what failed", () => {
+    expect(requestFailure("Saving presets failed", new HttpStatusError(409, 'Another preset is named "Cats".'))).toEqual('Saving presets failed: Another preset is named "Cats".');
+    expect(requestFailure("Saving presets failed", new HttpStatusError(500))).toEqual("Saving presets failed.");
   });
 
-  it("says the server couldn't be reached, and names a response's content type only in the log", () => {
-    expect(requestFailure("Filter load failed", new ServerUnreachableError())).toEqual({
-      text: "Filter load failed: Couldn't reach the server.",
-      logText: "Filter load failed: Couldn't reach the server."
-    });
-    expect(requestFailure("Filter load failed", new UnexpectedResponseError("text/html"))).toEqual({
-      text: "Filter load failed: The server sent an unexpected response.",
-      logText: "Filter load failed: The server sent an unexpected response (text/html)."
-    });
-    expect(requestFailure("Filter load failed", "Boom")).toEqual({ text: "Filter load failed: Boom", logText: "Filter load failed: Boom" });
+  it("says the server couldn't be reached, and leaves out a response's content type", () => {
+    expect(requestFailure("Filter load failed", new ServerUnreachableError())).toEqual("Filter load failed: Couldn't reach the server.");
+    expect(requestFailure("Filter load failed", new UnexpectedResponseError("text/html"))).toEqual("Filter load failed: The server sent an unexpected response.");
+    expect(requestFailure("Filter load failed", "Boom")).toEqual("Filter load failed: Boom");
   });
 });
 
 describe("noAnswerFailure", () => {
-  it("says the server didn't answer in time, and names the time limit only in the log", () => {
-    expect(noAnswerFailure("Playback failed", 10_000)).toEqual({
-      text: "Playback failed: The server didn't answer in time.",
-      logText: "Playback failed: no answer within 10000 ms."
-    });
+  it("says the server didn't answer in time", () => {
+    expect(noAnswerFailure("Playback failed")).toEqual("Playback failed: The server didn't answer in time.");
   });
 });
 
 describe("noticeRequestFailure", () => {
-  it("shows the failure, logging its status in place of the reason, and nothing for a 401", () => {
-    const notice = vi.fn(async (_message: string, _logText?: string) => {});
+  it("shows the failure, and nothing for a 401", () => {
+    const notice = vi.fn(async (_message: string) => {});
     noticeRequestFailure({ notice }, "Rating update failed", new HttpStatusError(404, "The file isn't on disk."));
     noticeRequestFailure({ notice }, "Rating update failed", new UnauthorizedError());
-    expect(notice.mock.calls).toEqual([["Rating update failed: The file isn't on disk.", "Rating update failed (HTTP 404)."]]);
+    expect(notice.mock.calls).toEqual([["Rating update failed: The file isn't on disk."]]);
   });
 });
 
 describe("requestWithNotice", () => {
   it("says whether the server took the change, showing why it didn't", async () => {
-    const notice = vi.fn(async (_message: string, _logText?: string) => {});
+    const notice = vi.fn(async (_message: string) => {});
     const dialogs = { notice };
     const send = (response: Response | Error) => async () => {
       if (response instanceof Error) {
@@ -210,16 +140,16 @@ describe("requestWithNotice", () => {
     expect(await requestWithNotice(dialogs, "Favorite update failed", send(new ServerUnreachableError()))).toBe(false);
     expect(await requestWithNotice(dialogs, "Favorite update failed", send(new UnauthorizedError()))).toBe(false);
     expect(notice.mock.calls).toEqual([
-      [`Favorite update failed: ${FILE_NOT_IN_LIBRARY}`, "Favorite update failed (HTTP 404)."],
-      ["Favorite update failed.", "Favorite update failed (HTTP 500)."],
-      ["Favorite update failed: Couldn't reach the server.", "Favorite update failed: Couldn't reach the server."]
+      [`Favorite update failed: ${FILE_NOT_IN_LIBRARY}`],
+      ["Favorite update failed."],
+      ["Favorite update failed: Couldn't reach the server."]
     ]);
   });
 });
 
 describe("readWithNotice", () => {
   it("answers what the request read, or null once its failure shows, and nothing for a 401", async () => {
-    const notice = vi.fn(async (_message: string, _logText?: string) => {});
+    const notice = vi.fn(async (_message: string) => {});
     const dialogs = { notice };
     const failing = (error: Error) => async () => {
       throw error;
@@ -228,7 +158,7 @@ describe("readWithNotice", () => {
     await expect(readWithNotice(dialogs, "Add to favorites failed", async () => ({ count: 1200 }))).resolves.toEqual({ count: 1200 });
     await expect(readWithNotice(dialogs, "Add to favorites failed", failing(new HttpStatusError(503, "The library is busy.")))).resolves.toBeNull();
     await expect(readWithNotice(dialogs, "Add to favorites failed", failing(new UnauthorizedError()))).resolves.toBeNull();
-    expect(notice.mock.calls).toEqual([["Add to favorites failed: The library is busy.", "Add to favorites failed (HTTP 503)."]]);
+    expect(notice.mock.calls).toEqual([["Add to favorites failed: The library is busy."]]);
   });
 });
 

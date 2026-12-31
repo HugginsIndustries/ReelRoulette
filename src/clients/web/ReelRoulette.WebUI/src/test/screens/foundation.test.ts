@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { renderStartupError } from "../../shell";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import { takesText } from "../../ui/menuOpener";
@@ -21,7 +20,6 @@ import {
   settle,
   status,
   stylesheetText,
-  unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER
 } from "./pageHarness";
@@ -84,11 +82,6 @@ function toastTexts(): string[] {
   );
 }
 
-/** The lines the page relayed for `text`, a message or a state with no message, whatever was playing. */
-function relayedLines(server: FakeServer, text: string): string[] {
-  return server.logLines().filter((line) => line.startsWith(`status=${text} hasCurrent=`));
-}
-
 async function startRandomPick(): Promise<void> {
   fireEvent.click(screen.getByText("Tap to play, or open the panel to choose a preset or filter."));
   await settle();
@@ -126,7 +119,7 @@ describe("startup and connection", () => {
     expect(page.stream().param("sessionId")).toBe(page.sessionId());
   });
 
-  it("relays the event stream opening, which shows nothing, and reconnects with the last event ID", async () => {
+  it("logs the event stream opening, which shows nothing, and reconnects with the last event ID", async () => {
     vi.useFakeTimers();
     const page = mountPage();
     await vi.advanceTimersByTimeAsync(0);
@@ -134,13 +127,13 @@ describe("startup and connection", () => {
     const first = page.stream();
     first.open();
     await vi.advanceTimersByTimeAsync(0);
-    expect(page.server.logLines()).toContain(statusLogLine("SSE connected", null, 0));
+    expect(page.server.said("Event stream connected.")).toEqual([{ failedTries: 0 }]);
 
     first.emit("streamOpened", 7, {});
     first.fail();
     await vi.advanceTimersByTimeAsync(0);
     // The stream is still down, so Reconnecting… hasn't ended, and the first open said nothing either.
-    expect(relayedLines(page.server, "Reconnected.")).toEqual([]);
+    expect(toastTexts()).toEqual([]);
     expect(first.closed).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1000);
@@ -148,7 +141,7 @@ describe("startup and connection", () => {
     expect(page.stream().param("lastEventId")).toBe("7");
   });
 
-  it("says Reconnecting… while the server can't be reached, relayed once, until the stream opens and a check reaches it, then Reconnected.", async () => {
+  it("says Reconnecting… while the server can't be reached, until the stream opens and a check reaches it, then Reconnected.", async () => {
     const page = mountPage();
     await pageReady(page.server);
     let reachable = true;
@@ -170,19 +163,19 @@ describe("startup and connection", () => {
     page.stream().fail();
     await settle();
     expect(indicatorState()).toBe("reconnecting");
-    expect(page.server.logLines().filter((line) => line.startsWith("status=Reconnecting…"))).toHaveLength(1);
+    expect(page.server.said("Event stream lost, retrying.")).toHaveLength(1);
 
     // The stream opening isn't enough: the check on the open has to reach the server.
     page.stream().open();
     await settle();
     expect(indicatorState()).toBe("reconnecting");
-    expect(relayedLines(page.server, "Reconnected.")).toEqual([]);
+    expect(toastTexts()).toEqual([]);
     reachable = true;
     page.stream().open();
     await settle();
     expect(indicatorState()).toBeNull();
-    // Reconnected. pops up once Reconnecting… ends, and relays its text.
-    await waitFor(() => expect(page.server.logLines()).toContain(statusLogLine("Reconnected.", null, 0)));
+    // Reconnected. pops up once Reconnecting… ends.
+    await waitFor(() => expect(toastTexts()).toEqual(["Reconnected."]));
   });
 
   it("loads the page once a server that couldn't be reached at page load answers, ending Reconnecting…", async () => {
@@ -203,8 +196,8 @@ describe("startup and connection", () => {
     await waitFor(() => expect(indicatorState()).toBeNull());
     await waitFor(() => expect(server.requests("GET", "/api/presets")).toHaveLength(1));
     // The check that finds it ready runs after the stream opens, and ends Reconnecting….
-    expect(server.logLines()).toContain(statusLogLine("Server ready", null, 0));
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Reconnected.", null, 0)));
+    expect(server.said("Server ready.")).toHaveLength(1);
+    await waitFor(() => expect(toastTexts()).toEqual(["Reconnected."]));
   });
 
   it("says Running without a library while the server has none, not Reconnecting… for the stream it refuses, and loads once it has one", async () => {
@@ -255,14 +248,13 @@ describe("startup and connection", () => {
     fireEvent.click(document.getElementById("notify-btn")!);
 
     // A later check of the same server run says nothing more.
-    const popupsLogged = () => server.logLines().filter((line) => line.startsWith("status=Running with default settings")).length;
     const checks = server.requests("GET", "/api/version").length;
     page.stream().fail();
     await settle();
     page.stream().open();
     await waitFor(() => expect(server.requests("GET", "/api/version").length).toBeGreaterThan(checks));
     await settle();
-    expect(popupsLogged()).toBe(1);
+    expect(toastTexts().filter((text) => text === "Running with default settings")).toHaveLength(1);
 
     // A restarted server reads the default settings it saved, and the state ends.
     settingsMessage = null;
@@ -300,17 +292,14 @@ describe("startup and connection", () => {
     stream.emit("refreshStatusChanged", 2, {
       snapshot: refreshStatus({ isRunning: true, currentStage: "thumbnailGeneration", stages: { thumbnailGeneration: { percent: 40 } } })
     });
-    // The player's indicator shows the stage's label, and relays it.
-    await waitFor(() =>
-      expect(page.server.logLines()).toContain("status=Library refresh: Generating thumbnails (40%) hasCurrent=false attempt=0")
-    );
-    expect(page.server.logLines().some((line) => line.startsWith("status=Library refresh f"))).toBe(false);
-    expect(page.server.logLines().some((line) => line.includes("Core refresh: "))).toBe(false);
+    // The player's indicator shows the stage's label.
+    await waitFor(() => expect(indicatorTitle()).toContain("Generating thumbnails"));
+    expect(toastTexts()).toEqual([]);
 
     stream.emit("refreshStatusChanged", 3, {
       snapshot: refreshStatus({ currentStage: "thumbnailGeneration", failed: true })
     });
-    await waitFor(() => expect(page.server.logLines()).toContain(statusLogLine("Library refresh failed", null, 0)));
+    await waitFor(() => expect(toastTexts()).toEqual(["Library refresh failed"]));
     const failedToast = Array.from(document.querySelectorAll("#toasts .toast-text")).find((text) =>
       text.textContent?.includes("Library refresh failed")
     );
@@ -325,10 +314,6 @@ describe("startup and connection", () => {
     await new Promise((resolve) => setTimeout(resolve, REFRESH_GATHER_MS));
     await settle();
     expect(page.server.requests("POST", "/api/library/query")).toHaveLength(2);
-    // The finished summary goes to the log too.
-    expect(page.server.logLines().filter((line) => line.startsWith("status=Library refresh finished"))).toEqual([
-      statusLogLine("Library refresh finished: No changes", null, 0)
-    ]);
   });
 
   it("sends an automatic refresh with no library changes only to the bell's list, unmarked and uncounted, and pops up one the user starts", async () => {
@@ -345,7 +330,6 @@ describe("startup and connection", () => {
     await settle();
     expect(toastTexts()).toEqual([]);
     expect(bell().querySelector<HTMLElement>(".notify-badge")!.hidden).toBe(true);
-    expect(page.server.logLines()).toContain(statusLogLine("Library refresh finished: ffmpeg not found", null, 0));
     fireEvent.click(bell());
     await settle();
     const recent = Array.from(document.querySelectorAll('#notify-list [data-part="recent"] .notify-entry'));
@@ -389,15 +373,8 @@ describe("startup and connection", () => {
     page.stream().emit("itemStateChanged", 4, { ...change, isFavorite: true, clientId: "another-client" });
     page.stream().emit("itemStateChanged", 5, { ...change, previousIsBlacklisted: true });
 
-    await waitFor(() =>
-      expect(page.server.logLines()).toEqual(
-        expect.arrayContaining([
-          statusLogLine("Added to favorites on another device", null, 0),
-          statusLogLine("Removed from blacklist on another device", null, 0)
-        ])
-      )
-    );
-    expect(relayedLines(page.server, "Blacklisted on another device")).toEqual([]);
+    await waitFor(() => expect(toastTexts().at(-1)).toBe("Removed from blacklist on another device"));
+    expect(toastTexts()).not.toContain("Blacklisted on another device");
     expect(page.server.logLines().some((line) => line.includes("holiday"))).toBe(false);
   });
 
@@ -432,34 +409,7 @@ describe("startup and connection", () => {
     page.stream().emit("itemRatingChanged", 6, { itemId: "item-video", path, rating: null, previousRating: 3.5 });
     await waitFor(() => expect(toastTexts()).toEqual(["Added to favorites on another device", "Rating cleared on another device"]));
 
-    expect(page.server.logLines()).toEqual(
-      expect.arrayContaining([statusLogLine("Rated 3.5 stars on another device", null, 0), statusLogLine("Rating cleared on another device", null, 0)])
-    );
-    expect(page.server.logLines().some((line) => line.includes("Rated 2 stars"))).toBe(false);
     expect(page.server.logLines().some((line) => line.includes("holiday"))).toBe(false);
-  });
-});
-
-describe("message relay", () => {
-  it("relays each message and each state with no message to the server log, and the same text only once a second", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const page = mountPage();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(page.server.logLines()).toEqual(
-      expect.arrayContaining(["status=Ready hasCurrent=false attempt=0", "status=Server ready hasCurrent=false attempt=0"])
-    );
-
-    const idle = { snapshot: refreshStatus() };
-    const before = page.server.logLines().length;
-    page.stream().emit("refreshStatusChanged", 2, idle);
-    page.stream().emit("refreshStatusChanged", 3, idle);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(page.server.logLines().slice(before)).toEqual(["status=Core refresh idle. hasCurrent=false attempt=0"]);
-
-    await vi.advanceTimersByTimeAsync(1001);
-    page.stream().emit("refreshStatusChanged", 4, idle);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(page.server.logLines().slice(before)).toHaveLength(2);
   });
 });
 
@@ -507,14 +457,13 @@ describe("preset dropdown", () => {
     page.stream().emit("presetCatalogChanged", 40, { presetId: unplayed.id, clientId: "another-client" });
     await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites", "Unplayed"]));
     await waitFor(() => expect(toastTexts()).toEqual(['Preset "Unplayed" added on another device']));
-    expect(relayedLines(server, "Preset added on another device")).toHaveLength(1);
     expect(server.logLines().some((line) => line.includes("Unplayed"))).toBe(false);
 
     // This device's own rename, which another tab in this browser may have made, reloads without a popup.
     presets = [FAVORITES_PRESET, { ...unplayed, name: "Fresh" }];
     page.stream().emit("presetCatalogChanged", 41, { presetId: unplayed.id, clientId: page.clientId() });
     await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites", "Fresh"]));
-    expect(relayedLines(server, "Preset renamed on another device")).toEqual([]);
+    expect(toastTexts().some((text) => text.includes("renamed"))).toBe(false);
     expect(server.requests("GET", "/api/presets")).toHaveLength(3);
   });
 
@@ -546,7 +495,7 @@ describe("preset dropdown", () => {
 
     await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Error loading presets"]));
     expect(presetSelect().disabled).toBe(true);
-    await waitFor(() => expect(server.logLines()).toContain("status=Error loading presets: HTTP 500 hasCurrent=false attempt=0"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-presets", ex: { code: "500" } }]));
   });
 });
 
@@ -579,7 +528,6 @@ describe("pairing", () => {
     const pairButton = await screen.findByRole("button", { name: "Pair" });
     const prompt = pairButton.closest(".pair-section") as HTMLElement;
     await waitFor(() => expect(prompt.style.display).toBe("flex"));
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("GET /api/version")));
 
     server.on("GET", "/api/version", () => json(VERSION_ANSWER));
     server.on("GET", "/api/presets", () => json([FAVORITES_PRESET]));
@@ -590,7 +538,7 @@ describe("pairing", () => {
     expect(server.requests("POST", "/api/pair")[0]!.body).toEqual({ token: "token-1" });
     await waitFor(() => expect(prompt.style.display).toBe("none"));
     await waitFor(() => expect(optionLabels(presetSelect())).toEqual(["Default", "Favorites"]));
-    expect(server.logLines()).toContain("status=Paired. hasCurrent=false attempt=0");
+    expect(server.said("Paired.")).toHaveLength(1);
     expect(page.streams()).toHaveLength(2);
   });
 
@@ -599,11 +547,9 @@ describe("pairing", () => {
     server.on("GET", "/api/version", () => status(401));
     server.on("POST", "/api/pair", () => status(403));
     mountPage({ server });
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("GET /api/version")));
+    const pairButton = (await screen.findByRole("button", { name: "Pair" })) as HTMLButtonElement;
     // The server answered, so nothing says it is offline: the pairing prompt is the only signal.
     expect(indicatorState()).toBeNull();
-    expect(relayedLines(server, "Reconnecting…")).toEqual([]);
-    const pairButton = screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
     const token = screen.getByLabelText("Pairing token");
 
     expect(pairButton.disabled).toBe(true);
@@ -616,25 +562,22 @@ describe("pairing", () => {
     fireEvent.click(pairButton);
     const notice = await screen.findByText("Pairing failed.");
     expect(notice.closest("dialog.app-dialog")).not.toBeNull();
-    await waitFor(() => expect(server.logLines()).toContain("status=Pairing failed (HTTP 403). hasCurrent=false attempt=0"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-pair", ex: { code: "403" } }]));
     expect((pairButton.closest(".pair-section") as HTMLElement).style.display).toBe("flex");
   });
 
-  it("says a pairing that couldn't reach the server failed, in a notice, with its log line", async () => {
+  it("says a pairing that couldn't reach the server failed, in a notice, and logs it", async () => {
     const server = new FakeServer();
     server.on("GET", "/api/version", () => status(401));
     server.on("POST", "/api/pair", () => {
       throw new TypeError("Load failed");
     });
     mountPage({ server });
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("GET /api/version")));
 
     fireEvent.input(screen.getByLabelText("Pairing token"), { target: { value: "token" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pair" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pair" }));
     await waitFor(() => expect(openNotices()).toEqual(["Pairing failed: Couldn't reach the server."]));
-    await waitFor(() =>
-      expect(server.logLines()).toContain("status=Pairing failed: Couldn't reach the server. hasCurrent=false attempt=0")
-    );
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-pair", ex: { type: "ServerUnreachableError" } }]));
     expect((screen.getByRole("button", { name: "Pair" }).closest(".pair-section") as HTMLElement).style.display).toBe("flex");
   });
 
@@ -650,11 +593,11 @@ describe("pairing", () => {
     await pageReady(server);
   });
 
-  it("pops nothing up and adds nothing to the list when it pairs on startup with the config's token, and only relays it", async () => {
+  it("pops nothing up and adds nothing to the list when it pairs on startup with the config's token, and only logs it", async () => {
     const server = new FakeServer();
     server.on("POST", "/api/pair", () => json({ paired: true }));
     mountPage({ server, config: { pairToken: "config-token" } });
-    await waitFor(() => expect(server.logLines()).toContain("status=Paired. hasCurrent=false attempt=0"));
+    await waitFor(() => expect(server.said("Paired.")).toHaveLength(1));
     await pageReady(server);
     await settle();
 
@@ -666,7 +609,7 @@ describe("pairing", () => {
     expect(list.querySelectorAll(".notify-entry")).toHaveLength(0);
   });
 
-  it("shows only the pairing prompt when a random pick is unauthorized, and still relays its line", async () => {
+  it("shows only the pairing prompt when a random pick is unauthorized, and logs none", async () => {
     const server = new FakeServer();
     server.on("POST", "/api/random", () => status(401));
     mountPage({ server });
@@ -676,9 +619,8 @@ describe("pairing", () => {
 
     await startRandomPick();
     await waitFor(() => expect(prompt.style.display).toBe("flex"));
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/random")));
     await settle();
-    expect(server.logLines()).not.toContain("status=Unauthorized. Pair first. hasCurrent=false attempt=0");
+    expect(server.said("API request failed.")).toEqual([]);
     expect(screen.queryByText("Unauthorized. Pair first.")).toBeNull();
     expect(openNotices()).toEqual([]);
   });
@@ -720,7 +662,7 @@ describe("page structure", () => {
     seek.value = "40";
     await pickPreset("preset-favorites");
     page.stream().open();
-    await waitFor(() => expect(relayedLines(server, "SSE connected")).toHaveLength(1));
+    await waitFor(() => expect(server.said("Event stream connected.")).toHaveLength(1));
 
     expect(page.root.querySelector("video")).toBe(video);
     expect(video?.isConnected).toBe(true);

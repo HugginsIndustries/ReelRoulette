@@ -1,3 +1,4 @@
+import type { LogTrace } from "../logging/trace";
 import type { paths } from "../types/openapi.generated";
 
 /**
@@ -44,8 +45,8 @@ type RouteValues<R extends ApiRoute<M>, M extends RouteMethod> = ([PathValues<R,
   : { params: PathValues<R, M> }) &
   ([QueryValues<R, M>] extends [never] ? { query?: undefined } : { query?: QueryValues<R, M> });
 
-/** A request's options, with the values that fill its route. */
-type RouteRequestInit<R extends ApiRoute<M>, M extends RouteMethod> = RequestInit & RouteValues<R, M>;
+/** A request's options, with the values that fill its route, and the trace of the step it belongs to, when it has one. */
+type RouteRequestInit<R extends ApiRoute<M>, M extends RouteMethod> = RequestInit & { trace?: LogTrace } & RouteValues<R, M>;
 
 /** The trailing options argument, which a route with `{name}` parts requires. */
 export type RouteOptionsArg<R extends ApiRoute<M>, M extends RouteMethod> = [PathValues<R, M>] extends [never]
@@ -54,8 +55,9 @@ export type RouteOptionsArg<R extends ApiRoute<M>, M extends RouteMethod> = [Pat
 
 type QueryValue = string | number | boolean;
 
-/** The values `routePath` takes, as `RouteValues` types them for a route. */
+/** The values `routePath` takes, as `RouteValues` types them for a route, and the request's trace. */
 export interface RouteFill {
+  trace?: LogTrace;
   params?: Readonly<Record<string, string>>;
   query?: Readonly<Record<string, QueryValue | readonly QueryValue[] | null | undefined>>;
 }
@@ -76,9 +78,9 @@ export function routePath(route: string, values: RouteFill = {}): string {
   return query ? `${path}?${query}` : path;
 }
 
-/** The request options without the values that fill the route, for `fetch`. */
+/** The request options without the trace and the values that fill the route, for `fetch`. */
 export function requestInitOf(options: RouteFill & RequestInit = {}): RequestInit {
-  const { params: _params, query: _query, ...init } = options;
+  const { params: _params, query: _query, trace: _trace, ...init } = options;
   return init;
 }
 
@@ -87,4 +89,19 @@ export function jsonPost(payload: unknown): RequestInit {
   return payload === undefined
     ? { method: "POST" }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) };
+}
+
+/** A route's name in a log entry: its path in the contract, joined by `-`, such as `api-profiles-profileId-state`. */
+type EndpointName<R> = R extends `/${infer Rest}` ? PartName<Rest> : never;
+type PartName<P extends string> = P extends `${infer A}/${infer B}`
+  ? `${PartName<A>}-${PartName<B>}`
+  : P extends `{${infer Name}}${infer Rest}`
+    ? `${Name}${PartName<Rest>}`
+    : P extends `${infer A}.${infer B}`
+      ? `${A}-${B}`
+      : P;
+
+/** Names `route` for a log entry. It's made of the contract's own text, so it never holds an id or a token. */
+export function endpointName(route: ApiRoute<RouteMethod>): EndpointName<ApiRoute<RouteMethod>> {
+  return route.slice(1).replace(/[{}]/g, "").replace(/[/.]/g, "-") as EndpointName<ApiRoute<RouteMethod>>;
 }

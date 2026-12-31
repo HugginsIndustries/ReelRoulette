@@ -12,15 +12,11 @@ import { testSource } from "./contractFixtures";
 function setup() {
   const store = { sources: signal<FilterSource[] | null>(null) };
   const requests: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
-  const relayed: string[] = [];
   const api = {
     getJson: ((path: string) => {
       expect(path).toBe("/api/sources");
       return new Promise((resolve, reject) => requests.push({ resolve, reject }));
-    }) as unknown as AppApi["getJson"],
-    relayLog: async (level: string, message: string) => {
-      relayed.push(`${level} ${message}`);
-    }
+    }) as unknown as AppApi["getJson"]
   };
   const listeners: Partial<Record<keyof ServerConnectionEvents, Array<(payload?: unknown) => void>>> = {};
   const connection = {
@@ -30,7 +26,7 @@ function setup() {
   };
   /** Sends server events, as the connection does, each with an empty payload. */
   const emit = (...events: Array<keyof ServerConnectionEvents>) => events.forEach((event) => listeners[event]?.forEach((listener) => listener({})));
-  return { store, requests, relayed, emit, sources: createSourceList({ store, api, connection }) };
+  return { store, requests, emit, sources: createSourceList({ store, api, connection }) };
 }
 
 const VIDEOS = testSource({ id: "videos", displayName: "Videos" });
@@ -105,9 +101,9 @@ describe("createSourceList", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("keeps the list it had when an event's load fails, logging its status, and only the pairing prompt's line for a 401", async () => {
+  it("keeps the list it had when an event's load fails", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { store, requests, relayed, emit, sources } = setup();
+    const { store, requests, emit, sources } = setup();
     void sources.load();
     requests[0]!.resolve([VIDEOS]);
     await vi.advanceTimersByTimeAsync(0);
@@ -122,6 +118,5 @@ describe("createSourceList", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(store.sources.value).toEqual([VIDEOS]);
-    expect(relayed).toEqual(["warn sources=event-load-failed status=503"]);
   });
 });

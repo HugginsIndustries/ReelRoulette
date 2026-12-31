@@ -166,7 +166,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       current().filter((candidate) => candidate.id !== id),
       store.identity.clientId
     );
-    notifications.notify({ kind: "actions", text: `Profile "${profile.name}" deleted.`, key: "profile", logText: "Profile deleted." });
+    notifications.notify({ kind: "actions", text: `Profile "${profile.name}" deleted.`, key: "profile" });
     return true;
   }
 
@@ -309,8 +309,7 @@ export function createProfiles(options: ProfilesOptions): Profiles {
       notifications.notify({
         kind: "actions",
         text: `Profile "${saved.name}" ${adding ? "added" : "saved"}.`,
-        key: "profile",
-        logText: adding ? "Profile added." : "Profile saved."
+        key: "profile"
       });
       return true;
     },

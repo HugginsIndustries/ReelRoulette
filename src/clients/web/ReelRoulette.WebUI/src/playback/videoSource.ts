@@ -1,3 +1,4 @@
+import type { ErrorDetails } from "hls.js/light";
 import type { PlaybackStream } from "../state/appStore";
 import type { CanPlayType } from "./playbackHints";
 
@@ -13,7 +14,7 @@ export interface SourcedVideo {
 
 /** Why hls.js gave up on a playlist: its error's details, such as `fragLoadError`, and the status of a request it made. */
 export interface HlsFailure {
-  details: string;
+  details: `${ErrorDetails}`;
   statusCode?: number;
 }
 

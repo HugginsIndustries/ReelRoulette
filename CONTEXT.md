@@ -74,7 +74,7 @@ ReelRoulette is a thin-client, API-first system:
   - No route reads the history.
 - The player resumes and saves where each video was left (`src/playback/player.ts`, `src/playback/resumeSaves.ts`):
   - Every play of a video, from the library, a queue step, or a random pick under either play behavior, starts at the place its session start's answer carries, once its metadata loads; a reload's reopen starts at its own place.
-  - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, with a `playback=resume-jump` line. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.
+  - A stream that copies the video, which the browser plays itself as Safari does, starts at its beginning instead, with its picture hidden and its sound silenced through the audio stage, and seeks to its place on its first `playing`, logging that it jumps there. It shows and sounds once that seek ends, and until then the held picture, if any, stays over it, and Loading… stays up. The time and the bar show where it jumps to, a seek, a skip, or a loop marker meanwhile moves that place rather than the hidden play, and its time updates count for nothing. Loaded paused, it seeks once its metadata loads, and paused by the user or Auto-Pause before it plays, at once.
   - Once a video has played, the player saves its place every 10 s of its time, either way, so a seek saves at once, without settling, one save at a time, each video's latest place waiting its turn and a save unanswered after 10 s giving way, and saves it settling as it pauses, by the user or Auto-Pause, as it is left for another play or Stop, as it ends, at its end, and as the page goes or its tab hides, sent with `keepalive`.
   - A looping video saves by the same rules: a save in its end window clears its place as a finish does, and after a loop its saves record where it is again.
   - Nothing is saved for a photo, for a video of unknown length, while Don't record plays is on or the profile's values haven't loaded, or while the server runs without a library.
@@ -87,7 +87,9 @@ ReelRoulette is a thin-client, API-first system:
   - A source's walk over 30 seconds, a file check over 10 seconds, and a request whose headers or body stop arriving each get a warning.
   - Entries from ASP.NET Core, the tray's Avalonia, and other libraries keep only their message template, without the values they logged, such as paths and URLs.
   - The WebUI has a typed log API, with a method per level and an explicit component and operation. Its types take only text written in the source, and its checks refuse a path, file name, URL, name, search text, secret, or token-like value, replacing such an entry with one that names only the rule it broke.
-  - The WebUI's lines still go through its log relay, which is temporary, and carry no file paths or file names.
+  - The WebUI logs only through it: its start and the server being ready (`BootstrapSession`), the event stream connecting, being lost, and going quiet (`SseLifecycle`), each play from its pick to its media playing (`RandomPickAndPlay`, or `PlayItem` for any other), each change to files' favorite, blacklist, or tags (`MutateItemState`), and each failed API request (`ApiRequest`). A guard test keeps text lines out.
+  - A failed API request logs one entry with its route's name in the contract, its method, how long it took, and its status or error's type, never the server's reason, and so does one whose answer stops partway. The same failure again within a minute logs nothing, and neither does a 401, which shows the pairing prompt.
+  - Each API request carries a W3C `traceparent`, and its entry the same trace id. A play's requests and entries share one, and so do an item change's.
   - No server entry holds a path, a file name, a name the user gave, a token, or an error's message: items, sources, tags, presets, playlists, and profiles show as ids.
 - `POST /api/logs/client` takes only valid structured entries, and answers 400 with every error for any other.
 - The server console shows only what the server logs through its loggers: its starting, shutting down, restarting, and applying an update, `Microsoft.Hosting.Lifetime`'s entries, and warnings and errors. Everything else goes only to `last.log`, the settings', Avalonia's, and clients' entries and requests that stop arriving included. A restart's replacement server has no console.
@@ -136,7 +138,7 @@ ReelRoulette is a thin-client, API-first system:
     - `last.log` gets a warning with the reason, and a second one with the error's type, its code, and where it happened when an upgrade, the backup before it, or the read of the schema version failed.
     - `/control/status` and `/api/version` report it in `libraryState` and `libraryMessage`.
     - The WebUI's admin section shows it.
-    - Every `/api` route except version, pairing, web runtime, backup and refresh settings, client log relay, the library import, the backup list, and the source path check answers 503 with it.
+    - Every `/api` route except version, pairing, web runtime, backup and refresh settings, client log entries, the library import, the backup list, and the source path check answers 503 with it.
     - Neither catalog backups nor refresh run.
 - A healthy database is the live catalog: readers and writers update affected rows.
   - `GET /api/library/catalog-checkpoint`, an admin action, returns a standalone copy of that database, named `library-{date}.db` by the server's local date, written beside the catalog while it downloads rather than in the temp folder.
@@ -302,10 +304,10 @@ ReelRoulette is a thin-client, API-first system:
   - The end window check is the server's, implemented in each (`src/playback/endWindow.ts`, `ResumePositionService.InEndWindow`) and locked to `shared/fixtures/resume-end-window.json`.
   - The player reads the end window through `GET /api/resume/settings` as each video with a play to count starts, so a changed setting counts the next video by it. Until its answer arrives, a video counts by the share the server last gave, or, before the page's first answer, only at its end, which every end window holds, as a video whose length the browser can't know does.
     - Only the latest read's answer sets the share, so an earlier video's answer that comes late changes nothing.
-    - A failed read relays a `playback=end-window-read-failed` line, with its status or error type.
+    - A failed read logs only the failed request.
   - A photo counts once its Advance after time has run, with autoplay on or off: its count starts as it loads, takes a new Advance after as the photo's timer does, holds while Auto-Pause holds playback, and runs on while the user holds the photo's timer. The photo's timer reaching its end counts it too, as autoplay moves on from it.
   - A loop, a repeat from the end, the player's recovery, the recheck after a `404`, a retry, and a reload's reopen go on with the same play, which counts at most once.
-  - Each recorded play relays a `playback=play-counted` line, and a failed record relays a `playback=play-record-failed` line, since nothing sends the play again.
+  - Each recorded play logs a `CountPlay` entry, and a failed record the failed request, since nothing sends the play again.
 - Media tokens, one for each playback session, last while a response on them is open and for an hour after their last use, and the server keeps at most 1,000, dropping the one unused the longest past that, with a `last.log` entry giving how many it dropped, and removes expired ones each minute. An expired token gets `404` from `GET /api/media/{token}`, as an unknown one does, and so does an expired session from `GET /api/playback/sessions/{playbackSessionId}`.
 - A session's start and `GET /api/media/{token}` open the file to tell a missing file (`404`) from one that is there but can't be read (`503`, with `play_media_unreadable` on the start), such as on a stalled drive or share, and log the unreadable answer to `last.log` without the path.
 - Filters can keep only files a browser can play: `onlyBrowserPlayable` keeps photos and the videos whose file name ends in `.mp4`, `.m4v`, or `.webm`, in the library query, its counts, and random selection. The scan adds `.m4v` and `.webm` files with the other supported video and photo types.
@@ -421,7 +423,7 @@ ReelRoulette is a thin-client, API-first system:
   - `last.log` gets counts, status codes, error types, and elapsed times, never the token, a URL, an id, a path, a title, or a tag.
 - Replay-aware SSE envelope with reconnect recovery (`Last-Event-ID`, `resyncRequired`, authoritative requery).
   - The WebUI resumes its event stream with the last event ID, and takes the revision of a `resyncRequired` it receives.
-  - The WebUI reopens its event stream after 45 seconds with nothing on it, event or ping, resuming with the last event ID as a reopen on focus does, with one `last.log` line saying so.
+  - The WebUI reopens its event stream after 45 seconds with nothing on it, event or ping, resuming with the last event ID as a reopen on focus does, with one `SseLifecycle` entry saying so.
     - So a device that stays open through a dropped connection catches up within a minute, rather than when it next changes focus or visibility.
   - The server also publishes `resyncRequired` to every stream after clear-stats, after an import or a restore replaces the library, and in place of a `bulkItemStateChanged`, `bulkItemRatingChanged`, `itemMetadataChanged`, `itemsRemoved`, `itemPostersChanged`, or `resumePositionsCleared`, or tag apply's or Auto Tag apply's `itemTagsChanged`, that would list more than 1,000 items, one for all of an Auto Tag apply's, with `last.log` saying so.
     - A published one carries the revision before it as `lastEventId` and its own as `currentRevision`.
@@ -434,8 +436,8 @@ ReelRoulette is a thin-client, API-first system:
 ### WebUI client (`src/clients/web/ReelRoulette.WebUI`)
 
 - Runtime-config bootstrap, direct API/SSE integration, and version checks, which read `/api/version`, at startup, each time the event stream opens, or fails while the server doesn't ask for pairing, and every 3 seconds while the stream is open and the last check didn't reach the server, one at a time, each given up after 10 seconds.
-  - After each check the server answers, a 401 included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `last.log` line naming both script files and no fetch after it.
-    - A different build reloads the page onto it (`src/state/serverBuildReload.ts`) once a reload would lose nothing and Reconnecting… doesn't show, playing videos included, since the reload reopens them, sending one `status=Reloading the page for the server's WebUI build` line first and waiting for its answer, 10 s at most.
+  - After each check the server answers, a 401 included, the page fetches `/index.html` uncached and compares the `/assets/` addresses of its module script and stylesheets with those its own page loaded when it started: different addresses mean the server serves a different build, which the store keeps as `differentBuild` until the page reloads, with one `CheckBuild` entry in `last.log` and no fetch after it.
+    - A different build reloads the page onto it (`src/state/serverBuildReload.ts`) once a reload would lose nothing and Reconnecting… doesn't show, playing videos included, since the reload reopens them, sending one `ReloadForBuild` entry first and waiting for its answer, 10 s at most.
       - What a reload would lose, `reloadLoses` in `src/state/appServices.ts`, holds it: a tab's unsaved changes; a new tag's or preset's name typed and not added, or a Settings field holding text it refuses; an open in-app dialog, Edit Tag, Edit Category, New Category, Edit Preset, the profile dialog, Edit Tags, the Rate dialog, the control-token or pairing prompt, the admin section, or Auto Tag; and a POST not yet answered, a profile save waiting for its turn, or a library import or restore.
       - The library's search, selection, and scroll position don't hold it.
       - While it's held, the update notice shows on the player's indicator and in the bell's Now, and the page reloads as soon as the last hold goes, after checking again once its line is answered.
@@ -445,14 +447,14 @@ ReelRoulette is a thin-client, API-first system:
   - A check answered with 401 counts as not ready, so once the device pairs, the presets load again, the Library tab loads when it has no page, and a Filter or Tags tab that shows loads again.
 - The page is a Preact root with `@preact/signals` shared state.
   - The header (logo, now playing, pairing prompt, the profile button with its picker, and the admin button), the admin section, the player and its controls (with fullscreen, swipe, tap, and double-tap gestures, and the empty state), the side panels with their Library, Queue, Tags, Info, Filter, Randomization, and Settings tabs (the library, the queue, the tag editor, the file and library info, the filter, the random pick options, and the settings), Auto Tag, the in-app dialogs, the popups and the list behind the player's bell, Add Profile and Edit Profile, and the server connection are components and typed modules.
-  - A screen that fails to render stops showing, relays `ui-error screen=<name> error=<type>` to `last.log`, and leaves the others working.
+  - A screen that fails to render stops showing, logs a `RenderScreen` error with the screen's name and the error's type, and leaves the others working.
   - A startup error shows its message as text.
     - It ends with what to try: reload the page, or check that the ReelRoulette server is running.
 - Session-aware identity propagation (`clientId`/`sessionId`) through API + SSE paths.
 - Core playback/control/tag workflows aligned with server-authoritative behavior. A favorite or blacklist answer shows on the player's buttons only while the item it was for still plays, and each session start's favorite, blacklist, and rating decide its item's, so an item played again shows the server's; on `resyncRequired` the player reads the playing item again (`POST /api/library/item`), taking its favorite, blacklist, and rating.
 - One random pick at a time: a press while one is waiting sends nothing.
-  - A pick the server does not answer within 10 seconds is cancelled, shows "Random selection failed: The server didn't answer in time." in the in-app notice, and relays a `playback=random-pick-timeout` line to `last.log`.
-  - A pick that answers after the user started another play since it was last asked for is dropped, and relays a `playback=random-pick-stale` line.
+  - A pick the server does not answer within 10 seconds is cancelled, shows "Random selection failed: The server didn't answer in time." in the in-app notice, and logs that it timed out.
+  - A pick that answers after the user started another play since it was last asked for is dropped, and logs that.
     - The user's plays count from the press of Next or Random, a Previous that steps back, Stop, or the choice of a library tile; autoplay and a skip on from a file that failed don't count.
 - Previous and Next move through the queue (`src/state/playQueue.ts`, held by `src/state/appStore.ts`): what has played, the playing entry, and what's queued after it, as `docs/design.md`'s The queue is the Next and Previous history says.
   - Each entry has a key unique within the page, so an item can be queued twice, and holds its item as its latest session's answer, the random pick that found it, or the library read that queued it gave it, with its thumbnail's version when known, and whether it has a thumbnail, with its size, and a movie's poster, when a library read said.
@@ -467,11 +469,11 @@ ReelRoulette is a thin-client, API-first system:
   - An item that leaves the library, as `itemsRemoved` names it, leaves the queue, every entry of it but the playing one, and the entry last played gives way to the nearest entry before it that stays.
   - While the server runs without a library, Next, Previous, and a play of an entry show the "Cannot play" notice a pick shows, and move nothing.
 - The queue holds at most Admin's Max queue size, 999 by default (`queueLimit` in `src/state/appStore.ts`), as `docs/design.md`'s Max queue size limits the queue and A full queue says so say.
-  - Each device reads it from `GET /api/playback/settings` once the server is ready and after a resync, and takes each `playbackSettingsChanged`, so a change reaches every device at once (`src/queue/queueLimit.ts`). Until the first read it's 999, and a read that fails keeps the limit it has, writing `queue=limit-read-failed` to `last.log`.
-  - Its room is the limit less its entries, and with Drop oldest files automatically on, plus the played entries before the index, the oldest of which drop, as few as the files joining need, writing `queue=dropped-oldest count={n}` to `last.log`.
+  - Each device reads it from `GET /api/playback/settings` once the server is ready and after a resync, and takes each `playbackSettingsChanged`, so a change reaches every device at once (`src/queue/queueLimit.ts`). Until the first read it's 999, and a read that fails keeps the limit it has and logs only the failed request.
+  - Its room is the limit less its entries, and with Drop oldest files automatically on, plus the played entries before the index, the oldest of which drop, as few as the files joining need, logging a `DropOldest` entry with how many.
   - The room the user's own additions see leaves picks ahead out, and an addition drops picks from the tail's end before any played entry, while picks take only the room the limit leaves (`queueRoom` and `pickRoom` in `src/state/playQueue.ts`), as `docs/design.md`'s Picks give way to the user's files says.
   - A queue past a limit lowered under it keeps its entries and has no room until it's under, though with Drop oldest files automatically on, files joining drop played entries down to the limit first.
-  - A pick checks the room before it asks the server, so autoplay, a skip, Next, Play, a tap on Tap to play…, and R at a full queue's end ask for none, and a Library tile's play starts no session. Each opens the Queue is full dialog instead (`src/queue/queueFull.ts`, `src/ui/QueueFullDialog.tsx`) and writes `queue=full count={n} room={n}` to `last.log`.
+  - A pick checks the room before it asks the server, so autoplay, a skip, Next, Play, a tap on Tap to play…, and R at a full queue's end ask for none, and a Library tile's play starts no session. Each opens the Queue is full dialog instead (`src/queue/queueFull.ts`, `src/ui/QueueFullDialog.tsx`) and logs an `AddToQueue` entry with how many files it would add and the room.
   - The player's Next, where it would pick rather than wrap as Repeat all does, and Random are disabled with "Queue is full" as their tooltip while the queue has no room.
   - The dialog, titled "Queue is full", says how many files the queue holds, its current limit, and "To keep playing, remove files from the queue, or clear it and start again." Settings in its text closes it and opens the Settings tab's own section scrolled to Playback. Repeat all, whatever Repeat is set to, turns Repeat all on, plays the queue's first entry, or leaves it playing when it's the one playing, and closes it. Clear queue clears as Queue actions' Clear queue does, asking first as it does, and closes it once it has; Close, which starts focused, a click outside, and Android's back gesture close it.
 - The player's Random button (`casino`), between Next and Repeat, picks from anywhere in the queue, as R does.
@@ -487,12 +489,12 @@ ReelRoulette is a thin-client, API-first system:
   - The picks are the queue's last entries, and a pick that plays becomes an ordinary entry, with every pick before it, so Next, autoplay, and a skip step into them as into any entry, and pick at the queue's end only once none are left.
   - Files added at the queue's end, or before a pick, land before the picks.
   - A file the user adds or plays from the library, and R's and the Random button's pick, take out any pick of the same file, asking nothing about it.
-  - A pick that fails writes `queue=pick-ahead-failed` to `last.log`, with its reason or `error=timeout`, and fills nothing more until what it wants changes, or the server is ready again or asks for a resync. A pick that asks for pairing stops the same way, with no line. With nothing eligible it writes `queue=pick-ahead-none` and fills nothing more until files may have become eligible: the filter, the options, the profile, or what it shows change, a library refresh or a source changes, or the server is ready again or asks for a resync.
+  - A pick that fails logs the failed request, and fills nothing more until what it wants changes, or the server is ready again or asks for a resync. A pick that asks for pairing stops the same way, with no entry. With nothing eligible it logs a `PickAhead` entry and fills nothing more until files may have become eligible: the filter, the options, the profile, or what it shows change, a library refresh or a source changes, or the server is ready again or asks for a resync.
   - A pick counts in the shuffle cycle only once it joins the queue, as `docs/design.md`'s A pick counts when it joins the queue says.
     - The picks that join with one change of the queue go to `POST /api/random/record` together, and the Randomization tab's cycle follows its answer.
-    - A record that fails writes `queue=pick-record-failed` to `last.log` and isn't sent again, so those picks go uncounted.
+    - A record that fails logs only the failed request and isn't sent again, so those picks go uncounted.
   - A `randomCycleChanged` for the active profile takes out the waiting picks of the files it names, counted here or on another device, and those of an answer still entering, and filling picks again.
-- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, ends playback, keeping the queue but not its place, and relays a `playback=stop` line.
+- Stop (`stop`), in the player's and the now-playing name's menus and on the Info tab's Current file, ends playback, keeping the queue but not its place, and logs a `StopPlayback` entry.
   - The playing item stops, with no Loading… and no play recorded, and the player says "Tap to play, or open the panel to choose a preset or filter." again.
   - The queue keeps its entries but counts as not started, with every entry unplayed, so Play, a tap on Tap to play…, and Next start its first entry, a tap on a row plays that row, and Previous has nothing before it.
   - A random pick or a queue step still waiting plays nothing when it answers, while a library tile's play still waiting plays.
@@ -502,13 +504,13 @@ ReelRoulette is a thin-client, API-first system:
   - `rr_reload` holds the place, and `rr_queue` the queue's item ids with the index of the entry that played, how many of its last entries are picks, and the loaded playlist's id, apart, so a queue too big to store never costs the reload its place.
   - The page reads the entries once as it starts and drops them, so a restored tab reopens the place it kept as it hid, never an older one.
   - Once the server is ready, it restores the queue through `POST /api/library/items`, leaving out entries whose items left the library or whose source is off, and marking the entry that played, or once its item has gone, the entry before it, with the picks still there as picks.
-    - A read that fails restores nothing and relays a `queue=restore-failed` line, and a play the user starts first stands.
+    - A read that fails restores nothing and logs only the failed request, and a play the user starts first stands.
     - The loaded playlist comes back with the queue, and the Queue tab's heading finds it in the playlist list, so its name and star are as the server has them.
-  - Then, once the profile's values have loaded, it reopens the item that was playing through a fresh session, and relays a `playback=reopen` line.
+  - Then, once the profile's values have loaded, it reopens the item that was playing through a fresh session, and logs a `ReopenPlayback` entry.
   - The reopen goes on with the item's play: the entry keeps whether it had counted, so one that had counts no other, and one that hadn't counts once it has been watched, as any play does, a photo's count starting again as it shows.
   - The item plays as the queue's entry that played, in its place, or joins the queue's end when the queue doesn't hold it there, at its place, playing when it played and the browser lets it, or else paused there until a tap; a photo shows again.
   - One Auto-Pause held stays held while Auto-Pause still wants playback paused, as behind the overlay panel or admin the reload shows again, and plays once they go.
-  - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves nothing playing, keeping the queue, with a `playback=reopen-failed` line and no notice, and a play the user starts first wins (`playback=reopen-stale`).
+  - An item that can't be reopened, refused, unanswered, or failing before its media plays, leaves nothing playing, keeping the queue, with a `ReopenPlayback` warning and no notice, and a play the user starts first wins, which a `ReopenPlayback` entry says.
   - It reopens the admin section on the page it showed, asking for the control token as opening it does where the server needs one.
   - A new tab or a fresh start of the installed app has no entries and starts empty, and a reload after Stop or with nothing playing restores the queue with nothing playing, still not started after Stop.
   - The library's search, selection, and scroll position start over.
@@ -529,7 +531,6 @@ ReelRoulette is a thin-client, API-first system:
   - A random pick's or queue step's wait for its session lasts until the server answers, through Auto-Pause.
 - It stays clear of the corner buttons on both sides and ends a long state in an ellipsis.
   - On a player narrower than 600 px, which the page measures and marks with `is-narrow` on the player column, it sits below them.
-- Each state relays its text to `last.log` once when it starts showing, and a refresh once per stage.
 - The indicator ignores the pointer, except while it shows the update notice.
   - A tap on the notice reloads the page and goes no further: it neither shows nor hides the controls, starts no random pick, seeks nothing, and is never a swipe.
   - While any tab holds unsaved changes, the tap first asks "Discard changes?" with a red Discard, and Cancel leaves the page as it was.
@@ -543,7 +544,7 @@ ReelRoulette is a thin-client, API-first system:
   - A forced rescan's result counts as a change, so it pops up.
   - A refresh the user starts pops up whatever it found, and a failed refresh always pops up.
 - `last.log` gets the summary, and the server writes a failed run's error to it itself.
-- A run that ends without finishing or failing, such as one cancelled at shutdown, relays "Core refresh idle." and shows nothing.
+- A run that ends without finishing or failing, such as one cancelled at shutdown, shows nothing.
 
 #### Theme
 
@@ -559,9 +560,8 @@ ReelRoulette is a thin-client, API-first system:
 - A one-off message pops up and the list behind the player's bell keeps it.
 - Anything to act on shows in the in-app notice and the list keeps it.
 - A field problem shows in its field.
-- A message shown in place, such as the library's load failure or the preset dropdown's error, stays there and only relays.
+- A message shown in place, such as the library's load failure or the preset dropdown's error, stays there and doesn't pop up.
 - There is no status line, and no diagnostics line below the player.
-- Every message's text is relayed to `last.log` as a `status=` line, a repeat within a second once, as are the texts that show nothing, such as "Server ready", "SSE connected", and "Playing".
 - Popups sit beside the player at the position the popup settings say, bottom center by default, 12 px up, rising above the player's controls while those show unless the overlay panel covers the player, and on a phone on its side, outside pseudo-fullscreen, clear of the home indicator too.
   - At a top position they start 64 px down, below the indicator on a player narrower than 600 px.
   - Each is a card with its kind's icon, the message, an optional second line, and Dismiss.
@@ -574,12 +574,12 @@ ReelRoulette is a thin-client, API-first system:
   - While Auto Tag or admin is open they show inside it, over it: at the bottom at the window's edge, clear of the home indicator, and at the top under its bar.
   - Their settings, whether popups show, for which kinds, at which of six positions, whether in fullscreen, and for 3, 5, or 10 seconds, are read from the profile's `notifications.popups`, each falling back to its default (on, every kind, bottom center, in fullscreen, 5 seconds).
   - The Settings tab's Notifications section sets them, each previewing on the next message, and the position on the popups showing too, until its Apply saves them.
-  - Changing the position or the time shows a sample popup, "Popups show here." with "For {n} seconds, unless you point at one or close it.", which a second one replaces, and which the list never keeps, the badge never counts, and `last.log` never gets.
+  - Changing the position or the time shows a sample popup, "Popups show here." with "For {n} seconds, unless you point at one or close it.", which a second one replaces, and which the list never keeps and the badge never counts.
   - With Show in fullscreen off, entering fullscreen, native or pseudo, closes the popups showing, and none pop up there.
 - The kinds:
   - Your actions:
     - "Added to favorites", "Removed from favorites", "Blacklisted", and "Removed from blacklist", with the item's title, or else its file name without the extension, as the second line.
-    - "Paired." after the header's Pair, which pairing on start with the runtime config's token only relays.
+    - "Paired." after the header's Pair, which pairing on start with the runtime config's token only logs.
     - "Filters applied.", "Settings applied.", and "Randomization options applied."
     - "Updated preset "{name}" locally — Apply to save."
     - "Tag editor changes applied", or "Updated tags on {n} items." for a save of a selection's tags, with the count the server answered.
@@ -593,7 +593,6 @@ ReelRoulette is a thin-client, API-first system:
     - For presets another device added, renamed, updated, or deleted, told apart by `presetCatalogChanged`'s `clientId` and by comparing the reloaded list with each preset as the page held it when its event came, `Preset "{name}" added on another device`, `Preset "{name}" renamed to "{new name}" on another device`, `Preset "{name}" updated on another device`, or `Preset "{name}" deleted on another device`, with "Settings preset" or "Randomization preset" in place of "Preset" for those kinds, a preset renamed and updated in one burst reading as updated by its new name, and several in one burst `{n} presets changed on another device`, all under one key.
       - A reorder and this device's own changes show none.
       - The preset this device has applied keeps a popup of its own, under its own key, for an update its filter followed, `Your preset "{name}" was updated on another device. The library has been updated.`, and for a delete, `Your preset "{name}" was deleted on another device. Its filter is still applied.`, which are all a resync shows.
-      - `last.log` gets each without the presets' names, such as `Preset updated on another device`.
     - `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, which `last.log` gets without the names, as Profiles below describes.
   - Library refresh (how a refresh ended).
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
@@ -622,13 +621,13 @@ ReelRoulette is a thin-client, API-first system:
 
 #### A file whose media fails
 
-- A video playing its file directly whose metadata hasn't loaded within 10 s fails as its element's error would, with a `playback=video-load-timeout` line, since a browser can hang on a file it doesn't play without an error.
-  - A stream that copies the video, which the session's `encodesVideo` says, fails the same way, with a `playback=video-start-timeout` line, once it hasn't played where it starts within 10 s, its resume seek done, or, while Auto-Pause or the user holds it, can't play there. Its retry is a stream that encodes the video.
+- A video playing its file directly whose metadata hasn't loaded within 10 s fails as its element's error would, logged with the cause `loadTimeout`, since a browser can hang on a file it doesn't play without an error.
+  - A stream that copies the video, which the session's `encodesVideo` says, fails the same way, logged with the cause `startTimeout`, once it hasn't played where it starts within 10 s, its resume seek done, or, while Auto-Pause or the user holds it, can't play there. Its retry is a stream that encodes the video.
   - A stream that encodes the video has no such limit, since its first segment may wait for an encode slot and the encode.
 - A video whose stream the server no longer has, or refuses, fails the same way though the browser reports no error, as Safari stalls instead:
-  - A video that has played, plays now, and hasn't moved for 10 s asks the server about its stream with the range request below, with a `playback=stall-check` line. While it stays stalled where it was, each answer, or none in time, doubles the wait before the next ask, counted from the answer, up to 60 s, while a request that couldn't reach the server, as during a restart, leaves the wait as it was. The wait starts over at 10 s once the video moves or plays again.
-  - A video still for 3 minutes or more, paused or loaded without playing, asks as it plays again, with a `playback=play-check` line, while the play goes on.
-  - A `404` fails it as lost, with a `playback=stream-lost` line, so it recovers as below, and a `503` with code `playback_stream_failed` as refused, with a `playback=stream-refused` line, so it stops on the server's reason as below. Any other answer, or none, keeps it waiting, so a slow network, a conversion waiting its turn, or a seek into a part still converting never reconnects it or asks for a transcode.
+  - A video that has played, plays now, and hasn't moved for 10 s asks the server about its stream with the range request below, logging a `CheckStream` entry with the check `stall` and what the answer says of the stream. While it stays stalled where it was, each answer, or none in time, doubles the wait before the next ask, counted from the answer, up to 60 s, while a request that couldn't reach the server, as during a restart, leaves the wait as it was. The wait starts over at 10 s once the video moves or plays again.
+  - A video still for 3 minutes or more, paused or loaded without playing, asks as it plays again, its `CheckStream` entry's check `play`, while the play goes on.
+  - A `404` fails it as lost, logged with the cause `streamLost`, so it recovers as below, and a `503` with code `playback_stream_failed` as refused, logged with the cause `streamRefused`, so it stops on the server's reason as below. Any other answer, or none, keeps it waiting, so a slow network, a conversion waiting its turn, or a seek into a part still converting never reconnects it or asks for a transcode.
   - A fresh session's stream is asked about only once it has loaded at its place, its metadata loaded for a direct stream, its resume seek done for a copied one, or able to play there for an encoded one, or once it has played, so a stream that never loads isn't renewed without end. Until then, a direct or copied stream's start limit decides whether it hung.
 - A video that had played first starts a fresh session, counting no play, and plays on from where it was, paused if it was paused then or while it waited and playing otherwise, waiting for the connection when the server can't be reached.
   - This recovers a video whose media token expired or a server restart dropped, and again once the fresh session's stream has loaded at its place or played and the video fails more than 10 s from where it played on, as a second restart would.
@@ -645,24 +644,24 @@ ReelRoulette is a thin-client, API-first system:
 - A random pick starts its session once it joins the queue, as the last item unloads, and every step through the queue, by Next, Previous, autoplay, a skip, or a tap on a Queue tab row, starts a fresh one, each counting its play once enough of it has been watched.
   - While the server runs without a library, a step shows the notice a pick shows and moves nothing.
 - A session's start waits 20 s at most, longer than the other playback requests' 10 s, since the server may probe the video and read its keyframe index first.
-- The first session start of a page sends the browser's hints, its container and codec keys read from `canPlayType` and its `playsLacedAudio` flag, false in Firefox, by its user agent, and relays them once in a `playback=playback-hints` line, as the contract's keys, or `none`, and the flag.
+- The first session start of a page sends the browser's hints, its container and codec keys read from `canPlayType` and its `playsLacedAudio` flag, false in Firefox, by its user agent, and logs them once in a `ReadPlaybackHints` entry, a flag for each.
 - Each session start names the browser's client id and the tab's session id, as the event stream does.
 - A remux or transcode session's HLS playlist plays as the video's source where `canPlayType("application/vnd.apple.mpegurl")` says the browser plays HLS, as Safari does, and through hls.js's light build elsewhere, such as Firefox (`src/playback/videoSource.ts`, `src/playback/hlsStream.ts`).
-  - hls.js is a chunk of its own, loaded the first time a page's session start answers a stream that needs it, before that stream plays. A chunk that doesn't load fails the start, as one the server doesn't answer does, with a `playback=hls-load-failed` line.
+  - hls.js is a chunk of its own, loaded the first time a page's session start answers a stream that needs it, before that stream plays. A chunk that doesn't load fails the start, as one the server doesn't answer does, with an entry saying the player didn't load.
   - It loads segments from where the video starts, such as where it was left, and waits 70 s for a segment's answer to start, past the server's minute. It asks again after a server error, but not after the server's `503`, its refusal of a stream it can't make, such as one whose encode slots stayed busy, which fails the video at once.
-  - An error hls.js gives up on fails the video as its element's error does, with a `playback=hls-error` line giving hls.js's reason and the request's status.
+  - An error hls.js gives up on fails the video as its element's error does, and its entry gives hls.js's reason and the request's status.
   - A new stream, Stop, a new element taking over the video, and the player's unmount each stop hls.js, so its requests and buffers go.
   - Repeat one has the browser repeat a converted video, as it does a file, and so does the loop while its markers are at the video's start and end.
-- A video that fails relays a `playback=video-onerror` line with the browser's `MediaError` code and message.
-- A video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, each relay a `playback=video-on{event}` line with its place, `readyState`, and the buffered ranges around the place (`src/playback/videoEventTrace.ts`).
-  - A play's events relay 8 lines at once, then one more every 10 s, and the line after any dropped says how many, so a stall writes a handful of lines.
+- A video or photo that fails logs "Media failed to play.", with what failed, the browser's `MediaError` code for a video, and what the server answered about the file, with its status, once the WebUI has asked, so a missing file and one the server can't read log differently. A video that had played and recovers through a fresh session logs its failure without an answer, since the WebUI doesn't ask then.
+- A video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, each log a `LoadVideo` entry with its place, `readyState`, and the buffered ranges around the place (`src/playback/videoEventLog.ts`).
+  - A play's events log 8 entries at once, then one more every 10 s, and the entry after any dropped says how many, so a stall writes a handful of entries.
 - The probe's `401` logs its route as `/api/media/{token}`.
 
 #### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
 
 - The header's right-hand group starts with the profile button: the active profile's circle in its color with its first letter, white where white reaches 3:1 contrast on the color and `#1a1a1a` otherwise, named and titled `Profile: {name}`.
   - It shows once `GET /api/profiles` has loaded, as the server becomes ready and after each resync, and `profilesChanged` brings the whole list, as does each write's answer.
-  - A load that fails relays `profiles=load-failed` with the error and changes nothing.
+  - A load that fails logs only the failed request and changes nothing.
 - Its picker, styled like the bell's list under the button, lined up with its right edge, reads "Profiles" with a Close, lists the default profile first and the others alphabetically, ignoring case, each with an edit icon, the active one bold with an orange check, and has Add Profile at its foot.
   - A choice switches to that profile and closes it.
   - It closes on its Close, the button, a press outside it, the overlay panel opening, fullscreen, and a phone turning on its side, where the header hides.
@@ -706,13 +705,13 @@ ReelRoulette is a thin-client, API-first system:
   - It starts the library and the Filter, Settings, and Randomization tabs over, drops the Tags tab's unsaved changes and Auto Tag's scan, a scan still running included, loads the Info tab and the Shuffle cycle again, and ends the Library and Tags tabs' selections, which empties the Info tab's Selected file.
   - Just before it applies them, it stops playback and empties the queue, as Stop and then Clear queue do, leaving no playlist loaded and dropping a random pick still waiting while nothing plays yet, for a profile that shows everything too. A switch that fails or is dropped leaves them as they are.
   - It does all of this for a profile chosen before any values have been read too.
-  - It pops up nothing and relays `profile=switched`.
+  - It pops up nothing and logs a `SwitchProfile` entry, without the profile's name.
 - The library query and its ids-only query, random picks and the cycle, the Info tab's library stats, and Auto Tag's scan send the active profile's `profileId`; item reads, plays, and the loudness baseline send none.
 - A change to the active profile's sources, here or on another device, starts the library over, loads the Info tab and the cycle again, and clears Auto Tag's scan, keeping the tabs' unsaved changes.
 - The Library and Info tabs leave out another device's favorite, blacklist, and rating changes to items in sources the profile hides, one item's or a batch's, so they reload for none of them; the Info tab still loads again for a change to the playing file, which plays on from such a source once the profile's sources change, and to its selected file, which stays when the profile's sources change.
 - Each profile's default filter, the built-in one until it has its own, is what **Default**, Load on Default, and Clear all load, and the Filter tab's Update writes into while Choose Preset is on Default, which Apply saves after the preset writes with `POST /api/profiles/{id}/update`, saying "Saving the default filter failed: {the server's reason}" and applying nothing on a refusal.
   - Another device's change to it becomes the Filter tab's saved copy, and the tab's own while the tab hasn't changed it, and a device on Default follows it, starting the library over.
-- A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, shows the default profile at once, reads its values, and then drops the tabs' unsaved changes without asking. An Apply still saving sends nothing more, and its answer changes and says nothing. Until they are read, what plays goes on, and no play starts or counts. It pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and relays `profile=fallback-deleted`. What plays and the queue stay as they are, since the user didn't choose the move.
+- A device whose active profile a load, a resync, or another device's `profilesChanged` no longer lists, deleted on another device, by a catalog import, or by a backup restore, or deleted while the page was closed, shows the default profile at once, reads its values, and then drops the tabs' unsaved changes without asking. An Apply still saving sends nothing more, and its answer changes and says nothing. Until they are read, what plays goes on, and no play starts or counts. It pops up `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, and logs a `SwitchProfile` entry, without either name. What plays and the queue stay as they are, since the user didn't choose the move.
 
 #### Profile visibility (`src/profiles/profileVisibility.ts`, `src/ui/ShowIn.tsx`)
 
@@ -971,10 +970,10 @@ ReelRoulette is a thin-client, API-first system:
 - The fold folds 7.1 sound into stereo, and passes sound with fewer channels on to Web Audio's own fold, which folds up to 5.1:
   - Its output takes each block's channel count from its input, so one element plays mono, stereo, 5.1, and 7.1 videos in turn.
   - 7.1 folds into channels 0 and 1, with the center into both sides and each surround pair into its sides, all at −3 dB (0.7071, the gain Web Audio's 5.1 fold gives the center and surrounds), and the LFE dropped, as Web Audio's 5.1 fold drops it. The other six channels are silent, so the compressor's discrete fold of 8 channels, which keeps the first two, keeps the fold.
-  - Its module loads while the context resumes, and the video joins the chain through it once both are done. A module that fails to load leaves the stage running without the fold, as over plain HTTP, relaying `audio=surround-fold-unavailable`.
-  - Web Audio offers worklets only in a secure context, HTTPS or localhost, so over plain HTTP the stage runs without the fold, relaying `audio=surround-fold-unavailable`, and 7.1 sound keeps only its front pair there.
+  - Its module loads while the context resumes, and the video joins the chain through it once both are done. A module that fails to load leaves the stage running without the fold, as over plain HTTP, and logs that.
+  - Web Audio offers worklets only in a secure context, HTTPS or localhost, so over plain HTTP the stage runs without the fold, and logs that, and 7.1 sound keeps only its front pair there.
 - The volume's gain sets the volume and Mute relative to the system volume, so iPhone and iPad, where Apple documents a media element's volume as read-only, get an in-app volume too.
-- The stage starts on the first tap's `pointerup` or the first key, since a touch's `pointerdown` carries no user activation, and relays `audio=gain-stage-started` to `last.log`.
+- The stage starts on the first tap's `pointerup` or the first key, since a touch's `pointerdown` carries no user activation, and logs a `StartEnhancedAudio` entry.
   - Until then, and with Enhanced audio off, the sound plays directly at the element's own volume and mute.
   - On iOS a volume set before the stage runs is the one it starts at.
 - The gain never jumps:
@@ -982,7 +981,7 @@ ReelRoulette is a thin-client, API-first system:
   - Play starts from silence and fades in once the video plays.
   - Pause fades out and pauses the video 60 ms later, which already shows Play.
 - An element that has played through the stage never leaves it, so turning Enhanced audio off closes the stage and renders a new `<video>` element, which takes over the video from its position, playing or paused as it was, while ambient mode copies it and the old one is emptied.
-- A stage that can't start relays `audio=gain-stage-failed error=<type>` and shows, once until Enhanced audio is turned off and on again, here or by a switch, "Audio processing couldn't start on this device. Turn off Enhanced audio to play sound directly." with OK and **Turn off Enhanced audio**, which turns it off in the profile.
+- A stage that can't start logs it with the error's type and shows, once until Enhanced audio is turned off and on again, here or by a switch, "Audio processing couldn't start on this device. Turn off Enhanced audio to play sound directly." with OK and **Turn off Enhanced audio**, which turns it off in the profile.
 - Loudness normalization, on by default and kept as `audio.normalization`, evens out loudness between videos toward the target, through the gain stage, so it needs Enhanced audio.
   - The gain is worked out in the WebUI from the playing video's integrated loudness and true peak and the profile's settings:
     - The adjustment needed is the target minus the video's loudness.
@@ -990,7 +989,7 @@ ReelRoulette is a thin-client, API-first system:
     - A boost is held to the smallest of what is needed, the boost limit, and the video's headroom, −1 dBTP minus its peak, plus 6 dB with Allow limiting on, for the limiter to catch, and never goes below 0 dB.
     - A video without a peak is only cut, and one without loudness data plays as it is.
   - `src/clients/web/ReelRoulette.WebUI/src/test/fixtures/loudness-gain-rule.json` locks the rule.
-  - Automatic's target is the library's baseline, the library stats' `baselineLoudnessLufs`, which the WebUI loads once the server is ready and again after each refresh, resync, removal of items, and source turned on or off, not while the server runs without a library or asks for pairing, keeping the last one through a failed load, which relays `audio=baseline-load-failed error=<reason>` and is tried again every 5 seconds, relaying nothing more, until one succeeds or the server runs without a library or asks for pairing.
+  - Automatic's target is the library's baseline, the library stats' `baselineLoudnessLufs`, which the WebUI loads once the server is ready and again after each refresh, resync, removal of items, and source turned on or off, not while the server runs without a library or asks for pairing, keeping the last one through a failed load, which logs the failed request, once a minute at most, and is tried again every 5 seconds until one succeeds or the server runs without a library or asks for pairing.
     - Until it first loads, Automatic applies no adjustment.
   - Each video's gain is set while it starts from silence.
   - A change of a setting, the target, or the baseline glides the playing video's gain to its new value, with the volume's 15 ms time constant, so nothing clicks.
@@ -1011,7 +1010,7 @@ ReelRoulette is a thin-client, API-first system:
   - A video's timer counts from its first `playing`, so loading doesn't count, holds while the video is paused, by the user or Auto-Pause, or while anything else stops it applying, such as switching mode, and runs on from there.
     - A new item starts it from zero.
     - A new Advance after changes only its length.
-    - Each advance it makes relays `playback=timer-advance` to `last.log`.
+    - Each advance it makes logs an `AdvanceTimer` entry.
 - Repeat one stops autoplay, on by default and kept as `playback.repeatOneStopsAutoplay`, decides what Repeat one does while Autoplay is on.
   - On, nothing advances:
     - A photo stays.
@@ -1038,7 +1037,7 @@ ReelRoulette is a thin-client, API-first system:
     - A video that plays up to the end marker, or to its own end after a seek past it, goes back to the start marker, as a repeat.
     - The browser repeats the video itself, with its own `loop`, while the markers are at its start and end, and the player moves it back otherwise.
   - Changing Repeat leaves it on.
-- A repeat only restarts a photo's timer or moves the video back: nothing loads again, shows Loading…, relays a line to `last.log`, or records another play, so a looping photo doesn't flicker and counts one play.
+- A repeat only restarts a photo's timer or moves the video back: nothing loads again, shows Loading…, logs an entry, or records another play, so a looping photo doesn't flicker and counts one play.
 
 #### Ambient mode
 
@@ -1070,7 +1069,7 @@ ReelRoulette is a thin-client, API-first system:
 - It holds playback until it resumes, so an item that starts meanwhile, as a random pick or a queue step answers after it paused or a file is skipped, starts paused, or with its photo's timer held, for the resume to play.
 - Playback the user paused stays paused.
 - A play or pause made while a panel is open, or an item the user starts then, stands and ends the hold.
-- Each pause and resume that acts, and each item that starts paused, relays a `playback=auto-pause` or `playback=auto-resume` line to `last.log`.
+- Each pause and resume that acts, and each item that starts paused, logs an `AutoPause` entry saying which.
 
 #### Admin section (`src/admin/`, `src/ui/Admin.tsx`, `src/ui/AdminCards.tsx`)
 
@@ -1267,7 +1266,7 @@ ReelRoulette is a thin-client, API-first system:
   - While it shows, a new playing item, a new selected file, and the playback, favorite and blacklist, rating, metadata, tag, tag catalog, refresh, resync, and server-ready events load it again, as do the bulk favorite, blacklist, and rating events, the removal of items, and a source turned on or off, coalesced:
     - A 250 ms wait gathers a burst.
     - One load goes at a time, and requests during it get one more.
-- A failed first load says "Info load failed: {why}", or "Info load failed." when the server gives no reason, in place of the cards and relays it with its status, and the current file shows only its name and path.
+- A failed first load says "Info load failed: {why}", or "Info load failed." when the server gives no reason, in place of the cards and logs the failed request, and the current file shows only its name and path.
   - A later failed load keeps what the tab showed.
 - A playing file no longer in the catalog, whose read answers 404, shows only its name and path, and Library still loads.
 - While the server runs without a library, the tab loads nothing and Library shows the same message as the Library tab.
@@ -1317,7 +1316,7 @@ ReelRoulette is a thin-client, API-first system:
   - A profile switch clears them, and an answer asked for before a switch, or before a newer read, is dropped, a pick's numbers included.
   - While the server asks for pairing the card shows nothing.
   - While the server runs without a library, it shows the same message as the Info tab.
-  - A read that fails says "Shuffle cycle load failed: {why}", or "Shuffle cycle load failed." without a reason, until new numbers come, and relays it with its status.
+  - A read that fails says "Shuffle cycle load failed: {why}", or "Shuffle cycle load failed." without a reason, until new numbers come, and logs the failed request.
 - Then Shuffle, with the Shuffle checkbox, on by default, Remember plays for (1 day, 7 days, 30 days, the default, 90 days, or Until everything has played), and Reset now, which asks nothing, starts the profile's cycle over through `POST /api/random/reset`, pops up "Shuffle memory cleared.", and reads the cycle again.
   - A reset that fails says "Shuffle reset failed: {why}" in the notice.
   - Reset now is disabled while the server runs without a library or asks for pairing, with "Cannot reset: the server is running without a library." or "Cannot reset: this device isn't paired." as its tooltip.
@@ -1393,7 +1392,7 @@ ReelRoulette is a thin-client, API-first system:
     - No play posts `POST /api/record-playback`, a random pick, a queue step, and a library tile's play alike, and the player saves no place.
     - A random pick still moves the profile's Shuffle cycle.
     - While it is on, the player shows Counts disabled with the `play_disabled` icon under the bell, or below the indicator on a narrow player, in the developer style (magenta on a dashed border, the `--dev` and `--dev-bg` tokens), showing and hiding with the player's controls, as the bell does, in fullscreen too, under any popups.
-    - `last.log` gets a line each time it changes, as it does when a page loads with it on or a switch changes it.
+    - `last.log` gets an entry each time it changes, as it does when a page loads with it on or a switch changes it.
   - Show layout measurements, off by default and kept as `developer.layoutMeasurements`, with the hint "Shows the layout's sizes and details over the page, as they change.", shows figures in the developer style over the page, inside the fullscreen stage so they show in fullscreen too, above the overlay panel, the field tooltips in it included, and the popups but under menus, dialogs, and other field tooltips, letting taps through, and following the layout once a frame as it changes:
     - The window's width on a ruler along its top edge and its height reading up a ruler along its left edge, inside the safe areas.
     - Each panel's width just below its tab row, with the range its handle allows beside the player, such as "420 px (360–616)", or its width alone as the overlay.
@@ -1481,7 +1480,7 @@ ReelRoulette is a thin-client, API-first system:
 - With View all matches, files that already have the tag show checked and disabled and are never sent.
   - Each scan starts with nothing checked, and Select all checks every file without its tag.
 - A file row's menu, with Copy path and Show in File Manager, shows inside Auto Tag.
-- A scan that fails shows "Scan failed: {why}", or "Scan failed." when the server refused it without a reason, in Auto Tag's status, and relays it with its status, with its results as before any scan.
+- A scan that fails shows "Scan failed: {why}", or "Scan failed." when the server refused it without a reason, in Auto Tag's status, and logs the failed request, with its results as before any scan.
   - A scan's summary always replaces "Scanning…".
 - Its results show "Scan to find files whose names contain a tag's name." before any scan and "No file names contain any tag's name." after one that finds nothing, and the count columns line up under their headers.
 - Each `tagCatalogChanged`, from this page's save or another client's, moves a merged tag's id to the tag it merged into, and drops the ids of deleted tags and categories, in the applied filter, the presets, each profile's default filter, the Filter tab's unsaved changes, the loaded tiles, and the Randomization tab's tag spread, as the server did in what it stores, and then queries the library again when that changed its query, and while its query names any tag, since a merge or a move can change what the tag matches.
@@ -1492,7 +1491,7 @@ ReelRoulette is a thin-client, API-first system:
 - While the tab shows, a `tagCatalogChanged` event loads the tags again, keeping its changes, and a resync does while it has none, once for a burst.
   - A resync with changes keeps them, and loads, keeping them, once the catalog after the resync has come, as for a `tagCatalogChanged`.
   - A hidden tab loads when it next shows.
-  - Such a load that fails keeps what the tab shows, shows no notice, and relays `tags=event-load-failed` with only the status or the error's type.
+  - Such a load that fails keeps what the tab shows, shows no notice, and logs only the failed request.
 - While the server runs without a library, the Tags tab loads nothing, and its Save and Auto Tag's Scan Files and Apply send nothing.
   - While it shows, it loads once a check finds the library ready, keeping its changes.
 - Scan full library is kept per device as `tags.scanFullLibrary`.
@@ -1558,7 +1557,7 @@ ReelRoulette is a thin-client, API-first system:
   - After a refused or unanswered preset write, the presets load again, which Apply doesn't wait for.
   - After the Filter tab's own writes land, the presets load again too, and if they aren't there within 10 s, it goes on without them.
   - While presets would take each other's names or filters, in a loop of any size, Apply shows as unavailable, its dot red, saying why and to apply in two steps.
-  - Pressing it shows that in a notice, logged without the presets' names.
+  - Pressing it shows that in a notice.
 - Nothing loads into the tab while the server runs without a library, and its Apply and its loads for server events do nothing, as its loads also do while Apply's preset writes are being sent.
   - While it shows, it loads once a check finds the library ready, keeping its changes.
 - Its footer is icon buttons with tooltips:
@@ -1576,7 +1575,7 @@ ReelRoulette is a thin-client, API-first system:
   - Checking the sources the filter started with keeps its source list as it was, even after the tab shows again or loads again.
   - When it shows again without unsaved changes it starts over from the applied filter, and either way it loads sources and tags again, together, and then presets. If the sources or tags can't load, the tab's notice says so, and the preset dropdown keeps what it shows.
 - While it shows, a `tagCatalogChanged` event, any of the four source events, or a resync loads them again the same way, once for a burst, without starting over, so its working copy, a typed new preset name, Choose Preset's choice, and an open Edit Preset stay.
-  - Such a load that fails keeps what the tab shows, shows no notice, and relays `filter=event-load-failed` with only the status or the error's type.
+  - Such a load that fails keeps what the tab shows, shows no notice, and logs only the failed request.
 - A preset picked in the Library tab starts it over from that preset's filter and the saved presets, dropping its unsaved changes, whether or not it shows.
 
 #### Field validation pattern
@@ -1703,7 +1702,7 @@ ReelRoulette is a thin-client, API-first system:
 - A choice, as for files already in the queue, opens with Cancel focused, then a button for each of its actions, each naming what it does.
 - Buttons that don't fit on one line wrap to the dialog's right edge, as a choice's three do on a phone.
 - A notice shows a message with one OK, and may offer one action after it, such as **Turn off Enhanced audio**, with OK focused.
-  - Its text is relayed to `last.log` as a popup's is, and the list behind the bell keeps it.
+  - The list behind the bell keeps it.
 - A failed pairing shows in a notice.
 - The header's Pair is disabled while the pairing token is empty, which is not flagged.
 - Anything the user needs to act on shows in this dialog, never in a browser dialog or only in a popup.
@@ -1714,19 +1713,17 @@ ReelRoulette is a thin-client, API-first system:
   - A favorite or blacklist the server doesn't take or can't be sent.
   - What the Filter and Tags tabs fail to load or save.
 - Acknowledgments, such as "Filters applied.", pop up.
-- A notice whose message is already open doesn't open again, though it is relayed again, so a failure that repeats doesn't stack notices.
+- A notice whose message is already open doesn't open again, so a failure that repeats doesn't stack notices.
 - A failure the user sees names what failed, then the server's reason when it refused with one, as "{what failed}: {reason}", or ends there, as "{what failed}.", when it gave none, except a refused play about the file itself, which says so in its own words, such as "This item is unavailable."
-  - It never shows a status code, which only the `last.log` line for it names, as "{what failed} (HTTP {status}).", leaving out the reason, which can name a file or a preset.
-  - A request that couldn't reach the server reads "{what failed}: Couldn't reach the server." in every browser, and a success whose body isn't JSON, such as a proxy's HTML page, "{what failed}: The server sent an unexpected response.", with its content type only in the log.
+  - It never shows a status code, which only the failed request's `last.log` entry has, without the reason, which can name a file or a preset.
+  - A request that couldn't reach the server reads "{what failed}: Couldn't reach the server." in every browser, and a success whose body isn't JSON, such as a proxy's HTML page, "{what failed}: The server sent an unexpected response.".
 - A 401 on any request but pairing's own and the `/control` routes', whose 401 means the control token is needed, handled once where the WebUI sends its requests, shows only the header's pairing prompt, with no failure notice and no failure in place:
   - The library's grid shows nothing.
   - Auto Tag's status is empty.
   - The preset dropdown keeps "Loading…".
   - Nothing pops up for it.
-  - It sends one `last.log` line, "Unauthorized. Pair first. ({method} {route})", naming the request's route without the server, the query, an item, preset, or profile id, or a media token, such as "POST /api/show-in-file-manager/{itemId}", "POST /api/presets/{presetId}/rename", or "POST /api/profiles/{profileId}/update", in place of the failure's, which the server refuses from a device that isn't paired, as it refuses the request, so the line doesn't reach `last.log`.
   - Pairing itself, whose 401 is a wrong token, says "Pairing failed: {the server's reason}", or "Pairing failed." without one, and one that couldn't reach the server "Pairing failed: Couldn't reach the server.".
 - When a refresh keeps a source's items because its folder listed no media files, a notice, once the refresh's source stage has finished, names each folder the page hasn't named yet, as the Filter tab labels its source, with the items kept, loading the source list when it hasn't loaded or lacks the source, and leaves out the folders of sources the active profile hides.
-  - Its `last.log` line names no folder.
 
 #### Library tab (the panel's, same shell as the Filter and Tags tabs)
 
@@ -1765,7 +1762,7 @@ ReelRoulette is a thin-client, API-first system:
   - Hiding or showing the tab keeps that window and the scroll position and does not query again.
   - The header counts stay the current query totals after a filter or preset change that finishes while the tab is hidden.
   - Fill-on-scroll runs only while the tab is shown, requests one page at a time, and requests the next page once less than a page of loaded tiles is left below the screen, so a new query loads two pages.
-  - A further page that fails keeps the tiles already loaded, pops up "Library browse failed: {why} Showing the tiles already loaded." as a Connection message with the `sync_problem` icon, whose `last.log` line leaves the server's reason out, and loads again after the scroll position changes.
+  - A further page that fails keeps the tiles already loaded, pops up "Library browse failed: {why} Showing the tiles already loaded." as a Connection message with the `sync_problem` icon, and loads again after the scroll position changes.
   - Filter, search, sort, and a preset pick, including **Default**, start over from the first page whether the tab is shown or hidden.
   - Nothing is queried before the server is ready with a library, and the first page then loads with them.
   - An empty result still scrolls to the top, and when the library has media but nothing matches, the grid says "Nothing matches the search or filters."
@@ -1842,7 +1839,7 @@ ReelRoulette is a thin-client, API-first system:
     - A selection's come from `POST /api/library/items` with the Library's sort and direction, so they join in the order the Library shows them, leaving out items that have left the library.
     - A read that fails says "Adding to the queue failed:" with the server's reason in the notice, and queues nothing.
     - Both are disabled for more items than the queue has room for, with "Queue is full", or "Only {n} more files fit" while some fit, as their tooltip, counted from the ids, so a selection too big reads nothing. A selection the queue filled up during its read joins nothing and opens the Queue is full dialog.
-    - Files already anywhere in the queue, played entries included but picks ahead not, which the files' addition takes out, ask first (`src/queue/queueAdds.ts`), as `docs/design.md`'s Files already queued ask first says: "This file is already in the queue.", "{n} of {total} files are already in the queue.", "1 of {total} files is already in the queue.", or "All {total} files are already in the queue.", with Cancel, which starts focused, Add anyway, and, while some of the files aren't queued, Add without. Each answer writes `queue=duplicates count={n} files={total} answer=cancel|anyway|without` to `last.log`.
+    - Files already anywhere in the queue, played entries included but picks ahead not, which the files' addition takes out, ask first (`src/queue/queueAdds.ts`), as `docs/design.md`'s Files already queued ask first says: "This file is already in the queue.", "{n} of {total} files are already in the queue.", "1 of {total} files is already in the queue.", or "All {total} files are already in the queue.", with Cancel, which starts focused, Add anyway, and, while some of the files aren't queued, Add without. Each answer logs an `AddToQueue` entry with both counts and the answer.
     - Answering Add without adds only the files not in the queue by then, and the popup counts the files that joined. A queue without room for them all opens the Queue is full dialog in place of the question, and the room is checked again once it's answered.
   - Add to favorites (`heart_plus`), Remove from favorites (`heart_minus`), Add to blacklist (`thumb_down`), and Remove from blacklist (`thumb_up`), each shown only while it would change some of the items the menu acts on, and each one `POST /api/bulk/item-state` for every selected id with the device's `clientId`.
   - Rate… (`star`), a dialog titled "Rate {n} items" whose stars only choose, starting at the item's rating when it rates one and empty for several, with Clear rating, Cancel, and Rate, disabled with "Choose a rating first" until a rating is chosen, each one `POST /api/bulk/rating`.
@@ -1907,7 +1904,7 @@ ReelRoulette is a thin-client, API-first system:
   - Each tile shows the frame thumbnail at the version its entry holds or, while Show movie posters is on, a movie's poster (`GET /api/poster/{itemId}` at its version), at its shape, as its Library tile does, and at its top left the selection check, as Selection below describes.
   - The thumbnail is left out, and not asked for, when the entry's library read said the item has none.
   - A tile whose picture's size isn't known takes a video's shape, 16:9, or a photo's, 4:3. The size comes with the entry from a library read, so tiles lay out before their pictures load, and they follow Show movie posters as it changes.
-  - An entry that joins without a library read's pictures, as a random pick's or a reopened item's does, takes them from `POST /api/library/items` (`src/queue/queuedItems.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails writes `queue=items-failed` to `last.log`, its items asked for again when the queue next changes.
+  - An entry that joins without a library read's pictures, as a random pick's or a reopened item's does, takes them from `POST /api/library/items` (`src/queue/queuedItems.ts`). One read at a time asks for every such entry's item that has no answer yet, and each item's answer is kept for the page, so a later entry of it, as a repeat pick's, takes it without a read. A read that fails logs only the failed request, its items asked for again when the queue next changes.
   - A TMDB fetch that saves or removes a movie's poster (`itemPostersChanged`) drops the movie's kept answer and reads the pictures of its entries in the queue again, whatever gave them, so their tiles show the new poster, or the thumbnail once the poster is gone.
   - Every entry of an item follows `itemStateChanged`, `bulkItemStateChanged`, `resumePositionChanged`, and `resumePositionsCleared`, so its tile's badges and saved-place bar stay current. The playing entry keeps its own saved place as it stops playing.
   - On `resyncRequired` the queue reads all its entries' items again through `POST /api/library/items`, in the same one read at a time.
@@ -1978,7 +1975,7 @@ ReelRoulette is a thin-client, API-first system:
   - Play plays the first as a tapped row plays, closing the overlay.
   - Load stops whatever plays, as Stop does, and leaves the queue not started, so Play starts its first entry, with the overlay still open.
   - They ask first, "Replace the queue? {n} files that haven't played will be removed.", with a red Play or Load and Cancel, only while entries after the playing one, or the one last played, would go, picks not counted, and the queue isn't the loaded playlist unchanged.
-  - A playlist with more entries than the queue's limit puts its first files up to it in the queue, pops up "Left out the last {n} files: the queue holds {limit}.", relays a `queue=playlist-left-out` line, and saves nothing, so the playlist keeps them. The queue counts as the playlist unchanged while it holds those first files, unstarred, with Update disabled.
+  - A playlist with more entries than the queue's limit puts its first files up to it in the queue, pops up "Left out the last {n} files: the queue holds {limit}.", logs an `AddToQueue` entry with how many, and saves nothing, so the playlist keeps them. The queue counts as the playlist unchanged while it holds those first files, unstarred, with Update disabled.
   - Then they apply the playlist's filter preset as choosing it in the Library's dropdown does, or Default while the profile hides that preset or it's gone, and the playlist becomes the loaded one.
   - A playlist with no entries the profile shows has them disabled with "This playlist has no files this profile shows.", and Add to queue too.
 - Add to queue adds the playlist's entries at the queue's end with the Library's popup, "Added {n} files to the queue.", disabled for more than the queue has room for, with the Library's reasons, and checking again as they join. Its files already in the queue ask first, as the Library menus' Add to queue's do, each of the playlist's copies of a file counting.
@@ -1989,7 +1986,7 @@ ReelRoulette is a thin-client, API-first system:
   - Save sends the rename, the filter preset, and the visibility, in that order, each only when it changed, so a preset the profile hides stays the playlist's.
   - A failure shows its notice and keeps the dialog open with what was typed, the writes before it kept.
 - A failed write shows its notice, worded with `requestFailure`.
-- The list is read with the active profile as the Queue tab, Add Profile, or Edit Profile first opens, or as a playlist is loaded, as when a reload brings one back, and again, coalesced, on `playlistCatalogChanged`, `resyncRequired`, a profile switch, `profilesChanged`, the four source events, `itemsRemoved`, and the server becoming ready again. A read that fails relays an `Error loading playlists` line.
+- The list is read with the active profile as the Queue tab, Add Profile, or Edit Profile first opens, or as a playlist is loaded, as when a reload brings one back, and again, coalesced, on `playlistCatalogChanged`, `resyncRequired`, a profile switch, `profilesChanged`, the four source events, `itemsRemoved`, and the server becoming ready again. A read that fails logs only the failed request.
   - Another device's changes pop up as presets' do: `Playlist "{name}" added on another device`, renamed to `"{new}"`, updated, or deleted, or "{n} playlists changed on another device". A change to the entries, the hidden count, or the filter preset counts as updated. A resync pops nothing up.
   - A change to the loaded playlist leaves the queue as it is, starred, and once a read no longer has it, as after its delete, the heading goes to Unsaved.
 - A name typed and not added, and an open Edit Playlist or Save Playlist, hold the page's reload onto a new server build, as a tab's unsaved changes do.

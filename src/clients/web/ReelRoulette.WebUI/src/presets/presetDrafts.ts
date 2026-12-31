@@ -1,5 +1,4 @@
-import type { RouteResponse } from "../api/routes";
-import { noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, readJson, refusalError, withTimeout } from "../api/serverRequest";
+import { HttpStatusError, noAnswerFailure, noticeRequestFailure, PLAYBACK_REQUEST_TIMEOUT_MS, refusalError, UnauthorizedError, withTimeout } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import type { Notifications } from "../notifications/notifications";
 import type { Profile } from "../profiles/profileModel";
@@ -21,12 +20,6 @@ import { editPresetNameProblem, newPresetNameProblem, type PresetBase } from "./
 import { mergeLists, planWrites, presetLoopReason, sameLists, type PresetHolding, type PresetWrite } from "./presetWrites";
 
 type Schemas = components["schemas"];
-
-/**
- * The route a new preset is posted to. Apply's writes go out as responses, which it decides on, so the create's answer,
- * which gives the preset's id, is read as this route's.
- */
-const ADD_PRESET_ROUTE = "/api/presets/add";
 
 /** A tab's presets, with the changes Apply hasn't saved, without what is worked out from them after each change. */
 export interface PresetDraftState<R extends PresetBase> {
@@ -70,9 +63,9 @@ export interface PresetActionBlock<F extends string> extends ActionBlock<F> {
   /**
    * Apply only: presets that would take each other's names, or what they hold, in a loop block it, saying `reason`. It
    * shows as unavailable, as a held Apply does, yet stays pressable, since a phone or tablet shows no tooltip: pressing
-   * it shows `reason` in a notice, logged as `logText`, which leaves the presets' names out.
+   * it shows `reason` in a notice.
    */
-  blocked?: { logText: string };
+  blocked?: true;
 }
 
 /** What is worked out from a tab's presets after each change. */
@@ -93,7 +86,7 @@ export interface PresetDraftView<R extends PresetBase> {
   presetEditProblem: FieldProblem | null;
   presetEditFlagged: boolean;
   /** Why presets that would take each other's names, or what they hold, in a loop block Apply, or null. */
-  loop: { text: string; logText: string } | null;
+  loop: string | null;
 }
 
 /** The controls of a tab's Presets section, which work on its presets until Apply saves them. */
@@ -161,7 +154,7 @@ export interface PresetDraftHost<R extends PresetBase> {
 
 export interface PresetDraftsOptions<R extends PresetBase> {
   store: Pick<AppStore, "identity" | "profiles" | "newProfiles" | "activeProfile" | "profileHidden">;
-  api: Pick<AppApi, "post">;
+  api: Pick<AppApi, "post" | "postJson">;
   connection: Pick<ServerConnection, "loadPresets">;
   /** The confirmations and the notices of what failed. */
   dialogs: Pick<Dialogs, "confirm" | "notice">;
@@ -218,6 +211,14 @@ export interface PresetDrafts<R extends PresetBase> {
 
 /** How one of Apply's writes ended, where after "unsure" the server's list may differ from the tab's saved one. */
 type SentWrite = "landed" | "stopped" | "unsure";
+
+/** The server's answer to one of Apply's writes: its refusal, or null, with a new preset's id once it's created. */
+type WriteAnswer = { refusal: HttpStatusError | null; createdId?: string };
+
+/** The answer to a write whose success gives nothing Apply needs. */
+async function answerOf(response: Response): Promise<WriteAnswer> {
+  return { refusal: response.ok ? null : await refusalError(response) };
+}
 
 /**
  * An action's state. It is disabled, saying why, while `reason` says it can't be used, before any field holds it. A
@@ -313,19 +314,26 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
   }
 
   /** Sends one of Apply's preset writes, by id, with this device's client id. */
-  function sendWrite(write: PresetWrite<R>, request: RequestInit): Promise<Response> {
+  async function sendWrite(write: PresetWrite<R>, request: RequestInit): Promise<WriteAnswer> {
     const clientId = store.identity.clientId;
     const byId = (presetId: string) => ({ ...request, params: { presetId } });
     switch (write.kind) {
       case "delete":
-        return api.post("/api/presets/{presetId}/delete", { clientId } satisfies Schemas["DeletePresetRequest"], byId(write.id));
+        return answerOf(await api.post("/api/presets/{presetId}/delete", { clientId } satisfies Schemas["DeletePresetRequest"], byId(write.id)));
       case "rename":
-        return api.post("/api/presets/{presetId}/rename", { name: write.name, clientId } satisfies Schemas["RenamePresetRequest"], byId(write.id));
+        return answerOf(await api.post("/api/presets/{presetId}/rename", { name: write.name, clientId } satisfies Schemas["RenamePresetRequest"], byId(write.id)));
       case "update":
-        return api.post("/api/presets/{presetId}/update", { ...kind.updated(write.preset), clientId } satisfies Schemas["UpdatePresetRequest"], byId(write.id));
+        return answerOf(await api.post("/api/presets/{presetId}/update", { ...kind.updated(write.preset), clientId } satisfies Schemas["UpdatePresetRequest"], byId(write.id)));
       case "create": {
         const body = { kind: kind.kind, name: write.name, ...kind.created(write.preset), clientId } satisfies Schemas["AddPresetRequest"];
-        return api.post(ADD_PRESET_ROUTE, body, request);
+        try {
+          return { refusal: null, createdId: (await api.postJson("/api/presets/add", body, request)).id };
+        } catch (error) {
+          if (error instanceof HttpStatusError && !(error instanceof UnauthorizedError)) {
+            return { refusal: error };
+          }
+          throw error;
+        }
       }
       case "reorder": {
         // After the creates, so each new preset has the id the server gave it.
@@ -334,7 +342,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
           presetIds: tab.peek()!.presets.map((row) => row.id),
           clientId
         } satisfies Schemas["ReorderPresetsRequest"];
-        return api.post("/api/presets/reorder", body, request);
+        return answerOf(await api.post("/api/presets/reorder", body, request));
       }
     }
   }
@@ -343,7 +351,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
    * The saved list takes a write that landed, and a new preset takes the id the server gave it, wherever the tab has
    * it, which it answers.
    */
-  async function takeLanded(write: PresetWrite<R>, response: Response): Promise<string | undefined> {
+  function takeLanded(write: PresetWrite<R>, createdId: string | undefined): string | undefined {
     const current = tab.peek()!;
     const saved = current.savedPresets;
     switch (write.kind) {
@@ -364,7 +372,7 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
         return;
       }
       case "create": {
-        const { id } = (await readJson(response)) as RouteResponse<typeof ADD_PRESET_ROUTE, "post">;
+        const id = createdId!;
         const after = tab.peek()!;
         const renamed = (ref: string | null) => (ref === write.id ? id : ref);
         // Saved, a held Show in moves to its new id.
@@ -388,33 +396,31 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
    * or a 401, which shows only the pairing prompt, it doesn't. Once `movedOn`, nothing happens.
    */
   async function sendAndTake(
-    send: (request: RequestInit) => Promise<Response>,
-    take: (response: Response) => Promise<unknown>,
+    send: (request: RequestInit) => Promise<WriteAnswer>,
+    take: (createdId: string | undefined) => void,
     movedOn: () => boolean
   ): Promise<SentWrite> {
     const failed = "Saving presets failed";
     const outcome = await withTimeout(async (signal) => {
-      const response = await send({ signal });
-      if (response.ok && !movedOn()) {
-        await take(response);
+      const answer = await send({ signal });
+      if (!answer.refusal && !movedOn()) {
+        take(answer.createdId);
       }
-      return response;
+      return answer;
     }, PLAYBACK_REQUEST_TIMEOUT_MS);
     if (movedOn()) {
       return "stopped";
     }
     switch (outcome.kind) {
       case "answered":
-        if (outcome.value.ok) {
+        if (!outcome.value.refusal) {
           return "landed";
         }
-        noticeRequestFailure(dialogs, failed, await refusalError(outcome.value));
+        noticeRequestFailure(dialogs, failed, outcome.value.refusal);
         return "unsure";
-      case "timedOut": {
-        const { text, logText } = noAnswerFailure(failed, PLAYBACK_REQUEST_TIMEOUT_MS);
-        void dialogs.notice(text, logText);
+      case "timedOut":
+        void dialogs.notice(noAnswerFailure(failed));
         return "unsure";
-      }
       case "failed":
         noticeRequestFailure(dialogs, failed, outcome.error);
         return "stopped";
@@ -436,8 +442,8 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
       for (const write of plan.writes) {
         sent = await sendAndTake(
           (request) => sendWrite(write, request),
-          async (response) => {
-            const id = await takeLanded(write, response);
+          (createdId) => {
+            const id = takeLanded(write, createdId);
             if (write.kind === "create" && id !== undefined) {
               createdIds.set(write.id, id);
             }
@@ -455,8 +461,8 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
           clientId: store.identity.clientId
         } satisfies Schemas["SetVisibilityRequest"];
         sent = await sendAndTake(
-          (request) => api.post("/api/profiles/visibility", body, request),
-          async () => {
+          async (request) => answerOf(await api.post("/api/profiles/visibility", body, request)),
+          () => {
             // The row follows the profile list again, which `profilesChanged` brings over the event stream, in no set
             // order with this answer, so it can show as it was until that arrives.
             const { [id]: _saved, ...held } = tab.peek()!.showIn;
@@ -528,12 +534,10 @@ export function createPresetDrafts<R extends PresetBase>(options: PresetDraftsOp
       if (!current || !row) {
         return;
       }
-      // The log leaves the preset's name out.
       notifications.notify({
         kind: "actions",
         text: `Updated preset "${row.name}" locally — Apply to save.`,
-        key: kind.kind,
-        logText: "Updated preset locally — Apply to save."
+        key: kind.kind
       });
       tab.update({ presets: current.presets.map((preset) => (preset === row ? held(row) : preset)) });
     },

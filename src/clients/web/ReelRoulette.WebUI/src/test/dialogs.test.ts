@@ -2,10 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createDialogs } from "../dialogs/dialogs";
 
 function setup() {
-  const relayed: string[] = [];
   const recorded: string[] = [];
-  const dialogs = createDialogs({ relayStatus: (logText) => relayed.push(logText), record: (message) => recorded.push(message) });
-  return { dialogs, relayed, recorded };
+  const dialogs = createDialogs({ record: (message) => recorded.push(message) });
+  return { dialogs, recorded };
 }
 
 describe("dialogs", () => {
@@ -36,11 +35,10 @@ describe("dialogs", () => {
     expect(settled.mock.calls).toEqual([[true]]);
   });
 
-  it("relays a notice's text to the server log as a status message is, or its log text in its place", async () => {
-    const { dialogs, relayed } = setup();
+  it("opens each notice above the ones before it, and settles it when it closes", async () => {
+    const { dialogs } = setup();
     const notice = dialogs.notice("Saving presets failed.");
-    void dialogs.notice('Preset "Beach days" could not be saved.', "Preset could not be saved.");
-    expect(relayed).toEqual(["Saving presets failed.", "Preset could not be saved."]);
+    void dialogs.notice('Preset "Beach days" could not be saved.');
     expect(dialogs.open.value).toEqual([
       { id: 1, kind: "notice", message: "Saving presets failed." },
       { id: 2, kind: "notice", message: 'Preset "Beach days" could not be saved.' }
@@ -50,14 +48,13 @@ describe("dialogs", () => {
     await expect(notice).resolves.toBeUndefined();
   });
 
-  it("doesn't open a notice whose message is already open, still relays it, and settles both when it closes", async () => {
-    const { dialogs, relayed, recorded } = setup();
+  it("doesn't open a notice whose message is already open, and settles both when it closes", async () => {
+    const { dialogs, recorded } = setup();
     const settled: string[] = [];
     void dialogs.notice("Photo file not found.").then(() => settled.push("first"));
     void dialogs.notice("No eligible media for current filters.");
     void dialogs.notice("Photo file not found.").then(() => settled.push("second"));
     expect(dialogs.open.value.map((dialog) => dialog.message)).toEqual(["Photo file not found.", "No eligible media for current filters."]);
-    expect(relayed).toEqual(["Photo file not found.", "No eligible media for current filters.", "Photo file not found."]);
 
     dialogs.answer(1, true);
     await Promise.resolve();
@@ -72,16 +69,15 @@ describe("dialogs", () => {
     expect(dialogs.open.value.map((dialog) => dialog.message)).toEqual(["No eligible media for current filters.", "Photo file not found."]);
   });
 
-  it("shows a notice that offers an action, relayed and kept as a notice is, settling true for the action and false for OK", async () => {
-    const { dialogs, relayed, recorded } = setup();
+  it("shows a notice that offers an action, kept as a notice is, settling true for the action and false for OK", async () => {
+    const { dialogs, recorded } = setup();
     const chosen = dialogs.noticeWithAction("Audio processing couldn't start on this device.", "Turn off Enhanced audio");
     const dismissed = dialogs.noticeWithAction("Another problem.", "Fix it");
     expect(dialogs.open.value).toEqual([
       { id: 1, kind: "notice", message: "Audio processing couldn't start on this device.", action: "Turn off Enhanced audio" },
       { id: 2, kind: "notice", message: "Another problem.", action: "Fix it" }
     ]);
-    expect(relayed).toEqual(["Audio processing couldn't start on this device.", "Another problem."]);
-    expect(recorded).toEqual(relayed);
+    expect(recorded).toEqual(["Audio processing couldn't start on this device.", "Another problem."]);
 
     dialogs.answer(1, true);
     dialogs.answer(2, false);
@@ -90,7 +86,7 @@ describe("dialogs", () => {
   });
 
   it("asks which of a choice's actions to take, settling with the one chosen, or null for Cancel", async () => {
-    const { dialogs, relayed } = setup();
+    const { dialogs } = setup();
     const chosen = dialogs.choose({ message: "3 of 10 files are already in the queue.", choices: ["Add anyway", "Add without"] });
     const cancelled = dialogs.choose({ message: "This file is already in the queue.", choices: ["Add anyway"] });
     expect(dialogs.open.value).toEqual([
@@ -102,6 +98,6 @@ describe("dialogs", () => {
     dialogs.answer(2, false);
     await expect(chosen).resolves.toBe("Add without");
     await expect(cancelled).resolves.toBeNull();
-    expect([dialogs.open.value, relayed]).toEqual([[], []]);
+    expect(dialogs.open.value).toEqual([]);
   });
 });

@@ -18,7 +18,6 @@ import { readLayout } from "../../panel/panelLayout";
 import { countText } from "../../text/countText";
 import { NOTHING_SELECTED_TEXT, SELECTED_FILES_HEADING } from "../../ui/InfoTab";
 import { CLEARED, KEEP_CURRENT } from "../../ui/MetadataFields";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { REFRESH_GATHER_MS } from "../../state/coalescedRefresh";
 import type { components } from "../../types/openapi.generated";
 import type { RefreshKeptSource } from "../../types/serverContracts";
@@ -84,11 +83,11 @@ import {
   tokenPrompt,
   TRAVEL_PROFILE,
   typeToken,
-  unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
   WRONG_TOKEN_REASON,
-  xFor
+  xFor,
+  popupTexts
 } from "./pageHarness";
 
 const ALL_FAVORITES_PRESET = {
@@ -377,11 +376,6 @@ async function gathered(): Promise<void> {
   await flush();
 }
 
-/** Waits until the page has relayed `text`, a message or an error shown in place, while nothing has played. */
-async function expectRelayed(server: FakeServer, text: string): Promise<void> {
-  await waitFor(() => expect(server.logLines()).toContain(statusLogLine(text, null, 0)));
-}
-
 /** The state the player's indicator shows, by its id, or null while it shows none. */
 function indicatorState(): string | null {
   return document.querySelector<HTMLElement>("#player-indicator")?.dataset.state ?? null;
@@ -495,11 +489,11 @@ describe("first page", () => {
     expect(controlsShown()).toBe(true);
   });
 
-  it("says a first page failed, relaying its status, and opening again loads it", async () => {
+  it("says a first page failed, logging its status, and opening again loads it", async () => {
     const { server, library } = await mountLibrary(libraryItems(2), (_, lib) => {
       lib.failures.push(500);
     });
-    await expectRelayed(server, "Library load failed (HTTP 500).");
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { code: "500" } }]));
 
     await openLibrary();
     await waitFor(() => expect(library.queries()).toHaveLength(2));
@@ -517,8 +511,7 @@ describe("first page", () => {
 
     const error = overlay().querySelector(".library-overlay-status-error")!;
     expect(error.textContent).toBe("Library load failed.");
-    // It shows in place, so it only relays, with the status in place of the text.
-    await expectRelayed(server, "Library load failed (HTTP 503).");
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { code: "503" } }]));
     expect(controlsShown()).toBe(true);
     expect(summary().hidden).toBe(true);
     expect(tileNames()).toEqual([]);
@@ -528,7 +521,7 @@ describe("first page", () => {
     [408, "The server didn't answer in time, so the library couldn't load. It may be waiting on a slow or disconnected drive or share."],
     [504, "The server didn't answer in time, so the library couldn't load. It may be waiting on a slow or disconnected drive or share."],
     [500, "Library load failed."]
-  ])("shows a load answered with %i as its own message in the body, and relays its status", async (failure, message) => {
+  ])("shows a load answered with %i as its own message in the body, and logs its status", async (failure, message) => {
     const { server, library } = await mountLibrary(libraryItems(2));
     await openLibrary();
 
@@ -537,10 +530,10 @@ describe("first page", () => {
     await flush();
 
     expect(overlay().querySelector(".library-overlay-status-error")?.textContent).toBe(message);
-    await expectRelayed(server, `Library load failed (HTTP ${failure}).`);
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { code: String(failure) } }]));
   });
 
-  it("shows no failure for a load answered with 401, only the pairing prompt, and logs it", async () => {
+  it("shows no failure for a load answered with 401, only the pairing prompt, and logs none", async () => {
     const { server, library } = await mountLibrary(libraryItems(2));
     await openLibrary();
 
@@ -551,10 +544,8 @@ describe("first page", () => {
     await waitFor(() => expect((document.getElementById("pair-section") as HTMLElement).style.display).toBe("flex"));
     expect(overlay().querySelector(".library-overlay-status-error")).toBeNull();
     expect(overlay().textContent).not.toContain("Library load failed");
-    // One line, the request's, which names its route.
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/library/query")));
     await settle();
-    expect(server.logLines()).not.toContain(statusLogLine("Library load failed: Unauthorized", null, 0));
+    expect(server.said("API request failed.")).toEqual([]);
     expect(openNotices()).toEqual([]);
   });
 
@@ -593,19 +584,17 @@ describe("first page", () => {
     server.on("GET", "/api/version", () => status(401));
     server.on("GET", "/api/presets", () => status(401));
     mountPage({ server });
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("GET /api/version")));
     await settle();
 
     expect(selectedPresetLabel()).toBe("Loading…");
     // Neither 401 shows anything but the pairing prompt: the server answered, so it isn't offline.
-    expect(server.logLines().some((line) => line.startsWith("status=Reconnecting…"))).toBe(false);
     expect((document.getElementById("pair-section") as HTMLElement).style.display).toBe("flex");
     // The presets load once the server is ready, which it isn't until the device pairs.
     expect(server.requests("GET", "/api/presets")).toHaveLength(0);
-    expect(server.logLines()).not.toContain(statusLogLine("Error loading presets: Unauthorized", null, 0));
+    expect(server.said("API request failed.")).toEqual([]);
   });
 
-  it("shows a load answered with a page that isn't JSON as an unexpected response, naming its content type only in the log", async () => {
+  it("shows a load answered with a page that isn't JSON as an unexpected response", async () => {
     const { server } = await mountLibrary(libraryItems(2));
     await openLibrary();
 
@@ -614,10 +603,10 @@ describe("first page", () => {
     await flush();
 
     expect(overlay().querySelector(".library-overlay-status-error")?.textContent).toBe("Library load failed: The server sent an unexpected response.");
-    await expectRelayed(server, "Library load failed: The server sent an unexpected response (text/html).");
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { type: "UnexpectedResponseError" } }]));
   });
 
-  it("shows the server's reason for a load it refuses, relaying only the status", async () => {
+  it("shows the server's reason for a load it refuses, logging only the status", async () => {
     const { server } = await mountLibrary(libraryItems(2));
     await openLibrary();
 
@@ -626,7 +615,7 @@ describe("first page", () => {
     await flush();
 
     expect(overlay().querySelector(".library-overlay-status-error")?.textContent).toBe(`Library load failed: ${REMOTE_CONNECTIONS_OFF}`);
-    await expectRelayed(server, "Library load failed (HTTP 403).");
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { code: "403" } }]));
   });
 
   it("says when the library is empty", async () => {
@@ -836,7 +825,8 @@ describe("fill on scroll", () => {
     library.failures.push(500);
     await scrollGridTo(1_000_000);
     expect(library.queries()).toHaveLength(3);
-    await expectRelayed(server, "Library browse failed (HTTP 500). Showing the tiles already loaded.");
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-query", ex: { code: "500" } }]));
+    expect(popupTexts()).toHaveLength(1);
 
     await scrollGridTo(1_000_000);
     expect(library.queries()).toHaveLength(3);
@@ -1612,10 +1602,8 @@ describe("playing a tile", () => {
       expect(isOpen()).toBe(true);
       await closeNotices();
     }
-    await waitFor(() =>
-      expect(server.logLines()).toContain("playback=library-play-failed attempt=0 hasCurrent=false statusCode=503 code=play_media_unreadable")
-    );
-    // The server's text names the file, so the log keeps one line for the refusal.
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-playback-sessions", ex: { code: "503" } }]));
+    // The server's text names the file, so the log leaves it out.
     expect(server.logLines().some((line) => line.includes("clip.mp4"))).toBe(false);
   });
 
@@ -1648,22 +1636,12 @@ describe("playing a tile", () => {
       await closeNotices();
     }
 
-    await waitFor(() =>
-      expect(server.logLines()).toContain("playback=library-play-failed attempt=0 hasCurrent=false statusCode=404 code=play_item_not_found")
-    );
-    expect(server.logLines()).toContain("playback=library-play-failed attempt=0 hasCurrent=false statusCode=415 code=none");
-    expect(server.logLines()).toEqual(
-      expect.arrayContaining([
-        statusLogLine("Playback failed (HTTP 404).", null, 0),
-        statusLogLine("Playback failed (HTTP 500).", null, 0),
-        statusLogLine("Playback failed: The server sent an unexpected response (text/html).", null, 0)
-      ])
-    );
-    expect(server.logLines().some((line) => line.includes("media"))).toBe(false);
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([...["404", "409", "415", "500"].map((code) => ({ ex: { code } })), { ex: { type: "UnexpectedResponseError" } }]));
+    expect(server.logLines().some((line) => line.includes("offline"))).toBe(false);
     expect(video().getAttribute("src")).toBeNull();
   });
 
-  it("an unauthorized play shows only the pairing prompt, and still relays its line", async () => {
+  it("an unauthorized play shows only the pairing prompt, and logs no failure", async () => {
     const { server } = await mountLibrary(libraryItems(3), (fake) => {
       fake.onSession("item-1", () => status(401));
     });
@@ -1674,9 +1652,8 @@ describe("playing a tile", () => {
     expect((document.getElementById("pair-section") as HTMLElement).style.display).toBe("flex");
     expect(screen.queryByText("Unauthorized. Pair first.")).toBeNull();
     expect(openNotices()).toEqual([]);
-    await waitFor(() => expect(server.logLines()).toContain(unauthorizedLogLine("POST /api/playback/sessions")));
     await settle();
-    expect(server.logLines()).not.toContain(statusLogLine("Unauthorized. Pair first.", null, 0));
+    expect(server.said("API request failed.")).toEqual([]);
     expect(server.logLines().some((line) => line.includes("item-1"))).toBe(false);
   });
 
@@ -1756,14 +1733,7 @@ describe("playing a tile", () => {
 
       expect(openNotices()).toEqual(["Playback failed: Couldn't reach the server."]);
       expect(isOpen()).toBe(true);
-      await waitFor(() =>
-        expect(server.logLines()).toEqual(
-          expect.arrayContaining([
-            "playback=library-play-error attempt=0 hasCurrent=false message=Couldn't reach the server.",
-            statusLogLine("Playback failed: Couldn't reach the server.", null, 0)
-          ])
-        )
-      );
+      await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-playback-sessions", ex: { type: "ServerUnreachableError" } }]));
     }
   );
 });
@@ -3455,7 +3425,7 @@ describe("delete files", () => {
     expect(prompt.querySelector(".vfield-tip")?.textContent).toBe(WRONG_TOKEN_REASON);
     expect(continueButton().disabled).toBe(true);
     // A wrong token is the token's problem, not a device that needs pairing.
-    expect(server.logLines().some((line) => line.includes("Pair first"))).toBe(false);
+    expect((document.getElementById("pair-section") as HTMLElement).style.display).not.toBe("flex");
 
     await typeToken(CONTROL_TOKEN);
     expect(continueButton().disabled).toBe(false);
@@ -3739,7 +3709,6 @@ describe("memory", () => {
 describe("kept sources", () => {
   const MOVIES_NOTICE =
     "Library refresh found no media files in Movies (C:\\media\\movies), so it kept the library's 120 items from there. If the folder is on a drive or share, check that it's connected.";
-  const LOG_LINE = statusLogLine("Library refresh kept the items of sources whose folder listed no media files", null, 0);
 
   /** A refresh status that lists the sources the run kept, while its source stage runs or once it has finished. */
   function keptSourcesStatus(runId: string, sourceStageDone: boolean, keptSources: RefreshKeptSource[]) {
@@ -3766,7 +3735,6 @@ describe("kept sources", () => {
     page.stream().emit("refreshStatusChanged", 3, keptSourcesStatus("run-1", true, [{ sourceId: "source-1", itemCount: 120 }]));
     await waitFor(() => expect(openNotices()).toEqual([MOVIES_NOTICE]));
     expect(server.requests("GET", "/api/sources")).toHaveLength(1);
-    await waitFor(() => expect(server.logLines()).toContain(LOG_LINE));
     expect(server.logLines().some((line) => line.includes("movies") || line.includes("Movies"))).toBe(false);
     await closeNotices();
     // The list behind the bell keeps it.
@@ -3891,7 +3859,7 @@ describe("queueing from the Library", () => {
     await click(tile("item-1")!);
 
     await pickAction("Play next");
-    await waitFor(() => expect(openNotices()).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, reason)).text]));
+    await waitFor(() => expect(openNotices()).toEqual([requestFailure(QUEUE_FAILED, new HttpStatusError(503, reason))]));
     await closeNotices();
     await click(document.getElementById("next-btn")!);
     // With nothing queued, Next picks at random.
@@ -4244,7 +4212,7 @@ describe("a menu on one item's file", () => {
       ])
     );
     expect(menuItem("Clear playback stats…").disabled).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain("library=item-read-failed status=503"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-item", ex: { code: "503" } }]));
     expect(openNotices()).toEqual([]);
   });
 

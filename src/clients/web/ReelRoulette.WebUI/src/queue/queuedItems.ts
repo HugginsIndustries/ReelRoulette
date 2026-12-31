@@ -1,6 +1,5 @@
 import { effect } from "@preact/signals";
 import { readLibraryItems } from "../library/libraryItemRead";
-import { failureLine } from "../logging/relayLogLines";
 import type { AppApi } from "../state/appApi";
 import type { AppStore, QueuedItemState } from "../state/appStore";
 import { picturesOf, type EntryPictures, type QueueEntry } from "../state/playQueue";
@@ -20,7 +19,7 @@ import type { ServerConnection } from "../state/serverConnection";
  * - A `resyncRequired`, sent once the server can't replay what was missed, reads every queued item again.
  * - Each read gives the entries of its items both their states and their pictures. One read at a time asks for every
  *   item due, and items that come due while it runs, by joining, a poster changing, or a resync, wait for the next.
- * - A read that fails writes a `last.log` line, and the items still without pictures are asked for again when the queue
+ * - A read that fails writes a `last.log` entry, and the items still without pictures are asked for again when the queue
  *   next changes.
  * - A pick ahead asks for its item's pictures before it joins, as `picturesFor` says, so its tile takes its shape as it
  *   shows.
@@ -29,7 +28,7 @@ export interface QueuedItems {
   /**
    * The pictures of the item `itemId`, for an entry about to join: those an entry of the item in the queue holds, or the
    * answer kept for it, or else what a read of it gives, which is kept. Null when the read left it out, and undefined
-   * when the read failed, which writes a `last.log` line, so the entry joins without them and is read again as it joins.
+   * when the read failed, which writes a `last.log` entry, so the entry joins without them and is read again as it joins.
    */
   picturesFor(itemId: string): Promise<EntryPictures | null | undefined>;
   stop(): void;
@@ -37,7 +36,7 @@ export interface QueuedItems {
 
 export function followQueuedItems(options: {
   store: Pick<AppStore, "queue" | "takePictures" | "takeItemStates">;
-  api: Pick<AppApi, "postJson" | "relayLog">;
+  api: Pick<AppApi, "postJson">;
   connection: Pick<ServerConnection, "on">;
 }): QueuedItems {
   const { store, api, connection } = options;
@@ -101,11 +100,10 @@ export function followQueuedItems(options: {
         let items;
         try {
           items = await readLibraryItems(api, itemIds);
-        } catch (error) {
+        } catch {
           for (const itemId of wereStale) {
             stale.add(itemId);
           }
-          void api.relayLog("warn", failureLine("queue=items-failed", error));
           return;
         }
         if (stopped) {
@@ -176,8 +174,7 @@ export function followQueuedItems(options: {
       let items;
       try {
         items = await readLibraryItems(api, [itemId]);
-      } catch (error) {
-        void api.relayLog("warn", failureLine("queue=items-failed", error));
+      } catch {
         return undefined;
       }
       const item = items.find((candidate) => candidate.id === itemId);

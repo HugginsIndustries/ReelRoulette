@@ -10,6 +10,7 @@ import { createDeviceStore } from "../state/deviceStore";
 import { testItemResponse } from "./contractFixtures";
 import { memoryStorage } from "./memoryStorage";
 import { enterProfile, KIDS_PROFILE, MAIN_PROFILE, profileState, profileValues } from "./profileFixtures";
+import { capturedLog } from "./capturedLog";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -73,8 +74,7 @@ function answerable<T>(resolve: (value: T) => void, reject: (error: unknown) => 
 function setup({ pickAhead = 3, autoplay = true, holdReads = false, restoring = false, profile = MAIN_PROFILE } = {}) {
   const store = createAppStore({
     identity: { clientId: "client-1", sessionId: "session-1", clientType: "web", deviceName: "Web Browser" },
-    relay: () => {},
-    now: () => 0,
+    log: capturedLog().log,
     values: profileValues().values,
     device: createDeviceStore(memoryStorage())
   });
@@ -84,7 +84,7 @@ function setup({ pickAhead = 3, autoplay = true, holdReads = false, restoring = 
   const asked: Asked[] = [];
   const recorded: Recorded[] = [];
   const reads: { itemIds: string[]; release: () => void }[] = [];
-  const relayed: string[] = [];
+  const { log, entries } = capturedLog();
   const listeners = new Map<string, Array<(payload?: unknown) => void>>();
   const api = {
     postJson(path: string, body: Record<string, unknown> & { itemIds?: string[] }) {
@@ -113,8 +113,7 @@ function setup({ pickAhead = 3, autoplay = true, holdReads = false, restoring = 
           release();
         }
       });
-    },
-    async relayLog() {}
+    }
   };
   const connection = {
     on(event: string, listener: (payload?: unknown) => void) {
@@ -132,7 +131,7 @@ function setup({ pickAhead = 3, autoplay = true, holdReads = false, restoring = 
     queuedItems,
     dragging,
     restoringQueue,
-    relay: (_level, message) => relayed.push(message)
+    log
   });
   emit("serverReady");
   /** The queue's items, the picks marked with a star. */
@@ -147,7 +146,7 @@ function setup({ pickAhead = 3, autoplay = true, holdReads = false, restoring = 
   const play = (itemId: string) => playKnown(store, itemId);
   /** Answers the last look-ahead asked for with the items `itemIds`. */
   const answerAll = (...itemIds: string[]) => asked.at(-1)!.answer(itemIds);
-  return { store, asked, recorded, reads, relayed, emit, dragging, restoringQueue, queue, keyOf, play, answerAll, stop };
+  return { store, asked, recorded, reads, entries, emit, dragging, restoringQueue, queue, keyOf, play, answerAll, stop };
 }
 
 /** Plays the item `itemId` in `store` at the queue's end, with pictures as a Library play knows them. */
@@ -343,17 +342,16 @@ describe("picking ahead", () => {
     expect([page.queue(), page.asked.length, page.recorded.length]).toEqual([["a", "b", "p*", "r*", "s*"], 2, 0]);
   });
 
-  it("stops on a look-ahead that fails, writing its line, until the next change, or the server's ready or resync", async () => {
+  it("stops on a look-ahead that fails until the next change, or the server's ready or resync", async () => {
     const page = setup({ pickAhead: 2 });
     page.play("a");
     await settle();
     await page.asked[0]!.fail(new HttpStatusError(500));
-    expect([page.relayed, page.asked.length]).toEqual([["queue=pick-ahead-failed status=500"], 1]);
+    expect(page.asked).toHaveLength(1);
 
     page.emit("resyncRequired");
     await settle();
     await page.asked[1]!.fail(new TypeError("Failed to fetch"));
-    expect(page.relayed.at(-1)).toBe("queue=pick-ahead-failed error=TypeError");
     page.store.addToQueue([{ item: playing("b"), thumbnailVersion: null }], "end");
     await settle();
     expect(page.asked).toHaveLength(3);
@@ -361,13 +359,13 @@ describe("picking ahead", () => {
     expect(page.queue()).toEqual(["a", "b", "p*"]);
   });
 
-  it("stops on a look-ahead the server doesn't answer in time, writing its line", async () => {
+  it("stops on a look-ahead the server doesn't answer in time", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const page = setup({ pickAhead: 1 });
     page.play("a");
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(PLAYBACK_REQUEST_TIMEOUT_MS);
-    expect([page.relayed, page.asked.length]).toEqual([[`queue=pick-ahead-failed error=timeout timeoutMs=${PLAYBACK_REQUEST_TIMEOUT_MS}`], 1]);
+    expect(page.asked).toHaveLength(1);
   });
 
   it("stops quietly on a look-ahead that asks for pairing, until the server is ready again", async () => {
@@ -375,18 +373,18 @@ describe("picking ahead", () => {
     page.play("a");
     await settle();
     await page.asked[0]!.fail(new UnauthorizedError());
-    expect([page.relayed, page.asked.length]).toEqual([[], 1]);
+    expect(page.asked).toHaveLength(1);
     page.emit("serverReady");
     await settle();
     expect(page.asked).toHaveLength(2);
   });
 
-  it("stops when nothing is eligible, writing its line, until the cycle body or what the profile shows changes, the library changes, or the server's ready or resync", async () => {
+  it("stops when nothing is eligible, logging it, until the cycle body or what the profile shows changes, the library changes, or the server's ready or resync", async () => {
     const page = setup({ pickAhead: 2, profile: KIDS_PROFILE });
     page.play("a");
     await settle();
     await page.asked[0]!.answer([], { picked: 0, eligible: 0, remaining: 0 });
-    expect([page.relayed, page.asked.length, page.store.randomCycle.peek()]).toEqual([["queue=pick-ahead-none"], 1, { picked: 0, eligible: 0, remaining: 0 }]);
+    expect([page.entries.map(({ msg }) => msg), page.asked.length, page.store.randomCycle.peek()]).toEqual([["No files were eligible to pick ahead."], 1, { picked: 0, eligible: 0, remaining: 0 }]);
 
     page.store.addToQueue([{ item: playing("b"), thumbnailVersion: null }], "end");
     await settle();
@@ -470,7 +468,7 @@ describe("picking ahead", () => {
     expect(page.recorded.map((recorded) => recorded.body.itemIds)).toEqual([["p", "q", "r"], ["t"]]);
   });
 
-  it("writes a record that fails, and sends it no more, so its picks go uncounted, quietly for one that asks for pairing", async () => {
+  it("sends a record that fails no more, so its picks go uncounted, quietly for one that asks for pairing", async () => {
     const page = setup({ pickAhead: 1 });
     page.play("a");
     await settle();
@@ -478,13 +476,13 @@ describe("picking ahead", () => {
     page.store.stepQueue(1);
     await settle();
     await page.recorded[0]!.fail(new HttpStatusError(500));
-    expect([page.relayed, page.recorded.length]).toEqual([["queue=pick-record-failed status=500"], 1]);
+    expect(page.recorded).toHaveLength(1);
 
     await page.answerAll("q");
     page.store.stepQueue(1);
     await settle();
     await page.recorded[1]!.fail(new UnauthorizedError());
-    expect([page.relayed, page.recorded.length, page.queue()]).toEqual([["queue=pick-record-failed status=500"], 2, ["a", "p", "q"]]);
+    expect([page.recorded.length, page.queue()]).toEqual([2, ["a", "p", "q"]]);
   });
 
   it("drops the picks of the files another pick or record on the active profile names, and fills again, but not for another profile", async () => {

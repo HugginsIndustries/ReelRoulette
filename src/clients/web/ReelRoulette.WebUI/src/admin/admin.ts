@@ -186,7 +186,7 @@ export interface Admin {
 }
 
 export interface AdminOptions {
-  api: Pick<AppApi, "requestAroundPairing" | "url">;
+  api: Pick<AppApi, "requestAroundPairing" | "uploadAroundPairing">;
   controlAccess: Pick<ControlAccess, "ensure">;
   dialogs: Pick<Dialogs, "notice" | "confirm">;
   notifications: Pick<Notifications, "notify">;
@@ -512,7 +512,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
     try {
       const answer = await control.post(route);
       set({ update: answer });
-      if (!answer.accepted) void dialogs.notice(`${what}: ${answer.message}`, `${what}.`);
+      if (!answer.accepted) void dialogs.notice(`${what}: ${answer.message}`);
       return answer;
     } catch (error) {
       failed(what, error);
@@ -660,7 +660,7 @@ export function createAdmin({ api, controlAccess, dialogs, notifications, device
         });
         if (!answer.result.accepted) {
           const why = (answer.result.errors ?? []).join(" ") || answer.result.message;
-          void dialogs.notice(`Saving control settings failed: ${why}`, "Saving control settings failed.");
+          void dialogs.notice(`Saving control settings failed: ${why}`);
           return false;
         }
         set({ control: answer.settings });

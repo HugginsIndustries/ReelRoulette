@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { DOUBLE_TAP_MS } from "../../playback/mediaGestures";
 import { LOOP_FAILED_REASON, LOOP_LOADING_REASON } from "../../playback/player";
 import { HIDE_CONTROLS_KEY } from "../../playback/playerControls";
@@ -73,7 +72,6 @@ import {
   tapPage,
   tapStars,
   typeToken,
-  unauthorizedLogLine,
   useStylesheet,
   VERSION_ANSWER,
   xFor
@@ -254,11 +252,6 @@ async function repeatTo(state: "Repeat off" | "Repeat all" | "Repeat one"): Prom
   }
 }
 
-/** The lines the page relayed for `text`, a message or a state with no message, whatever was playing. */
-function relayedLines(server: FakeServer, text: string): string[] {
-  return server.logLines().filter((line) => line.startsWith(`status=${text} hasCurrent=`));
-}
-
 /** The state the player's indicator shows, by its id, or null while it shows none. */
 function indicatorState(): string | null {
   return document.getElementById("player-indicator")?.dataset.state ?? null;
@@ -437,26 +430,19 @@ describe("random pick", () => {
     expect(server.requests("POST", "/api/record-playback").map((call) => call.body)).toEqual([
       { itemId: "item-video", clientId: page.clientId(), sessionId: page.sessionId() }
     ]);
-    // Playing is the normal state, which shows nothing and only relays.
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", VIDEO_ITEM, 1)));
+    // Playing is the normal state, which shows nothing and is only logged.
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
   });
 
-  it("relays the pick's steps to the server log without file names or media URLs", async () => {
+  it("logs the pick's steps, joined by one trace, without file names or media URLs", async () => {
     const server = serverPicking(VIDEO_ITEM);
     await mountAndPlay(server);
 
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          "playback=start attempt=1 hasCurrent=true mediaType=video",
-          "playback=video-onplaying attempt=1 hasCurrent=true",
-          "status=Playing hasCurrent=true attempt=1"
-        ])
-      )
-    );
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
+    const steps = server.logged().filter(({ op, msg }) => op === "RandomPickAndPlay" && msg !== "Video loading event.");
+    expect(steps.map(({ msg, data }) => [msg, data?.mediaType])).toEqual([["Starting an item.", "video"], ["Playing.", "video"]]);
+    expect(new Set(steps.map(({ traceId }) => traceId)).size).toBe(1);
     expect(server.logLines().some((line) => line.includes("holiday") || line.includes("token") || line.includes("item-video"))).toBe(false);
-    // A load quicker than half a second shows no Loading… on the indicator, so relays none.
-    expect(server.logLines().some((line) => line.startsWith("status=Loading"))).toBe(false);
   });
 
   it("starts from the Play button and from a click on the media area when nothing is playing", async () => {
@@ -492,7 +478,7 @@ describe("random pick", () => {
 
     fireEvent.load(photo());
     await flush();
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", PHOTO_ITEM, 1)));
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
     // The server answers the range request for the file 404, and a fresh session's start says the file is missing too,
     // so the random pick is skipped.
     fireEvent.error(photo());
@@ -503,19 +489,9 @@ describe("random pick", () => {
     expect(popups()).toEqual([{ text: "Skipped a missing file.", detail: "beach.jpg" }]);
     expect(randomPicks(server)).toBe(2);
     expect(video().src).toBe(SECOND_VIDEO_URL);
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          "playback=start attempt=1 hasCurrent=true mediaType=photo",
-          "playback=photo-onload attempt=1 hasCurrent=true",
-          "playback=photo-onerror attempt=1 hasCurrent=true",
-          "playback=media-probe attempt=1 hasCurrent=true mediaType=photo statusCode=404 failure=missing",
-          "playback=media-recheck-failed attempt=1 hasCurrent=true statusCode=404 code=play_media_missing",
-          statusLogLine("Skipped a missing file.", PHOTO_ITEM, 1)
-        ])
-      )
-    );
-    // The popup's second line, the file name, isn't relayed.
+    await waitFor(() => expect(server.said("Media failed to play.")).toMatchObject([{ mediaType: "photo", answer: "missing", statusCode: 404 }]));
+    expect(server.said("A playback session didn't start.")).toMatchObject([{ statusCode: 404, reason: "refused" }]);
+    // The popup's second line, the file name, isn't logged.
     expect(server.logLines().some((line) => line.includes("beach") || line.includes("token"))).toBe(false);
   });
 
@@ -530,16 +506,7 @@ describe("random pick", () => {
     expect(probes(server)).toEqual(["/api/media/item-video bytes=0-0"]);
     expect(randomPicks(server)).toBe(1);
     expect(popups()).toEqual([]);
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          "playback=video-onerror attempt=1 hasCurrent=true",
-          "playback=recover attempt=1 hasCurrent=true",
-          "playback=media-probe attempt=1 hasCurrent=true mediaType=video statusCode=503 failure=unreadable",
-          statusLogLine("This video couldn't load. The server may be waiting on a slow or disconnected drive or share.", VIDEO_ITEM, 1)
-        ])
-      )
-    );
+    await waitFor(() => expect(server.said("Media failed to play.").at(-1)).toMatchObject({ mediaType: "video", answer: "unreadable", statusCode: 503 }));
   });
 
   it("holds a photo's timer under Autoplay once it stops on a photo that couldn't load, so nothing moves on past it", async () => {
@@ -562,10 +529,10 @@ describe("random pick", () => {
   it("shows no eligible media, a refused pick, and a pick that cannot reach the server in the notice alone", async () => {
     const server = serverPicking(null);
     await mount(server);
-    const failures: Array<[() => Response, string, string?]> = [
+    const failures: Array<[() => Response, string]> = [
       [() => randomAnswer(null), "No eligible media for current filters."],
-      [() => status(500), "Random selection failed.", "Random selection failed (HTTP 500)."],
-      [() => json({ error: LIBRARY_EMPTY }, 503), `Random selection failed: ${LIBRARY_EMPTY}`, "Random selection failed (HTTP 503)."],
+      [() => status(500), "Random selection failed."],
+      [() => json({ error: LIBRARY_EMPTY }, 503), `Random selection failed: ${LIBRARY_EMPTY}`],
       [
         () => {
           throw new TypeError("Failed to fetch");
@@ -574,16 +541,14 @@ describe("random pick", () => {
       ],
       [
         () => new Response("<html>Bad gateway</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
-        "Random selection failed: The server sent an unexpected response.",
-        "Random selection failed: The server sent an unexpected response (text/html)."
+        "Random selection failed: The server sent an unexpected response."
       ]
     ];
-    for (const [answer, notice, logText = notice] of failures) {
+    for (const [answer, notice] of failures) {
       server.on("POST", "/api/random", answer);
       await click(emptyState());
       expect(openNotices()).toEqual([notice]);
       expect(indicatorState()).toBeNull();
-      await waitFor(() => expect(server.logLines()).toContain(statusLogLine(logText, null, 0)));
       await closeNotices();
     }
     expect(emptyState().style.display).not.toBe("none");
@@ -606,12 +571,7 @@ describe("random pick", () => {
     await vi.advanceTimersByTimeAsync(9_500);
     expect(openNotices()).toEqual(["Random selection failed: The server didn't answer in time."]);
     expect(indicatorState()).toBeNull();
-    expect(server.logLines()).toEqual(
-      expect.arrayContaining([
-        "playback=random-pick-timeout attempt=0 hasCurrent=false timeoutMs=10000",
-        statusLogLine("Random selection failed: no answer within 10000 ms.", null, 0)
-      ])
-    );
+    expect(server.said("The random pick wasn't answered in time.")).toMatchObject([{ timeoutMs: 10_000 }]);
 
     answerRandom(server, VIDEO_ITEM);
     await click(button("Next"));
@@ -702,7 +662,6 @@ describe("a file that can't play", () => {
     expect(popups()).toEqual([{ text: "Skipped a file this browser can't play.", detail: "Holiday.MKV" }]);
     expect(openNotices()).toEqual([]);
     expect(video().src).toBe(VIDEO_URL);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Skipped a file this browser can't play.", MKV_ITEM, 4)));
     expect(server.logLines().some((line) => line.includes("Holiday") || line.includes("token") || line.includes("item-"))).toBe(false);
   });
 
@@ -861,15 +820,16 @@ describe("favorite and blacklist", () => {
     await click(button("Blacklist"));
     await click(button("Blacklist"));
     expect(isLit("Blacklist")).toBe(false);
-    // Each pops up as Your actions and relays its text, without the item's name.
+    // Each is logged without the item's name.
     await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining(
-          ["Added to favorites", "Blacklisted", "Removed from favorites", "Removed from blacklist"].map((text) =>
-            statusLogLine(text, VIDEO_ITEM, 1)
-          )
-        )
-      )
+      expect(server.said("Item state changed.")).toEqual([
+        { change: "favorite", on: true, count: 1 },
+        { change: "blacklist", on: true, count: 1 },
+        { change: "favorite", on: true, count: 1 },
+        { change: "favorite", on: false, count: 1 },
+        { change: "blacklist", on: true, count: 1 },
+        { change: "blacklist", on: false, count: 1 }
+      ])
     );
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
   });
@@ -901,14 +861,12 @@ describe("favorite and blacklist", () => {
     await click(button("Favorite"));
     expect(openNotices()).toEqual(["Favorite update failed."]);
     expect(isLit("Favorite")).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Favorite update failed (HTTP 500).", VIDEO_ITEM, 1)));
     await closeNotices();
 
     await click(button("Blacklist"));
     expect(openNotices()).toEqual([`Blacklist update failed: ${FILE_NOT_IN_LIBRARY}`]);
     expect(isLit("Blacklist")).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Blacklist update failed (HTTP 404).", VIDEO_ITEM, 1)));
-    expect([...relayedLines(server, "Added to favorites"), ...relayedLines(server, "Blacklisted")]).toEqual([]);
+    expect(server.said("Item state changed.")).toEqual([]);
   });
 
   it("show an update that couldn't reach the server in the notice, without an unhandled rejection", async () => {
@@ -950,15 +908,8 @@ describe("favorite and blacklist", () => {
     await settle();
     expect(openNotices()).toEqual([]);
     expect([isLit("Favorite"), isLit("Blacklist")]).toEqual([false, false]);
-    expect([...relayedLines(server, "Added to favorites"), ...relayedLines(server, "Blacklisted")]).toEqual([]);
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          unauthorizedLogLine("POST /api/favorite", { id: VIDEO_ITEM.id }, 1),
-          unauthorizedLogLine("POST /api/blacklist", { id: VIDEO_ITEM.id }, 1)
-        ])
-      )
-    );
+    expect(server.said("Item state changed.")).toEqual([]);
+    expect([server.said("Item state change failed."), server.said("API request failed.")]).toEqual([[], []]);
   });
 
   it("follow item-state events for the playing item, an item played again shows its latest state, and another device's change pops up", async () => {
@@ -992,16 +943,6 @@ describe("favorite and blacklist", () => {
     });
     await flush();
     expect(isLit("Blacklist")).toBe(false);
-    // Each relays its text, leaving the item's name out.
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          statusLogLine("Added to favorites on another device", VIDEO_ITEM, 1),
-          statusLogLine("Blacklisted on another device", SECOND_VIDEO, 2),
-          statusLogLine("Removed from blacklist on another device", VIDEO_ITEM, 3)
-        ])
-      )
-    );
     expect(server.logLines().some((line) => line.includes("holiday"))).toBe(false);
   });
 
@@ -1048,14 +989,6 @@ describe("favorite and blacklist", () => {
     await click(button("Previous"));
     expect(isLit("Blacklist")).toBe(true);
     expect(isLit("Favorite")).toBe(false);
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          statusLogLine("Added 3 items to favorites on another device", VIDEO_ITEM, 1),
-          statusLogLine("Blacklisted 1,234 items on another device", SECOND_VIDEO, 2)
-        ])
-      )
-    );
   });
 
   it("another device's batch says what it did to how many items, and this device's own batch pops up nothing", async () => {
@@ -1088,7 +1021,6 @@ describe("favorite and blacklist", () => {
     page.stream().emit("bulkItemStateChanged", revision++, { flag: "favorite", value: true, count: 1, items: otherItems(1, [true, false], [false, false]) });
     await flush();
     expect(popupsShown()).toEqual(["Added 1 item to favorites on another device"]);
-    expect(server.logLines().some((line) => line.includes("Added 4 items"))).toBe(false);
     // A batch that changed nothing, every item already as asked, pops up nothing.
     page.stream().emit("bulkItemStateChanged", revision++, { flag: "favorite", value: true, count: 3, items: [], clientId: "another-client" });
     await flush();
@@ -1299,7 +1231,7 @@ describe("Repeat and autoplay", () => {
     expect(stretch.hidden).toBe(true);
   });
 
-  it("in Timer mode, starts a stretch that ends at the video's end over without relaying a line, and relays the user's own play after it", async () => {
+  it("in Timer mode, starts a stretch that ends at the video's end over without logging it, and logs the user's own play after it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     keepSetting("playback.autoplayMode", "timer");
     keepSetting("playback.advanceAfter", 10);
@@ -1318,7 +1250,8 @@ describe("Repeat and autoplay", () => {
     fireEvent.timeUpdate(video());
     await flush();
     expect(playRecords(server)).toBe(1);
-    const lines = server.logLines().length;
+    const playerEntries = () => server.logged().filter(({ comp }) => comp === "web.player");
+    const before = playerEntries().length;
 
     // The video reaches its end: the browser pauses it and fires ended, and the stretch plays again, firing play and
     // playing.
@@ -1329,11 +1262,11 @@ describe("Repeat and autoplay", () => {
       await flush();
       expect([video().currentTime, video().paused]).toEqual([115, false]);
     }
-    expect(server.logLines().slice(lines)).toEqual([]);
+    expect(playerEntries().slice(before)).toEqual([]);
 
     await click(button("Play/Pause"));
     await click(button("Play/Pause"));
-    expect(server.logLines().slice(lines).filter((line) => line.startsWith("playback=video-onplaying "))).toHaveLength(1);
+    expect(playerEntries().slice(before).filter(({ msg }) => msg === "Playing.")).toHaveLength(1);
     expect(playRecords(server)).toBe(1);
   });
 
@@ -1352,9 +1285,8 @@ describe("Repeat and autoplay", () => {
     await flush();
     expect(randomPicks(server)).toBe(2);
     expect(openNotices()).toEqual([]);
-    expect(server.logLines().filter((line) => line.startsWith("playback=video-"))).toEqual([
-      "playback=video-onplaying attempt=1 hasCurrent=true"
-    ]);
+    expect(server.said("Playing.").map(({ mediaType }) => mediaType)).toEqual(["video", "photo"]);
+    expect(server.said("Media failed to play.")).toEqual([]);
   });
 });
 
@@ -1435,7 +1367,7 @@ describe("volume and Enhanced audio", () => {
   it("has a volume slider from 0 to 100% at full volume until it moves, which sets the volume and sends no notification", async () => {
     const server = serverPicking(VIDEO_ITEM);
     await mountAndPlay(server);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", VIDEO_ITEM, 1)));
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
     const linesBefore = server.logLines().length;
 
     expect([volumeSlider().min, volumeSlider().max, volumeSlider().step, volumeSlider().value]).toEqual(["0", "100", "1", "100"]);
@@ -1468,7 +1400,7 @@ describe("volume and Enhanced audio", () => {
     expect(page.webAudio.contexts).toHaveLength(1);
     expect(page.webAudio.contexts[0]!.state).toBe("running");
     expect(page.webAudio.contexts[0]!.routed).toEqual([video()]);
-    await waitFor(() => expect(server.logLines()).toContain("audio=gain-stage-started"));
+    await waitFor(() => expect(server.said("Enhanced audio started.")).toHaveLength(1));
 
     const keyed = mountPage({ server: serverPicking(VIDEO_ITEM) });
     await flush();
@@ -1646,7 +1578,7 @@ describe("volume and Enhanced audio", () => {
     const notice = document.querySelector("dialog.app-dialog") as HTMLElement;
     expect([...notice.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["OK", "Turn off Enhanced audio"]);
     expect(document.activeElement?.textContent).toBe("OK");
-    await waitFor(() => expect(server.logLines()).toContain("audio=gain-stage-failed error=Error"));
+    await waitFor(() => expect(server.said("Enhanced audio could not start.")).toEqual([{ ex: { type: "Error" } }]));
 
     await click(within(notice).getByRole("button", { name: "Turn off Enhanced audio" }));
     expect(dialogMessages()).toEqual([]);
@@ -1714,7 +1646,7 @@ describe("volume gestures", () => {
     hideControlsOnClick();
     const server = serverPicking(VIDEO_ITEM);
     await mountAndPlay(server);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", VIDEO_ITEM, 1)));
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
     const linesBefore = server.logLines().length;
     moveVolume(50);
     await click(video());
@@ -1742,7 +1674,7 @@ describe("volume gestures", () => {
     useStylesheet();
     const server = serverPicking(VIDEO_ITEM);
     await mountAndPlay(server);
-    await waitFor(() => expect(server.logLines()).toContain(statusLogLine("Playing", VIDEO_ITEM, 1)));
+    await waitFor(() => expect(server.said("Playing.")).toHaveLength(1));
     const linesBefore = server.logLines().length;
     moveVolume(50);
     await click(video());
@@ -2057,14 +1989,7 @@ describe("Auto-Pause", () => {
       await closePanel();
       expect([tab, video().paused]).toEqual([tab, false]);
     }
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          "playback=auto-pause attempt=1 hasCurrent=true mediaType=video",
-          "playback=auto-resume attempt=1 hasCurrent=true mediaType=video"
-        ])
-      )
-    );
+    await waitFor(() => expect(server.said("Auto-Pause changed playback.").map(({ change }) => change)).toEqual(["pause", "resume", "pause", "resume", "pause", "resume"]));
   });
 
   it("pauses an open panel as it comes to cover the player, and resumes as it moves beside it", async () => {
@@ -2137,7 +2062,7 @@ describe("Auto-Pause", () => {
     expect(photo().src).toBe(PHOTO_URL);
     // It has shown for 6 of Advance after's 10 seconds, so its play hasn't counted yet.
     expect(playRecords(server)).toBe(0);
-    expect(server.logLines().filter((line) => line.startsWith("playback=start"))).toHaveLength(1);
+    expect(server.said("Starting an item.")).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(3_999);
     expect(randomPicks(server)).toBe(1);
     expect(playRecords(server)).toBe(0);
@@ -3394,7 +3319,7 @@ describe("other screens", () => {
       })
     );
     server.onSession("item-video", () => sessionAnswer(VIDEO_ITEM));
-    const page = mountPage({ server });
+    mountPage({ server });
     await pageReady(server);
     await waitFor(() => expect(server.requests("POST", "/api/library/query")).toHaveLength(1));
 
@@ -3409,15 +3334,13 @@ describe("other screens", () => {
     expect(server.sessionStarts("item-video")).toHaveLength(1);
     expect(video().src).toBe(VIDEO_URL);
     expect(panel().hidden).toBe(true);
-    await waitFor(() => expect(server.logLines()).toContain("playback=start attempt=1 hasCurrent=true mediaType=video"));
+    await waitFor(() => expect(server.said("Starting an item.")).toHaveLength(1));
     expect(playRecords(server)).toBe(0);
     await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
-    const lines = server.logLines();
-    expect(lines.indexOf("playback=library-play-success attempt=0 hasCurrent=true")).toBeGreaterThan(-1);
-    expect(lines.indexOf("playback=library-play-success attempt=0 hasCurrent=true")).toBeLessThan(
-      lines.indexOf("playback=start attempt=1 hasCurrent=true mediaType=video")
-    );
+    const flow = server.logged().filter(({ msg }) => msg === "The user chose an item in the library." || msg === "Starting an item.");
+    expect(flow.map(({ msg }) => msg)).toEqual(["The user chose an item in the library.", "Starting an item."]);
+    expect(flow[1]!.traceId).toBe(flow[0]!.traceId);
 
     await click(button("Next"));
     expect(video().src).toBe(SECOND_VIDEO_URL);
@@ -3605,7 +3528,7 @@ describe("Don't record plays in this profile", () => {
     const page = await mountAndPlay(server);
     expect(mediaArea().contains(countsDisabled())).toBe(true);
     expect(countsDisabled()!.textContent).toContain("Counts disabled");
-    expect(page.server.logLines()).toContain("developer=dont-record-plays-changed on=true");
+    expect(page.server.said("Don't record plays changed.")).toEqual([{ on: true }]);
     // happy-dom reports no opacity where no rule sets one, which is fully shown.
     expect(controlsShown()).toBe(true);
     expect(currentStyle(countsDisabled()!).opacity).not.toBe("0");
@@ -4500,7 +4423,7 @@ describe("the player's menu", () => {
     expect(menuLabels(menu)).toEqual(new Set([...PLAYING_ITEM_ACTIONS, "Fetch from TMDB"]));
     const clear = menuItemIn(menu, "Clear playback stats…");
     expect([clear.disabled, clear.title]).toEqual([true, "No playback stats to clear"]);
-    await waitFor(() => expect(server.logLines()).toContain("library=menu-sources-failed"));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-sources", ex: { code: "503" } }]));
   });
 
   it("opens at a right-click on the picture, in place of the browser's menu, with the playing item's actions, leaving the picture untinted", async () => {
@@ -4908,7 +4831,7 @@ describe("the player's menu", () => {
     // movies is unknown, so Fetch from TMDB shows.
     expect(menuLabels(menu)).toEqual(new Set([...[...PLAYING_ITEM_ACTIONS].filter((label) => label !== "Edit metadata…"), "Fetch from TMDB"]));
     expect(menuItemIn(menu, "Clear playback stats…").disabled).toBe(false);
-    await waitFor(() => expect(server.logLines()).toContain(`library=item-read-failed status=${answered}`));
+    await waitFor(() => expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-library-item", ex: { code: String(answered) } }]));
     expect(openNotices()).toEqual([]);
   });
 
@@ -5079,7 +5002,7 @@ describe("Stop", () => {
     expect([store.current.value, queuedIds(store), store.queueIndex.value]).toEqual([null, [VIDEO_ITEM.itemId, SECOND_VIDEO.itemId], -1]);
     expect([loopMarkers(), timeDisplay(), iconOf("Play/Pause"), indicatorState()]).toEqual([[], "0:00 / 0:00", "play_arrow", null]);
     expect(playRecords(server)).toBe(counted);
-    expect(server.logLines()).toContain("playback=stop attempt=2 hasCurrent=true");
+    expect(server.said("The user stopped playback.")).toMatchObject([{ reason: "stop" }]);
 
     await click(button("Next"));
     expect([store.current.value?.itemId, video().src, store.queueIndex.value, randomPicks(server)]).toEqual([VIDEO_ITEM.itemId, VIDEO_URL, 0, 2]);
@@ -5225,7 +5148,7 @@ describe("a reload", () => {
     expect([video().currentTime, video().paused, video().style.display]).toEqual([42, false, "block"]);
     expect([reopenRequests(server, VIDEO_ITEM.itemId), playRecords(server), randomPicks(server)]).toEqual([1, 1, 1]);
     expect(document.getElementById("now-playing-name")!.textContent).toBe("holiday clip");
-    expect(server.logLines()).toContain("playback=reopen attempt=0 hasCurrent=false mediaType=video");
+    expect(server.said("Reopening the item after a reload.")).toMatchObject([{ mediaType: "video" }]);
     await playIntoEndWindow();
     expect(playRecords(server)).toBe(1);
     // The reopened video is the queue's only entry: Next picks, and Previous goes back to it.
@@ -5387,14 +5310,14 @@ describe("a reload", () => {
     expect([emptyState().style.display, reopenRequests(server, VIDEO_ITEM.itemId)]).toEqual(["", 1]);
   });
 
-  it("leaves the player empty, with a line and no notice, for an item that can't be reopened", async () => {
+  it("leaves the player empty, with a log entry and no notice, for an item that can't be reopened", async () => {
     const server = serverPicking(VIDEO_ITEM);
     const page = await mountAndPlay(server);
     server.onSession(VIDEO_ITEM.itemId, () => json({ error: "The file is no longer in the library." }, 404));
 
     await reload(page, server);
 
-    await waitFor(() => expect(server.logLines()).toContain("playback=reopen-failed attempt=0 hasCurrent=false statusCode=404"));
+    await waitFor(() => expect(server.said("The item couldn't reopen.")).toMatchObject([{ statusCode: 404 }]));
     expect([emptyState().style.display, video().style.display, openNotices()]).toEqual(["", "none", []]);
   });
 
@@ -5418,7 +5341,7 @@ describe("a reload", () => {
     await flush();
     fireEvent.error(video());
 
-    await waitFor(() => expect(server.logLines()).toContain("playback=reopen-failed attempt=1 hasCurrent=true failure=missing"));
+    await waitFor(() => expect(server.said("The reopened item failed.")).toMatchObject([{ reason: "missing" }]));
     expect([emptyState().style.display, video().style.display, openNotices(), popups()]).toEqual(["", "none", [], []]);
   });
 
@@ -5555,6 +5478,6 @@ describe("a reload", () => {
     await flush();
 
     expect(video().src).toBe(SECOND_VIDEO_URL);
-    expect(server.logLines()).toContain("playback=reopen-stale attempt=1 hasCurrent=true");
+    expect(server.said("Dropped the reopen, since the user started another play.")).toHaveLength(1);
   });
 });

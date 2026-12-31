@@ -412,7 +412,7 @@ describe("cycle card", () => {
     await openTab();
     await waitFor(() => expect(cycleMessage()).toBe("Shuffle cycle load failed."));
     expect(cards()).toEqual({});
-    expect(server.logLines()).toContain("status=Shuffle cycle load failed (HTTP 500). hasCurrent=false attempt=0");
+    expect(server.said("API request failed.")).toMatchObject([{ endpoint: "api-random-cycle", ex: { code: "500" } }]);
 
     server.on("POST", "/api/random/cycle", () => {
       throw new TypeError("Failed to fetch");
@@ -492,7 +492,7 @@ describe("cycle card", () => {
     await settle();
     expect(cycleBody().textContent).toBe("");
     expect([resetButton().disabled, resetButton().title]).toEqual([true, "Cannot reset: this device isn't paired."]);
-    expect(server.logLines().some((line) => line.startsWith("status=Shuffle cycle load failed"))).toBe(false);
+    expect(server.said("API request failed.")).toEqual([]);
   });
 });
 
@@ -668,6 +668,6 @@ describe("Spread by tags", () => {
     await mount(failing);
     await openTab();
     await waitFor(() => expect(document.getElementById("randomization-categories")!.textContent).toBe("Tag load failed."));
-    expect(failing.logLines()).toContain("status=Tag load failed (HTTP 500). hasCurrent=false attempt=0");
+    expect(failing.said("API request failed.")).toMatchObject([{ endpoint: "api-tag-editor-model", ex: { code: "500" } }]);
   });
 });

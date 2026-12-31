@@ -1,7 +1,6 @@
-import type { AppApi } from "../state/appApi";
-import { jsonPost, routePath, type ApiRoute, type JsonRoute, type RouteFill, type RouteOptionsArg, type RouteResponse } from "./routes";
+import type { AppApi, ResponseRead } from "../state/appApi";
+import { jsonPost, type ApiRoute, type JsonRoute, type RouteFill, type RouteOptionsArg, type RouteResponse } from "./routes";
 import { HttpStatusError, readJson, refusalError } from "./serverRequest";
-import { sendUpload } from "./upload";
 
 /** The code of an admin route's 403 from another machine without a control session, such as a source route's. */
 export const CONTROL_TOKEN_REQUIRED = "control_token_required";
@@ -30,8 +29,8 @@ export interface ControlRequests {
   get<R extends JsonRoute<"get">>(route: R, ...options: RouteOptionsArg<R, "get">): Promise<RouteResponse<R, "get">>;
   /** Posts `body` as JSON, or nothing without one, to `route`, filled as for `get`, and reads its answer. */
   post<R extends ApiRoute<"post">>(route: R, body?: unknown, ...options: RouteOptionsArg<R, "post">): Promise<RouteResponse<R, "post">>;
-  /** A GET whose success is a file rather than JSON, as the library export's: its response, refused as `get` refuses. */
-  file<R extends ApiRoute<"get">>(route: R, ...options: RouteOptionsArg<R, "get">): Promise<Response>;
+  /** A GET whose success is a file rather than JSON, as the library export's, which `read` reads, refused as `get` refuses. */
+  file<R extends ApiRoute<"get">, T>(route: R, read: (response: Response) => Promise<T>, ...options: RouteOptionsArg<R, "get">): Promise<T>;
   /**
    * Posts a file, as the library import's upload does, reporting how much of it has gone with `onProgress`, from 0 to
    * 1, and reads its answer and refuses as `post` does. Aborting `signal` ends the upload, which then throws the
@@ -45,7 +44,7 @@ export interface ControlRequests {
   ): Promise<RouteResponse<R, "post">>;
 }
 
-export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" | "url">): ControlRequests {
+export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" | "uploadAroundPairing">): ControlRequests {
   async function refusal(response: Response): Promise<HttpStatusError> {
     const error = await refusalError(response.clone());
     if (error.reason) return error;
@@ -70,24 +69,20 @@ export function createControlRequests(api: Pick<AppApi, "requestAroundPairing" |
   }
 
   // The contract's types check each caller's route, values, and read; here every route is a string.
-  const requestAround = api.requestAroundPairing as (route: string, options?: RouteFill & RequestInit) => Promise<Response>;
+  const requestAround = api.requestAroundPairing as <T>(route: string, read: ResponseRead<T>, options?: RouteFill & RequestInit) => Promise<T>;
 
-  async function respond(route: string, options?: RouteFill & RequestInit): Promise<Response> {
-    return accepted(await requestAround(route, options));
-  }
-
-  /** A success's JSON, or undefined for one with no body. */
-  async function read(response: Response): Promise<unknown> {
+  /** A success's JSON, or undefined for one with no body, or the refusal. */
+  async function read(answered: Response): Promise<unknown> {
+    const response = await accepted(answered);
     if (!(await response.clone().text()).trim()) return undefined;
     return readJson(response);
   }
 
   return {
-    get: (async (route: string, options?: RouteFill & RequestInit) => read(await respond(route, options))) as ControlRequests["get"],
-    file: ((route: string, options?: RouteFill & RequestInit) => respond(route, options)) as ControlRequests["file"],
-    upload: (async (route: string, body: Blob, onProgress: (fraction: number) => void, signal?: AbortSignal) =>
-      read(await accepted(await sendUpload(api.url(routePath(route)), body, onProgress, signal)))) as ControlRequests["upload"],
-    post: (async (route: string, body?: unknown, options?: RouteFill & RequestInit) =>
-      read(await respond(route, { ...jsonPost(body), ...options }))) as ControlRequests["post"]
+    get: ((route: string, options?: RouteFill & RequestInit) => requestAround(route, read, options)) as ControlRequests["get"],
+    file: ((route: string, readFile: (response: Response) => Promise<unknown>, options?: RouteFill & RequestInit) =>
+      requestAround(route, async (response) => readFile(await accepted(response)), options)) as ControlRequests["file"],
+    upload: ((route, body, onProgress, signal) => api.uploadAroundPairing(route, read, body, onProgress, signal)) as ControlRequests["upload"],
+    post: ((route: string, body?: unknown, options?: RouteFill & RequestInit) => requestAround(route, read, { ...jsonPost(body), ...options })) as ControlRequests["post"]
   };
 }

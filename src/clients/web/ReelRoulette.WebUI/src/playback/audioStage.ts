@@ -1,6 +1,6 @@
 import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Dialogs } from "../dialogs/dialogs";
-import { errorType } from "../logging/relayLogLines";
+import type { Log } from "../logging/log";
 import { isBoolean, type DeviceStore } from "../state/deviceStore";
 import { followChanges, readAccepted, readBoolean, type ProfileValues } from "../state/profileValues";
 import { compressionGainDb, COMPRESSOR_OFF, type CompressorSetting } from "./compression";
@@ -124,8 +124,7 @@ export interface AudioStageOptions {
   values: Pick<ProfileValues, "setting">;
   /** The in-app notice, for a gain stage that can't start. */
   dialogs: Pick<Dialogs, "noticeWithAction">;
-  /** Relays a line to `last.log`. */
-  relay(level: string, message: string): void;
+  log: Log;
   /**
    * The video in use has been through the gain stage, which an element never leaves, and Enhanced audio is now off,
    * so a new element takes over the video.
@@ -288,7 +287,7 @@ function isVolumeStep(value: unknown): value is VolumeStep {
 }
 
 export function createAudioStage(options: AudioStageOptions): AudioStage {
-  const { device, values, dialogs, relay, renewVideo, normalizationGainDb, compressor } = options;
+  const { device, values, dialogs, log, renewVideo, normalizationGainDb, compressor } = options;
   const createContext = options.createContext ?? browserAudioContext;
   const createFold = options.createFold ?? browserSurroundFold;
   const volumeReadOnly = options.volumeReadOnly ?? elementVolumeReadOnly();
@@ -465,7 +464,7 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
     if (failed) return;
     failed = true;
     closeContext();
-    relay("warn", `audio=gain-stage-failed error=${errorType(error)}`);
+    void log.warn({ comp: "web.player", op: "StartEnhancedAudio", cat: "action", msg: "Enhanced audio could not start.", ex: error });
     void dialogs.noticeWithAction(GAIN_STAGE_FAILED_NOTICE, TURN_OFF_ENHANCED_AUDIO).then((turnOff) => {
       if (turnOff) {
         saveEnhanced(false);
@@ -550,14 +549,14 @@ export function createAudioStage(options: AudioStageOptions): AudioStage {
             fold.connect(chainHead);
           } else {
             source.connect(chainHead);
-            relay("info", "audio=surround-fold-unavailable");
+            void log.info({ comp: "web.player", op: "StartEnhancedAudio", cat: "action", msg: "Enhanced audio plays without its surround fold." });
           }
         } catch (error) {
           gainStageFailed(error);
           return;
         }
         running.value = true;
-        relay("info", "audio=gain-stage-started");
+        void log.info({ comp: "web.player", op: "StartEnhancedAudio", cat: "action", msg: "Enhanced audio started." });
         if (audible()) {
           glide(level());
         }

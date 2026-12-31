@@ -264,7 +264,7 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
       if (!abort.signal.aborted) {
         if (!(error instanceof HttpStatusError) || error.code !== NOT_A_LIBRARY) throw error;
         line.value = { kind: "notLibrary", file: name };
-        void dialogs.notice(notLibraryText(name), "The file chosen to import isn't a ReelRoulette library.");
+        void dialogs.notice(notLibraryText(name));
         return null;
       }
     } finally {
@@ -372,10 +372,12 @@ export function createLibraryTransfer({ control, dialogs, done, failed }: Librar
       try {
         // The page reads the whole file before saving it, so a failure shows as a notice with the server's reason
         // rather than as a broken download.
-        const response = await control.file(EXPORT_PATH);
-        const fileName = attachmentName(response.headers.get("Content-Disposition")) ?? EXPORT_FALLBACK_NAME;
-        done(`Downloading ${fileName}.`);
-        saveFile(await readFile(response), fileName);
+        const { file, fileName } = await control.file(EXPORT_PATH, async (response) => {
+          const fileName = attachmentName(response.headers.get("Content-Disposition")) ?? EXPORT_FALLBACK_NAME;
+          done(`Downloading ${fileName}.`);
+          return { file: await readFile(response), fileName };
+        });
+        saveFile(file, fileName);
       } catch (error) {
         failed("Exporting the library failed", error);
       }

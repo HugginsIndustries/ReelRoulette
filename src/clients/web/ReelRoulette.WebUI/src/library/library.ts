@@ -1,7 +1,6 @@
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
 import type { ControlAccess } from "../api/controlAccess";
 import {
-  errorText,
   noAnswerFailure,
   noticeRequestFailure,
   UnauthorizedError
@@ -10,11 +9,9 @@ import type { Dialogs } from "../dialogs/dialogs";
 import type { FilterSource } from "../filter/filterDialogModel";
 import { filterSummaryParts } from "../filter/filterSummaryModel";
 import { randomLineText, spreadCategories } from "../random/randomOptions";
-import { failureLine } from "../logging/relayLogLines";
 import type { Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
-import { SESSION_START_TIMEOUT_MS, startedItem } from "../playback/playbackSessions";
-import { createPlaybackTrace } from "../playback/playbackTrace";
+import { startedItem } from "../playback/playbackSessions";
 import type { Player } from "../playback/player";
 import type { QueueAdds } from "../queue/queueAdds";
 import type { QueueFull } from "../queue/queueFull";
@@ -37,7 +34,7 @@ import type { ContextMenu, MenuGroups } from "../ui/menuModel";
 import type { WindowPoint } from "../ui/placement";
 import { createBulkActions, summarizeLoaded, type BulkActions, type BulkSummary, type BulkTarget, type MenuFacts, type InfoTarget } from "./bulkActions";
 import type { FileLocation } from "./fileLocation";
-import { KEPT_SOURCES_LOG_TEXT, keptSourcesMessage, type KeptSourceFolder } from "./keptSources";
+import { keptSourcesMessage, type KeptSourceFolder } from "./keptSources";
 import {
   LIBRARY_SORT_MODES,
   createDefaultBrowseControls,
@@ -99,9 +96,6 @@ function isRememberedSort(value: unknown): value is RememberedSort {
 
 /** Select all's tooltip while it is disabled. */
 export const ALL_SELECTED_REASON = "Everything is already selected";
-
-/** The source list as loaded, null when its load failed, or "unauthorized" when the server answered 401. */
-type SourcesLoad = FilterSource[] | null | "unauthorized";
 
 export type CreateLibraryGrid = (host: HTMLElement, options: Required<LibraryGridOptions>) => LibraryGridController;
 
@@ -287,7 +281,6 @@ export interface LibraryOptions {
 
 export function createLibrary(options: LibraryOptions): Library {
   const { store, api, connection, profileLoader, sources, player, panel, device, dialogs, notifications, queueFull, controlAccess, tagCatalog, contextMenu } = options;
-  const trace = createPlaybackTrace(store, api);
   const apiBaseUrl = String(options.config.apiBaseUrl || "").replace(/\/+$/, "");
   const createGrid: CreateLibraryGrid =
     options.createGrid ?? ((host, gridOptions) => createLibraryGridController(host, apiBaseUrl, gridOptions));
@@ -389,25 +382,10 @@ export function createLibrary(options: LibraryOptions): Library {
     if (event.reloaded) {
       void checkSelection();
     }
-    if (!event.statusMessage) {
-      return;
-    }
-    // A 401 shows only the pairing prompt, which the request has asked for, and sent its line.
-    if (event.failureStatus === 401) {
-      return;
-    }
-    // A failed first page shows in place in the body, so it only relays; a later page's failure keeps the tiles
-    // already loaded, and pops up.
-    if (event.failure === "browse") {
-      notifications.notify({
-        kind: "connection",
-        text: event.statusMessage,
-        logText: event.logText,
-        icon: "sync_problem",
-        key: "browse"
-      });
-    } else {
-      store.relayStatus(event.statusMessage);
+    // A failed first page shows in place in the body; a later page's failure keeps the tiles already loaded, and pops
+    // up. A 401 shows only the pairing prompt, which the request has asked for.
+    if (event.statusMessage && event.failureStatus !== 401) {
+      notifications.notify({ kind: "connection", text: event.statusMessage, icon: "sync_problem", key: "browse" });
     }
   });
 
@@ -539,14 +517,13 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /**
    * Loads the source list into `store.sources`, which the Filters line counts and the kept-source notice names, and
-   * returns it, or null when it fails, or "unauthorized" when the server answered 401, whose pairing prompt is the only
-   * signal, so the caller logs no failure of its own.
+   * returns it, or null when it fails.
    */
-  async function loadSources(): Promise<SourcesLoad> {
+  async function loadSources(): Promise<FilterSource[] | null> {
     try {
       return await sources.load();
-    } catch (error) {
-      return error instanceof UnauthorizedError ? "unauthorized" : null;
+    } catch {
+      return null;
     }
   }
 
@@ -555,10 +532,8 @@ export function createLibrary(options: LibraryOptions): Library {
     if (store.sources.peek() !== null || sources.loading() || store.appliedFilter.peek().includedSourceIds.length === 0) {
       return;
     }
-    if ((await loadSources()) === null) {
-      // The Filters line counts the chosen sources without their total until a later load succeeds.
-      void api.relayLog("warn", "library=filter-summary-sources-failed");
-    }
+    // After a failure, the Filters line counts the chosen sources without their total until a later load succeeds.
+    await loadSources();
   }
 
   /**
@@ -571,10 +546,8 @@ export function createLibrary(options: LibraryOptions): Library {
     if (!canLoad() || store.pairingRequired.peek() || tagCatalog.catalog.peek() || !namesCategories) {
       return;
     }
-    tagCatalog.ensureLoaded().catch(() => {
-      // The Random line reads "tags" in place of the categories' names until a later load succeeds.
-      void api.relayLog("warn", "library=random-line-catalog-failed");
-    });
+    // After a failure, the Random line reads "tags" in place of the categories' names until a later load succeeds.
+    tagCatalog.ensureLoaded().catch(() => {});
   }
 
   /**
@@ -594,11 +567,9 @@ export function createLibrary(options: LibraryOptions): Library {
     let loadedNow = false;
     if (!listed(sources)) {
       const loaded = await loadSources();
-      if (Array.isArray(loaded)) {
+      if (loaded) {
         sources = loaded;
         loadedNow = true;
-      } else if (loaded === null) {
-        void api.relayLog("warn", "library=kept-sources-list-failed");
       }
     }
     const folders: KeptSourceFolder[] = [];
@@ -619,7 +590,7 @@ export function createLibrary(options: LibraryOptions): Library {
       folders.push({ source, itemCount: kept.itemCount });
     }
     if (folders.length > 0) {
-      void dialogs.notice(keptSourcesMessage(folders), KEPT_SOURCES_LOG_TEXT);
+      void dialogs.notice(keptSourcesMessage(folders));
     }
   }
 
@@ -658,7 +629,6 @@ export function createLibrary(options: LibraryOptions): Library {
     store.loading.hold("play");
     // The tile is the user's choice from now, so a random pick that answers before this play does gives way to it.
     player.noteUserPlay();
-    trace("info", "library-play-start");
 
     try {
       if (!store.profileReady.peek() && !loadedOrNotice(dialogs, await profileLoader.ensureLoaded())) {
@@ -667,9 +637,7 @@ export function createLibrary(options: LibraryOptions): Library {
       const outcome = await player.startChoice(itemId);
 
       if (outcome.kind === "timedOut") {
-        trace("warn", "library-play-timeout", { timeoutMs: SESSION_START_TIMEOUT_MS });
-        const { text, logText } = noAnswerFailure("Playback failed", SESSION_START_TIMEOUT_MS);
-        void dialogs.notice(text, logText);
+        void dialogs.notice(noAnswerFailure("Playback failed"));
         return;
       }
       if (outcome.kind === "failed") {
@@ -678,12 +646,7 @@ export function createLibrary(options: LibraryOptions): Library {
 
       const result = outcome.value;
       if (!result.ok) {
-        trace("warn", "library-play-failed", {
-          statusCode: result.refusal.status,
-          code: result.refusal.code || "none"
-        });
-        const { text, logText } = playRefusalFailure(result.refusal, tileMediaType(itemId));
-        void dialogs.notice(text, logText);
+        void dialogs.notice(playRefusalFailure(result.refusal, tileMediaType(itemId)));
         return;
       }
 
@@ -693,16 +656,10 @@ export function createLibrary(options: LibraryOptions): Library {
       const loaded = loadedItem(itemId);
       store.playItem(item, store.playBehavior.peek() === "insert" ? "next" : "end", loaded ? picturesOf(loaded) : undefined);
       panel.closeIfOverlay();
-      trace("info", "library-play-success");
       // A library play resumes where the video was left, and a file that can't play shows its message rather than being
       // skipped.
       player.playCurrent({ origin: "library" });
     } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        // The request asked for pairing, whose prompt is the only signal, and sent its line.
-        return;
-      }
-      trace("warn", "library-play-error", { message: errorText(error) });
       noticeRequestFailure(dialogs, "Playback failed", error);
     } finally {
       playInFlight = false;
@@ -743,7 +700,7 @@ export function createLibrary(options: LibraryOptions): Library {
   /**
    * Takes out of the selection the selected items that no longer match the window's search and filter, loaded or not,
    * so an action never reaches an item the grid doesn't show. Items selected while the answer is on its way stay. A
-   * failure leaves the selection as it was, for the next reload to check, and only logs, since nobody asked for it.
+   * failure leaves the selection as it was, for the next reload to check, and shows nothing, since nobody asked for it.
    */
   async function checkSelection(): Promise<void> {
     if (!selection.active.peek()) {
@@ -764,11 +721,8 @@ export function createLibrary(options: LibraryOptions): Library {
       }
       const matching = new Set(ids);
       selection.remove(sent.filter((id) => !matching.has(id)));
-    } catch (error) {
-      // A 401 shows only the pairing prompt, which the request has asked for, and sent its line.
-      if (!request.signal.aborted && !(error instanceof UnauthorizedError)) {
-        void api.relayLog("warn", failureLine("library=selection-check-failed", error));
-      }
+    } catch {
+      // The next reload checks it.
     } finally {
       if (selectionCheck === request) {
         selectionCheck = null;
@@ -783,7 +737,7 @@ export function createLibrary(options: LibraryOptions): Library {
 
   /**
    * What the items of `ids` are, for a menu about to open: from the loaded tiles when every one is loaded, and otherwise
-   * from the server. Null when the read failed, which only logs, so the menu shows every add and remove item, and
+   * from the server. Null when the read failed, so the menu shows every add and remove item, and
    * "unauthorized" for a 401, whose pairing prompt is the only signal, so no menu opens.
    */
   async function readMenuSummary(ids: string[], abort: AbortSignal): Promise<BulkSummary | null | "unauthorized"> {
@@ -796,13 +750,7 @@ export function createLibrary(options: LibraryOptions): Library {
     try {
       return await api.postJson("/api/library/item-summary", { itemIds: ids }, { signal: abort });
     } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        return "unauthorized";
-      }
-      if (!abort.aborted) {
-        void api.relayLog("warn", failureLine("library=item-summary-failed", error));
-      }
-      return null;
+      return error instanceof UnauthorizedError ? "unauthorized" : null;
     }
   }
 
@@ -816,29 +764,15 @@ export function createLibrary(options: LibraryOptions): Library {
       return loaded;
     }
     try {
-      const item = await readLibraryItem(api, itemId, { signal: abort });
-      if (!item && !abort.aborted) {
-        void api.relayLog("warn", "library=item-read-failed status=404");
-      }
-      return item;
+      return await readLibraryItem(api, itemId, { signal: abort });
     } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        return "unauthorized";
-      }
-      if (!abort.aborted) {
-        void api.relayLog("warn", failureLine("library=item-read-failed", error));
-      }
-      return null;
+      return error instanceof UnauthorizedError ? "unauthorized" : null;
     }
   }
 
   async function readMovieSourceIds(): Promise<ReadonlySet<string> | null> {
     const listed = store.sources.peek() ?? (await loadSources());
-    if (listed === null) {
-      // A 401's pairing prompt is its only signal.
-      void api.relayLog("warn", "library=menu-sources-failed");
-    }
-    return Array.isArray(listed) ? movieSourceIds(listed) : null;
+    return listed && movieSourceIds(listed);
   }
 
   /**

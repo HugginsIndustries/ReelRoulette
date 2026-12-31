@@ -4,7 +4,6 @@ import { useState } from "preact/hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createControlAccess, type ControlAccess } from "../../api/controlAccess";
 import { createDialogs, type Dialogs } from "../../dialogs/dialogs";
-import { statusLogLine } from "../../logging/relayLogLines";
 import { createAppApi } from "../../state/appApi";
 import type { AppServices } from "../../state/appServices";
 import { AppContext, useApp } from "../../ui/appContext";
@@ -130,12 +129,12 @@ function renderWithDialogs(
   saved = vi.fn(),
   controlReply: ControlReply = () => status(204)
 ): { dialogs: Dialogs; saved: typeof saved; controlAccess: ControlAccess; controlRoutes: string[] } {
-  const dialogs = createDialogs({ relayStatus: () => {} });
+  const dialogs = createDialogs();
   const controlRoutes: string[] = [];
   // The control routes' 401 never asks for pairing.
   const api = createAppApi("http://server", {
-    onUnauthorized: (route) => {
-      throw new Error(`${route} asked for pairing.`);
+    onUnauthorized: () => {
+      throw new Error("A control route asked for pairing.");
     },
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const route = `${init?.method ?? "GET"} ${new URL(String(input)).pathname}`;
@@ -456,27 +455,19 @@ describe("the dialog in the page", () => {
     }
   });
 
-  it("a notice shows its message, pops nothing up, and is relayed to last.log with the line a popup gets", async () => {
+  it("a notice shows its message, pops nothing up, and goes nowhere in last.log", async () => {
     const server = new FakeServer();
     const services = await mountWithServices(server, { connect: true });
     await pageReady(server);
 
     void services.dialogs.notice("Saving presets failed.");
-    void services.dialogs.notice('Preset "Beach days" could not be saved.', "Preset could not be saved.");
+    void services.dialogs.notice('Preset "Beach days" could not be saved.');
     await settle();
     expect(openDialogs().map((dialog) => dialog.querySelector(".dialog-message")?.textContent)).toEqual([
       "Saving presets failed.",
       'Preset "Beach days" could not be saved.'
     ]);
-    await waitFor(() =>
-      expect(server.logLines()).toEqual(
-        expect.arrayContaining([
-          statusLogLine("Saving presets failed.", null, 0),
-          statusLogLine("Preset could not be saved.", null, 0)
-        ])
-      )
-    );
-    expect(server.logLines().some((line) => line.includes("Beach days"))).toBe(false);
+    expect(server.logLines().some((line) => line.includes("Beach days") || line.includes("Saving presets"))).toBe(false);
     expect(services.notifications.popups.value).toEqual([]);
   });
 });

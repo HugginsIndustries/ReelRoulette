@@ -1,8 +1,9 @@
 import { batch, computed, signal, type ReadonlySignal } from "@preact/signals";
-import { errorText, readWithNotice, requestWithNotice, UnauthorizedError } from "../api/serverRequest";
+import { readWithNotice, requestWithNotice, UnauthorizedError } from "../api/serverRequest";
 import type { Dialogs } from "../dialogs/dialogs";
 import { readLibraryItems } from "../library/libraryItemRead";
 import type { LibraryProjectionItem } from "../library/libraryProjectionModel";
+import type { Log } from "../logging/log";
 import { ITEMS_POPUP_KEY, type Notifications } from "../notifications/notifications";
 import type { PanelHost } from "../panel/panelHost";
 import type { Player } from "../playback/player";
@@ -230,7 +231,6 @@ export interface PlaylistsOptions {
     | "shownFilterPresets"
     | "activePresetId"
     | "pickHeaderPreset"
-    | "relayStatus"
   >;
   api: Pick<AppApi, "getJson" | "postJson" | "post">;
   connection: Pick<ServerConnection, "on">;
@@ -241,8 +241,7 @@ export interface PlaylistsOptions {
   notifications: Pick<Notifications, "notify">;
   panel: Pick<PanelHost, "closeIfOverlay">;
   copyText: CopyText;
-  /** Writes a line to `last.log`. */
-  relay: (level: string, message: string) => void;
+  log: Log;
 }
 
 export function createPlaylists(options: PlaylistsOptions): Playlists {
@@ -357,7 +356,7 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
 
   /**
    * Reads the list for the active profile, with the events recorded since the last read, and pops up the changes another
-   * device made among them. A failure keeps the list as it was and writes a `last.log` line, and the first read's says so
+   * device made among them. A failure keeps the list as it was and writes a `last.log` entry, and the first read's says so
    * in the subtab.
    */
   async function readList(): Promise<void> {
@@ -371,12 +370,9 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
       const id = profileId();
       answer = await api.getJson("/api/playlists", id === null ? {} : { query: { profileId: id } });
     } catch (error) {
-      // A 401 shows only the pairing prompt, which the request has asked for, and sent its line.
-      if (!(error instanceof UnauthorizedError)) {
-        if (listState.peek() !== "loaded") {
-          listState.value = "failed";
-        }
-        store.relayStatus(`Error loading playlists: ${errorText(error)}`);
+      // A 401 shows only the pairing prompt, which the request has asked for.
+      if (!(error instanceof UnauthorizedError) && listState.peek() !== "loaded") {
+        listState.value = "failed";
       }
       return;
     }
@@ -475,7 +471,7 @@ export function createPlaylists(options: PlaylistsOptions): Playlists {
     const kept = items.slice(0, limit);
     const count = items.length - kept.length;
     if (put(kept) && count > 0) {
-      options.relay("info", `queue=playlist-left-out count=${count} limit=${limit}`);
+      void options.log.info({ comp: "web.player", op: "AddToQueue", cat: "action", msg: "The queue's limit left out files of a playlist.", data: { count, limit } });
       notifications.notify({ kind: "actions", text: leftOutText(count, limit), key: ITEMS_POPUP_KEY });
     }
   }

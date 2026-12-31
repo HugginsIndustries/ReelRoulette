@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEPT_SOURCES_LOG_TEXT, keptSourcesMessage } from "../library/keptSources";
+import { keptSourcesMessage } from "../library/keptSources";
 import { testSource } from "./contractFixtures";
 
 const PHONE = testSource({ id: "src-phone", displayName: "Phone backup", rootPath: "/media/phone" });
@@ -44,9 +44,5 @@ describe("keptSourcesMessage", () => {
     ).toBe(
       "Library refresh found no media files in Phone backup (/media/phone), /media/camera and /mnt/archive, so it kept the library's 6 items from them. If the folders are on a drive or share, check that it's connected."
     );
-  });
-
-  it("logs a line that names no folder", () => {
-    expect(KEPT_SOURCES_LOG_TEXT).toBe("Library refresh kept the items of sources whose folder listed no media files");
   });
 });

@@ -172,16 +172,10 @@ export function sameLists<R extends PresetBase>(a: readonly R[], b: readonly R[]
   );
 }
 
-/**
- * Why a loop of presets blocks Apply, naming each preset in it, in the tab's order, and its log line, which leaves
- * their names out.
- */
-export function presetLoopReason(loop: PresetLoop, presets: readonly PresetBase[]): { text: string; logText: string } {
+/** Why a loop of presets blocks Apply, naming each preset in it, in the tab's order. */
+export function presetLoopReason(loop: PresetLoop, presets: readonly PresetBase[]): string {
   const names = loop.ids.map((id) => presets.find((row) => row.id === id)?.name ?? id);
   const other = { names: "another name", filters: "another filter", values: "other values" }[loop.kind];
   const finish = loop.kind === "names" ? "rename it" : "update it";
-  return {
-    text: `Presets ${quotedNames(names)} would take each other's ${loop.kind}. Apply in two steps: give one of them ${other}, apply, then ${finish}.`,
-    logText: `Presets would take each other's ${loop.kind}. Apply in two steps.`
-  };
+  return `Presets ${quotedNames(names)} would take each other's ${loop.kind}. Apply in two steps: give one of them ${other}, apply, then ${finish}.`;
 }

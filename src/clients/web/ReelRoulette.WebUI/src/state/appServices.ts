@@ -3,7 +3,6 @@ import { createAdmin, type Admin } from "../admin/admin";
 import { LOG_HELD_MAX } from "../admin/logViewer";
 import { createControlAccess, type ControlAccess } from "../api/controlAccess";
 import { getClientId, getClientType, getDeviceName, getSessionId } from "../api/coreApi";
-import { unauthorizedLogText } from "../api/serverRequest";
 import { createDialogs, DISCARD_CHANGES, type Dialogs } from "../dialogs/dialogs";
 import { createFilterDialog, type FilterDialog } from "../filter/filterDialog";
 import { createFilterMenus, type FilterMenus } from "../filter/filterMenus";
@@ -191,10 +190,8 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const device = createDeviceStore(browserStorage("localStorage"));
   const values = createProfileValues();
   const api = createAppApi(config.apiBaseUrl, {
-    onUnauthorized(route) {
+    onUnauthorized() {
       store.pairingRequired.value = true;
-      // The one `last.log` line for a 401, whichever request it answered.
-      store.relayStatus(unauthorizedLogText(route));
     }
   });
   const store = createAppStore({
@@ -206,19 +203,15 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     },
     device,
     values,
-    relay(level, message) {
-      void api.relayLog(level, message);
-    }
+    log: api.log
   });
   const fullscreen = createStageFullscreen();
   const notifications = createNotifications({
-    relay: (logText) => store.relayStatus(logText),
     device,
     values,
     inFullscreen: fullscreen.active
   });
   const dialogs = createDialogs({
-    relayStatus: (logText) => store.relayStatus(logText),
     record: (message) => notifications.record(message)
   });
   const controlAccess = createControlAccess({ api, dialogs });
@@ -258,16 +251,15 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   });
   const admin = createAdmin({ api, controlAccess, dialogs, notifications, device, connection, tagCatalog, logHeldMax: options.logHeldMax ?? LOG_HELD_MAX });
   const panel = createPanelHost({ device });
-  const relay = (level: string, message: string) => void api.relayLog(level, message);
   // Automatic's target, the library's baseline, loaded from the library stats.
-  const baseline = createLibraryBaseline({ store, api, connection, relay });
+  const baseline = createLibraryBaseline({ store, api, connection });
   const normalization = createLoudnessNormalization({ values, current: store.current, baseline: baseline.lufs });
   const compression = createCompression({ values });
   const audio = createAudioStage({
     device,
     values,
     dialogs,
-    relay,
+    log: api.log,
     // Once Enhanced audio is off, a new video element takes over from the one the gain stage took.
     renewVideo: () => player.renewVideo(),
     normalizationGainDb: normalization.gainDb,
@@ -280,10 +272,10 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   const playingDetails = createPlayingDetails({ store, connection });
   // The Info tab's metadata editors, which its Edit and the menus' Edit metadata… open.
   const metadataEditor = createMetadataEditor({ store, api, dialogs, notifications });
-  const queueFull = createQueueFull({ store, relay });
+  const queueFull = createQueueFull({ store, log: api.log });
   // Files joining the queue from the Library, a playlist, and the queue's own menus.
-  const queueAdds = createQueueAdds({ store, queueFull, dialogs, notifications, relay });
-  followQueueLimit({ store, api, connection, relay });
+  const queueAdds = createQueueAdds({ store, queueFull, dialogs, notifications, log: api.log });
+  followQueueLimit({ store, api, connection });
   const player = createPlayer({ store, audio, api, connection, profileLoader, dialogs, queueFull, notifications, ratings, playingDetails });
   const playerRating = createPlayerRating({ store, ratings, audio });
   // A panel opening closes the list behind the bell and the rating's popover.
@@ -378,7 +370,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
     randomization: store.profileReady.value && valuesTabs.randomization.view.value.unsaved,
     settings: store.profileReady.value && valuesTabs.settings.view.value.unsaved
   }));
-  const playlists = createPlaylists({ store, api, connection, player, queueAdds, dialogs, notifications, panel, copyText, relay });
+  const playlists = createPlaylists({ store, api, connection, player, queueAdds, dialogs, notifications, panel, copyText, log: api.log });
   const queueTab = createQueueTab({
     store,
     player,
@@ -443,7 +435,7 @@ export function createAppServices(config: RuntimeConfig, options: AppServicesOpt
   // Auto-Pause, created after it, says whether a reopened item it held waits for its resume.
   const reloadPlace = createReloadPlace({ player, store, api, admin, connection, autoPauseWants: () => autoPause.wants.peek() });
   // With Autoplay on, random picks fill the queue's end ahead of time.
-  followPickAhead({ store, api, connection, queuedItems, dragging: queueTab.dragging, restoringQueue: reloadPlace.restoringQueue, relay });
+  followPickAhead({ store, api, connection, queuedItems, dragging: queueTab.dragging, restoringQueue: reloadPlace.restoringQueue, log: api.log });
   const tagSelection = createTagSelection({ store, tagEditor, connection });
   const tagsEdit = createTagsEdit({ tagEditor, tagSelection });
   /**
