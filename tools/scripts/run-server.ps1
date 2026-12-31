@@ -85,7 +85,10 @@ try {
 
     # copy-live-data.sh reads the data and XDG variables to find the live data, so they change only now that the copy is
     # made.
+    $serverBin = Join-Path $copy "bin"
     $serverVariables = [ordered]@{
+        # Holds the xdg-open written below, which the server finds before the desktop's.
+        PATH = "$serverBin$([System.IO.Path]::PathSeparator)$env:PATH"
         REELROULETTE_DATA_DIR = $copy
         # Desktop integration, such as autostart and menu entries, goes under these instead of your real folders.
         XDG_CONFIG_HOME = Join-Path $copy "xdg-config"
@@ -105,6 +108,21 @@ try {
     # none of them, such as a data folder that no longer exists.
     foreach ($name in $serverVariables.Keys) {
         $savedVariables[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+
+    # The server opens links and folders with xdg-open, which finds the default browser through the XDG folders, and
+    # what it opens inherits its variables. So the server gets this xdg-open, which puts every variable back as it was
+    # before running the desktop's. With PATH back too, it can't find itself.
+    New-Item -ItemType Directory -Path $serverBin | Out-Null
+    $xdgOpen = Join-Path $serverBin "xdg-open"
+    $restoreLines = foreach ($name in $savedVariables.Keys) {
+        $value = $savedVariables[$name]
+        if ($null -eq $value) { "unset $name" } else { "export $name='$($value.Replace("'", "'\''"))'" }
+    }
+    Set-Content -LiteralPath $xdgOpen -Value (@("#!/bin/sh") + $restoreLines + 'exec xdg-open "$@"')
+    & chmod +x $xdgOpen
+
+    foreach ($name in $serverVariables.Keys) {
         Set-Item -LiteralPath "Env:$name" -Value $serverVariables[$name]
     }
 

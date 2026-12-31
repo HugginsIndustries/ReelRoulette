@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Checks webui-packages.ps1's install decision on WebUI folders it creates, runs copy-live-data.sh on data folders it
 # creates from small git repos and worktrees it creates, runs run-server.ps1 in such repos and worktrees, with
-# stand-ins for npm and dotnet, and runs set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder that is removed
+# stand-ins for npm, dotnet, and xdg-open, and runs set-release-version.ps1 in small repos it creates. Each of these cases works in a temporary folder that is removed
 # afterward. Last, reading the repo's own files, it checks that docs/dev-setup.md has the one example
 # set-release-version.ps1 rewrites, and that its Scripts and commands section lists every script in tools/scripts and
 # every WebUI npm script.
@@ -405,9 +405,11 @@ fi
     Write-Host ""
     Write-Host "run-server.ps1"
 
-    # Stand-ins for npm and dotnet, put first on PATH. Each records its call in $STUB_CALLS. npm run build writes a WebUI
+    # Stand-ins for npm, dotnet, and xdg-open, put first on PATH. Each records its call in $STUB_CALLS. npm run build writes a WebUI
     # build. dotnet writes what the server would get to $STUB_SERVER, as name=value lines: its variables, and the names
-    # in its data folder as "data". Then it exits with $STUB_DOTNET_EXIT.
+    # in its data folder as "data". Then it opens a link with xdg-open, as the server does, and exits with
+    # $STUB_DOTNET_EXIT. xdg-open stands in for the desktop's own: it writes its variables to $STUB_OPENED as name=value
+    # lines, and each argument as "argument".
     $stubDir = Join-Path $workDir "run-server-bin"
     New-Item -ItemType Directory -Path $stubDir | Out-Null
     Set-Content -Path (Join-Path $stubDir "npm") -Value @'
@@ -429,15 +431,23 @@ echo "dotnet $*" >> "$STUB_CALLS"
         echo "data=$(ls -A -- "$REELROULETTE_DATA_DIR" | LC_ALL=C sort | paste -sd, -)"
     fi
 } > "$STUB_SERVER"
+xdg-open 'http://localhost:45123/?a=1&b=$HOME' "a folder's \"name\""
 exit "$STUB_DOTNET_EXIT"
 '@
-    & chmod +x (Join-Path $stubDir "npm") (Join-Path $stubDir "dotnet")
+    Set-Content -Path (Join-Path $stubDir "xdg-open") -Value @'
+#!/usr/bin/env bash
+{
+    env
+    printf 'argument=%s\n' "$@"
+} > "$STUB_OPENED"
+'@
+    & chmod +x (Join-Path $stubDir "npm") (Join-Path $stubDir "dotnet") (Join-Path $stubDir "xdg-open")
 
     # The variables run-server.ps1 sets for the server, which it must put back as they were.
     $serverVariableNames = @(
         "REELROULETTE_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ServerApp__EnableSelfRestart",
         "ServerApp__WebUiStaticRootPath", "CoreServer__ListenUrl", "CoreServer__BindOnLan", "CoreServer__TrustLocalhost",
-        "CoreServer__PairingToken"
+        "CoreServer__PairingToken", "PATH"
     )
 
     # Makes a git checkout with New-GitCheckout for run-server.ps1 to run from, and returns it. The checkout gets copies
@@ -457,25 +467,28 @@ exit "$STUB_DOTNET_EXIT"
 
     # Runs a checkout's run-server.ps1 in this session with the stand-ins first on PATH, and REELROULETTE_DATA_DIR at
     # $Data as the live data. HOME and the XDG folders point into the work folder, so no lookup can reach real data.
-    # Returns its exit code and output, the stand-ins' calls, what the server got, and the server variables the run
-    # left changed in the session.
+    # $Variables replaces any of these variables for the run. Returns its exit code and output, the stand-ins' calls, what
+    # the server got, what xdg-open got from the server, and the server variables the session had before the run and those
+    # the run left changed in it.
     function Invoke-RunServer {
-        param([string]$Checkout, [string]$Data, [hashtable]$Parameters = @{}, [int]$ServerExitCode = 0)
+        param([string]$Checkout, [string]$Data, [hashtable]$Parameters = @{}, [int]$ServerExitCode = 0, [hashtable]$Variables = @{})
 
         $name = Split-Path $Checkout -Leaf
         $callsPath = Join-Path $workDir "$name.calls"
         $serverPath = Join-Path $workDir "$name.server"
-        $runEnvironment = @{
-            PATH = "$stubDir$([System.IO.Path]::PathSeparator)$env:PATH"
-            HOME = Join-Path $workDir "$name-home"
-            STUB_CALLS = $callsPath
-            STUB_SERVER = $serverPath
-            STUB_DOTNET_EXIT = "$ServerExitCode"
-        }
+        $openedPath = Join-Path $workDir "$name.opened"
+        $runEnvironment = @{}
         foreach ($variable in $serverVariableNames) { $runEnvironment[$variable] = $null }
+        $runEnvironment.PATH = "$stubDir$([System.IO.Path]::PathSeparator)$env:PATH"
+        $runEnvironment.HOME = Join-Path $workDir "$name-home"
+        $runEnvironment.STUB_CALLS = $callsPath
+        $runEnvironment.STUB_SERVER = $serverPath
+        $runEnvironment.STUB_OPENED = $openedPath
+        $runEnvironment.STUB_DOTNET_EXIT = "$ServerExitCode"
         $runEnvironment.REELROULETTE_DATA_DIR = $Data
         $runEnvironment.XDG_CONFIG_HOME = Join-Path $workDir "$name-home" ".config"
         $runEnvironment.XDG_DATA_HOME = Join-Path $workDir "$name-home" ".local" "share"
+        foreach ($variable in $Variables.Keys) { $runEnvironment[$variable] = $Variables[$variable] }
 
         return Invoke-WithEnvironment $runEnvironment {
             $run = Invoke-Tool (Join-Path $Checkout "tools" "scripts" "run-server.ps1") $Parameters
@@ -491,6 +504,8 @@ exit "$STUB_DOTNET_EXIT"
                 Output = $run.Output
                 Calls = @(if (Test-Path $callsPath) { Get-Content -Path $callsPath })
                 Server = $server
+                Opened = @(if (Test-Path $openedPath) { Get-Content -Path $openedPath })
+                Before = $runEnvironment
                 Changed = @($serverVariableNames | Where-Object { [Environment]::GetEnvironmentVariable($_) -cne $runEnvironment[$_] })
             }
         }
@@ -512,7 +527,7 @@ exit "$STUB_DOTNET_EXIT"
             return "the server got data folder '$copy'"
         }
         if ($run.Calls -cnotcontains "npm run build") { $problems += "the WebUI wasn't built: $($run.Calls -join '; ')" }
-        if ($run.Server.data -cne "core-settings.json,library.db,thumbnails") { $problems += "the copy held $($run.Server.data)" }
+        if ($run.Server.data -cne "bin,core-settings.json,library.db,thumbnails") { $problems += "the copy held $($run.Server.data)" }
         if ($run.Server.XDG_CONFIG_HOME -cne (Join-Path $copy "xdg-config")) { $problems += "XDG_CONFIG_HOME was '$($run.Server.XDG_CONFIG_HOME)'" }
         if ($run.Server.XDG_DATA_HOME -cne (Join-Path $copy "xdg-data")) { $problems += "XDG_DATA_HOME was '$($run.Server.XDG_DATA_HOME)'" }
         if ($run.Server.CoreServer__ListenUrl -cne "http://localhost:45123") { $problems += "the listen URL was '$($run.Server.CoreServer__ListenUrl)'" }
@@ -542,6 +557,32 @@ exit "$STUB_DOTNET_EXIT"
         $left = @(Get-ChildItem -Path $checkout.Copies -Force)
         if ($left) { return "the folder of copies still holds: $($left.Name -join ', ')" }
         if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
+    }
+
+    # The server's own XDG folders would hide the desktop's default browser, so what it opens gets the session's
+    # variables: set, set to a value the shell would split or expand, and not set.
+    Test-Case "opens links with the session's own variables while the server keeps the copy's" {
+        $data = New-DataFolder (Join-Path $workDir "server-opens-live")
+        $checkout = New-ServerCheckout "server-opens" -Worktree
+        $run = Invoke-RunServer $checkout.Path $data -Variables @{
+            XDG_CONFIG_HOME = Join-Path $workDir "it's a `"config`" `$HOME folder"
+            XDG_DATA_HOME = $null
+        }
+        if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
+        if (-not $run.Opened) { return "xdg-open was never reached:`n$($run.Output)" }
+        $problems = @()
+        foreach ($name in $serverVariableNames) {
+            $line = @($run.Opened | Where-Object { $_.StartsWith("$name=", [StringComparison]::Ordinal) })
+            $expected = @(if ($null -ne $run.Before[$name]) { "$name=$($run.Before[$name])" })
+            if (($line -join "`n") -cne ($expected -join "`n")) { $problems += "xdg-open got '$line' instead of '$expected'" }
+        }
+        $arguments = @($run.Opened | Where-Object { $_ -clike "argument=*" }) -join "`n"
+        if ($arguments -cne "argument=http://localhost:45123/?a=1&b=`$HOME`nargument=a folder's `"name`"") { $problems += "xdg-open got the arguments:`n$arguments" }
+        $copy = $run.Server.REELROULETTE_DATA_DIR
+        if ($run.Server.XDG_CONFIG_HOME -cne (Join-Path $copy "xdg-config")) { $problems += "the server's XDG_CONFIG_HOME was '$($run.Server.XDG_CONFIG_HOME)'" }
+        if ($run.Server.XDG_DATA_HOME -cne (Join-Path $copy "xdg-data")) { $problems += "the server's XDG_DATA_HOME was '$($run.Server.XDG_DATA_HOME)'" }
+        if ($run.Changed) { $problems += "left changed in the session: $($run.Changed -join ', ')" }
+        if ($problems) { return $problems -join "`n" }
     }
 
     # The printed path is all that stands between run-server.ps1 and a recursive delete, so a copier that prints a folder

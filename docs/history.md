@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Bugfix: Open links from the development server in the default browser
+
+- While testing the package updates, the developer clicked Open ReelRoulette in the test server's tray, and it opened in the ChatGPT app instead of Firefox. `run-server.ps1` gives the server its own settings folders, and the desktop looked for the default browser there.
+- The script now puts its own `xdg-open` in front of the desktop's, which gives back the session's variables first. Copying only the browser setting into the server's folders was passed over, since a browser the link starts would still have run on those folders.
+- The app's code didn't change, and the installed server never had the fault, since only this script sets those folders.
+- It landed on the script tests, 31 passing on the CachyOS desktop, with stand-ins for `xdg-open`. The real click waits for the developer's next test server.
+
 ### Chore: Update the server's packages, SkiaSharp 4 and Avalonia 12.2 among them
 
 - The move to .NET 11 found five sets of packages behind, and the developer had them all updated, following their preference for the latest version of everything.
