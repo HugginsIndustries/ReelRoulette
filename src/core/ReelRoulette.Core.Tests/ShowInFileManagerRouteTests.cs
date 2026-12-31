@@ -119,6 +119,9 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
 
         Assert.Equal((StatusCodes.Status404NotFound, ServerHostComposition.FileManagerErrorItemNotFound), Refusal(result));
         Assert.Empty(launcher.Shown);
+        // What the caller sent isn't an id the library has, so it isn't logged as one.
+        var entry = Assert.Single(TestLog.Entries(_dataDir));
+        Assert.DoesNotContain("clip one", entry.Msg + entry.Data?.ToJsonString());
     }
 
     [Fact]
@@ -164,6 +167,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
         Assert.Equal("No file manager on the server machine answered.", OpenApiSpec.ErrorReason(result));
         Assert.Single(launcher.Shown);
         Assert.Contains("[warn] Show in file manager item=on-disk outcome=failed error=Win32Exception.", Assert.Single(LogLines()));
+        Assert.Equal("Win32Exception", (string?)Assert.Single(TestLog.Entries(_dataDir)).Data!["errorType"]);
     }
 
     [Theory]
@@ -176,7 +180,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
     public async Task Capability_IsListedOnlyForACallerTheRouteWouldAccept(string caller, string launcherState, bool expected)
     {
         var launcher = launcherState == "none" ? null : new FakeLauncher { IsAvailable = launcherState == "available" };
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(Path.Combine(_tempDir, "settings")), Path.Combine(_tempDir, "settings"));
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(Path.Combine(_tempDir, "settings")), Path.Combine(_tempDir, "settings"));
 
         var result = ServerHostComposition.GetVersion(await RequestFromAsync(caller, launcher), new ServerStateService(), _catalog, settings);
 
@@ -196,7 +200,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(caller))
         };
 
-        var services = new ServiceCollection().AddSingleton(new ServerLogService(_dataDir));
+        var services = new ServiceCollection().AddTestLog(_dataDir);
         if (launcher != null)
         {
             services.AddSingleton(launcher);

@@ -22,7 +22,11 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
     {
         _logger = logger;
         _settings = settings;
+        Advertise = StartAdvertisement;
     }
+
+    // Settable so a test can run without announcing anything on the network.
+    internal Action<string, int> Advertise { get; init; }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -42,7 +46,7 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "ServerApp mDNS shutdown encountered an error.");
+            _logger.LogEntry(LogLevel.Warning, Fields("AdvertiseMdns"), ex, "ServerApp mDNS shutdown encountered an error.");
         }
         finally
         {
@@ -85,7 +89,7 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
             {
                 if (_mdns != null)
                 {
-                    _logger.LogInformation("ServerApp mDNS disabled ({Reason}).", reason);
+                    _logger.LogEntry(LogLevel.Information, Fields("AdvertiseMdns"), "ServerApp mDNS disabled ({Reason}).", reason);
                 }
 
                 StopAdvertisement();
@@ -102,12 +106,13 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
             }
 
             StopAdvertisement();
-            StartAdvertisement(hostLabel, port);
-            _logger.LogInformation("ServerApp mDNS enabled ({Reason}) at http://{Host}.local:{Port}/.", reason, hostLabel, port);
+            Advertise(hostLabel, port);
+            // The host name is the user's own, so it stays out of the entry.
+            _logger.LogEntry(LogLevel.Information, Fields("AdvertiseMdns"), "ServerApp mDNS enabled ({Reason}) on port {Port}.", reason, port);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to reconcile ServerApp mDNS advertisement.");
+            _logger.LogEntry(LogLevel.Warning, Fields("AdvertiseMdns"), ex, "Failed to reconcile ServerApp mDNS advertisement.");
             StopAdvertisement();
         }
         finally
@@ -115,6 +120,8 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
             _sync.Release();
         }
     }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Lifecycle, "mdns", operation);
 
     private void StartAdvertisement(string hostLabel, int port)
     {
@@ -176,7 +183,7 @@ public sealed class WebUiMdnsService : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "ServerApp mDNS unadvertise failed.");
+            _logger.LogEntry(LogLevel.Debug, Fields("AdvertiseMdns"), ex, "ServerApp mDNS unadvertise failed.");
         }
         finally
         {

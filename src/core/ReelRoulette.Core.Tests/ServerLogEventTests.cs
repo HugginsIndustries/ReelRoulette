@@ -35,14 +35,14 @@ public sealed class ServerLogEventTests : IDisposable
     {
         CatalogOpen.ServerHost(_directory);
 
-        var entry = Assert.Single(TestLog.Entries(_directory), entry => entry.Comp == nameof(LibraryCatalogHost));
+        var entry = Assert.Single(TestLog.Entries(_directory), entry => entry.Op == "OpenCatalog");
         AssertEvent(entry, ServerLogLevel.Info, "Opened the library catalog.", error: null);
     }
 
     [Fact]
     public void ACatalogBackupFailure_IsOneError_WithoutItsPath()
     {
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_directory), _directory);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_directory), _directory);
         CatalogOpen.Host(_directory);
         // A file where the backups folder goes makes the backup fail, with its path in the error's message.
         var backups = Path.Combine(_directory, LibraryCatalogStore.BackupDirectoryName);
@@ -53,7 +53,7 @@ public sealed class ServerLogEventTests : IDisposable
 
         File.WriteAllText(backups, "");
 
-        LibraryCatalogBackup.TryCreate(DatabasePath, _directory, settings, new ServerLogService(_directory), TestLog.Logger<LibraryCatalogHost>(_directory));
+        LibraryCatalogBackup.TryCreate(DatabasePath, _directory, settings, TestLog.Logger<LibraryCatalogHost>(_directory));
 
         AssertEvent(Assert.Single(TestLog.Entries(_directory)), ServerLogLevel.Error, "Catalog backup failed.", nameof(IOException));
     }
@@ -63,7 +63,6 @@ public sealed class ServerLogEventTests : IDisposable
     {
         var operations = new LibraryOperationsService(
             CatalogOpen.Host(_directory),
-            new ServerLogService(_directory),
             TestLog.Logger<LibraryOperationsService>(_directory));
         Garble();
 
@@ -75,21 +74,20 @@ public sealed class ServerLogEventTests : IDisposable
     [Fact]
     public async Task ACatalogTransferFailure_IsOneError_WithoutItsPath()
     {
-        var log = new ServerLogService(_directory);
         var host = CatalogOpen.Host(_directory);
         var backup = BackupFileName();
         Directory.CreateDirectory(Path.Combine(_directory, LibraryCatalogStore.BackupDirectoryName));
         LibraryCatalogStore.WriteCheckpoint(DatabasePath, Path.Combine(_directory, LibraryCatalogStore.BackupDirectoryName, backup));
         // A folder where the restored library is prepared makes the import fail, with its path in the error's message.
         Directory.CreateDirectory(Path.Combine(_directory, LibraryCatalogStore.IncomingFileName, "in-the-way"));
-        var state = new ServerStateService(log);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, _directory);
-        var presets = new LibraryPresetService(state, host, log);
-        var profiles = new LibraryProfileService(host, state, log);
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_directory));
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_directory), _directory);
+        var presets = new LibraryPresetService(state, host, TestLog.Logger<LibraryPresetService>(_directory));
+        var profiles = new LibraryProfileService(host, state, TestLog.Logger<LibraryProfileService>(_directory));
         var refresh = new RefreshPipelineService(
-            state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, log, TmdbTestSupport.Service(host, settings, state, log), new VideoProbeService(NullLogger<VideoProbeService>.Instance), _directory);
+            state, TestLog.Logger<RefreshPipelineService>(_directory), settings, host, TmdbTestSupport.Service(host, settings, state, _directory), new VideoProbeService(NullLogger<VideoProbeService>.Instance), _directory);
         var transfer = new LibraryCatalogTransferService(
-            host, new LibraryCatalogGate(), refresh, state, presets, profiles, settings, log, TimeProvider.System, TestLog.Logger<LibraryCatalogTransferService>(_directory));
+            host, new LibraryCatalogGate(), refresh, state, presets, profiles, settings, TimeProvider.System, TestLog.Logger<LibraryCatalogTransferService>(_directory));
 
         var refused = await transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
 

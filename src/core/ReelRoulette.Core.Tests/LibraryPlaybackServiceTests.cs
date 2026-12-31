@@ -521,9 +521,10 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, statusCode);
         Assert.Equal("Media file can't be read", error);
         Assert.Equal(LibraryPlaybackService.PlaybackStartErrorMediaUnreadable, code);
-        var line = Assert.Single(TestLog.Lines(logDirectory));
-        Assert.Matches(@"\[server\] \[warn\] Play media read failed item=held-1 error=\w+\.$", line);
-        Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
+        var entry = Assert.Single(TestLog.Entries(logDirectory));
+        Assert.Equal((ServerLogLevel.Warn, ServerLogCategory.Action, "Play media read failed item=held-1."), (entry.Lvl, entry.Cat, entry.Msg));
+        Assert.NotNull(entry.Data?["error"]?["type"]);
+        Assert.DoesNotContain("secret", entry.Data.ToJsonString(), StringComparison.Ordinal);
 
         // Once the file can be read again, it plays.
         Assert.True(service.TryReadPlayableItem("held-1", out _, out _, out _, out _));
@@ -603,7 +604,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         var playback = CreateService(host);
         var operations = new LibraryOperationsService(
             host,
-            new ServerLogService(_tempDir));
+            TestLog.Logger<LibraryOperationsService>(_tempDir));
         var request = new RandomRequest
         {
             FilterState = ParseJson("{}"),
@@ -1134,8 +1135,8 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         Assert.Equal(0, CountRows(host, "profile_picks"));
         var warnings = TestLog.Lines(logDirectory).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, warnings.Count);
-        Assert.Contains("Random pick was not saved:", warnings[0], StringComparison.Ordinal);
-        Assert.Contains("Random picks were not reset:", warnings[1], StringComparison.Ordinal);
+        Assert.Contains("Random pick was not saved.", warnings[0], StringComparison.Ordinal);
+        Assert.Contains("Random picks were not reset.", warnings[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1446,7 +1447,7 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
 
         Assert.Equal((0, 0), (CountRows(host, "profile_picks"), CountRows(host, "profile_recent_picks")));
         var warning = Assert.Single(TestLog.Lines(logDirectory), line => line.Contains("[warn]", StringComparison.Ordinal));
-        Assert.Contains("Random picks were not saved:", warning, StringComparison.Ordinal);
+        Assert.Contains("Random picks were not saved.", warning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1560,9 +1561,8 @@ public sealed class LibraryPlaybackServiceTests : IDisposable
         string? logDirectory = null)
     {
         return new LibraryPlaybackService(
-            NullLogger<LibraryPlaybackService>.Instance,
+            logDirectory is null ? NullLogger<LibraryPlaybackService>.Instance : TestLog.Logger<LibraryPlaybackService>(logDirectory),
             host ?? CatalogOpen.Host(_tempDir),
-            logDirectory is null ? null : new ServerLogService(logDirectory),
             random ?? new Random(1),
             time ?? new TestClock(Now));
     }

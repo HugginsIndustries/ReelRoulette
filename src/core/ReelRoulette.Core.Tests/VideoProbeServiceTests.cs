@@ -157,7 +157,7 @@ public sealed class VideoProbeServiceTests
     private static List<(string?, string?, string?)> Failures(string directory) =>
         TestLog.Entries(directory)
             .Where(entry => entry.Comp == VideoProbeService.LogComponent && entry.Op == VideoProbeService.LogOperation)
-            .Select(entry => ((string?)entry.Data!["step"], (string?)entry.Data["failure"], (string?)entry.Data["error"]))
+            .Select(entry => ((string?)entry.Data!["step"], (string?)entry.Data["failure"], (string?)entry.Data["error"]?["type"]))
             .ToList();
 
     /// <summary>

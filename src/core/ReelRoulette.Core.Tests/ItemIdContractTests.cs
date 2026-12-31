@@ -447,8 +447,8 @@ public sealed class ItemIdContractTests : IDisposable
             .Where(line => line.Contains("Clear playback stats", StringComparison.Ordinal))
             .ToList();
         Assert.Equal(2, lines.Count);
-        Assert.Contains("[info] Clear playback stats allItems=false count=1 changed=0 elapsedMs=", lines[0]);
-        Assert.Contains("[info] Clear playback stats allItems=true count=3 changed=2 elapsedMs=", lines[1]);
+        Assert.Contains("[info] Clear playback stats allItems=False count=1 changed=0 elapsedMs=", lines[0]);
+        Assert.Contains("[info] Clear playback stats allItems=True count=3 changed=2 elapsedMs=", lines[1]);
     }
 
     // A request that names no items is refused rather than read as every item.
@@ -789,7 +789,7 @@ public sealed class ItemIdContractTests : IDisposable
 
     private LibraryOperationsService CreateOperations(LibraryCatalogHost host)
     {
-        return new LibraryOperationsService(host, new ServerLogService(_tempDir));
+        return new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_tempDir));
     }
 
     private static LibraryPlaybackService CreatePlayback(LibraryCatalogHost host)

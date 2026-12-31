@@ -30,7 +30,7 @@ public sealed class TagEditorRouteTests : IDisposable
             tags: [new SeedTag("Ann", "people", "ann"), new SeedTag("Bob", "people", "bob")],
             items: [new SeedItem("item-1", Path.Combine(_tempDir, "clip.mp4")) { Tags = ["Bob"] }]);
         _host = CatalogOpen.Host(_tempDir);
-        _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        _operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_tempDir));
         _profiles = new LibraryProfileService(_host, _state);
     }
 

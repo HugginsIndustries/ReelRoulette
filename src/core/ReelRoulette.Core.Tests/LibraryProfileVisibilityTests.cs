@@ -39,7 +39,7 @@ public sealed class LibraryProfileVisibilityTests : IDisposable
         _presets = new LibraryPresetService(_state, _host);
         _playlists = new LibraryPlaylistService(_state, _host);
         _profiles = new LibraryProfileService(_host, _state);
-        _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        _operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_tempDir));
         _trips = _playlists.CreatePlaylist("Trips", [], null, LibraryProfileView.Everything, null).Playlist!.Id;
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: true, null, null).Profile!.Id;
         _travel = _profiles.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;

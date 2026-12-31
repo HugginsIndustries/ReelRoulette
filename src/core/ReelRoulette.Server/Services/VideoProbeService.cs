@@ -153,17 +153,11 @@ public sealed class VideoProbeService
     private void LogFailure(string step, string failure, Exception? error = null, int? exitCode = null)
     {
         var data = new JsonObject { ["step"] = step, ["failure"] = failure };
-        if (error is not null)
-        {
-            data["error"] = error.GetType().Name;
-        }
-
         if (exitCode is { } code)
         {
             data["exitCode"] = code;
         }
 
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.General, LogComponent, LogOperation, data));
-        _logger.LogWarning("A video probe failed at {Step} ({Failure}).", step, failure);
+        _logger.LogEntry(LogLevel.Warning, new(ServerLogCategory.General, LogComponent, LogOperation, data), error, "A video probe failed at {Step} ({Failure}).", step, failure);
     }
 }

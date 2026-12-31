@@ -42,7 +42,7 @@ public sealed class ControlStatusTests : IDisposable
 
         var result = ServerHostComposition.GetControlStatus(
             runtime,
-            new CoreSettingsService(runtime, new ServerLogService(_dataDirectory), _dataDirectory),
+            new CoreSettingsService(runtime, TestLog.Logger<CoreSettingsService>(_dataDirectory), _dataDirectory),
             new ServerSessionStore(),
             new ApiTelemetryService(),
             new ConnectedClientTracker(),

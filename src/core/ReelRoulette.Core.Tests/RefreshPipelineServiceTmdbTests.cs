@@ -216,8 +216,7 @@ public sealed partial class RefreshPipelineServiceTests
     private static RefreshPipelineService TmdbRefresh(DataFolderScope scope, StubTmdb tmdb, bool token = true, ServerStateService? state = null)
     {
         state ??= new ServerStateService();
-        var log = new ServerLogService(scope.RootPath);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, scope.RootPath);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(scope.RootPath), scope.RootPath);
         if (token)
         {
             settings.SetTmdbToken(TmdbTestSupport.Token);
@@ -229,8 +228,7 @@ public sealed partial class RefreshPipelineServiceTests
             TestLog.Logger<RefreshPipelineService>(scope.RootPath),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, state, log, tmdb, new TestClock(TmdbNow)),
+            TmdbTestSupport.Service(host, settings, state, scope.RootPath, tmdb, new TestClock(TmdbNow)),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             scope.RootPath);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);

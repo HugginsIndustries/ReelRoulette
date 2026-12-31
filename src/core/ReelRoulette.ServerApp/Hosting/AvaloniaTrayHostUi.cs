@@ -118,7 +118,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             {
                 if (!uiThread.Join(TimeSpan.FromSeconds(15)))
                 {
-                    _logger.LogWarning("Avalonia tray UI thread did not exit within timeout during shutdown.");
+                    _logger.LogEntry(LogLevel.Warning, Fields("RunTray"), "Avalonia tray UI thread did not exit within timeout during shutdown.");
                 }
             }
         }
@@ -128,7 +128,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Tray UI stop encountered a non-fatal error.");
+            _logger.LogEntry(LogLevel.Debug, Fields("RunTray"), ex, "Tray UI stop encountered a non-fatal error.");
         }
     }
 
@@ -161,15 +161,15 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             if (_uiFailure is { } failure && Volatile.Read(ref _shutdownRequested) == 1)
             {
                 // On Linux, closing the tray as the server stops can throw, which is no failure of the tray's.
-                _logger.LogDebug(failure, "Tray UI shutdown encountered a non-fatal error.");
+                _logger.LogEntry(LogLevel.Debug, Fields("RunTray"), failure, "Tray UI shutdown encountered a non-fatal error.");
             }
             else if (_uiFailure is { } setupFailure)
             {
-                _logger.LogError(setupFailure, "The tray failed. Its icon is gone, and the server keeps running.");
+                _logger.LogEntry(LogLevel.Error, Fields("RunTray"), setupFailure, "The tray failed. Its icon is gone, and the server keeps running.");
             }
             else if (Volatile.Read(ref _shutdownRequested) == 0)
             {
-                _logger.LogWarning("Tray UI ended without a requested shutdown. Its icon is gone, and the server keeps running.");
+                _logger.LogEntry(LogLevel.Warning, Fields("RunTray"), "Tray UI ended without a requested shutdown. Its icon is gone, and the server keeps running.");
             }
 
             _trayIcon = null;
@@ -178,6 +178,8 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             _closedTcs?.TrySetResult(true);
         }
     }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Lifecycle, "tray", operation);
 
     /// <summary>
     /// Keeps the first failure, the one logged: a later one, such as from ending the tray after its setup failed, only
@@ -249,13 +251,13 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Tray UI shutdown encountered a non-fatal error.");
+                    _logger.LogEntry(LogLevel.Debug, Fields("RunTray"), ex, "Tray UI shutdown encountered a non-fatal error.");
                 }
             }, DispatcherPriority.Normal);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Tray UI shutdown dispatch encountered a non-fatal error.");
+            _logger.LogEntry(LogLevel.Debug, Fields("RunTray"), ex, "Tray UI shutdown dispatch encountered a non-fatal error.");
         }
     }
 
@@ -271,7 +273,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         _desktopLifetime = desktopLifetime;
         try
         {
-            Dispatcher.UIThread.UnhandledException += (_, e) => _logger.LogError(e.Exception, "Tray UI error.");
+            Dispatcher.UIThread.UnhandledException += (_, e) => _logger.LogEntry(LogLevel.Error, Fields("RunTray"), e.Exception, "Tray UI error.");
             RegisterMenuProbe();
 
             var menu = CreateMenu();
@@ -281,7 +283,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
                 Menu = menu,
                 IsVisible = true
             };
-            icon.Clicked += (_, _) => _serverLog.Append(ServerLogLevel.Info, "Tray icon clicked.");
+            icon.Clicked += (_, _) => _logger.LogEntry(LogLevel.Information, Fields("ClickTrayIcon"), "Tray icon clicked.");
 
             var trayIcon = LoadTrayIcon(path => new WindowIcon(path));
             if (trayIcon is not null)
@@ -324,9 +326,12 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         var lostFocus = false;
         window.Closing += (_, _) => closing = true;
         window.Deactivated += (_, _) => lostFocus |= !closing;
-        window.Closed += (_, _) => _serverLog.Append(
-            ServerLogLevel.Info,
-            $"Tray menu closed after {openTime.ElapsedMilliseconds} ms{(lostFocus ? " (lost focus)" : "")}.");
+        window.Closed += (_, _) => _logger.LogEntry(
+            LogLevel.Information,
+            Fields("CloseTrayMenu"),
+            "Tray menu closed after {ElapsedMs} ms, lostFocus={LostFocus}.",
+            openTime.ElapsedMilliseconds,
+            lostFocus);
 
         // Layout runs after the window opens, so report the size once it has settled.
         Dispatcher.UIThread.Post(() =>
@@ -334,9 +339,15 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             var size = window.ClientSize;
             var itemCount = window.GetVisualDescendants().OfType<MenuItem>().Count();
             var empty = size.Width < 1 || size.Height < 1 || itemCount == 0;
-            _serverLog.Append(
-                empty ? ServerLogLevel.Warn : ServerLogLevel.Info,
-                $"Tray menu opened ({size.Width:0}x{size.Height:0}, {itemCount} items){(empty ? "; nothing is visible" : "")}.");
+            _logger.LogEntry(
+                empty ? LogLevel.Warning : LogLevel.Information,
+                Fields("OpenTrayMenu"),
+                empty
+                    ? "Tray menu opened ({Width}x{Height}, {Items} items); nothing is visible."
+                    : "Tray menu opened ({Width}x{Height}, {Items} items).",
+                (int)Math.Round(size.Width),
+                (int)Math.Round(size.Height),
+                itemCount);
         }, DispatcherPriority.Background);
     }
 
@@ -383,11 +394,11 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
                 return load(_iconPath);
             }
 
-            _logger.LogWarning("The tray icon's file was not found; using the platform's default tray icon.");
+            _logger.LogEntry(LogLevel.Warning, Fields("LoadTrayIcon"), "The tray icon's file was not found; using the platform's default tray icon.");
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load the tray icon's file; using the platform's default tray icon.");
+            _logger.LogEntry(LogLevel.Warning, Fields("LoadTrayIcon"), ex, "Failed to load the tray icon's file; using the platform's default tray icon.");
         }
 
         return null;
@@ -411,7 +422,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to open ReelRoulette at {AppUrl}.", _appUrl);
+            _logger.LogEntry(LogLevel.Warning, Fields("OpenApp"), ex, "Failed to open ReelRoulette at {AppUrl}.", _appUrl);
         }
     }
 
@@ -430,11 +441,11 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             var result = await action(CancellationToken.None);
             if (!result.Accepted)
             {
-                _logger.LogWarning("Tray menu action was rejected ({Action}): {Message}", actionName, result.Message);
+                _logger.LogEntry(LogLevel.Warning, Fields("RunMenuAction"), "Tray menu action was rejected ({Action}): {Message}", actionName, result.Message);
                 return;
             }
 
-            _logger.LogInformation("Tray menu action completed ({Action}): {Message}", actionName, result.Message);
+            _logger.LogEntry(LogLevel.Information, Fields("RunMenuAction"), "Tray menu action completed ({Action}): {Message}", actionName, result.Message);
             if (requestExit)
             {
                 RequestUiExit();
@@ -442,7 +453,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Tray menu action failed ({Action}).", actionName);
+            _logger.LogEntry(LogLevel.Warning, Fields("RunMenuAction"), ex, "Tray menu action failed ({Action}).", actionName);
         }
     }
 
@@ -455,7 +466,7 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load startup-launch status for tray menu.");
+            _logger.LogEntry(LogLevel.Warning, Fields("ToggleStartupLaunch"), ex, "Failed to load startup-launch status for tray menu.");
             await SetStartupMenuStateAsync(supported: true, enabled: false).ConfigureAwait(false);
         }
     }
@@ -489,16 +500,16 @@ internal sealed class AvaloniaTrayHostUi : IHostUi
             var result = await _setStartupLaunchEnabled(prep.Requested, CancellationToken.None).ConfigureAwait(false);
             if (!result.Accepted)
             {
-                _logger.LogWarning("Tray startup-launch toggle was rejected: {Message}", result.Message);
+                _logger.LogEntry(LogLevel.Warning, Fields("ToggleStartupLaunch"), "Tray startup-launch toggle was rejected: {Message}", result.Message);
                 return;
             }
 
             await SetStartupMenuStateAsync(result.Supported, result.LaunchServerOnStartup).ConfigureAwait(false);
-            _logger.LogInformation("Tray startup-launch toggle applied: {Message}", result.Message);
+            _logger.LogEntry(LogLevel.Information, Fields("ToggleStartupLaunch"), "Tray startup-launch toggle applied: {Message}", result.Message);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Tray startup-launch toggle failed.");
+            _logger.LogEntry(LogLevel.Warning, Fields("ToggleStartupLaunch"), ex, "Tray startup-launch toggle failed.");
         }
         finally
         {

@@ -44,17 +44,15 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         var catalog = LibraryCatalogHost.Open(dataDirectory);
         var settings = new CoreSettingsService(
             new ServerRuntimeOptions { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 15 },
-            new ServerLogService(dataDirectory),
+            TestLog.Logger<CoreSettingsService>(dataDirectory),
             dataDirectory);
         var state = new ServerStateService();
-        var log = new ServerLogService(dataDirectory);
         var refresh = new RefreshPipelineService(
             state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(dataDirectory),
             settings,
             catalog,
-            log,
-            TmdbTestSupport.Service(catalog, settings, state, log),
+            TmdbTestSupport.Service(catalog, settings, state, dataDirectory),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             dataDirectory);
         var nextAutoRun = typeof(RefreshPipelineService).GetField("_nextAutoRunUtc", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -199,7 +197,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         var dataDirectory = Path.Combine(_root, "unreadable-settings");
         CatalogSeed.Write(dataDirectory);
         File.WriteAllText(Path.Combine(dataDirectory, "core-settings.json"), "{ \"refresh\": ");
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dataDirectory), dataDirectory);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(dataDirectory), dataDirectory);
 
         var version = ReadVersion(LibraryCatalogHost.Open(dataDirectory), settings);
 
@@ -226,7 +224,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
 
     private VersionResponse ReadVersion(LibraryCatalogHost catalog, CoreSettingsService? settings = null)
     {
-        settings ??= new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(Path.Combine(_root, "settings")), Path.Combine(_root, "settings"));
+        settings ??= new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(Path.Combine(_root, "settings")), Path.Combine(_root, "settings"));
         var result = ServerHostComposition.GetVersion(new DefaultHttpContext(), new ServerStateService(), catalog, settings);
         return Assert.IsType<Ok<VersionResponse>>(result).Value!;
     }

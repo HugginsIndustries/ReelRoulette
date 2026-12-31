@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Routing;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
@@ -10,17 +11,20 @@ public sealed class ServerPairingAuthMiddleware
     private readonly ServerRuntimeOptions _options;
     private readonly ServerSessionStore _sessions;
     private readonly CoreSettingsService _settings;
+    private readonly ILogger<ServerPairingAuthMiddleware> _logger;
 
     public ServerPairingAuthMiddleware(
         RequestDelegate next,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
-        CoreSettingsService settings)
+        CoreSettingsService settings,
+        ILogger<ServerPairingAuthMiddleware> logger)
     {
         _next = next;
         _options = options;
         _sessions = sessions;
         _settings = settings;
+        _logger = logger;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -42,8 +46,7 @@ public sealed class ServerPairingAuthMiddleware
             return;
         }
 
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        await context.Response.WriteAsJsonAsync(new { error = "Unauthorized" });
+        await RejectAsync(context, "pairing");
     }
 
     /// <summary>
@@ -85,9 +88,30 @@ public sealed class ServerPairingAuthMiddleware
             return;
         }
 
+        await RejectAsync(context, "control");
+    }
+
+    /// <summary>
+    /// Answers 401, and logs the request by its method and its route's pattern, never its own path or query, which can
+    /// hold a media token or the pairing token. <paramref name="needs"/> is what it lacked: <c>pairing</c> or <c>control</c>.
+    /// </summary>
+    private async Task RejectAsync(HttpContext context, string needs)
+    {
+        _logger.LogEntry(
+            LogLevel.Warning,
+            new(ServerLogCategory.Access, "auth", "RejectRequest"),
+            "Request rejected: {Method} {Route} from {Address} needs {Needs}.",
+            KnownMethod(context.Request.Method),
+            (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched",
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            needs);
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await context.Response.WriteAsJsonAsync(new { error = "Unauthorized" });
     }
+
+    // A client can send any text as its method, so only a standard one is logged by name.
+    private static string KnownMethod(string method) =>
+        method is "GET" or "HEAD" or "POST" or "PUT" or "PATCH" or "DELETE" or "OPTIONS" ? method : "other";
 
     /// <summary>
     /// Whether a request may do what a <c>/control</c> route does: it comes straight from this machine, or it carries

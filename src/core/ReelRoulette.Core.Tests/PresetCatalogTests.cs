@@ -155,8 +155,7 @@ public sealed class PresetCatalogTests : IDisposable
     [Fact]
     public void WritesTheCatalogDoesNotTake_AreNotSaved_AndChangeNothing()
     {
-        var log = new ServerLogService(_tempDir);
-        var presets = SeededPresets(out var ids, log);
+        var presets = SeededPresets(out var ids);
         Assert.True(CatalogOpen.Host(_tempDir).Session.DeletePreset(ids[1]));
         var before = Describe(presets);
         var revision = _state.GetCurrentRevision();
@@ -272,22 +271,22 @@ public sealed class PresetCatalogTests : IDisposable
     private static readonly string[] Filters = [NightFilter, ClipsFilter, AnnFilter];
 
     /// <summary>A server with a catalog holding Night, Clips, and Ann, in that order, and their ids.</summary>
-    private LibraryPresetService SeededPresets(out List<string> ids, ServerLogService? log = null)
+    private LibraryPresetService SeededPresets(out List<string> ids)
     {
         CatalogSeed.Write(
             _tempDir,
             tags: [new SeedTag("Ann", Id: "ann"), new SeedTag("Bob", Id: "bob")],
             presets: Names.Select((name, index) => new SeedPreset(name, Filters[index])));
-        var presets = Restarted(log);
+        var presets = Restarted();
         ids = presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Id).ToList();
         Assert.Equal(3, ids.Distinct(StringComparer.Ordinal).Count());
         return presets;
     }
 
     /// <summary>The presets as a server started again on the same catalog reads them from it.</summary>
-    private LibraryPresetService Restarted(ServerLogService? log = null)
+    private LibraryPresetService Restarted()
     {
-        return new LibraryPresetService(_state, CatalogOpen.Host(_tempDir), log);
+        return new LibraryPresetService(_state, CatalogOpen.Host(_tempDir), TestLog.Logger<LibraryPresetService>(_tempDir));
     }
 
     private static JsonElement Filter(string json)

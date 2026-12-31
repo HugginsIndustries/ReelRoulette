@@ -38,6 +38,10 @@ public sealed class TmdbMetadataService
     /// </summary>
     internal const int KeepMonths = 6;
 
+    private const string LogComponent = "tmdb";
+
+    private static readonly ServerLogFields TokenFields = new(ServerLogCategory.Action, "settings", "ChangeTmdbToken");
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly LibraryCatalogHost _catalog;
     private readonly CoreSettingsService _settings;
@@ -45,7 +49,7 @@ public sealed class TmdbMetadataService
     private readonly MoviePosterStore _posters;
     private readonly ServerStateService _state;
     private readonly LibraryOperationsService _operations;
-    private readonly ServerLogService _serverLog;
+    private readonly ILogger<TmdbMetadataService> _logger;
     private readonly TimeProvider _time;
 
     public TmdbMetadataService(
@@ -55,7 +59,7 @@ public sealed class TmdbMetadataService
         MoviePosterStore posters,
         ServerStateService state,
         LibraryOperationsService operations,
-        ServerLogService serverLog,
+        ILogger<TmdbMetadataService> logger,
         TimeProvider time)
     {
         _catalog = catalog;
@@ -64,7 +68,7 @@ public sealed class TmdbMetadataService
         _posters = posters;
         _state = state;
         _operations = operations;
-        _serverLog = serverLog;
+        _logger = logger;
         _time = time;
     }
 
@@ -96,9 +100,15 @@ public sealed class TmdbMetadataService
             }
 
             await RemovePostersNotKeptAsync(now, run, cancellationToken);
-            _serverLog.Append(
-                ServerLogLevel.Info,
-                $"TMDB refresh stage total={result.Total} fetched={result.Fetched} changed={result.Changed} failed={result.Failed} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+            _logger.LogEntry(
+                LogLevel.Information,
+                Fields("FetchMovies"),
+                "TMDB refresh stage total={Total} fetched={Fetched} changed={Changed} failed={Failed} elapsedMs={ElapsedMs}.",
+                result.Total,
+                result.Fetched,
+                result.Changed,
+                result.Failed,
+                stopwatch.ElapsedMilliseconds);
             return result;
         }
         finally
@@ -126,9 +136,15 @@ public sealed class TmdbMetadataService
                 result = await FetchAsync(movies, run, clientId, progress: null, cancellationToken);
             }
 
-            _serverLog.Append(
-                ServerLogLevel.Info,
-                $"TMDB fetch count={result.Total} fetched={result.Fetched} changed={result.Changed} failed={result.Failed} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+            _logger.LogEntry(
+                LogLevel.Information,
+                Fields("FetchMovies"),
+                "TMDB fetch count={Count} fetched={Fetched} changed={Changed} failed={Failed} elapsedMs={ElapsedMs}.",
+                result.Total,
+                result.Fetched,
+                result.Changed,
+                result.Failed,
+                stopwatch.ElapsedMilliseconds);
             return result;
         }
         finally
@@ -153,23 +169,20 @@ public sealed class TmdbMetadataService
         var answer = await _client.CheckTokenAsync(token.Trim(), cancellationToken);
         if (answer.Kind == TmdbAnswerKind.Refused)
         {
-            _serverLog.Append(ServerLogLevel.Warn, $"TMDB token refused{Status(answer)}, so it wasn't saved.");
+            LogAnswer(LogLevel.Warning, TokenFields, error: null, answer, "TMDB token refused, so it wasn't saved");
             return TmdbTokenSave.Refused;
         }
 
         _settings.SetTmdbToken(token);
         var checkedByTmdb = answer.Kind == TmdbAnswerKind.Found;
-        _serverLog.Append(
-            ServerLogLevel.Info,
-            $"TMDB token saved checked={(checkedByTmdb ? "true" : "false")}{Status(answer)}{TimedOut(answer)}.",
-            ex: answer.Error);
+        LogAnswer(LogLevel.Information, TokenFields, answer.Error, answer, "TMDB token saved checked={Checked}", checkedByTmdb);
         return checkedByTmdb ? TmdbTokenSave.Saved : TmdbTokenSave.SavedUnchecked;
     }
 
     public void ClearToken()
     {
         _settings.SetTmdbToken(null);
-        _serverLog.Append(ServerLogLevel.Info, "TMDB token cleared.");
+        _logger.LogEntry(LogLevel.Information, TokenFields, "TMDB token cleared.");
     }
 
     /// <summary>Whether a refresh fetches the movie, as <see cref="FetchDueMoviesAsync"/> says.</summary>
@@ -327,7 +340,7 @@ public sealed class TmdbMetadataService
                     }
                     catch (SqliteException error)
                     {
-                        _serverLog.Append(ServerLogLevel.Warn, $"TMDB {run.Work} couldn't write a movie, which counts as failed.", ex: error);
+                        _logger.LogEntry(LogLevel.Warning, Fields("FetchMovies"), error, "TMDB {Work} couldn't write a movie, which counts as failed.", run.Work);
                         return new MovieFetched(MovieOutcome.Failed, answer);
                     }
 
@@ -418,14 +431,18 @@ public sealed class TmdbMetadataService
         else
         {
             run.PostersFailed++;
-            _serverLog.Append(
-                ServerLogLevel.Warn,
-                saveError != null
-                    ? $"TMDB {run.Work} couldn't save a poster."
-                    : answer.Kind == TmdbAnswerKind.Found
-                        ? $"TMDB {run.Work} couldn't keep a poster, which isn't a JPEG."
-                        : $"TMDB {run.Work} couldn't download a poster{Status(answer)}.",
-                ex: saveError);
+            if (saveError != null)
+            {
+                _logger.LogEntry(LogLevel.Warning, Fields("SavePosters"), saveError, "TMDB {Work} couldn't save a poster.", run.Work);
+            }
+            else if (answer.Kind == TmdbAnswerKind.Found)
+            {
+                _logger.LogEntry(LogLevel.Warning, Fields("SavePosters"), "TMDB {Work} couldn't keep a poster, which isn't a JPEG.", run.Work);
+            }
+            else
+            {
+                LogAnswer(LogLevel.Warning, Fields("SavePosters"), error: null, answer, "TMDB {Work} couldn't download a poster", run.Work);
+            }
         }
 
         return null;
@@ -449,11 +466,50 @@ public sealed class TmdbMetadataService
         }
     }
 
-    private void LogStopped(FetchRun run, TmdbProblem problem, TmdbAnswer? answer, string? request) =>
-        _serverLog.Append(
-            ServerLogLevel.Warn,
-            $"TMDB {run.Work} stopped problem={ProblemName(problem)}{(request == null ? string.Empty : $" request={request}")}{Status(answer)}{TimedOut(answer)}.",
-            ex: answer?.Error);
+    private void LogStopped(FetchRun run, TmdbProblem problem, TmdbAnswer? answer, string? request)
+    {
+        if (request == null)
+        {
+            LogAnswer(
+                LogLevel.Warning, Fields("FetchMovies"), answer?.Error, answer, "TMDB {Work} stopped problem={Problem}", run.Work, ProblemName(problem));
+        }
+        else
+        {
+            LogAnswer(
+                LogLevel.Warning,
+                Fields("FetchMovies"),
+                answer?.Error,
+                answer,
+                "TMDB {Work} stopped problem={Problem} request={Request}",
+                run.Work,
+                ProblemName(problem),
+                request);
+        }
+    }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Job, LogComponent, operation);
+
+    /// <summary>
+    /// Logs one entry whose message ends with TMDB's status code, when it answered with one, and with whether the request
+    /// timed out, when it did.
+    /// </summary>
+    private void LogAnswer(LogLevel level, ServerLogFields fields, Exception? error, TmdbAnswer? answer, string message, params object?[] values)
+    {
+        var all = values.ToList();
+        if (answer?.Status is { } status)
+        {
+            message += " status={Status}";
+            all.Add(status);
+        }
+
+        if (answer?.TimedOut == true)
+        {
+            message += " timedOut={TimedOut}";
+            all.Add(true);
+        }
+
+        _logger.LogEntry(level, fields, error, message + ".", [.. all]);
+    }
 
     /// <summary>
     /// Removes the item's poster, answering whether one was kept, or, when its file can't be deleted, as on Windows while
@@ -467,7 +523,7 @@ public sealed class TmdbMetadataService
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _serverLog.Append(ServerLogLevel.Warn, $"TMDB {run.Work} couldn't remove a poster, which a later refresh tries again.", ex: error);
+            _logger.LogEntry(LogLevel.Warning, Fields("SavePosters"), error, "TMDB {Work} couldn't remove a poster, which a later refresh tries again.", run.Work);
             return false;
         }
     }
@@ -484,9 +540,14 @@ public sealed class TmdbMetadataService
     {
         if (run.PostersSaved + run.PostersFailed + run.PostersRemoved > 0)
         {
-            _serverLog.Append(
-                ServerLogLevel.Info,
-                $"TMDB {run.Work} posters saved={run.PostersSaved} failed={run.PostersFailed} removed={run.PostersRemoved}.");
+            _logger.LogEntry(
+                LogLevel.Information,
+                Fields("SavePosters"),
+                "TMDB {Work} posters saved={Saved} failed={Failed} removed={Removed}.",
+                run.Work,
+                run.PostersSaved,
+                run.PostersFailed,
+                run.PostersRemoved);
         }
     }
 
@@ -519,10 +580,6 @@ public sealed class TmdbMetadataService
 
     /// <summary>A problem's name as the API spells it, such as <c>tokenRefused</c>.</summary>
     internal static string ProblemName(TmdbProblem problem) => JsonNamingPolicy.CamelCase.ConvertName(problem.ToString());
-
-    private static string Status(TmdbAnswer? answer) => answer?.Status is { } status ? $" status={status}" : string.Empty;
-
-    private static string TimedOut(TmdbAnswer? answer) => answer?.TimedOut == true ? " timedOut=true" : string.Empty;
 
     /// <summary>
     /// A fetch's running state: which work it is, as its log lines name it, the server errors in a row across every

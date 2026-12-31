@@ -6,58 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Move every server and WebUI log to the structured API.
 
-### Server Instrumentation
-
-- **Status**: ⏳ Planned
-- **Goal**: The server logs its meaningful decisions and failures as structured entries, not only transport events.
-
-#### Scope
-
-- Structured logs for:
-  - Shutdown.
-  - API handlers.
-  - Event stream connect and disconnect.
-  - Refresh pipeline stages and outcomes: each run's start and end, each stage's duration, and each source's walk time.
-  - Catalog open, import, backup, and replace.
-  - Settings changes and their errors.
-  - Each request the pairing middleware rejects, with its method and route.
-- A warning when a source's walk or a single file check takes longer than a threshold. Decides the threshold.
-- Kestrel's request headers and request body timeouts, as warnings.
-- Sources are identified by id, since the privacy rules allow no paths or source names, including in the refresh warning for a folder that lists no media files.
-- Favor state changes, decisions, degradations, and failures over repetitive noise.
-- Move the remaining hand-built server log lines to `ILogger` with structured fields.
-- Each entry gets its `cat` from the schema's list, and a real `comp` and `op`.
-- No entry holds a path, a name the privacy rules list, or raw error text, such as an exception's message.
-
-#### Traps
-
-- The source stage lists the sources a second time before it removes missing files' items (`ListSources` in `RefreshPipelineService.cs`). Both listings' walks are timed, each entry says which listing it's from, and a slow walk in either logs the warning.
-- Refresh writes to `last.log` only its warning for a source whose folder lists no media files, an info line when a source change cancels a run, "Refresh pipeline canceled." when a run is canceled, a warning when "Failed to clear one-shot refresh rescan flags", and for a run that fails one error entry, `Library refresh failed stage={stage}.`, with the error's type, code, and location in `data.error` and no message; its progress, and how a run ended, reach the log otherwise only as `status=` lines relayed by connected WebUI clients, once per client, and not at all when none is connected.
-- On a 49,100-item library, a refresh run takes 3.5–6.5 min, the largest source's walk 8.5–15 s, and the file checks 3.4–4.6 min (measured).
-- Kestrel answers `408` only when a request's headers don't finish within 30 s (`RequestHeadersTimeout`) or its body arrives slower than 240 bytes a second after a 5 s grace (`MinRequestBodyDataRate`), in ASP.NET Core 10.0.12's source.
-- A body timeout makes a minimal API answer `408` without running its handler, so the request writes no line of its own, in ASP.NET Core 10.0.12's source.
-- Kestrel logs both timeouts at Debug, below the writer's default minimum of `info`, in ASP.NET Core 10.0.12's source.
-- ServerApp's `appsettings.json` sets `Microsoft.AspNetCore`, which includes Kestrel's categories, to `Warning`, and the writer takes entries from loggers outside the app only at `warn` and above, so Kestrel's Debug timeout entries reach neither the console nor `last.log`.
-- Raising or turning off those timeouts would turn a `408` into a request that hangs (inferred).
-- The refresh warning for a source whose folder lists no media files names the folder in `last.log`.
-- Adding a source writes its root path and name to `last.log`, renaming one writes its new name, and removing one writes its root path.
-- A written catalog backup writes the backup's path to `last.log`.
-- A request the pairing middleware rejects writes no line today, and the WebUI's relay of its 401 line is refused too, since `/api/logs/client` needs pairing as every route but `/api/pair` does (`ServerPairingAuthMiddleware.cs`).
-
-#### Acceptance
-
-- Each listed area emits structured entries with their `cat`, `comp`, `op`, and fitting levels, shown by a captured entry per listed area.
-- Request-scoped entries carry trace fields when trace context is active, and every entry carries `ingestReqId`; `clientOpId` appears only when a client sent one, shown by correlation checks.
-- Server entries contain no file names, paths, tag names, secrets, or raw error text, shown by a scan of a captured `last.log` for paths, names, secrets, and raw error text.
-- A refresh run's entries give each stage's duration and each source's walk time, and a source walk or a single file check over the threshold logs a warning, in refresh tests with a slow source and a slow file check.
-- A request whose headers or body stop arriving logs a warning, shown by a captured entry for each.
-- Per-request entries, such as library queries and random picks, are written to `last.log` and not shown on the console, in console provider tests.
-
-#### Not included
-
-- Logging playback decisions, which `PlaybackDecisionService` already does.
-- Logging login and session outcomes, which is PIN Login API and Sessions.
-
 ### WebUI Instrumentation
 
 - **Status**: ⏳ Planned
@@ -284,7 +232,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 #### Not included
 
 - The server's own settings findings (partial posts, the non-atomic write, and the silent load failure), which is Server Settings Robustness, since the admin section saves server settings from any device.
-- Logging slow sources and refresh durations, which is Server Instrumentation.
+- Logging slow sources and refresh durations, which the server already does.
 - The server's known bugs, which `ISSUES.md` lists.
 
 ### Failed Thumbnail Memory

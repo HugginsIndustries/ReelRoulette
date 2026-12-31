@@ -27,8 +27,7 @@ internal static class CatalogOpen
     {
         return ServerHostComposition.OpenLibraryCatalog(
             directory,
-            coreSettings ?? new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(directory), directory),
-            new ServerLogService(directory),
+            coreSettings ?? new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(directory), directory),
             TestLog.Logger<LibraryCatalogHost>(directory));
     }
 

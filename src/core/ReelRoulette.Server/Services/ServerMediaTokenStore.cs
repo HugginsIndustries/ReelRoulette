@@ -265,8 +265,7 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
     private void LogDropped(int dropped)
     {
         var data = new JsonObject { ["dropped"] = dropped, ["capacity"] = Capacity };
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, LogOperation, data));
-        _logger.LogInformation(
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, LogOperation, data),
             "Media tokens at the cap of {Capacity}: dropped {Dropped} unused the longest.",
             Capacity,
             dropped);
@@ -280,8 +279,7 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
             ["itemId"] = session.ItemId,
             ["replacedItemIds"] = new JsonArray([.. replaced.Select(earlier => JsonValue.Create(earlier.ItemId))])
         };
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, ReplaceLogOperation, data));
-        _logger.LogInformation(
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, ReplaceLogOperation, data),
             "A playback session of item {ItemId} ended {Replaced} earlier sessions from its page.",
             session.ItemId,
             replaced.Count);
@@ -291,8 +289,7 @@ public sealed class ServerMediaTokenStore(TimeProvider? time = null, ILogger<Ser
     private void LogOvertaken(PlaybackSession session)
     {
         var data = new JsonObject { ["itemId"] = session.ItemId };
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, OvertakenLogOperation, data));
-        _logger.LogInformation(
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, OvertakenLogOperation, data),
             "A playback session of item {ItemId} ended as it started, since a newer one from its page started first.",
             session.ItemId);
     }

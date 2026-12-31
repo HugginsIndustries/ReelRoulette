@@ -203,7 +203,7 @@ Control-plane endpoints under `/control/*` provide:
   - Clearing stats and `DeleteItemRows` delete its rows.
 - Playback decisions choose how an item plays in a browser: a mode (`direct`, `remux`, or `transcode`), a delivery (`progressive` or `hls-fmp4`), and a reason for troubleshooting. The [playback README](../src/core/ReelRoulette.Core/Playback/README.md) has the rules, the hints' keys, and how remux and transcode streams are written, served, and limited.
   - `PlaybackDecisionEngine` (Core's `Playback/`) decides from the item's media type, its probe result, the browser's hints, whether the browser failed to play the item's last session, and whether the file's keyframe index can be read, and nothing else, so the same inputs always decide the same.
-  - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, reads the keyframe index when a decision copies the video, and logs each decision at Info in a `ServerLogFields` scope (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.
+  - `PlaybackDecisionService` reads the item's stored probe result, or probes the video at once and stores the result when it has none or its file changed, reads the keyframe index when a decision copies the video, and logs each decision at Info with `ServerLogFields` (`Action`, `playback.decision`, `Decide`), with the item id, the decision, and the format and codec names, never a file name, path, or stream tag.
 - Playback sessions (`PlaybackSessionService`) start through `POST /api/playback/sessions`, each with its decision and stream. The session start checks its item with `LibraryPlaybackService.TryReadPlayableItem`.
   - The WebUI starts a fresh session for every play (`src/playback/playbackSessions.ts`), with hints it reads once a page from `canPlayType` and the user agent (`src/playback/playbackHints.ts`). Where the browser doesn't play HLS, a playlist plays through hls.js's light build (`src/playback/videoSource.ts`), a chunk loaded only then.
   - A session is a media token in `ServerMediaTokenStore`, its id the token, so it lasts exactly as long as its stream. A remux or transcode session's HLS playlist and segments sit beneath the media route.
@@ -263,30 +263,31 @@ Control-plane endpoints under `/control/*` provide:
 
 - `last.log` in the data folder holds structured entries, one JSON object per line. `docs/api.md` describes their fields, and what `POST /api/logs/client` takes.
 - One writer, `ServerLogService`, writes them all, and every service shares it:
-  - the server's `ILogger` output, through `ServerLogProvider`;
+  - the server's `ILogger` output, through `ServerLogProvider`, which is how all of the server's own code logs;
   - clients' entries, which `POST /api/logs/client` checks first;
-  - the server's hand-written entries and Avalonia's warnings and errors.
+  - Avalonia's warnings and errors.
+- Server code logs with `LogEntry`, which takes the entry's `cat`, `comp`, and `op` as `ServerLogFields`. The values its message names become the entry's `data`, unless the fields give data of their own.
+  - An entry names an item, source, tag, preset, playlist, or profile by its id, a route by its pattern, and a refusal by a short reason, never by a name, a path, or the sentence a user reads, since `last.log` may hold none of those.
+  - A change is logged where it's saved, in the service, so every route that makes it logs it alike.
+  - The settings service's logger exists before the host does, so its entries go only to `last.log`.
 - The writer sets each entry's time and id, and drops one below the minimum level, `logging.minimumLevel` in `core-settings.json`.
-  - The minimum level is `trace`, `debug`, `info`, `warn`, `error`, or `fatal`, and `info` by default or for an unknown name. The server reads it as it starts, so a change applies after a restart.
-  - From loggers outside the app, such as ASP.NET Core's, `ServerLogProvider` takes only warnings and errors. Its filter rules are its own, so the console's levels don't change what it takes, and it doesn't change what the console shows.
+  - The minimum level is `info` by default or for an unknown name. The server reads it as it starts, so a change applies after a restart.
+  - From loggers outside the app, such as ASP.NET Core's, `ServerLogProvider` takes only warnings and errors, and Kestrel's request timeouts, which Kestrel logs at debug and the provider writes as a warning. Its filter rules are its own, so the console's levels don't change what it takes, and it doesn't change what the console shows.
   - An exception logged through `ILogger` is written only as its root cause's type, its code, and where in the app's own code it happened, never its message or stack trace.
   - An entry from a logger outside the app keeps only its message template, its placeholders unfilled, since its values can hold a path or a URL with a token. `ServerLogProvider` decides that by the logger's category, so a scope that gives the entry another `comp` doesn't change it.
   - `AvaloniaLastLogSink` writes Avalonia's warnings and errors the same way, with their area and the sending object's type in `data`, and the first exception among their values as `data.error`, each once per run, by its area and template.
 - A restart keeps the log, and rotation limits its size:
   - An entry that would take `last.log` past 25 MB (26,214,400 bytes) makes it `last.log.1` and starts a new `last.log`. The ten newest of those are kept, `last.log.1` the newest, so the log takes up to 275 MB.
-  - The older ones move up one number only as far as the first unused one, or over `last.log.10` when there is none. So a rotation that fails part way, as while another program holds `last.log` open on Windows, loses no more of them when the next entry tries again.
   - Startup deletes any past `last.log.10`, before the first entry.
-- One process-wide lock covers an entry's time, the size check, the rotation, and the append, so the file's order is the order of its times, and no append meets a rotation part way. Each append opens and closes the file.
+- One process-wide lock covers an entry's time through its append, so the file's order is the order of its times.
 - `ServerLogReader` reads the entries for admin's Log Viewer (`GET /control/log-viewer`):
-  - It reads from `last.log`'s end back through the archives, one file at a time, and stops once a page is full, it reaches the time window's start, or it reaches a live poll's position, so a request reads only what its page needs.
-  - The file's order is the entries' order, so nothing is sorted.
-  - It names each file by a hash of its first 64 bytes, which a rename doesn't change, so a cursor finds its file after a rotation, and a file renamed while it reads is read once.
-  - It opens each file letting the writer append to it, rename it, and delete it, as Windows otherwise wouldn't.
-  - It reads only the fields its filters need from each line, and checks that each line it answers with is whole JSON. It answers with the lines as they are, so a client copies them exactly as the log holds them.
+  - It reads from `last.log`'s end back through the archives, one file at a time, and stops once a page is full, it reaches the time window's start, or it reaches a live poll's position.
+  - Its cursors name a file by an id a rename doesn't change, so a cursor finds its file after a rotation.
+  - It answers with the lines as they are, so a client copies them exactly as the log holds them.
 - A line is up to 16 KB. A server entry that would be longer has its message cut, ending in `…`, and a client's is refused.
 - The writer reports its own failures on standard error, never through `ILogger`, whose entries come back to it, and drops the entry.
 - Each run starts with a `lifecycle` entry giving its version, process id, and listen URL, before the library opens. A failure to start is logged as an error, by `ServerAppHost` before the .NET host runs and by the host after that, such as for a listen port already in use.
-- The console has its own provider and levels, so of what's logged through `ILogger` it shows only `Microsoft.Hosting.Lifetime`, the server's lifecycle entries (`ServerLifecycleLog`), warnings, and errors. Hand-written, Avalonia, and client entries go only to `last.log`. A restart's replacement server has no console.
+- The console has its own provider and levels, so of what's logged through `ILogger` it shows only `Microsoft.Hosting.Lifetime`, the server's lifecycle entries (`ServerLifecycleLog`), warnings, and errors. The settings service's, Avalonia's, and clients' entries, and Kestrel's request timeouts, go only to `last.log`. A restart's replacement server has no console.
 - The WebUI has a log API (`src/logging/log.ts`), `api.log`, which new code logs through, with a method for each level. Each takes an entry with `comp`, `op`, and `msg`, and optionally `evt`, `data`, `cat`, and `context`, and `error` and `fatal` also take the error as `ex`.
   - `cat` is sent only when given, and the server writes `general` for an entry without one.
   - `context`'s fields, `clientOpId`, `traceId`, `spanId`, `clientId`, `sessionId`, `ver`, `build`, and `clientTs`, are sent as the entry's own. The server adds `ingestReqId`, `srcIp`, and `userAgent`.

@@ -8,9 +8,10 @@ namespace ReelRoulette.Server.Services;
 
 public sealed class LibraryPlaybackService
 {
+    private const string LogComponent = "playback";
+
     private readonly LibraryCatalogHost _catalog;
     private readonly ILogger<LibraryPlaybackService> _logger;
-    private readonly ServerLogService? _serverLog;
     private readonly Random _random;
     private readonly TimeProvider _time;
 
@@ -20,13 +21,11 @@ public sealed class LibraryPlaybackService
     public LibraryPlaybackService(
         ILogger<LibraryPlaybackService> logger,
         LibraryCatalogHost catalog,
-        ServerLogService? serverLog = null,
         Random? random = null,
         TimeProvider? time = null)
     {
         _logger = logger;
         _catalog = catalog;
-        _serverLog = serverLog;
         _random = random ?? Random.Shared;
         _time = time ?? TimeProvider.System;
     }
@@ -56,7 +55,7 @@ public sealed class LibraryPlaybackService
         {
             if (eligible is not null)
             {
-                LogRandom("Random pick", options, 0, stopwatch);
+                LogRandom("PickRandom", "Random pick", options, 0, stopwatch);
             }
 
             response = new RandomPickResponse { Item = null, Cycle = ApiContractMapper.MapRandomPickCycle(default) };
@@ -88,7 +87,7 @@ public sealed class LibraryPlaybackService
                 return false;
             }
 
-            SavePicks(profileId, [picked.Change], "Random pick was not saved");
+            SavePicks(profileId, [picked.Change], "Random pick was not saved.");
         }
 
         response = new RandomPickResponse
@@ -96,7 +95,7 @@ public sealed class LibraryPlaybackService
             Item = PlaybackResponse(selected),
             Cycle = ApiContractMapper.MapRandomPickCycle(picked.Cycle)
         };
-        LogRandom("Random pick", options, eligible.Count, stopwatch);
+        LogRandom("PickRandom", "Random pick", options, eligible.Count, stopwatch);
         return true;
     }
 
@@ -151,7 +150,7 @@ public sealed class LibraryPlaybackService
         response = new RandomAheadResponse { Items = items, Cycle = ApiContractMapper.MapRandomPickCycle(ahead.Cycle) };
         if (eligible is not null)
         {
-            LogRandom($"Random picks ahead count={count} picked={items.Count}", options, eligible.Count, stopwatch);
+            LogRandom("PickAhead", "Random picks ahead count={Count} picked={Picked}", options, eligible.Count, stopwatch, count, items.Count);
         }
 
         return true;
@@ -195,12 +194,12 @@ public sealed class LibraryPlaybackService
         {
             var memory = _catalog.Session.ReadRandomPicks(profileId);
             recorded = RandomSelectionEngineCore.RecordPicks(memory, eligible ?? [], options, joined, _time.GetUtcNow().UtcDateTime);
-            SavePicks(profileId, recorded.Changes, "Random picks were not saved");
+            SavePicks(profileId, recorded.Changes, "Random picks were not saved.");
         }
 
         response = ApiContractMapper.MapRandomPickCycle(recorded.Cycle);
         recordedIds = joined.Select(file => file.Id).ToList();
-        LogRandom($"Random picks recorded count={joined.Count}", options, eligible?.Count ?? 0, stopwatch);
+        LogRandom("RecordPicks", "Random picks recorded count={Count}", options, eligible?.Count ?? 0, stopwatch, joined.Count);
         return true;
     }
 
@@ -243,18 +242,18 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _serverLog?.Append(ServerLogLevel.Warn, $"Random picks were not reset: {ex.Message}");
+            _logger.LogEntry(LogLevel.Warning, Fields("ResetPicks"), ex, "Random picks were not reset.");
             return false;
         }
 
-        _serverLog?.Append(ServerLogLevel.Info, "Random picks reset.");
+        _logger.LogEntry(LogLevel.Information, Fields("ResetPicks"), "Random picks reset.");
         return true;
     }
 
     /// <summary>
     /// Saves a pick, or a record's picks, in the profile's random picks, in one commit. Picks the catalog doesn't take, as
     /// when another write holds it past its busy timeout, are none of them remembered, though a pick still plays, and
-    /// <c>last.log</c> gets one warning, starting with <paramref name="failure"/>.
+    /// <c>last.log</c> gets one warning, <paramref name="failure"/>.
     /// </summary>
     private void SavePicks(string profileId, IReadOnlyList<RandomPickChange> changes, string failure)
     {
@@ -270,7 +269,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _serverLog?.Append(ServerLogLevel.Warn, $"{failure}: {ex.Message}");
+            _logger.LogEntry(LogLevel.Warning, Fields("SavePicks"), ex, failure);
         }
     }
 
@@ -345,7 +344,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not count the library's items.");
+            _logger.LogEntry(LogLevel.Warning, Fields("PickRandom"), ex, "Could not count the library's items.");
             error = "The server couldn't read the library.";
             statusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -389,7 +388,7 @@ public sealed class LibraryPlaybackService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not query the library's eligible items.");
+            _logger.LogEntry(LogLevel.Warning, Fields("PickRandom"), ex, "Could not query the library's eligible items.");
             error = "The server couldn't read the library.";
             statusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -398,13 +397,20 @@ public sealed class LibraryPlaybackService
         return true;
     }
 
-    /// <summary>A request's one <c>last.log</c> line: what it did, then its options, window, eligible count, and time.</summary>
-    private void LogRandom(string what, RandomPickOptions options, int eligibleCount, Stopwatch stopwatch)
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Action, LogComponent, operation);
+
+    /// <summary>
+    /// A request's one <c>last.log</c> line: what it did, with the counts <paramref name="what"/> names, then its options,
+    /// window, eligible count, and time.
+    /// </summary>
+    private void LogRandom(string operation, string what, RandomPickOptions options, int eligibleCount, Stopwatch stopwatch, params object?[] counts)
     {
         var remember = options.RememberPlaysForDays is int days ? $"{days}d" : "all";
-        _serverLog?.Append(
-            ServerLogLevel.Info,
-            $"{what} options={DescribeOptions(options)} remember={remember} eligible={eligibleCount} elapsedMs={stopwatch.ElapsedMilliseconds}.");
+        _logger.LogEntry(
+            LogLevel.Information,
+            Fields(operation),
+            what + " options={Options} remember={Remember} eligible={Eligible} elapsedMs={ElapsedMs}.",
+            [.. counts, DescribeOptions(options), remember, eligibleCount, stopwatch.ElapsedMilliseconds]);
     }
 
     /// <summary>The options that are on, such as <c>shuffle,spreadByFolder</c>, or <c>none</c>.</summary>
@@ -515,7 +521,7 @@ public sealed class LibraryPlaybackService
 
         if (fileState == MediaFileState.Unreadable)
         {
-            _serverLog?.Append(ServerLogLevel.Warn, $"Play media read failed item={match.Id} error={readError?.GetType().Name}.");
+            _logger.LogEntry(LogLevel.Warning, Fields("ReadMedia"), readError, "Play media read failed item={ItemId}.", match.Id);
             statusCode = StatusCodes.Status503ServiceUnavailable;
             error = "Media file can't be read";
             errorCode = PlaybackStartErrorMediaUnreadable;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -152,6 +153,56 @@ public sealed class ServerLogProviderTests : IDisposable
                 (ServerLogLevel.Warn, "Warning"), (ServerLogLevel.Error, "Error"), (ServerLogLevel.Fatal, "Critical")
             ],
             TestLog.Entries(_directory).Select(entry => (entry.Lvl, entry.Msg)));
+    }
+
+    // ASP.NET Core tags a request's activity with its path, which can hold a token.
+    [Fact]
+    public void AnEntry_TakesOnlyTheTraceAndSpan_OfTheActivityItsLoggedIn()
+    {
+        using var activity = new Activity("request");
+        activity.SetIdFormat(ActivityIdFormat.W3C);
+        activity.SetTag("url.path", "/api/media/" + SecretToken);
+        activity.SetTag("url.query", "token=pairing-secret");
+        activity.AddBaggage("path", SecretPath);
+        activity.Start();
+        _loggers.CreateLogger("ReelRoulette.Test").LogInformation("inside");
+        activity.Stop();
+        _loggers.CreateLogger("ReelRoulette.Test").LogInformation("outside");
+
+        var entries = TestLog.Entries(_directory);
+        Assert.Equal(
+            [(activity.TraceId.ToHexString(), activity.SpanId.ToHexString()), ((string?)null, (string?)null)],
+            entries.Select(entry => (entry.TraceId, entry.SpanId)));
+        Assert.All(entries, entry => Assert.Null(entry.Data));
+        var log = File.ReadAllText(Path.Combine(_directory, "last.log"));
+        Assert.DoesNotContain(SecretToken, log, StringComparison.Ordinal);
+        Assert.DoesNotContain("pairing-secret", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("private", log, StringComparison.Ordinal);
+    }
+
+    private enum Outcome
+    {
+        TimedOut
+    }
+
+    [Fact]
+    public void AnEntrysData_IsWhatItsMessageNames_UnlessItsFieldsGiveSome_AndNeverForALoggerOutsideTheApp()
+    {
+        var fields = new ServerLogFields(ServerLogCategory.Action, "api", "Test");
+        var own = _loggers.CreateLogger("ReelRoulette.Test");
+        own.LogEntry(LogLevel.Information, fields, "Read {ItemCount} of {Source} in {ElapsedMs}, {Slow}, {Outcome}, {Missing}.", 3, "src-1", 12L, true, Outcome.TimedOut, null);
+        own.LogEntry(LogLevel.Information, fields with { Data = new JsonObject { ["given"] = 1 } }, "Read {ItemCount}.", 3);
+        own.LogEntry(LogLevel.Information, fields, "Nothing named.");
+        _loggers.CreateLogger("Some.Library").LogEntry(LogLevel.Warning, fields, "Read {ItemCount}.", 3);
+
+        Assert.Equal(
+            [
+                """{"itemCount":3,"source":"src-1","elapsedMs":12,"slow":true,"outcome":"timedOut","missing":null}""",
+                """{"given":1}""",
+                null,
+                null
+            ],
+            TestLog.Entries(_directory).Select(entry => entry.Data?.ToJsonString()));
     }
 
     public static TheoryData<Exception, string, string> Causes() => new()

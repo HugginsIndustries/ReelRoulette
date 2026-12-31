@@ -18,14 +18,12 @@ public sealed class TmdbMetadataServiceTests : IDisposable
     private const int DuneId = 438631;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "reelroulette-tmdb-service-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
-    private readonly ServerLogService _log;
     private readonly CoreSettingsService _settings;
 
     public TmdbMetadataServiceTests()
     {
         Directory.CreateDirectory(_dir);
-        _log = new ServerLogService(_dir);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), _log, _dir);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir), _dir);
         _settings.SetTmdbToken(TmdbTestSupport.Token);
     }
 
@@ -178,13 +176,13 @@ public sealed class TmdbMetadataServiceTests : IDisposable
             await Task.Delay(Timeout.Infinite, cancellationToken);
             throw new InvalidOperationException("Not reached.");
         });
-        var service = TmdbTestSupport.Service(host, _settings, _state, _log, tmdb, client: new TmdbClient(tmdb) { RequestTimeout = TimeSpan.FromMilliseconds(50) });
+        var service = TmdbTestSupport.Service(host, _settings, _state, _dir, tmdb, client: new TmdbClient(tmdb) { RequestTimeout = TimeSpan.FromMilliseconds(50) });
 
         var result = await service.FetchItemsAsync(["arrival", "dune"], null, CancellationToken.None);
 
         Assert.Equal(TmdbProblem.Unreachable, result.Problem);
         Assert.Single(tmdb.Sent);
-        Assert.Contains(TestLog.Lines(_dir), line => line.EndsWith("TMDB fetch stopped problem=unreachable timedOut=true.", StringComparison.Ordinal));
+        Assert.Contains(TestLog.Lines(_dir), line => line.EndsWith("TMDB fetch stopped problem=unreachable timedOut=True.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -269,7 +267,7 @@ public sealed class TmdbMetadataServiceTests : IDisposable
         Assert.Equal(TmdbTokenSave.Refused, await service.SaveTokenAsync("  wrong-token  ", CancellationToken.None));
 
         Assert.Equal(TmdbTestSupport.Token, _settings.GetTmdbToken());
-        Assert.Contains(TestLog.Lines(_dir), line => line.EndsWith("TMDB token refused status=401, so it wasn't saved.", StringComparison.Ordinal));
+        Assert.Contains(TestLog.Lines(_dir), line => line.EndsWith("TMDB token refused, so it wasn't saved status=401.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -289,9 +287,9 @@ public sealed class TmdbMetadataServiceTests : IDisposable
         Assert.Equal(TmdbTokenSave.Cleared, await limited.SaveTokenAsync("  ", CancellationToken.None));
         Assert.False(_settings.HasTmdbToken);
         var lines = TestLog.Lines(_dir);
-        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=true status=200.", StringComparison.Ordinal));
-        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=false.", StringComparison.Ordinal));
-        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=false status=429.", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=True status=200.", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=False.", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.EndsWith("TMDB token saved checked=False status=429.", StringComparison.Ordinal));
         Assert.Contains(lines, line => line.EndsWith("TMDB token cleared.", StringComparison.Ordinal));
     }
 
@@ -364,7 +362,7 @@ public sealed class TmdbMetadataServiceTests : IDisposable
 
     private static string[] Ids(int count) => [.. Enumerable.Range(1, count).Select(id => $"m{id}")];
 
-    private TmdbMetadataService Service(LibraryCatalogHost host, StubTmdb tmdb) => TmdbTestSupport.Service(host, _settings, _state, _log, tmdb);
+    private TmdbMetadataService Service(LibraryCatalogHost host, StubTmdb tmdb) => TmdbTestSupport.Service(host, _settings, _state, _dir, tmdb);
 
     private List<ServerEventEnvelope> Events(long after) => [.. _state.GetReplayAfter(after).Events];
 

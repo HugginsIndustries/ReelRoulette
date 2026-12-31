@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -147,7 +148,7 @@ public sealed class ServerAppHostTests : IDisposable
 
         Assert.NotNull(thrown);
         var entry = Assert.Single(TestLog.Entries(_directory));
-        Assert.Equal((ServerLogLevel.Error, "ServerAppHost", "The server couldn't start."), (entry.Lvl, entry.Comp, entry.Msg));
+        Assert.Equal((ServerLogLevel.Error, "lifecycle", "The server couldn't start."), (entry.Lvl, entry.Comp, entry.Msg));
         Assert.Equal("CoreSettingsService.PersistSettings", (string?)entry.Data!["error"]!["fingerprint"]);
         Assert.DoesNotContain("core-settings", File.ReadAllText(LogPath), StringComparison.Ordinal);
     }
@@ -168,6 +169,24 @@ public sealed class ServerAppHostTests : IDisposable
             using (var client = new HttpClient { BaseAddress = new Uri(url) })
             {
                 await client.GetAsync("/api/version");
+            }
+
+            // Per-request entries, with a file in the library to pick.
+            var media = Directory.CreateDirectory(Path.Combine(_directory, "media")).FullName;
+            File.WriteAllText(Path.Combine(media, "photo.png"), "");
+            using (var client = new HttpClient { BaseAddress = new Uri(url) })
+            {
+                var source = new JsonObject { ["rootPath"] = media, ["mediaTypes"] = "all", ["contents"] = "any" };
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/sources/add", JsonBody(source.ToJsonString()))).StatusCode);
+                using var waited = new CancellationTokenSource(WaitLimit);
+                while ((await client.PostAsync("/api/random", JsonBody("""{"includeVideos":true,"includePhotos":true}"""), waited.Token)).StatusCode != HttpStatusCode.OK)
+                {
+                    // The refresh the new source started hasn't added the file yet.
+                    await Task.Delay(50, waited.Token);
+                }
+
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/library/query", JsonBody("{}"))).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/library/query-ids", JsonBody("{}"))).StatusCode);
             }
 
             app.Services.GetRequiredService<ILogger<UpdateService>>().LogInformation("an update check");
@@ -202,12 +221,17 @@ public sealed class ServerAppHostTests : IDisposable
             },
             text => Assert.Contains(text, shown, StringComparison.Ordinal));
         Assert.All(
-            new[] { "an update check", "a tray action", "Opened the library catalog.", "/api/version", "Request starting" },
+            new[] { "an update check", "a tray action", "Opened the library catalog.", "/api/version", "Request starting", "Library query", "Library ids query", "Random pick options" },
             text => Assert.DoesNotContain(text, shown, StringComparison.Ordinal));
         // Those all reach last.log, except the request, which nothing of the app's logs.
         Assert.Contains(TestLog.Entries(_directory), entry => entry.Msg == "an update check");
         Assert.Contains(TestLog.Entries(_directory), entry => entry.Msg == "a tray action");
+        Assert.All(
+            new[] { "QueryLibrary", "QueryItemIds", "PickRandom" },
+            op => Assert.Contains(TestLog.Entries(_directory), entry => entry.Op == op && entry.Lvl == ServerLogLevel.Info));
     }
+
+    private static StringContent JsonBody(string json) => new(json, Encoding.UTF8, "application/json");
 
     [Fact]
     public async Task TheTmdbClient_HasNoLoggingHandler_SoNoLogHoldsARequestsUrl()

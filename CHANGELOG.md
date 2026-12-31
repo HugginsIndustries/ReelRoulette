@@ -7,7 +7,11 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
+- **More in the Log Viewer:** the server now logs much more of what it does: each library refresh with how long every stage and source took, changes to settings, presets, playlists, profiles, tags, and sources, devices connecting and leaving, and requests it turned away. It also warns when a drive or network share is slow to answer.
+
 ### Changed
+
+- **Private names stay out of the server's log:** its entries about sources and backups no longer show folders or names, only a source's id.
 
 ### Deprecated
 

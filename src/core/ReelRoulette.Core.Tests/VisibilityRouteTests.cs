@@ -38,7 +38,7 @@ public sealed class VisibilityRouteTests : IDisposable
         _presets = new LibraryPresetService(_state, host);
         _playlists = new LibraryPlaylistService(_state, host);
         _profiles = new LibraryProfileService(host, _state);
-        _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
+        _operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir));
         _trips = _playlists.CreatePlaylist("Trips", [], null, LibraryProfileView.Everything, null).Playlist!.Id;
         _kids = CreatedProfile(new AddProfileRequest { Name = "Kids", Color = "#3e7bfa" });
         _travel = CreatedProfile(new AddProfileRequest { Name = "Travel", Color = "#f5c518" });

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Auth;
@@ -219,8 +220,8 @@ public sealed class BulkActionRouteTests : IDisposable
         Assert.NotNull(operations.SetFavorite("plain", isFavorite: true));
         var lines = LogLines().Where(line => line.Contains("Bulk item state", StringComparison.Ordinal)).ToList();
         Assert.Equal(4, lines.Count);
-        Assert.Contains("[info] Bulk item state flag=favorite value=true count=3 changed=2 elapsedMs=", lines[0]);
-        Assert.Contains("[info] Bulk item state flag=blacklist value=false count=2 changed=1 elapsedMs=", lines[2]);
+        Assert.Contains("[info] Bulk item state flag=favorite value=True count=3 changed=2 elapsedMs=", lines[0]);
+        Assert.Contains("[info] Bulk item state flag=blacklist value=False count=2 changed=1 elapsedMs=", lines[2]);
 
         var json = OpenApiSpec.SerializeAsServer(favoriteEvent);
         OpenApiSpec.AssertMatchesSchema(json, "BulkItemStateChangedPayload");
@@ -455,7 +456,7 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         var path = MediaFile("clip.mp4");
         CatalogSeed.Write(_dataDir, items: [new SeedItem("clip", path)]);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir);
         var sessions = new ServerSessionStore();
         var options = new ServerRuntimeOptions();
         var state = new ServerStateService();
@@ -571,7 +572,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void BulkItemState_PublishesItsEventUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
     {
         var ids = SeedItems(changed);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.SetBulkItemState(
             new BulkItemStateRequest { ItemIds = ids, Flag = "favorite", Value = true },
@@ -588,7 +589,7 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         var ids = SeedItems(3);
         var host = CatalogOpen.Host(_dataDir);
-        var operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
+        var operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir));
         var state = new ServerStateService();
         host.Session.SetItemsMetadata([ids[0]], new ItemMetadataUpdate(ItemMetadataFields.All, new ItemMetadata { Title = "First", ReleaseDate = new DateOnly(1980, 1, 2) }));
         host.Session.SetItemsMetadata([ids[1]], new ItemMetadataUpdate(ItemMetadataFields.ReleaseDate, new ItemMetadata { ReleaseDate = new DateOnly(2001, 3, 4) }));
@@ -638,7 +639,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void BulkMetadata_PublishesItsEventUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
     {
         var ids = SeedItems(changed);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
         var request = Request<BulkItemMetadataRequest>("""{"metadata":{"title":"Box set"}}""");
         request.ItemIds = ids;
 
@@ -655,7 +656,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void BulkRating_PublishesItsEventUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
     {
         var ids = SeedItems(changed);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.SetBulkRating(new BulkRatingRequest { ItemIds = ids, Rating = 3 }, state, CreateOperations());
 
@@ -670,7 +671,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void DeleteFiles_PublishesItemsRemovedUpToTheCap_AndResyncRequiredInItsPlacePastIt(int removed)
     {
         var ids = SeedItems(removed, withFiles: true);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var response = Assert.IsType<DeleteFilesResponse>(Value(DeleteFiles(Local(), ids, state)));
 
@@ -733,7 +734,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void ApplyItemTags_PublishesItemTagsChangedUpToTheCap_AndResyncRequiredInItsPlacePastIt(int named)
     {
         var ids = SeedItems(named, tags: ["Night"], otherTags: ["Day"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.ApplyItemTags(
             new ApplyItemTagsRequest { ItemIds = ids, AddTagIds = ["day"], RemoveTagIds = ["night"] },
@@ -751,7 +752,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void AutoTagApply_PublishesItemTagsChangedUpToTheCap_AndResyncRequiredInItsPlacePastIt(int changed)
     {
         var ids = SeedItems(changed, tags: ["Night"], otherTags: ["Day"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.ApplyAutoTags(
             new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagId = "day", ItemIds = ids }] },
@@ -769,7 +770,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void AutoTagApply_PublishesOneResyncRequired_InPlaceOfEveryTagPastTheCap()
     {
         var ids = SeedItems(1001, tags: ["Night"], otherTags: ["Day", "Dawn", "Dusk"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         ServerHostComposition.ApplyAutoTags(
             new AutoTagApplyRequest
@@ -798,7 +799,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void AutoTagApply_AddsTheTagToTheItemsNamed_SkippingAnIdNoItemHas_AndPublishesOnlyItemTagsChanged()
     {
         var ids = SeedItems(3, tags: ["Night"], otherTags: ["Day"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.ApplyAutoTags(
             new AutoTagApplyRequest { Assignments = [new AutoTagAssignment { TagId = "day", ItemIds = [ids[0], "gone", ids[2]] }] },
@@ -822,7 +823,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void AutoTagApply_WithAnAssignmentWhoseTagIsGone_IsRefused_AndAppliesNoneOfThem()
     {
         var ids = SeedItems(2, otherTags: ["Day", "Dawn"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
         var operations = CreateOperations();
         Assert.True(operations.DeleteTag(new DeleteTagRequest { Id = "dawn" }));
 
@@ -852,7 +853,7 @@ public sealed class BulkActionRouteTests : IDisposable
     {
         var ids = SeedItems(1001, tags: ["Night"]);
         Assert.True(CatalogOpen.Host(_dataDir).Session.UpsertCategory("mood", "Mood", 1));
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.UpdateTag(
             new UpdateTagRequest { Id = "night", Name = name, CategoryId = categoryId },
@@ -873,7 +874,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void UpdateTag_AMerge_PublishesOnlyTheTagCatalog_ListingTheMerge_AndMovesTheMergedIdInItems()
     {
         var ids = SeedItems(1001, tags: ["Night"], otherTags: ["Evening"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
 
         var result = ServerHostComposition.UpdateTag(
             new UpdateTagRequest { Id = "night", Name = "evening" },
@@ -897,7 +898,7 @@ public sealed class BulkActionRouteTests : IDisposable
     public void DeleteTag_PublishesOnlyTheTagCatalog_WithNoMerges_AndProfilesChangedWhenAProfileHidTheTag_HoweverManyItemsHoldIt(bool hidden)
     {
         var ids = SeedItems(1001, tags: ["Night"]);
-        var state = new ServerStateService(serverLog: new ServerLogService(_dataDir));
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_dataDir));
         // One catalog for every service, as the server has.
         var host = CatalogOpen.Host(_dataDir);
         var profiles = new LibraryProfileService(host, state);
@@ -914,7 +915,7 @@ public sealed class BulkActionRouteTests : IDisposable
             new DeleteTagRequest { Id = "night" },
             state,
             new LibraryPresetService(state),
-            new LibraryOperationsService(host, new ServerLogService(_dataDir)),
+            new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir)),
             profiles);
 
         Assert.Equal(StatusCodes.Status200OK, Status(result));
@@ -1042,8 +1043,8 @@ public sealed class BulkActionRouteTests : IDisposable
 
         var logLines = LogLines().Where(line => line.Contains("Library item summary", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, logLines.Count);
-        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 inMovieSources=0 details=false elapsedMs=", logLines[0]);
-        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 inMovieSources=0 details=false elapsedMs=", logLines[1]);
+        Assert.Contains("requested=6 count=4 favorites=1 blacklisted=1 played=1 inMovieSources=0 details=False elapsedMs=", logLines[0]);
+        Assert.Contains("requested=0 count=0 favorites=0 blacklisted=0 played=0 inMovieSources=0 details=False elapsedMs=", logLines[1]);
         Assert.Null(response.Details);
     }
 
@@ -1097,7 +1098,7 @@ public sealed class BulkActionRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.DateAddedUtc), "SharedDateTimeValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.Rating), "SharedNumberValue");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(details.HasAudio), "SharedBooleanValue");
-        Assert.Contains(LogLines(), line => line.Contains("requested=2 count=2 favorites=0 blacklisted=0 played=2 inMovieSources=0 details=true elapsedMs=", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.Contains("requested=2 count=2 favorites=0 blacklisted=0 played=2 inMovieSources=0 details=True elapsedMs=", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -1147,7 +1148,7 @@ public sealed class BulkActionRouteTests : IDisposable
         Assert.Equal((eventType, envelope.Revision - 1, envelope.Revision), (resync.Reason, resync.LastEventId, resync.CurrentRevision));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(resync), "ResyncRequiredPayload");
         var line = Assert.Single(replacedLines);
-        Assert.Contains($"[info] Published resyncRequired in place of {eventType}, which would have listed {itemCount} items.", line);
+        Assert.Contains($"[info] Published resyncRequired in place of 1 {eventType} events, which would have listed {itemCount} items.", line);
     }
 
     /// <summary>The one published event, a tagCatalogChanged matching its schemas, with no resyncRequired in its place.</summary>
@@ -1187,8 +1188,7 @@ public sealed class BulkActionRouteTests : IDisposable
             new DeleteFilesRequest { ItemIds = itemIds },
             options ?? new ServerRuntimeOptions(),
             sessions ?? new ServerSessionStore(),
-            settings ?? new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir),
-            new ServerLogService(_dataDir),
+            settings ?? new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir),
             state,
             CreateOperations());
     }
@@ -1201,21 +1201,21 @@ public sealed class BulkActionRouteTests : IDisposable
             request,
             options,
             new ServerSessionStore(),
-            new CoreSettingsService(options, new ServerLogService(_dataDir), _dataDir),
-            new ServerLogService(_dataDir),
+            new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir),
             state,
             CreateOperations());
     }
 
-    private static DefaultHttpContext Local() => Request(IPAddress.Loopback, IPAddress.Loopback);
+    private DefaultHttpContext Local() => Request(IPAddress.Loopback, IPAddress.Loopback);
 
-    private static DefaultHttpContext Lan() => Request(LanClient, ServerLanAddress);
+    private DefaultHttpContext Lan() => Request(LanClient, ServerLanAddress);
 
-    private static DefaultHttpContext Request(IPAddress remote, IPAddress local)
+    private DefaultHttpContext Request(IPAddress remote, IPAddress local)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/api/library/delete-files";
+        context.RequestServices = new ServiceCollection().AddTestLog(_dataDir).BuildServiceProvider();
         context.Connection.RemoteIpAddress = remote;
         context.Connection.LocalIpAddress = local;
         return context;
@@ -1290,7 +1290,7 @@ public sealed class BulkActionRouteTests : IDisposable
 
     private LibraryOperationsService CreateOperations()
     {
-        return new LibraryOperationsService(CatalogOpen.Host(_dataDir), new ServerLogService(_dataDir));
+        return new LibraryOperationsService(CatalogOpen.Host(_dataDir), TestLog.Logger<LibraryOperationsService>(_dataDir));
     }
 
     private ResumePositionService Resume() => ResumeTestSupport.Service(CatalogOpen.Host(_dataDir), _dataDir);

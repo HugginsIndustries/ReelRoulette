@@ -397,8 +397,8 @@ public sealed class LibraryImportTests : IDisposable
         PlaceBackup(export, _clock.Now.AddHours(-3));
         PlaceBackup(export, _clock.Now.AddMinutes(-5), ".before-import");
 
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_serverDir), _serverDir);
-        LibraryCatalogBackup.TryCreate(Path.Combine(_serverDir, "library.db"), _serverDir, coreSettings, new ServerLogService(_serverDir), NullLogger.Instance, _clock);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_serverDir), _serverDir);
+        LibraryCatalogBackup.TryCreate(Path.Combine(_serverDir, "library.db"), _serverDir, coreSettings, TestLog.Logger<LibraryCatalogHost>(_serverDir), _clock);
 
         Assert.Contains("library.db.backup.2026-11-29_14-32-00_p0000", BackupNames());
     }
@@ -507,10 +507,9 @@ public sealed class LibraryImportTests : IDisposable
         SeedServerLibrary();
         var server = Server();
         var options = new ServerRuntimeOptions();
-        var settings = new CoreSettingsService(options, new ServerLogService(_serverDir), _serverDir);
-        var logs = new ServerLogService(_serverDir);
+        var settings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(_serverDir), _serverDir);
 
-        var refused = ServerHostComposition.CancelLibraryImport(Lan(), options, new ServerSessionStore(), settings, logs, server.Transfer);
+        var refused = ServerHostComposition.CancelLibraryImport(Lan(), options, new ServerSessionStore(), settings, server.Transfer);
 
         Assert.Equal(StatusCodes.Status403Forbidden, ((IStatusCodeHttpResult)refused).StatusCode);
         var body = OpenApiSpec.SerializeAsServer(((IValueHttpResult)refused).Value);
@@ -764,6 +763,42 @@ public sealed class LibraryImportTests : IDisposable
         Assert.True(playback.TrySelectRandom(request, out _, out var statusCode, out var error), $"{statusCode} {error}");
     }
 
+    [Fact]
+    public async Task CancelingAnImport_IsLogged_OnlyWhenAnUploadWaits()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        server.Transfer.CancelUpload();
+        Assert.DoesNotContain(TestLog.Entries(_serverDir), entry => entry.Op == "CancelImport");
+
+        Assert.Null((await UploadAsync(server.Transfer, ExportOtherLibrary())).Error);
+        server.Transfer.CancelUpload();
+
+        var entry = Assert.Single(TestLog.Entries(_serverDir), entry => entry.Op == "CancelImport");
+        Assert.Equal((ServerLogLevel.Info, ServerLogCategory.Job, "storage"), (entry.Lvl, entry.Cat, entry.Comp));
+    }
+
+    [Fact]
+    public async Task AnUploadWhoseHeadersSayItsTooLarge_IsRefusedUnread_AndLogged()
+    {
+        var server = Server();
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.Connection.LocalIpAddress = IPAddress.Loopback;
+        context.Request.ContentLength = LibraryCatalogTransferService.UploadLimitBytes + 1;
+
+        var result = await ServerHostComposition.UploadLibrary(
+            context,
+            new ServerRuntimeOptions(),
+            new ServerSessionStore(),
+            new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_serverDir), _serverDir),
+            server.Transfer);
+
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        var entry = Assert.Single(TestLog.Entries(_serverDir), entry => entry.Op == "UploadLibrary");
+        Assert.Equal((ServerLogLevel.Warn, "tooLarge"), (entry.Lvl, (string?)entry.Data!["reason"]));
+    }
+
     private static DefaultHttpContext Lan()
     {
         var context = new DefaultHttpContext();
@@ -792,20 +827,19 @@ public sealed class LibraryImportTests : IDisposable
     /// </summary>
     private ServerParts Server()
     {
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_serverDir), _serverDir);
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_serverDir), _serverDir);
         var host = CatalogOpen.ServerHost(_serverDir, coreSettings);
-        var log = new ServerLogService(_serverDir);
-        var state = new ServerStateService(log);
-        var presets = new LibraryPresetService(state, host, log);
-        var playlists = new LibraryPlaylistService(state, host, log);
-        var playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host, log, new Random(1));
-        var profiles = new LibraryProfileService(host, state, log);
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(_serverDir));
+        var presets = new LibraryPresetService(state, host, TestLog.Logger<LibraryPresetService>(_serverDir));
+        var playlists = new LibraryPlaylistService(state, host, TestLog.Logger<LibraryPlaylistService>(_serverDir));
+        var playback = new LibraryPlaybackService(TestLog.Logger<LibraryPlaybackService>(_serverDir), host, new Random(1));
+        var profiles = new LibraryProfileService(host, state, TestLog.Logger<LibraryProfileService>(_serverDir));
         var refresh = new RefreshPipelineService(
-            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), new VideoProbeService(NullLogger<VideoProbeService>.Instance), _serverDir);
+            state, TestLog.Logger<RefreshPipelineService>(_serverDir), coreSettings, host, TmdbTestSupport.Service(host, coreSettings, state, _serverDir), new VideoProbeService(NullLogger<VideoProbeService>.Instance), _serverDir);
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
-        var sources = new LibrarySourceService(host, state, profiles, refresh, log);
+        var sources = new LibrarySourceService(host, state, profiles, refresh, TestLog.Logger<LibrarySourceService>(_serverDir));
         var gate = new LibraryCatalogGate();
-        var transfer = new LibraryCatalogTransferService(host, gate, refresh, state, presets, profiles, coreSettings, log, _clock);
+        var transfer = new LibraryCatalogTransferService(host, gate, refresh, state, presets, profiles, coreSettings, _clock, TestLog.Logger<LibraryCatalogTransferService>(_serverDir));
         return new ServerParts(host, state, presets, playlists, playback, profiles, refresh, sources, gate, transfer);
     }
 }

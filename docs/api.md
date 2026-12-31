@@ -261,18 +261,18 @@ Reconnect/resync behavior:
     - The same checks, with the source itself left out, so a folder inside or holding it can be.
     - And "None of this source's files are in that folder." when the folder holds none of up to 20 of the source's items' files, spread through them in path order, each at its relative path; a source without items skips this.
     - Its own folder, as adding would store it and compared exactly, has no message, and a source no longer in the library has "That source is no longer in the library."
-- `POST /api/sources/add` (`{ rootPath, displayName, mediaTypes, contents }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, with `displayName`, trimmed, or else named after its folder when it's missing or blank, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, folder, and name, and starts a refresh, which is how the files it takes enter the library.
+- `POST /api/sources/add` (`{ rootPath, displayName, mediaTypes, contents }`) refuses a folder the check flags with **400** and its sentence; otherwise it adds the source, enabled, with `displayName`, trimmed, or else named after its folder when it's missing or blank, answers with it (`SourceResponse`), publishes `sourceAdded`, writes a `last.log` line with its id, media types, and contents, and starts a refresh, which is how the files it takes enter the library.
   - A refresh that runs is canceled and starts again once it has stopped, as the refresh pipeline section describes.
   - A new source joins only the profiles that follow all sources.
 - `POST /api/sources/{sourceId}/update` (`{ rootPath, displayName, mediaTypes, contents }`) saves all four in one write, answers with the source, and publishes one `sourceUpdated` when any changed.
   - `rootPath` is the source's own folder, as adding would store the typed one and compared exactly, so a trailing separator is no change while a case-only rename on Linux is one; or another folder, which moves the source there.
   - An empty name clears the stored one, so the source shows its folder's name. A name another source has isn't refused, since the admin section's validation keeps it from being sent.
-  - A change to the name writes a `last.log` line with the source's id and name, and a change to the media types or the contents one each with its id and the new value, and no name or path.
+  - A change to the name writes a `last.log` line with the source's id, and a change to the media types or the contents one each with its id and the new value, and no name or path.
   - A change to the media types or the contents starts one refresh, or cancels a running one and starts it again once it has stopped. The refresh removes the source's items of a type it no longer takes, as the refresh pipeline section describes, and adds its files of a type it now takes.
   - A move keeps each item's id, tags, plays, rating, and metadata, at its relative path in the new folder, with the folder each profile's last picks of it keep, which Spread by folder reads.
     - It refuses a folder the path check with `sourceId` flags with **400** and its sentence, and answers **409** while a refresh runs ("A refresh is running. Change the folder once it finishes."), since the run would write the old folder's paths back, or an import or a restore runs ("The library is being replaced.").
     - It holds refreshes back while it writes, a refresh started meanwhile answering **409** "A source's folder is being changed.", then publishes `sourceUpdated`, then `resyncRequired` with reason `sourceMoved`, since every view holding an item's full path reads it again, and starts one refresh, whatever else changed with it.
-    - It writes a `last.log` line with the source's id, its new folder, and its item count, beside the lines for the other values it changed.
+    - It writes a `last.log` line with the source's id and its item count, beside the lines for the other values it changed.
 - `POST /api/sources/{sourceId}/enabled` (`{ isEnabled }`) answers with the source and publishes `sourceStateChanged` when the state changed.
 - `POST /api/sources/{sourceId}/remove` removes the source, its items with their tags, and the source from every profile's chosen sources, in one write; the files stay on disk, and a removed item's JPEG goes when the next thumbnail stage completes.
   - It publishes `itemsRemoved` for the items, or `resyncRequired` in its place past 1,000, `sourceRemoved`, and `profilesChanged` when a chosen list named the source, and writes a `last.log` line with the item and profile counts.
@@ -308,7 +308,7 @@ Reconnect/resync behavior:
   - Once the new library opens, the server rotates the catalog backups as a scheduled backup does while backups are on. While they're off, it only trims the backups taken before an import, a restore, or an upgrade to the newest two, and the scheduled backups stay.
   - A library on the server that a newer version saved, or that can't be read at the moment, is left as it is, with **422**.
   - What each profile keeps, its shuffle cycle included, is the new library's.
-  - Afterwards the server reads the presets again, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and the backup's name.
+  - Afterwards the server reads the presets again, starts the refresh status over as no refresh since the server started, publishing `refreshStatusChanged`, publishes `resyncRequired` with reason `libraryReplaced`, and writes a `last.log` line with the new library's item count and whether the one before it was backed up. A refused or failed upload or import writes one too, with a short reason or the error.
   - Settings, backups, and thumbnail JPEGs stay where they are; the next refresh makes the thumbnails the new library lacks and deletes the ones it doesn't use.
 - `POST /api/library/import/cancel` deletes the upload, if one waits and no import is taking it, and answers **204**.
 - `GET /api/library/backups` lists the catalog backups a restore can open, at this version or an older one, as `{ backups: [{ name, createdAt, takenBefore, daily }] }`.
@@ -553,7 +553,7 @@ Reconnect/resync behavior:
   - **`409`** `file_manager_unavailable` when the server has no desktop session (on Linux, neither `DISPLAY` nor `WAYLAND_DISPLAY` is set) or runs on another system.
   - **`404`** `file_manager_item_not_found` for an unknown id and `file_manager_file_missing` when the file isn't on disk.
   - **`500`** `file_manager_failed` when the file manager couldn't be started.
-- Each request writes one `Show in file manager` line to `last.log` with the item id and the outcome, without the path.
+- Each request writes one `Show in file manager` line to `last.log` with the outcome, without the path, and with the item id once the library has the item: a request refused before that has a null `itemId`.
 - The WebUI's menus on a file offer it beside Copy path while `api.showInFileManager` is listed.
 
 #### Library queries, items, ratings, and metadata
@@ -678,7 +678,7 @@ Reconnect/resync behavior:
   - Each answers **400** for no item id, a `metadata` that isn't an object, a title that isn't text or null, or a release date that isn't a day, the last with "The release date must be a day written YYYY-MM-DD, such as 1977-05-25." as its `error`, and the single route **404** for an unknown id.
   - The single route answers with the item's id, its `metadata`, both fields, and the revision of the `itemMetadataChanged` it published, or the server's current revision when nothing changed; the bulk route answers `{ count }`, how many named items are in the library.
   - Each publishes one `itemMetadataChanged` for the items it changed, when it changed any, and the bulk route `resyncRequired` in its place when it would list more than 1,000 items.
-  - The bulk route writes one `last.log` line with the fields it named, never their values, its counts, and its elapsed time, and the single route writes no such line.
+  - Each writes one `last.log` line with the fields it named, never their values: the bulk route with its counts and elapsed time, and the single route with the item id and whether it changed.
   - Editing metadata never touches an item's file.
   - Name order uses the title, or else the file's name, and clearing the title goes back to the name; search matches the title as well as the file's name and path.
 
@@ -789,7 +789,7 @@ Reconnect/resync behavior:
 - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
   - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
-  - In that last case, `last.log` gets a warning naming the folder, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
+  - In that last case, `last.log` gets a warning with the source's id and the items kept, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
   - The list starts empty with each run and covers only the stage's first listing. The items kept after the second one count as unmatched instead.
 - The loudness stage measures each video's integrated loudness and true peak with ffmpeg's `ebur128` filter, one video at a time, so a scan over a network share leaves room for playback from it.
   - A value the scan doesn't measure is stored as none, and a track it measures as digital silence, at the −70 LUFS floor with a `-inf` peak, counts as no audio, the same as a file without an audio track, in the audio filter, the library stats, and the baseline.
@@ -808,7 +808,7 @@ Reconnect/resync behavior:
   - There is no thumbnail file-count or byte cap.
   - JPEG files stay in the local thumbnail directory.
 - A catalog backup for a refresh is taken after that refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
-- A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The status leaves the error out, since it can name a file. The server logs it instead, as one error entry with the stage, which `last.log` gets with the error as `data.error` and the console with the full exception. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
+- A run that fails sets `failed` and `completedUtc`, and keeps `currentStage` at the stage it stopped in, which the WebUI names in its failed line. The status leaves the error out, since it can name a file. The server logs it instead, as one error entry with the run's id, the stage, and how long the run took, which `last.log` gets with the error as `data.error` and the console with the full exception. A cancelled run, such as one that shutdown stops, sets neither `failed` nor `completedUtc`.
 - Each run has a cancellation of its own, linked to the server's shutdown.
   - Adding or removing a source, or changing its media types or its contents, cancels a running run and starts a `manual` run once the canceled one has stopped, on the same task, so the canceled run's end never writes over the new run's status; `last.log` gets "Library refresh run={runId} canceled: a source was added. A new run starts once it stops.", with "a source was removed", "a source's media types changed", "a source's contents changed", or "a source's media types and contents changed" for those.
   - Adding a source and changing its media types or its contents start a run when none runs.
@@ -935,16 +935,45 @@ Reconnect/resync behavior:
 - A server entry over 16 KB as a line has its `msg` cut to fit, ending in `…`.
 - Server entries get their `comp` and `op` in this order:
   - what the code that logs them gives, through a logging scope for `ILogger` (`ServerLogFields`, which can also give `cat` and `data`) or as arguments for other entries;
-  - for `ILogger`, `comp` from the last part of the logger's category, usually the class that logged it, such as `UpdateService`, or `framework` for a logger outside the app, such as ASP.NET Core's, and `op` from the event's name, if it has one;
+  - for `ILogger`, `comp` from the last part of the logger's category, the class that logged it, when the code gives none, or `framework` for a logger outside the app, such as ASP.NET Core's, and `op` from the event's name, if it has one;
   - otherwise `comp` `server` and `op` `Log`.
 - Loggers outside the app, whose entries have `comp` `framework`, are written only at `warn` and above, or from the minimum level when that is higher, whatever the console's levels are. Avalonia's warnings and errors have that `comp` too.
 - An entry from a logger outside the app has its message template as `msg`, with its placeholders unfilled and none of the values it logged, which can hold a path or a URL with a token. Its exception is `data.error`.
   - From ASP.NET Core and other `ILogger` loggers, `op` is the event's name, or `Log`. One whose state has no template has the `msg` "No message template.".
   - From Avalonia, `data` has its `area`, such as `Binding`, and `source`, the type of the object that logged it, and the first exception among its values as `error`.
   - Each Avalonia warning or error is written once per run, by its area and template, since every tray menu opening raises the same ones again.
-- The baseline components, which new code can add to:
-  - Server: `lifecycle` for the server's start, stop, restart, and update entries, `api`, `auth`, `sse`, `playback`, `refresh.pipeline`, `storage`, and `framework` for loggers outside the app. Most server entries have the class name or `server` that the rules above give them.
+- A server entry's `data` is the values its message names, in camelCase, such as `itemId` and `durationMs`, unless the code gives data of its own. Items, sources, tags, presets, playlists, and profiles are named by id.
+- The components, which new code can add to:
+  - Server:
+    - `lifecycle`: the server's start, stop, and restart.
+    - `api`: routes, and changes to items, tags, presets, playlists, profiles, and visibility.
+    - `auth`: rejected requests, refused admin actions, pairing, and the control token.
+    - `sse`: event streams.
+    - `settings`: settings changes, and the settings file's errors.
+    - `storage`: the catalog's opening, backups, imports, and exports, and sources.
+    - `refresh.pipeline` and `tmdb`: refresh runs, and TMDB's fetches.
+    - `playback`, `playback.decision`, `playback.stream`, `playback.tokens`, and `video.probe`: random picks and playing.
+    - `tray`, `update`, and `mdns`: the tray, updates, and the server's name on the network.
+    - `framework`: loggers outside the app.
   - WebUI: `web.app`, `web.player`, `web.library`, `web.api`, and `web.sse`, through its log API, and `legacy` for its log relay.
+- What the server logs beside each route's own line, which the routes above describe:
+  - Each request the pairing check rejects, as a warning (`auth`, `RejectRequest`) with its `method`, its `route` as a pattern, such as `/api/media/{token}`, the caller's `address`, and what it `needs`, `pairing` or `control`. The path and query are left out, since they can hold a token.
+  - Each event stream's opening (`sse`, `OpenStream`), with whether it `resumed`, whether it missed events (`gap`), and how many it `replayed`, and the closing of one that opened (`CloseStream`), with the `reason`, `clientGone`, `serverStopping`, or `failed`, and its `durationMs`. Both have the stream's `connectionId` and the client's ids.
+  - Each settings save that changes something (`settings`, `SaveSettings`), with the `section` and the names of the `fields` changed, never their values, and an error when it wasn't saved. Control settings posted without a token are a warning, with the `reason`.
+  - A settings file the server can't read as it starts, as a warning (`settings`, `LoadSettings`, `lifecycle`) with the name the file was kept as, `keptAs`.
+  - Each Launch Server on Startup change (`settings`, `SetStartupLaunch`), as a warning with the `reason` when it's refused.
+  - A wrong or missing token on `/api/pair` and `/control/pair`, as a warning (`auth`, `Pair` and `PairControl`) with the caller's `address`, never the token.
+  - Each Clear resume points… (`api`, `ClearResumePositions`), with the `count` of the items in the library and how many were `cleared`.
+  - Each saved change to a preset, playlist, profile, tag, or category, and each item's rating, favorite, blacklist, and metadata change, with the ids and the kind of change.
+  - Each backup of the catalog (`storage`, `BackUpCatalog`), with its size, or how many are kept.
+  - Each library export (`storage`, `ExportLibrary`), with its `bytes`, written before it downloads, and each import canceled while its upload waited (`CancelImport`).
+  - Each update check, download, and apply (`update`), a finished download included, as a warning with the `reason` when it's refused.
+  - A request whose headers don't arrive within 30 seconds, or whose body stops arriving, as a warning (`api`, `ReceiveRequest`) with the `part`. Kestrel doesn't say which request it was, and a route that takes JSON never runs, so it logs nothing of its own.
+- A refresh run's entries (`refresh.pipeline`) have its `runId`, or come between its start and end:
+  - `StartRefresh` with the `trigger`, and `EndRefresh` with `durationMs`, as an error when it failed.
+  - `StartStage` and `EndStage` for each stage, the end with its `durationMs` and `counts`, as a warning with `missingTool` when the stage needed ffmpeg or ffprobe and didn't find it.
+  - `ListSource` for each source's walk, with the `sourceId`, `files`, `durationMs`, and which `listing` of the run it's in, `first` or `second`. It's a warning when the walk took over 30 seconds or failed, or the source has no folder. A failed one has the error as `data.error` and no `files`, and fails the run.
+  - `CheckFile`, a warning, for the first file whose check took over 10 seconds, with its `itemId`, and one once the checks end, or the run is canceled, with the `count` of slow checks and the slowest.
 - The WebUI's log relay sends the WebUI's text lines as they are, with `comp` `legacy` and `op` `unmigrated`, each at its own level and without the log API's checks, and is the only path that sends `legacy`. `docs/architecture.md` describes the log API and its privacy rules.
 
 ### Control plane (admin/runtime)

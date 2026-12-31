@@ -13,12 +13,12 @@ namespace ReelRoulette.Server.Hosting;
 /// </summary>
 public sealed class ProxyForwarding
 {
-    private readonly ServerLogService _logs;
+    private readonly ILogger<ProxyForwarding> _logger;
     private readonly ConcurrentDictionary<string, byte> _warnedAddresses = new(StringComparer.Ordinal);
 
-    public ProxyForwarding(ServerLogService logs)
+    public ProxyForwarding(ILogger<ProxyForwarding> logger)
     {
-        _logs = logs;
+        _logger = logger;
     }
 
     public static ForwardedHeadersOptions CreateOptions()
@@ -42,9 +42,11 @@ public sealed class ProxyForwarding
         var address = remote.ToString();
         if (_warnedAddresses.TryAdd(address, 0))
         {
-            _logs.Append(
-                ServerLogLevel.Warn,
-                $"Ignored proxy headers from {address}: only a proxy on this machine, connecting to 127.0.0.1 or ::1, is trusted.");
+            _logger.LogEntry(
+                LogLevel.Warning,
+                new(ServerLogCategory.Access, "auth", "IgnoreProxyHeaders"),
+                "Ignored proxy headers from {Address}: only a proxy on this machine, connecting to 127.0.0.1 or ::1, is trusted.",
+                address);
         }
     }
 }

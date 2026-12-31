@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ReelRoulette.Core.Storage;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
@@ -23,7 +24,7 @@ public sealed class CoreSettingsService
     public const string UnreadableFileName = SettingsFileName + ".unreadable";
 
     private readonly object _lock = new();
-    private readonly ServerLogService _serverLog;
+    private readonly ILogger<CoreSettingsService> _logger;
     private readonly string _dataDirectory;
     private readonly string _settingsPath;
     private readonly string _backupDirectory;
@@ -52,17 +53,17 @@ public sealed class CoreSettingsService
 
     public CoreSettingsService(
         ServerRuntimeOptions options,
-        ServerLogService serverLog,
+        ILogger<CoreSettingsService> logger,
         string? appDataPathOverride = null)
-        : this(options, serverLog, appDataPathOverride ?? ServerDataPaths.DataDirectory(), OpenForWrite)
+        : this(options, logger, appDataPathOverride ?? ServerDataPaths.DataDirectory(), OpenForWrite)
     {
     }
 
     /// <summary>Takes how a file is opened for writing, so a test can interrupt a settings write part way.</summary>
-    internal CoreSettingsService(ServerRuntimeOptions options, ServerLogService serverLog, string dataDirectory, Func<string, Stream> openForWrite)
+    internal CoreSettingsService(ServerRuntimeOptions options, ILogger<CoreSettingsService> logger, string dataDirectory, Func<string, Stream> openForWrite)
     {
         Directory.CreateDirectory(dataDirectory);
-        _serverLog = serverLog;
+        _logger = logger;
         _dataDirectory = dataDirectory;
         _settingsPath = Path.Combine(dataDirectory, SettingsFileName);
         _backupDirectory = Path.Combine(dataDirectory, "backups");
@@ -110,6 +111,7 @@ public sealed class CoreSettingsService
     {
         lock (_lock)
         {
+            var before = GetRefreshSettings();
             _refreshSettings.AutoRefreshEnabled = request.AutoRefreshEnabled ?? _refreshSettings.AutoRefreshEnabled;
             if (request.AutoRefreshIntervalMinutes is { } interval)
             {
@@ -123,7 +125,7 @@ public sealed class CoreSettingsService
                 _refreshSettings.FingerprintScanMaxDegreeOfParallelism = Math.Clamp(parallelism, 1, 16);
             }
 
-            PersistSettings();
+            PersistChange("refresh", before, GetRefreshSettings());
             return GetRefreshSettings();
         }
     }
@@ -147,6 +149,7 @@ public sealed class CoreSettingsService
     {
         lock (_lock)
         {
+            var before = GetBackupSettings();
             _backupSettings.Enabled = request.Enabled ?? _backupSettings.Enabled;
             if (request.MinimumBackupGapMinutes is { } gap)
             {
@@ -163,7 +166,7 @@ public sealed class CoreSettingsService
                 _backupSettings.DailyBackupDays = Math.Clamp(days, 0, 365);
             }
 
-            PersistSettings();
+            PersistChange("backup", before, GetBackupSettings());
             return GetBackupSettings();
         }
     }
@@ -188,9 +191,10 @@ public sealed class CoreSettingsService
     {
         lock (_lock)
         {
+            var before = GetResumeSettings();
             _resumeSettings.Enabled = request.Enabled ?? _resumeSettings.Enabled;
             SetResumeValues(_resumeSettings, request.StartWindowPercent, request.EndWindowPercent, request.MinimumLengthMinutes, request.RetentionDays);
-            PersistSettings();
+            PersistChange("resume", before, GetResumeSettings());
             return GetResumeSettings();
         }
     }
@@ -248,7 +252,7 @@ public sealed class CoreSettingsService
             SetPlaybackValues(_playbackSettings, request.MaxConcurrentVideoEncodes, request.MaxQueueSize);
             changed = _playbackSettings.MaxConcurrentVideoEncodes != before.MaxConcurrentVideoEncodes
                 || _playbackSettings.MaxQueueSize != before.MaxQueueSize;
-            PersistSettings();
+            PersistChange("playback", before, GetPlaybackSettings());
             updated = GetPlaybackSettings();
         }
 
@@ -303,6 +307,7 @@ public sealed class CoreSettingsService
         var changed = false;
         lock (_lock)
         {
+            var before = GetWebRuntimeSettings();
             var current = _webRuntimeSettings;
             var port = request.Port is { } requestedPort ? (requestedPort > 0 ? requestedPort : 45123) : current.Port;
             var bindOnLan = request.BindOnLan ?? current.BindOnLan;
@@ -332,7 +337,7 @@ public sealed class CoreSettingsService
             current.SharedToken = sharedToken;
             if (changed)
             {
-                PersistSettings();
+                PersistChange("webRuntime", before, GetWebRuntimeSettings());
             }
 
             updated = GetWebRuntimeSettings();
@@ -370,17 +375,24 @@ public sealed class CoreSettingsService
             if (string.IsNullOrWhiteSpace(normalizedSharedToken))
             {
                 errors.Add("adminSharedToken is required.");
+                _logger.LogEntry(
+                    LogLevel.Warning,
+                    Fields("SaveSettings"),
+                    "The {Section} settings were refused reason={Reason}.",
+                    "controlRuntime",
+                    "missingToken");
             }
 
             if (errors.Count == 0)
             {
+                var before = GetControlRuntimeSettings();
                 _controlRuntimeSettings.AdminSharedToken = normalizedSharedToken;
                 if (snapshot.DevChannelEnabled.HasValue)
                 {
                     _controlRuntimeSettings.DevChannelEnabled = snapshot.DevChannelEnabled.Value;
                 }
 
-                PersistSettings();
+                PersistChange("controlRuntime", before, GetControlRuntimeSettings());
             }
 
             return (
@@ -425,7 +437,8 @@ public sealed class CoreSettingsService
         lock (_lock)
         {
             _tmdbSettings.ApiReadAccessToken = StoredToken(token);
-            PersistSettings();
+            // The TMDB service logs the change itself, with what TMDB said of the token, so only a failure is logged here.
+            PersistChange("tmdb", before: new { }, after: new { });
         }
     }
 
@@ -556,9 +569,7 @@ public sealed class CoreSettingsService
             return (ServerLogLevel)index;
         }
 
-        _serverLog.Append(
-            ServerLogLevel.Warn,
-            $"The minimum log level in {SettingsFileName} isn't one of {string.Join(", ", names)}, so last.log uses info.");
+        _logger.LogEntry(LogLevel.Warning, LoadFields, "The minimum log level in the settings file isn't one of the known levels, so last.log uses info.");
         return ServerLogLevel.Info;
     }
 
@@ -574,9 +585,44 @@ public sealed class CoreSettingsService
         var keptAs = Path.GetFileName(target);
         UnreadableMessage =
             $"The server couldn't read {SettingsFileName}, so it started with default settings and kept the file as {keptAs}. To get your settings back, stop the server, copy the newest {SettingsFileName}.backup file from the backups folder, which also holds the library's backups, over {SettingsFileName}, and start it again.";
-        _serverLog.Append(
-            ServerLogLevel.Warn,
-            $"Couldn't read {SettingsFileName}, so the server started with default settings and kept the file as {keptAs}: {error.Message}");
+        _logger.LogEntry(
+            LogLevel.Warning,
+            LoadFields,
+            error,
+            "Couldn't read the settings file, so the server started with default settings and kept the file as {KeptAs}.",
+            keptAs);
+    }
+
+    private static readonly ServerLogFields LoadFields = new(ServerLogCategory.Lifecycle, "settings", "LoadSettings");
+
+    private static ServerLogFields Fields(string operation, JsonObject? data = null) => new(ServerLogCategory.Action, "settings", operation, data);
+
+    /// <summary>
+    /// Saves the settings after a change to one section, and logs the names of the fields that changed, never their
+    /// values, which can be a token or a host name. A save that fails is logged and throws.
+    /// </summary>
+    private void PersistChange(string section, object before, object after)
+    {
+        var old = JsonSerializer.SerializeToNode(before, before.GetType(), JsonOptions)!.AsObject();
+        var changed = JsonSerializer.SerializeToNode(after, after.GetType(), JsonOptions)!.AsObject()
+            .Where(field => !JsonNode.DeepEquals(field.Value, old[field.Key]))
+            .Select(field => field.Key)
+            .ToList();
+        var data = new JsonObject { ["section"] = section, ["fields"] = new JsonArray([.. changed.Select(name => (JsonNode)name)]) };
+        try
+        {
+            PersistSettings();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogEntry(LogLevel.Error, Fields("SaveSettings", data), ex, "The {Section} settings were not saved.", section);
+            throw;
+        }
+
+        if (changed.Count > 0)
+        {
+            _logger.LogEntry(LogLevel.Information, Fields("SaveSettings", data), "The {Section} settings changed.", section);
+        }
     }
 
     /// <summary>

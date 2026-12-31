@@ -154,7 +154,7 @@ public sealed class LibraryItemsRouteTests : IDisposable
 
     private static string Id(JsonObject item) => item["id"]!.GetValue<string>();
 
-    private LibraryOperationsService Operations() => new(CatalogOpen.Host(_appData), new ServerLogService(_appData));
+    private LibraryOperationsService Operations() => new(CatalogOpen.Host(_appData), TestLog.Logger<LibraryOperationsService>(_appData));
 
     private ResumePositionService Resume() => ResumeTestSupport.Service(CatalogOpen.Host(_appData), _appData);
 
@@ -166,15 +166,13 @@ public sealed class LibraryItemsRouteTests : IDisposable
     {
         var host = CatalogOpen.Host(_appData);
         var state = new ServerStateService();
-        var log = new ServerLogService(_appData);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, _appData);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_appData), _appData);
         return new RefreshPipelineService(
             state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(_appData),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, state, log, posters: Posters()),
+            TmdbTestSupport.Service(host, settings, state, _appData, posters: Posters()),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _appData);
     }

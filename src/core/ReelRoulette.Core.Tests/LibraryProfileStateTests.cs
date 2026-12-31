@@ -304,7 +304,7 @@ public sealed class LibraryProfileStateTests : IDisposable
     [Fact]
     public void AWriteTheCatalogDoesNotTake_IsNotSaved_WithALastLogWarning()
     {
-        var profiles = new LibraryProfileService(_host, _state, new ServerLogService(_tempDir));
+        var profiles = new LibraryProfileService(_host, _state, TestLog.Logger<LibraryProfileService>(_tempDir));
         ProfileWriteResult[] results;
         using (CatalogSeed.HoldWriteLock(_host.Session.DatabasePath))
         {
@@ -317,10 +317,10 @@ public sealed class LibraryProfileStateTests : IDisposable
 
         Assert.All(results, result => AssertRefused(ProfileWriteStatus.NotSaved, "The server couldn't write to the library.", result));
         Assert.Equal(Defaults, _profiles.ReadState(_kids));
-        var warnings = TestLog.Lines(_tempDir).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
-        Assert.Equal(2, warnings.Count);
-        Assert.Contains($"Profile settings change in {_kids} was not saved:", warnings[0], StringComparison.Ordinal);
-        Assert.Contains($"Profile randomization replacement in {_kids} was not saved:", warnings[1], StringComparison.Ordinal);
+        var warnings = TestLog.Entries(_tempDir).Where(entry => entry.Lvl == ServerLogLevel.Warn).ToList();
+        Assert.Equal(
+            [("settings change", _kids, "SqliteException"), ("randomization replacement", _kids, "SqliteException")],
+            warnings.Select(entry => ((string?)entry.Data!["change"], (string?)entry.Data["profileId"], (string?)entry.Data["error"]!["type"])));
     }
 
     // Only current filters name the tags, and no profile hides them, so there is no profilesChanged. A default filter
@@ -328,7 +328,7 @@ public sealed class LibraryProfileStateTests : IDisposable
     [Fact]
     public void TagMergesAndDeletes_RewriteEachProfilesCurrentFilter_WithoutAProfilesChanged()
     {
-        var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        var operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_tempDir));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "ann", Name = "Ann" }));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "bob", Name = "Bob" }));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "cid", Name = "Cid" }));
@@ -359,7 +359,7 @@ public sealed class LibraryProfileStateTests : IDisposable
     {
         const string both = """{"includedTagIds":["ann","bob","robert"],"excludedTagIds":["robert","bob"]}""";
         const string merged = """{"includedTagIds":["ann","robert"],"excludedTagIds":["robert"]}""";
-        var operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        var operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_tempDir));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "ann", Name = "Ann" }));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "bob", Name = "Bob" }));
         Assert.True(operations.CreateTag(new CreateTagRequest { Id = "robert", Name = "Robert" }));

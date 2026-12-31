@@ -7,6 +7,8 @@ namespace ReelRoulette.Server.Services;
 
 public static class LibraryCatalogBackup
 {
+    private static readonly ServerLogFields LogFields = new(ServerLogCategory.Job, "storage", "BackUpCatalog");
+
     private static readonly object Gate = new();
     private static readonly object ScheduleGate = new();
     private static readonly Dictionary<string, Schedule> Schedules = new(StringComparer.OrdinalIgnoreCase);
@@ -16,10 +18,10 @@ public static class LibraryCatalogBackup
     /// Backs up the catalog now and after each write, by the backup settings <paramref name="coreSettings"/> holds at
     /// each check, so one saved in admin applies to the next.
     /// </summary>
-    public static void Attach(LibraryCatalogSession session, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
+    public static void Attach(LibraryCatalogSession session, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
-        session.AfterSuccessfulWrite = () => Queue(session.DatabasePath, appDataDirectory, coreSettings, serverLog, logger);
-        TryCreate(session.DatabasePath, appDataDirectory, coreSettings, serverLog, logger);
+        session.AfterSuccessfulWrite = () => Queue(session.DatabasePath, appDataDirectory, coreSettings, logger);
+        TryCreate(session.DatabasePath, appDataDirectory, coreSettings, logger);
     }
 
     internal static IDisposable Defer(string databasePath)
@@ -60,14 +62,13 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static void Queue(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
+    private static void Queue(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
         lock (ScheduleGate)
         {
             var schedule = Get(databasePath);
             schedule.AppDataDirectory = appDataDirectory;
             schedule.CoreSettings = coreSettings;
-            schedule.ServerLog = serverLog;
             schedule.Logger = logger;
             schedule.Epoch++;
             schedule.Dirty = true;
@@ -99,7 +100,7 @@ public static class LibraryCatalogBackup
     /// at the end, such as <c>library.db.backup.2026-11-29_14-32-00_p0100.before-import</c>. Answers its path; a failure
     /// throws.
     /// </summary>
-    internal static string CreateSafetyBackup(string databasePath, string appDataDirectory, TakenBefore takenBefore, ServerLogService serverLog, TimeProvider timeProvider)
+    internal static string CreateSafetyBackup(string databasePath, string appDataDirectory, TakenBefore takenBefore, ILogger logger, TimeProvider timeProvider)
     {
         var backupDirectory = Path.Combine(appDataDirectory, LibraryCatalogStore.BackupDirectoryName);
         lock (Gate)
@@ -109,13 +110,12 @@ public static class LibraryCatalogBackup
                 backupDirectory,
                 LibraryCatalogStore.BackupFilePrefix + BackupFileNaming.FormatForBackupSuffix(timeProvider.GetLocalNow()) + NameEnding(takenBefore));
             LibraryCatalogStore.WriteCheckpoint(databasePath, backupPath);
-            var before = takenBefore switch
-            {
-                TakenBefore.Import => "an import",
-                TakenBefore.Restore => "a restore",
-                _ => "an upgrade"
-            };
-            serverLog.Append(ServerLogLevel.Info, $"Catalog backup before {before} written to {backupPath}.");
+            logger.LogEntry(
+                LogLevel.Information,
+                LogFields,
+                "Catalog backup written before={Before} bytes={Bytes}.",
+                takenBefore,
+                new FileInfo(backupPath).Length);
             return backupPath;
         }
     }
@@ -124,9 +124,9 @@ public static class LibraryCatalogBackup
     /// Backs up the catalog before the server upgrades it to the current schema version, as <see cref="CreateSafetyBackup"/>
     /// does, then syncs the backups folder, so the backup is on disk before the upgrade commits. A failure throws.
     /// </summary>
-    internal static void CreateUpgradeBackup(string databasePath, string appDataDirectory, ServerLogService serverLog, TimeProvider timeProvider)
+    internal static void CreateUpgradeBackup(string databasePath, string appDataDirectory, ILogger logger, TimeProvider timeProvider)
     {
-        var backupPath = CreateSafetyBackup(databasePath, appDataDirectory, TakenBefore.Upgrade, serverLog, timeProvider);
+        var backupPath = CreateSafetyBackup(databasePath, appDataDirectory, TakenBefore.Upgrade, logger, timeProvider);
         LibraryCatalogStore.SyncDirectory(Path.GetDirectoryName(backupPath)!);
     }
 
@@ -204,15 +204,15 @@ public static class LibraryCatalogBackup
         return false;
     }
 
-    public static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
+    public static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
-        TryCreate(databasePath, appDataDirectory, coreSettings, serverLog, logger, TimeProvider.System);
+        TryCreate(databasePath, appDataDirectory, coreSettings, logger, TimeProvider.System);
     }
 
     /// <summary>Takes the clock that names the new backup and dates the backups daily retention keeps.</summary>
-    internal static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger, TimeProvider timeProvider)
+    internal static void TryCreate(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger, TimeProvider timeProvider)
     {
-        _ = CreateBackup(databasePath, appDataDirectory, coreSettings, serverLog, logger, timeProvider);
+        _ = CreateBackup(databasePath, appDataDirectory, coreSettings, logger, timeProvider);
     }
 
     private static void ConsiderStart(string databasePath, Schedule schedule)
@@ -222,7 +222,7 @@ public static class LibraryCatalogBackup
             return;
         }
 
-        if (string.IsNullOrEmpty(schedule.AppDataDirectory) || schedule.CoreSettings == null || schedule.ServerLog == null || schedule.Logger == null)
+        if (string.IsNullOrEmpty(schedule.AppDataDirectory) || schedule.CoreSettings == null || schedule.Logger == null)
         {
             return;
         }
@@ -245,9 +245,8 @@ public static class LibraryCatalogBackup
         schedule.CopyRunning = true;
         var appDataDirectory = schedule.AppDataDirectory;
         var coreSettings = schedule.CoreSettings;
-        var serverLog = schedule.ServerLog;
         var logger = schedule.Logger;
-        var work = Task.Run(() => RunAttempt(databasePath, appDataDirectory, coreSettings, serverLog, logger));
+        var work = Task.Run(() => RunAttempt(databasePath, appDataDirectory, coreSettings, logger));
         _pending = Task.WhenAll(_pending, work).ContinueWith(
             static completed =>
             {
@@ -258,7 +257,7 @@ public static class LibraryCatalogBackup
             TaskScheduler.Default);
     }
 
-    private static void RunAttempt(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
+    private static void RunAttempt(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger)
     {
         Task? hold;
         TaskCompletionSource? entered;
@@ -275,7 +274,7 @@ public static class LibraryCatalogBackup
             hold.GetAwaiter().GetResult();
         }
 
-        var result = CreateBackup(databasePath, appDataDirectory, coreSettings, serverLog, logger, TimeProvider.System);
+        var result = CreateBackup(databasePath, appDataDirectory, coreSettings, logger, TimeProvider.System);
         lock (ScheduleGate)
         {
             var schedule = Get(databasePath);
@@ -297,7 +296,7 @@ public static class LibraryCatalogBackup
         }
     }
 
-    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger, TimeProvider timeProvider)
+    private static BackupResult CreateBackup(string databasePath, string appDataDirectory, CoreSettingsService coreSettings, ILogger logger, TimeProvider timeProvider)
     {
         try
         {
@@ -351,7 +350,7 @@ public static class LibraryCatalogBackup
                     snapshotNewest = existing.Count == 0
                         ? null
                         : BackupFileNaming.GetFileOrderingUtcTimestamp(existing[^1]);
-                    serverLog.Append(ServerLogLevel.Info, $"Catalog backup written to {backupPath}.");
+                    logger.LogEntry(LogLevel.Information, LogFields, "Catalog backup written kept={Kept}.", existing.Count);
                 }
 
                 snapshotSignature = FolderSignature(backupDirectory);
@@ -376,7 +375,7 @@ public static class LibraryCatalogBackup
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Catalog backup failed.");
+            logger.LogEntry(LogLevel.Error, LogFields, ex, "Catalog backup failed.");
             lock (ScheduleGate)
             {
                 var schedule = Get(databasePath);
@@ -534,7 +533,6 @@ public static class LibraryCatalogBackup
     {
         public string AppDataDirectory { get; set; } = string.Empty;
         public CoreSettingsService? CoreSettings { get; set; }
-        public ServerLogService? ServerLog { get; set; }
         public ILogger? Logger { get; set; }
         public long Epoch { get; set; }
         public bool Dirty { get; set; }

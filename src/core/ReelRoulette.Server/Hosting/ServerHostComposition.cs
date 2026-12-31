@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using ReelRoulette.Core.Library;
@@ -68,7 +69,6 @@ public static class ServerHostComposition
         services.AddSingleton(sp => OpenLibraryCatalog(
             ServerDataPaths.DataDirectory(),
             sp.GetRequiredService<CoreSettingsService>(),
-            sp.GetRequiredService<ServerLogService>(),
             sp.GetRequiredService<ILogger<LibraryCatalogHost>>()));
         services.AddSingleton<ServerStateService>();
         services.AddSingleton<LibraryPresetService>();
@@ -78,7 +78,7 @@ public static class ServerHostComposition
         services.TryAddSingleton(_ => new ServerLogService(ServerDataPaths.DataDirectory()));
         services.TryAddSingleton(sp => new CoreSettingsService(
             sp.GetRequiredService<ServerRuntimeOptions>(),
-            sp.GetRequiredService<ServerLogService>(),
+            sp.GetRequiredService<ILogger<CoreSettingsService>>(),
             ServerDataPaths.DataDirectory()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ServerMediaTokenStore>();
@@ -111,28 +111,29 @@ public static class ServerHostComposition
     /// settings, as an import backs up the library it replaces: logs the outcome and, with a library, attaches the
     /// catalog backup, which takes a startup backup and backs up after each catalog write.
     /// </summary>
-    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ServerLogService serverLog, ILogger logger)
+    internal static LibraryCatalogHost OpenLibraryCatalog(string appDataRoot, CoreSettingsService coreSettings, ILogger logger)
     {
+        var fields = new ServerLogFields(ServerLogCategory.Lifecycle, "storage", "OpenCatalog");
         LibraryCatalogTransferService.DiscardStaleFiles(appDataRoot);
         var host = LibraryCatalogHost.Open(
             appDataRoot,
-            databasePath => LibraryCatalogBackup.CreateUpgradeBackup(databasePath, appDataRoot, serverLog, TimeProvider.System));
+            databasePath => LibraryCatalogBackup.CreateUpgradeBackup(databasePath, appDataRoot, logger, TimeProvider.System));
         if (!host.HasLibrary)
         {
             // No backup is attached, so neither a backup nor rotation runs against these files.
-            logger.LogWarning("Running without a library: {Reason}", host.UnavailableMessage);
+            logger.LogEntry(LogLevel.Warning, fields, "Running without a library: {Reason}", host.UnavailableMessage);
             if (host.UnavailableDetail != null)
             {
-                logger.LogWarning(host.UnavailableError, "{Detail}", host.UnavailableDetail);
+                logger.LogEntry(LogLevel.Warning, fields, host.UnavailableError, "{Detail}", host.UnavailableDetail);
             }
 
             return host;
         }
 
-        logger.LogInformation("Opened the library catalog.");
+        logger.LogEntry(LogLevel.Information, fields, "Opened the library catalog.");
         if (host.MigrationMessage != null)
         {
-            logger.LogInformation("{Message}", host.MigrationMessage);
+            logger.LogEntry(LogLevel.Information, fields, "{Message}", host.MigrationMessage);
 
             // The backups taken before an import, a restore, or an upgrade keep to their newest two, even with backups off.
             try
@@ -141,19 +142,23 @@ public static class ServerHostComposition
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                logger.LogWarning(ex, "Backups weren't rotated after the library's upgrade.");
+                logger.LogEntry(LogLevel.Warning, fields, ex, "Backups weren't rotated after the library's upgrade.");
             }
         }
 
-        LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, serverLog, logger);
+        LibraryCatalogBackup.Attach(host.Session, appDataRoot, coreSettings, logger);
         return host;
     }
+
+    /// <summary>The logger of the routes' own entries. A static class can't be a logger's type, so it's named by its own name.</summary>
+    private static ILogger LoggerFor(HttpContext context) =>
+        context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(ServerHostComposition).FullName!) ?? NullLogger.Instance;
 
     /// <summary>The steps every request passes before its endpoint, in order.</summary>
     internal static void UseRequestPipeline(IApplicationBuilder app, ServerRuntimeOptions options)
     {
         // First, so every later step sees the client's address, scheme, and host from a proxy on this machine.
-        var proxyForwarding = new ProxyForwarding(app.ApplicationServices.GetRequiredService<ServerLogService>());
+        var proxyForwarding = new ProxyForwarding(app.ApplicationServices.GetRequiredService<ILogger<ProxyForwarding>>());
         app.Use((context, next) =>
         {
             proxyForwarding.WarnIfUntrusted(context);
@@ -196,7 +201,8 @@ public static class ServerHostComposition
         {
             var sessions = context.RequestServices.GetRequiredService<ServerSessionStore>();
             var settings = context.RequestServices.GetRequiredService<CoreSettingsService>();
-            return new ServerPairingAuthMiddleware(next, options, sessions, settings).InvokeAsync(context);
+            var logger = context.RequestServices.GetRequiredService<ILogger<ServerPairingAuthMiddleware>>();
+            return new ServerPairingAuthMiddleware(next, options, sessions, settings, logger).InvokeAsync(context);
         });
 
         // After pairing, so a caller that is not paired still gets 401 rather than the library state. A request that may
@@ -236,9 +242,9 @@ public static class ServerHostComposition
             return HandlePairRequest(context, request?.Token, options, sessions);
         });
 
-        app.MapPost("/control/pair", (HttpContext context, PairRequest? request, ServerSessionStore sessions, CoreSettingsService settings, ServerLogService logs) =>
+        app.MapPost("/control/pair", (HttpContext context, PairRequest? request, ServerSessionStore sessions, CoreSettingsService settings) =>
         {
-            return HandleControlPairRequest(context, request?.Token, options, settings, sessions, logs);
+            return HandleControlPairRequest(context, request?.Token, options, settings, sessions);
         });
 
         // The /control gate answers 401 to a caller it doesn't accept, so reaching this means the caller may do admin actions.
@@ -1154,10 +1160,12 @@ public static class ServerHostComposition
     /// </summary>
     internal static async Task<IResult> ShowInFileManager(HttpContext context, string itemId, LibraryCatalogHost catalog)
     {
-        var logs = context.RequestServices.GetService<ServerLogService>();
         var id = itemId?.Trim() ?? "";
-        void Log(string outcome, ServerLogLevel level = ServerLogLevel.Info) =>
-            logs?.Append(level, $"Show in file manager item={id} outcome={outcome}.");
+        // The id logged, once the library has it: until then it's whatever text the caller sent.
+        string? knownId = null;
+        var fields = new ServerLogFields(ServerLogCategory.Action, "api", "ShowInFileManager");
+        void Log(string outcome) =>
+            LoggerFor(context).LogEntry(LogLevel.Information, fields, "Show in file manager item={ItemId} outcome={Outcome}.", knownId, outcome);
 
         if (!LocalRequest.IsLocal(context))
         {
@@ -1183,6 +1191,7 @@ public static class ServerHostComposition
             return Results.Json(new { error = ItemNotInLibrary, code = FileManagerErrorItemNotFound }, statusCode: StatusCodes.Status404NotFound);
         }
 
+        knownId = item.Id;
         if (!File.Exists(item.FullPath))
         {
             Log("file-missing");
@@ -1192,7 +1201,12 @@ public static class ServerHostComposition
         var result = await launcher.ShowAsync(item.FullPath, context.RequestAborted);
         if (!result.Shown)
         {
-            Log($"failed error={result.ErrorType}", ServerLogLevel.Warn);
+            LoggerFor(context).LogEntry(
+                LogLevel.Warning,
+                fields,
+                "Show in file manager item={ItemId} outcome=failed error={ErrorType}.",
+                knownId,
+                result.ErrorType);
             return Results.Json(
                 new { error = "No file manager on the server machine answered.", code = FileManagerErrorFailed },
                 statusCode: StatusCodes.Status500InternalServerError);
@@ -1416,11 +1430,10 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         ServerStateService state,
         LibraryOperationsService operations)
     {
-        if (RefuseNonAdmin(context, "Delete files", FileDeletionNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Delete files", FileDeletionNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1445,11 +1458,10 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         ServerStateService state,
         LibraryOperationsService operations)
     {
-        if (RefuseNonAdmin(context, "Duplicate apply", FileDeletionNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Duplicate apply", FileDeletionNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1471,8 +1483,7 @@ public static class ServerHostComposition
         string error,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
-        CoreSettingsService settings,
-        ServerLogService logs)
+        CoreSettingsService settings)
     {
         if (ServerPairingAuthMiddleware.IsControlRequestAuthorized(context, options, sessions, settings))
         {
@@ -1480,7 +1491,12 @@ public static class ServerHostComposition
         }
 
         var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        logs.Append(ServerLogLevel.Warn, $"{action} refused from {remote}: no control session or control token.");
+        LoggerFor(context).LogEntry(
+            LogLevel.Warning,
+            new(ServerLogCategory.Access, "auth", "RefuseAction"),
+            "{Action} refused from {Address}: no control session or control token.",
+            action,
+            remote);
         return Results.Json(
             new { error, code = ErrorControlTokenRequired },
             statusCode: StatusCodes.Status403Forbidden);
@@ -1496,13 +1512,12 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibraryOperationsService operations,
         LibraryCatalogHost catalog,
         LibraryCatalogGate gate,
         TimeProvider clock)
     {
-        if (RefuseNonAdmin(context, "Library export", LibraryExportNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Library export", LibraryExportNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1517,6 +1532,11 @@ public static class ServerHostComposition
             }
 
             var stream = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose);
+            LoggerFor(context).LogEntry(
+                LogLevel.Information,
+                new(ServerLogCategory.Job, "storage", "ExportLibrary"),
+                "Library export written bytes={Bytes}.",
+                stream.Length);
             return Results.Stream(stream, "application/octet-stream", ExportFileName(clock.GetLocalNow()));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1544,10 +1564,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibraryCatalogTransferService transfer)
     {
-        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1560,7 +1579,7 @@ public static class ServerHostComposition
 
         if (context.Request.ContentLength > LibraryCatalogTransferService.UploadLimitBytes)
         {
-            return TransferResult(LibraryTransferOutcome.Refused(StatusCodes.Status413PayloadTooLarge, LibraryCatalogTransferService.UploadTooLarge));
+            return TransferResult(transfer.RefuseTooLarge());
         }
 
         return TransferResult(await transfer.StageUploadAsync(context.Request.Body, context.RequestAborted));
@@ -1576,10 +1595,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibraryCatalogTransferService transfer)
     {
-        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Library import", LibraryTransferNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1593,10 +1611,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibraryCatalogTransferService transfer)
     {
-        if (RefuseNonAdmin(context, "Library import cancel", LibraryTransferNeedsControlToken, options, sessions, settings, logs) is { } refused)
+        if (RefuseNonAdmin(context, "Library import cancel", LibraryTransferNeedsControlToken, options, sessions, settings) is { } refused)
         {
             return refused;
         }
@@ -1611,10 +1628,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibraryCatalogTransferService transfer)
     {
-        return RefuseNonAdmin(context, "Backup list", LibraryTransferNeedsControlToken, options, sessions, settings, logs)
+        return RefuseNonAdmin(context, "Backup list", LibraryTransferNeedsControlToken, options, sessions, settings)
             ?? Results.Ok(transfer.ListBackups());
     }
 
@@ -1640,10 +1656,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source path check", options, sessions, settings, logs)
+        return RefuseSourceManagement(context, "Source path check", options, sessions, settings)
             ?? Results.Ok(
                 new SourcePathCheckResponse
                 {
@@ -1659,10 +1674,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source add", options, sessions, settings, logs)
+        return RefuseSourceManagement(context, "Source add", options, sessions, settings)
             ?? SourceWritten(sources.Add(request?.RootPath, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
@@ -1674,10 +1688,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source update", options, sessions, settings, logs)
+        return RefuseSourceManagement(context, "Source update", options, sessions, settings)
             ?? SourceWritten(sources.Update(sourceId, request?.RootPath, request?.DisplayName, request?.MediaTypes, request?.Contents));
     }
 
@@ -1689,10 +1702,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source enable", options, sessions, settings, logs)
+        return RefuseSourceManagement(context, "Source enable", options, sessions, settings)
             ?? SourceWritten(sources.SetEnabled(sourceId, request.IsEnabled));
     }
 
@@ -1703,10 +1715,9 @@ public static class ServerHostComposition
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
         CoreSettingsService settings,
-        ServerLogService logs,
         LibrarySourceService sources)
     {
-        return RefuseSourceManagement(context, "Source remove", options, sessions, settings, logs)
+        return RefuseSourceManagement(context, "Source remove", options, sessions, settings)
             ?? SourceWritten(sources.Remove(sourceId));
     }
 
@@ -1715,9 +1726,8 @@ public static class ServerHostComposition
         string action,
         ServerRuntimeOptions options,
         ServerSessionStore sessions,
-        CoreSettingsService settings,
-        ServerLogService logs) =>
-        RefuseNonAdmin(context, action, SourceManagementNeedsControlToken, options, sessions, settings, logs);
+        CoreSettingsService settings) =>
+        RefuseNonAdmin(context, action, SourceManagementNeedsControlToken, options, sessions, settings);
 
     private static IResult SourceWritten(SourceWriteResult result)
     {
@@ -2422,9 +2432,11 @@ public static class ServerHostComposition
 
         if (fileState == MediaFileState.Unreadable)
         {
-            context.RequestServices.GetService<ServerLogService>()?.Append(
-                ServerLogLevel.Warn,
-                $"Media read failed error={readError?.GetType().Name}.");
+            LoggerFor(context).LogEntry(
+                LogLevel.Warning,
+                new(ServerLogCategory.Action, "playback", "ReadMedia"),
+                readError,
+                "Media read failed.");
             return Results.Json(new { error = "Media can't be read" }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
@@ -2492,6 +2504,23 @@ public static class ServerHostComposition
         var hasLastEvent = long.TryParse(lastEventHeader, out var lastEventRevision) ||
                            long.TryParse(lastEventQuery, out lastEventRevision);
         long lastDeliveredRevision = 0;
+        var logger = LoggerFor(context);
+        var opened = time.GetTimestamp();
+        var openingLogged = false;
+        void LogOpened(bool resumed, bool gap, int replayed)
+        {
+            openingLogged = true;
+            logger.LogEntry(
+                LogLevel.Information,
+                new(ServerLogCategory.Connection, "sse", "OpenStream"),
+                "Event stream opened connection={ConnectionId} client={ClientId} session={SessionId} resumed={Resumed} gap={Gap} replayed={Replayed}.",
+                connectionId,
+                clientId,
+                sessionId,
+                resumed,
+                gap,
+                replayed);
+        }
 
         try
         {
@@ -2501,6 +2530,7 @@ public static class ServerHostComposition
             var reader = state.Subscribe(cancellationToken);
             if (!hasLastEvent)
             {
+                LogOpened(resumed: false, gap: false, replayed: 0);
                 // Sent before anything else so a client that receives no other event can still resume after a reconnect.
                 // It does not move lastDeliveredRevision: an event already queued for this stream is still sent.
                 await WriteSseEnvelopeAsync(context, state.CreateStreamOpenedEnvelope(), serializerOptions, cancellationToken);
@@ -2508,6 +2538,7 @@ public static class ServerHostComposition
             else
             {
                 var replay = state.GetReplayAfter(lastEventRevision);
+                LogOpened(resumed: true, replay.GapDetected, replay.Events.Count);
                 if (replay.GapDetected)
                 {
                     var resyncEnvelope = state.CreateEnvelope(
@@ -2567,6 +2598,18 @@ public static class ServerHostComposition
             // Disposing the linked source would detach it without cancelling, so the subscription would never end.
             streamEnd.Cancel();
             clients.UnregisterSseClient(connectionId);
+            if (openingLogged)
+            {
+                logger.LogEntry(
+                    LogLevel.Information,
+                    new(ServerLogCategory.Connection, "sse", "CloseStream"),
+                    "Event stream closed connection={ConnectionId} client={ClientId} session={SessionId} reason={Reason} durationMs={DurationMs}.",
+                    connectionId,
+                    clientId,
+                    sessionId,
+                    context.RequestAborted.IsCancellationRequested ? "clientGone" : serverStopping.IsCancellationRequested ? "serverStopping" : "failed",
+                    (long)time.GetElapsedTime(opened).TotalMilliseconds);
+            }
         }
     }
 
@@ -2585,6 +2628,11 @@ public static class ServerHostComposition
         if (string.IsNullOrEmpty(effectiveToken) ||
             !string.Equals(effectiveToken, options.PairingToken, StringComparison.Ordinal))
         {
+            LoggerFor(context).LogEntry(
+                LogLevel.Warning,
+                new(ServerLogCategory.Access, "auth", "Pair"),
+                "Pairing failed from {Address}: wrong or missing pairing token.",
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
             return Results.Json(new { error = "The pairing token is wrong." }, statusCode: StatusCodes.Status401Unauthorized);
         }
 
@@ -2599,8 +2647,7 @@ public static class ServerHostComposition
         string? token,
         ServerRuntimeOptions options,
         CoreSettingsService settings,
-        ServerSessionStore sessions,
-        ServerLogService logs)
+        ServerSessionStore sessions)
     {
         var control = settings.GetControlRuntimeSettings();
         if (string.IsNullOrWhiteSpace(control.AdminSharedToken) ||
@@ -2608,7 +2655,11 @@ public static class ServerHostComposition
             !string.Equals(control.AdminSharedToken, token, StringComparison.Ordinal))
         {
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            logs.Append(ServerLogLevel.Warn, $"Control pairing failed from {remote}: wrong or missing control token.");
+            LoggerFor(context).LogEntry(
+                LogLevel.Warning,
+                new(ServerLogCategory.Access, "auth", "PairControl"),
+                "Control pairing failed from {Address}: wrong or missing control token.",
+                remote);
             return Results.Json(new { error = "The control token is wrong." }, statusCode: StatusCodes.Status401Unauthorized);
         }
 
@@ -2715,9 +2766,11 @@ public static class ServerHostComposition
             {
                 // A new control token ends every control session, so a leaked token stops working everywhere.
                 var ended = sessions.EndSessions(ServerSessionStore.ControlScope);
-                context.RequestServices.GetService<ServerLogService>()?.Append(
-                    ServerLogLevel.Info,
-                    $"Control token changed; ended {ended} control session(s).");
+                LoggerFor(context).LogEntry(
+                    LogLevel.Information,
+                    new(ServerLogCategory.Access, "auth", "ChangeControlToken"),
+                    "Control token changed; ended {Ended} control session(s).",
+                    ended);
 
                 // A non-local caller gets a fresh session so the rest of its save still goes through.
                 if (!LocalRequest.IsLocal(context))

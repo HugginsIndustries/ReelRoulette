@@ -240,7 +240,7 @@ server {
 - The server console shows what the server logs through its loggers (`ILogger`) as warnings and errors, with each error's full exception, and only these `info` entries:
   - `Microsoft.Hosting.Lifetime`'s, such as the address it listens on.
   - The server starting, with the listen URL, shutting down, restarting, and applying an update.
-- Everything else goes only to `last.log`: other `info` entries, such as update checks, tray actions, and each request's own, and the server's hand-written, Avalonia's, and the WebUI's entries at any level.
+- Everything else goes only to `last.log`: other `info` entries, such as update checks, tray actions, and each request's own, and at any level the entries about `core-settings.json`, Avalonia's, the WebUI's, and the warning for a request that stops arriving.
 - `last.log` doesn't have the messages or stack traces of exceptions logged through `ILogger`, so the console is the only place for those. After a restart from admin or the tray, the new server has no console.
 - `last.log` has only the message template of the warnings and errors from loggers outside the app, without the values they fill in, such as paths and URLs. The console shows ASP.NET Core's and other `ILogger` libraries' in full. Avalonia's never reach it.
 - The console's levels are `Logging:LogLevel` in ServerApp's `appsettings.json`, and they don't change what `last.log` takes. To see ASP.NET Core's per-request lines on the console for one run, set `Logging__LogLevel__Microsoft.AspNetCore=Information`:

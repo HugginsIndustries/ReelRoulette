@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Server.Contracts;
 
 namespace ReelRoulette.Server.Services;
@@ -12,7 +13,7 @@ public sealed class ServerStateService
     /// </summary>
     private readonly object _eventLock = new();
     private readonly object _subscribersLock = new();
-    private readonly ServerLogService? _serverLog;
+    private readonly ILogger<ServerStateService> _logger;
     private long _revision;
     private readonly List<Channel<ServerEventEnvelope>> _subscribers = new();
     private readonly Queue<ServerEventEnvelope> _eventHistory = new();
@@ -26,9 +27,9 @@ public sealed class ServerStateService
     /// </summary>
     public const int MaxEventItems = 1000;
 
-    public ServerStateService(ServerLogService? serverLog = null)
+    public ServerStateService(ILogger<ServerStateService>? logger = null)
     {
-        _serverLog = serverLog;
+        _logger = logger ?? NullLogger<ServerStateService>.Instance;
     }
 
     public VersionResponse GetVersion()
@@ -165,8 +166,13 @@ public sealed class ServerStateService
     /// </summary>
     private ServerEventEnvelope PublishResyncInPlaceOf(string eventType, int eventCount, int itemCount)
     {
-        var replaced = eventCount == 1 ? eventType : $"{eventCount} {eventType} events";
-        _serverLog?.Append(ServerLogLevel.Info, $"Published resyncRequired in place of {replaced}, which would have listed {itemCount} items.");
+        _logger.LogEntry(
+            LogLevel.Information,
+            new(ServerLogCategory.Connection, "sse", "PublishResync"),
+            "Published resyncRequired in place of {Events} {EventType} events, which would have listed {Items} items.",
+            eventCount,
+            eventType,
+            itemCount);
         return PublishResyncRequired(eventType);
     }
 

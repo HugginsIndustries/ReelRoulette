@@ -171,8 +171,7 @@ public sealed class PlaybackDecisionService(
             data["firstAudioLaced"] = probe.FirstAudioLaced;
         }
 
-        using var scope = logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, LogOperation, data));
-        logger.LogInformation(
+        logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, LogOperation, data),
             "Playback of item {ItemId} decided {Mode} ({Reason}).",
             item.Id,
             decision.Mode.Name(),

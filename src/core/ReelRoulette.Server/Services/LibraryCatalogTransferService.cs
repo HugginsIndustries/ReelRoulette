@@ -80,12 +80,15 @@ public sealed class LibraryCatalogTransferService
     private readonly LibraryPresetService _presets;
     private readonly LibraryProfileService _profiles;
     private readonly CoreSettingsService _coreSettings;
-    private readonly ServerLogService _serverLog;
     private readonly ILogger _logger;
     private readonly TimeProvider _clock;
 
     /// <summary>Set while an upload is saved or an import replaces the library, which refuses another meanwhile.</summary>
     private bool _busy;
+
+    // The operations its log entries name.
+    private const string UploadOperation = "UploadLibrary";
+    private const string ImportOperation = "ImportLibrary";
 
     public LibraryCatalogTransferService(
         LibraryCatalogHost catalog,
@@ -95,7 +98,6 @@ public sealed class LibraryCatalogTransferService
         LibraryPresetService presets,
         LibraryProfileService profiles,
         CoreSettingsService coreSettings,
-        ServerLogService serverLog,
         TimeProvider clock,
         ILogger<LibraryCatalogTransferService>? logger = null)
     {
@@ -106,7 +108,6 @@ public sealed class LibraryCatalogTransferService
         _presets = presets;
         _profiles = profiles;
         _coreSettings = coreSettings;
-        _serverLog = serverLog;
         _clock = clock;
         _logger = logger ?? (ILogger)NullLogger.Instance;
     }
@@ -154,7 +155,7 @@ public sealed class LibraryCatalogTransferService
     {
         if (!TryBegin())
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, Replacing);
+            return Refuse(UploadOperation, "busy", StatusCodes.Status409Conflict, Replacing);
         }
 
         var path = UploadPath;
@@ -169,13 +170,12 @@ public sealed class LibraryCatalogTransferService
             catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
             {
                 DeleteUpload(path);
-                return LibraryTransferOutcome.Refused(StatusCodes.Status413PayloadTooLarge, UploadTooLarge);
+                return RefuseTooLarge();
             }
             catch (IOException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 DeleteUpload(path);
-                _serverLog.Append(ServerLogLevel.Error, "Library import upload was not saved: " + ex.Message);
-                return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, UploadNotSaved);
+                return Failed(UploadOperation, "Library import upload was not saved", ex, UploadNotSaved);
             }
             catch
             {
@@ -191,22 +191,20 @@ public sealed class LibraryCatalogTransferService
             catch (Exception ex) when (ex is IOException or SqliteException or InvalidDataException or UnauthorizedAccessException)
             {
                 DeleteUpload(path);
-                _serverLog.Append(ServerLogLevel.Error, "Library import upload couldn't be read: " + ex.Message);
-                return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, UploadNotSaved);
+                return Failed(UploadOperation, "Library import upload couldn't be read", ex, UploadNotSaved);
             }
 
             switch (read.Inspection)
             {
                 case LibraryCatalogStore.UploadInspection.Library:
-                    _serverLog.Append(ServerLogLevel.Info, $"Library import upload saved: {read.Sources.Count} sources.");
+                    _logger.LogEntry(LogLevel.Information, Fields(UploadOperation), "Library import upload saved: {Sources} sources.", read.Sources.Count);
                     return LibraryTransferOutcome.Uploaded(read.Sources);
                 case LibraryCatalogStore.UploadInspection.Newer:
                     DeleteUpload(path);
-                    return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, UploadNewer, LibraryNewerCode);
+                    return Refuse(UploadOperation, "newer", StatusCodes.Status422UnprocessableEntity, UploadNewer, LibraryNewerCode);
                 default:
                     DeleteUpload(path);
-                    _serverLog.Append(ServerLogLevel.Info, "Library import upload refused: not a library.");
-                    return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, NotALibrary, NotALibraryCode);
+                    return Refuse(UploadOperation, "notALibrary", StatusCodes.Status422UnprocessableEntity, NotALibrary, NotALibraryCode);
             }
         }
         finally
@@ -214,6 +212,10 @@ public sealed class LibraryCatalogTransferService
             End();
         }
     }
+
+    /// <summary>Refuses an upload larger than an import takes, whether its headers say so or its body turns out to be.</summary>
+    public LibraryTransferOutcome RefuseTooLarge() =>
+        Refuse(UploadOperation, "tooLarge", StatusCodes.Status413PayloadTooLarge, UploadTooLarge);
 
     /// <summary>Deletes the upload waiting for its import, if any. One an import is taking stays.</summary>
     public void CancelUpload()
@@ -225,7 +227,12 @@ public sealed class LibraryCatalogTransferService
 
         try
         {
+            var waiting = File.Exists(UploadPath);
             DeleteUpload(UploadPath);
+            if (waiting)
+            {
+                _logger.LogEntry(LogLevel.Information, Fields("CancelImport"), "Library import canceled, and its upload deleted.");
+            }
         }
         finally
         {
@@ -242,7 +249,7 @@ public sealed class LibraryCatalogTransferService
     {
         if (!TryBegin())
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, Replacing);
+            return Refuse(ImportOperation, "busy", StatusCodes.Status409Conflict, Replacing);
         }
 
         var backup = request?.Backup?.Trim();
@@ -252,18 +259,18 @@ public sealed class LibraryCatalogTransferService
             var source = restoring ? LibraryCatalogBackup.RestorablePath(_catalog.DataDirectory, backup!) : UploadPath;
             if (source == null)
             {
-                return LibraryTransferOutcome.Refused(StatusCodes.Status400BadRequest, BackupMissing);
+                return Refuse(ImportOperation, "backupMissing", StatusCodes.Status400BadRequest, BackupMissing);
             }
 
             if (!restoring && !File.Exists(source))
             {
-                return LibraryTransferOutcome.Refused(StatusCodes.Status400BadRequest, NoUpload);
+                return Refuse(ImportOperation, "noUpload", StatusCodes.Status400BadRequest, NoUpload);
             }
 
             using var refreshHold = _refresh.TryHoldRuns(Replacing, out var heldBy);
             if (refreshHold == null)
             {
-                return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, heldBy ?? RefreshRunning);
+                return Refuse(ImportOperation, heldBy == null ? "refreshRunning" : "refreshesHeld", StatusCodes.Status409Conflict, heldBy ?? RefreshRunning);
             }
 
             if (Prepare(source) is { } refused)
@@ -278,8 +285,8 @@ public sealed class LibraryCatalogTransferService
             }
 
             return restoring
-                ? await ReplaceAsync(LibraryCatalogBackup.TakenBefore.Restore, $"the backup {backup}")
-                : await ReplaceAsync(LibraryCatalogBackup.TakenBefore.Import, "the uploaded file");
+                ? await ReplaceAsync(LibraryCatalogBackup.TakenBefore.Restore)
+                : await ReplaceAsync(LibraryCatalogBackup.TakenBefore.Import);
         }
         finally
         {
@@ -349,16 +356,16 @@ public sealed class LibraryCatalogTransferService
         }
         catch (LibraryCatalogNewerException)
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, LibraryNewer);
+            return Refuse(ImportOperation, "newer", StatusCodes.Status422UnprocessableEntity, LibraryNewer);
         }
         catch (LibraryCatalogUnreadableException)
         {
-            return LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, LibraryUnreadable);
+            return Refuse(ImportOperation, "unreadable", StatusCodes.Status422UnprocessableEntity, LibraryUnreadable);
         }
         catch (Exception ex) when (ex is IOException or SqliteException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             LibraryCatalogStore.DiscardIncoming(_catalog.DataDirectory);
-            return Failed("Library import failed preparing the file", ex, ReplaceFailed);
+            return Failed(ImportOperation, "Library import failed preparing the file", ex, ReplaceFailed);
         }
     }
 
@@ -393,13 +400,13 @@ public sealed class LibraryCatalogTransferService
             }
 
             LibraryCatalogStore.DiscardIncoming(_catalog.DataDirectory);
-            _serverLog.Append(ServerLogLevel.Error, "Library import failed changing its source folders: " + result.ErrorMessage);
+            _logger.LogEntry(LogLevel.Error, Fields(ImportOperation), "Library import failed changing its source folders, since a remap was refused.");
             return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, RemapFailed);
         }
         catch (Exception ex) when (ex is IOException or SqliteException or InvalidDataException or UnauthorizedAccessException)
         {
             LibraryCatalogStore.DiscardIncoming(_catalog.DataDirectory);
-            return Failed("Library import failed changing its source folders", ex, RemapFailed);
+            return Failed(ImportOperation, "Library import failed changing its source folders", ex, RemapFailed);
         }
     }
 
@@ -408,11 +415,11 @@ public sealed class LibraryCatalogTransferService
     /// already reading or writing the catalog finish and new ones wait until the swap is done; then every client reads
     /// the library again, and the file the swap replaced is deleted.
     /// </summary>
-    private async Task<LibraryTransferOutcome> ReplaceAsync(LibraryCatalogBackup.TakenBefore takenBefore, string source)
+    private async Task<LibraryTransferOutcome> ReplaceAsync(LibraryCatalogBackup.TakenBefore takenBefore)
     {
         var directory = _catalog.DataDirectory;
         LibraryCatalogSession? opened;
-        string? safetyBackup;
+        bool backedUp;
         using (LibraryCatalogBackup.Defer(Path.Combine(directory, LibraryCatalogStore.DatabaseFileName)))
         {
             await LibraryCatalogBackup.WaitForPendingAsync();
@@ -420,12 +427,12 @@ public sealed class LibraryCatalogTransferService
             if (hold == null)
             {
                 LibraryCatalogStore.DiscardIncoming(directory);
-                return LibraryTransferOutcome.Refused(StatusCodes.Status409Conflict, LibraryBusy);
+                return Refuse(ImportOperation, "libraryBusy", StatusCodes.Status409Conflict, LibraryBusy);
             }
 
             try
             {
-                if (!TrySwap(takenBefore, out opened, out safetyBackup, out var refused))
+                if (!TrySwap(takenBefore, out opened, out backedUp, out var refused))
                 {
                     return refused;
                 }
@@ -445,12 +452,16 @@ public sealed class LibraryCatalogTransferService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The next import's preparation, or the next start's recovery, deletes it, since library.db is usable.
-            _serverLog.Append(ServerLogLevel.Warn, "The library an import replaced couldn't be deleted yet: " + ex.Message);
+            _logger.LogEntry(LogLevel.Warning, Fields(ImportOperation), ex, "The library an import replaced couldn't be deleted yet.");
         }
 
-        _serverLog.Append(
-            ServerLogLevel.Info,
-            $"Library replaced with {source}: {opened.CountItems()} items." + (safetyBackup == null ? string.Empty : $" The library before it is backed up as {Path.GetFileName(safetyBackup)}."));
+        _logger.LogEntry(
+            LogLevel.Information,
+            Fields(ImportOperation),
+            "Library replaced from={From} items={Items} backedUp={BackedUp}.",
+            takenBefore == LibraryCatalogBackup.TakenBefore.Restore ? "backup" : "upload",
+            opened.CountItems(),
+            backedUp);
         return LibraryTransferOutcome.Done;
     }
 
@@ -463,23 +474,24 @@ public sealed class LibraryCatalogTransferService
     private bool TrySwap(
         LibraryCatalogBackup.TakenBefore takenBefore,
         [NotNullWhen(true)] out LibraryCatalogSession? opened,
-        out string? safetyBackup,
+        out bool backedUp,
         [NotNullWhen(false)] out LibraryTransferOutcome? refused)
     {
         var directory = _catalog.DataDirectory;
         opened = null;
-        safetyBackup = null;
+        backedUp = false;
         refused = null;
         if (_catalog.HasLibrary)
         {
             try
             {
-                safetyBackup = LibraryCatalogBackup.CreateSafetyBackup(Path.Combine(directory, LibraryCatalogStore.DatabaseFileName), directory, takenBefore, _serverLog, _clock);
+                LibraryCatalogBackup.CreateSafetyBackup(Path.Combine(directory, LibraryCatalogStore.DatabaseFileName), directory, takenBefore, _logger, _clock);
+                backedUp = true;
             }
             catch (Exception ex)
             {
                 LibraryCatalogStore.DiscardIncoming(directory);
-                refused = Failed("Library import failed backing up the current library", ex, BackupFailed);
+                refused = Failed(ImportOperation, "Library import failed backing up the current library", ex, BackupFailed);
                 return false;
             }
         }
@@ -491,20 +503,20 @@ public sealed class LibraryCatalogTransferService
         catch (LibraryCatalogNewerException)
         {
             LibraryCatalogStore.DiscardIncoming(directory);
-            refused = LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, LibraryNewer);
+            refused = Refuse(ImportOperation, "newer", StatusCodes.Status422UnprocessableEntity, LibraryNewer);
             return false;
         }
         catch (LibraryCatalogUnreadableException)
         {
             LibraryCatalogStore.DiscardIncoming(directory);
-            refused = LibraryTransferOutcome.Refused(StatusCodes.Status422UnprocessableEntity, LibraryUnreadable);
+            refused = Refuse(ImportOperation, "unreadable", StatusCodes.Status422UnprocessableEntity, LibraryUnreadable);
             return false;
         }
         catch (Exception ex)
         {
             // The store put the live catalog back if it had moved it, so the library is as it was.
             LibraryCatalogStore.DiscardIncoming(directory);
-            refused = Failed("Library import failed replacing the library", ex, ReplaceFailed);
+            refused = Failed(ImportOperation, "Library import failed replacing the library", ex, ReplaceFailed);
             return false;
         }
 
@@ -520,7 +532,7 @@ public sealed class LibraryCatalogTransferService
         {
             // The host still holds its session on library.db, which is the library before the import again.
             LibraryCatalogStore.RestorePrevious(directory);
-            _serverLog.Append(ServerLogLevel.Error, "Library import failed: the new library didn't open, so the library before it is back.");
+            _logger.LogEntry(LogLevel.Error, Fields(ImportOperation), "Library import failed: the new library didn't open, so the library before it is back.");
             refused = LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, ReplaceFailed);
             return false;
         }
@@ -533,19 +545,32 @@ public sealed class LibraryCatalogTransferService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _serverLog.Append(ServerLogLevel.Warn, "Backups weren't rotated after an import: " + ex.Message);
+            _logger.LogEntry(LogLevel.Warning, Fields(ImportOperation), ex, "Backups weren't rotated after an import.");
         }
 
         _presets.Reload();
         _profiles.ForgetUnknownIds();
         _refresh.ForgetLastRun();
-        LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _serverLog, _logger);
+        LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _logger);
         return true;
     }
 
-    private LibraryTransferOutcome Failed(string what, Exception ex, string sentence)
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Job, "storage", operation);
+
+    /// <summary>Refuses an upload or an import, and logs why by a short name, since the sentence is for the user.</summary>
+    private LibraryTransferOutcome Refuse(string operation, string reason, int statusCode, string sentence, string? code = null)
     {
-        _logger.LogError(ex, "{What}.", what);
+        _logger.LogEntry(
+            LogLevel.Warning,
+            Fields(operation),
+            operation == UploadOperation ? "Library import upload refused reason={Reason}." : "Library import refused reason={Reason}.",
+            reason);
+        return LibraryTransferOutcome.Refused(statusCode, sentence, code);
+    }
+
+    private LibraryTransferOutcome Failed(string operation, string what, Exception ex, string sentence)
+    {
+        _logger.LogEntry(LogLevel.Error, Fields(operation), ex, what + ".");
         return LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, sentence);
     }
 

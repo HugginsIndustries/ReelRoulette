@@ -762,7 +762,7 @@ public sealed class LibraryListQueryTests
             Directory.CreateDirectory(thumbs);
             File.WriteAllBytes(Path.Combine(thumbs, "a.jpg"), [0xFF, 0xD8, 0xFF]);
 
-            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), new ServerLogService(appData));
+            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), TestLog.Logger<LibraryOperationsService>(appData));
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Offset = -1 }).Accepted);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Limit = 0 }).Accepted);
             Assert.False(operations.QueryLibrary(new LibraryQueryRequest { Limit = 10_001 }).Accepted);
@@ -819,7 +819,7 @@ public sealed class LibraryListQueryTests
         session.InsertSource("on", "/media", "On", true);
         Add(session, "a", "on", "a.mp4", "a.mp4");
         Add(session, "b", "on", "b.mp4", "b.mp4");
-        var operations = new LibraryOperationsService(CatalogOpen.Host(dir.Path), new ServerLogService(dir.Path));
+        var operations = new LibraryOperationsService(CatalogOpen.Host(dir.Path), TestLog.Logger<LibraryOperationsService>(dir.Path));
         var enrichedBeforeLog = false;
 
         var outcome = operations.QueryLibrary(
@@ -851,7 +851,7 @@ public sealed class LibraryListQueryTests
         Assert.True(session.SetThumbnail("plain", "r2", 180, 320));
 
         var host = LibraryCatalogHost.Open(dir.Path);
-        var operations = new LibraryOperationsService(host, new ServerLogService(dir.Path));
+        var operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(dir.Path));
         var outcome = operations.QueryLibrary(new LibraryQueryRequest { Limit = 10 });
         Assert.True(outcome.Accepted);
         var items = outcome.Body!["items"]!.AsArray();
@@ -889,7 +889,7 @@ public sealed class LibraryListQueryTests
                         Duration = TimeSpan.FromSeconds(120)
                     }
                 ]);
-            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), new ServerLogService(appData));
+            var operations = new LibraryOperationsService(CatalogOpen.Host(appData), TestLog.Logger<LibraryOperationsService>(appData));
             var outcome = operations.QueryLibrary(new LibraryQueryRequest
             {
                 FilterState = JsonSerializer.SerializeToElement(new
@@ -961,7 +961,7 @@ public sealed class LibraryListQueryTests
         Assert.Null(session.ReadListedItem("missing"));
 
         var host = LibraryCatalogHost.Open(dir.Path);
-        var operations = new LibraryOperationsService(host, new ServerLogService(dir.Path));
+        var operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(dir.Path));
         var item = operations.ReadLibraryItem("keep");
         Assert.NotNull(item);
         Assert.Equal("keep", item!["id"]!.GetValue<string>());
@@ -1289,7 +1289,7 @@ public sealed class LibraryListQueryTests
     /// </summary>
     internal static List<string> DescribeAudioReads(string directory, params string[] itemIds)
     {
-        var operations = new LibraryOperationsService(LibraryCatalogHost.Open(directory), new ServerLogService(directory));
+        var operations = new LibraryOperationsService(LibraryCatalogHost.Open(directory), TestLog.Logger<LibraryOperationsService>(directory));
 
         string Listed(AudioFilterModeValue mode)
         {
@@ -1323,18 +1323,16 @@ public sealed class LibraryListQueryTests
     {
         var settings = new CoreSettingsService(
             new ServerRuntimeOptions(),
-            new ServerLogService(appData),
+            TestLog.Logger<CoreSettingsService>(appData),
             appData);
         var state = new ServerStateService();
         var host = CatalogOpen.Host(appData);
-        var log = new ServerLogService(appData);
         return new RefreshPipelineService(
             state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(appData),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, state, log),
+            TmdbTestSupport.Service(host, settings, state, appData),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             appData);
     }

@@ -37,7 +37,7 @@ static async Task RunAsync(string[] args)
             }
             catch (Exception ex)
             {
-                app.Logger.LogDebug(ex, "Linux AppImage menu registration could not be scheduled (non-fatal).");
+                app.Logger.LogEntry(LogLevel.Debug, new(ServerLogCategory.Lifecycle, "lifecycle", "RegisterMenuEntry"), ex, "Linux AppImage menu registration could not be scheduled (non-fatal).");
             }
         });
 
@@ -55,11 +55,11 @@ static async Task RunAsync(string[] args)
             }
             catch (OperationCanceledException)
             {
-                app.Logger.LogWarning("Host UI stop timed out during shutdown; continuing host teardown.");
+                app.Logger.LogEntry(LogLevel.Warning, new(ServerLogCategory.Lifecycle, "tray", "StopTray"), "Host UI stop timed out during shutdown; continuing host teardown.");
             }
             catch (Exception ex)
             {
-                app.Logger.LogDebug(ex, "Host UI stop completed with a non-fatal error.");
+                app.Logger.LogEntry(LogLevel.Debug, new(ServerLogCategory.Lifecycle, "tray", "StopTray"), ex, "Host UI stop completed with a non-fatal error.");
             }
         });
 

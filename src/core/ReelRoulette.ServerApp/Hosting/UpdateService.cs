@@ -57,9 +57,11 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
 
     public void NotifyDevChannelChanged()
     {
-        _logger.LogInformation("Dev update channel changed; scheduling an immediate update check.");
+        _logger.LogEntry(LogLevel.Information, Fields("CheckForUpdate"), "Dev update channel changed; scheduling an immediate update check.");
         _ = RunImmediateCheckAfterDevChannelChangeAsync();
     }
+
+    internal static ServerLogFields Fields(string operation) => new(ServerLogCategory.Lifecycle, "update", operation);
 
     private async Task RunImmediateCheckAfterDevChannelChangeAsync()
     {
@@ -69,7 +71,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Immediate update check after dev channel change failed.");
+            _logger.LogEntry(LogLevel.Warning, Fields("CheckForUpdate"), ex, "Immediate update check after dev channel change failed.");
         }
     }
 
@@ -124,7 +126,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     {
         if (Interlocked.CompareExchange(ref _applyInProgress, 0, 0) != 0)
         {
-            return ToActionResult(false, GetStatus(), "Update apply is in progress; check skipped.");
+            return Refuse("CheckForUpdate", "applying", GetStatus(), "Update apply is in progress; check skipped.");
         }
 
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
@@ -143,8 +145,8 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
                 _sessionReadyRelease = null;
             }
 
-            _logger.LogDebug(
-                "Skipping update check because the server is not running as an installed Velopack build (feed={Feed}, channel={Channel}).",
+            _logger.LogEntry(
+                LogLevel.Debug, Fields("CheckForUpdate"), "Skipping update check because the server is not running as an installed Velopack build (feed={Feed}, channel={Channel}).",
                 feedUrl,
                 explicitChannel);
 
@@ -159,14 +161,14 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             RefreshInstallationSnapshotIfNeededLocked();
             if (_phase == ServerUpdatePhases.Downloading)
             {
-                return ToActionResult(false, BuildStatusLocked(), "A download is already in progress.");
+                return Refuse("CheckForUpdate", "downloading", BuildStatusLocked(), "A download is already in progress.");
             }
 
             _runningVersion = ServerRunningVersion.Resolve(manager);
         }
 
-        _logger.LogInformation(
-            "Checking for server updates (channel={Channel}, feed={Feed}, current={CurrentVersion}).",
+        _logger.LogEntry(
+            LogLevel.Information, Fields("CheckForUpdate"), "Checking for server updates (channel={Channel}, feed={Feed}, current={CurrentVersion}).",
             explicitChannel,
             feedUrl,
             manager.CurrentVersion);
@@ -180,7 +182,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         {
             if (VelopackUpdateFeedExceptions.IsMissingReleaseFeed(ex))
             {
-                _logger.LogWarning(ex, "Server update check failed.");
+                _logger.LogEntry(LogLevel.Warning, Fields("CheckForUpdate"), ex, "Server update check failed.");
                 lock (_stateLock)
                 {
                     _velopackInstalled = true;
@@ -194,7 +196,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
                 return ToActionResult(true, GetStatus(), "No releases available on this channel.");
             }
 
-            _logger.LogWarning(ex, "Server update check failed.");
+            _logger.LogEntry(LogLevel.Warning, Fields("CheckForUpdate"), ex, "Server update check failed.");
             lock (_stateLock)
             {
                 _phase = ServerUpdatePhases.CheckFailed;
@@ -251,7 +253,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     {
         if (Interlocked.CompareExchange(ref _applyInProgress, 0, 0) != 0)
         {
-            return ToActionResult(false, GetStatus(), "Update apply is in progress; download refused.");
+            return Refuse("DownloadUpdate", "applying", GetStatus(), "Update apply is in progress; download refused.");
         }
 
         UpdateInfo? updateInfo;
@@ -261,7 +263,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             RefreshInstallationSnapshotIfNeededLocked();
             if (_phase == ServerUpdatePhases.NotInstalled)
             {
-                return ToActionResult(false, BuildStatusLocked(), "Download is unavailable when not running as an installed Velopack build.");
+                return Refuse("DownloadUpdate", "notInstalled", BuildStatusLocked(), "Download is unavailable when not running as an installed Velopack build.");
             }
 
             if (_phase == ServerUpdatePhases.UpdateReady)
@@ -274,12 +276,12 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
 
             if (_phase == ServerUpdatePhases.Downloading)
             {
-                return ToActionResult(false, BuildStatusLocked(), "A download is already in progress.");
+                return Refuse("DownloadUpdate", "downloading", BuildStatusLocked(), "A download is already in progress.");
             }
 
             if (_availableUpdate == null || _phase != ServerUpdatePhases.UpdateAvailable)
             {
-                return ToActionResult(false, BuildStatusLocked(), "No update is available to download. Check for updates first.");
+                return Refuse("DownloadUpdate", "noUpdate", BuildStatusLocked(), "No update is available to download. Check for updates first.");
             }
 
             updateInfo = _availableUpdate;
@@ -290,7 +292,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
         var manager = CreateManager(devChannelEnabled);
 
-        _logger.LogInformation("Downloading server update {TargetVersion}.", targetVersion);
+        _logger.LogEntry(LogLevel.Information, Fields("DownloadUpdate"), "Downloading server update {TargetVersion}.", targetVersion);
 
         try
         {
@@ -302,7 +304,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Server update download failed.");
+            _logger.LogEntry(LogLevel.Warning, Fields("DownloadUpdate"), ex, "Server update download failed.");
             lock (_stateLock)
             {
                 _phase = ServerUpdatePhases.UpdateAvailable;
@@ -326,6 +328,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             _sessionReadyRelease = updateInfo.TargetFullRelease;
             _targetVersion = updateInfo.TargetFullRelease.Version.ToString();
             _phase = ServerUpdatePhases.UpdateReady;
+            _logger.LogEntry(LogLevel.Information, Fields("DownloadUpdate"), "Downloaded server update {TargetVersion}.", _targetVersion);
             return ToActionResult(
                 true,
                 BuildStatusLocked(),
@@ -337,7 +340,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     {
         if (Interlocked.CompareExchange(ref _applyInProgress, 1, 0) != 0)
         {
-            return ToActionResult(false, GetStatus(), "An update apply or restart sequence is already in progress.");
+            return Refuse("ApplyUpdate", "applying", GetStatus(), "An update apply or restart sequence is already in progress.");
         }
 
         VelopackAsset? readyRelease;
@@ -348,13 +351,13 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             if (_phase == ServerUpdatePhases.NotInstalled)
             {
                 Interlocked.Exchange(ref _applyInProgress, 0);
-                return ToActionResult(false, BuildStatusLocked(), "Apply is unavailable when not running as an installed Velopack build.");
+                return Refuse("ApplyUpdate", "notInstalled", BuildStatusLocked(), "Apply is unavailable when not running as an installed Velopack build.");
             }
 
             if (_phase != ServerUpdatePhases.UpdateReady || _sessionReadyRelease == null)
             {
                 Interlocked.Exchange(ref _applyInProgress, 0);
-                return ToActionResult(false, BuildStatusLocked(), "No downloaded update is ready to apply.");
+                return Refuse("ApplyUpdate", "notDownloaded", BuildStatusLocked(), "No downloaded update is ready to apply.");
             }
 
             readyRelease = _sessionReadyRelease;
@@ -381,7 +384,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Server update apply failed after it was confirmed.");
+                _logger.LogEntry(LogLevel.Error, Fields("ApplyUpdate"), ex, "Server update apply failed after it was confirmed.");
                 lock (_stateLock)
                 {
                     _phase = ServerUpdatePhases.UpdateReady;
@@ -395,6 +398,13 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
             true,
             GetStatus(),
             "Restarting to apply update.");
+    }
+
+    /// <summary>Refuses a check, a download, or an apply, and logs why by a short name, since the sentence is for the user.</summary>
+    private ServerUpdateActionResult Refuse(string operation, string reason, ServerUpdateStatus status, string sentence)
+    {
+        _logger.LogEntry(LogLevel.Warning, Fields(operation), "Server update request refused reason={Reason}.", reason);
+        return ToActionResult(false, status, sentence);
     }
 
     private ServerUpdateStatus BuildStatusLocked()
@@ -501,7 +511,7 @@ public sealed class UpdateHostedService : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Server update check failed.");
+                _logger.LogEntry(LogLevel.Warning, UpdateService.Fields("CheckForUpdate"), ex, "Server update check failed.");
             }
 
             try

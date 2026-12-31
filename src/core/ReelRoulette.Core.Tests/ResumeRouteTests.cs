@@ -36,8 +36,8 @@ public sealed class ResumeRouteTests : IDisposable
                 new SeedItem("sequel", Path.Combine(_dir.Path, "Sequel.mkv")) { SourceId = "s1", RelativePath = "Sequel.mkv" }
             ]);
         _host = CatalogOpen.Host(_dir.Path);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path);
-        _resume = new ResumePositionService(_host, _settings, TimeProvider.System, NullLogger<ResumePositionService>.Instance);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir.Path), _dir.Path);
+        _resume = new ResumePositionService(_host, _settings, TimeProvider.System, TestLog.Logger<ResumePositionService>(_dir.Path));
     }
 
     public void Dispose() => _dir.Dispose();
@@ -107,20 +107,18 @@ public sealed class ResumeRouteTests : IDisposable
     public void TheLibrarysItems_CarryTheSavedPlace_AndNoneWithoutOne()
     {
         _resume.Save("movie", TimeSpan.FromSeconds(1800), TimeSpan.FromSeconds(Movie));
-        var log = new ServerLogService(_dir.Path);
         var posters = new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(_dir.Path));
         var refresh = new RefreshPipelineService(
             _state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(_dir.Path),
             _settings,
             _host,
-            log,
-            TmdbTestSupport.Service(_host, _settings, _state, log),
+            TmdbTestSupport.Service(_host, _settings, _state, _dir.Path),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dir.Path);
 
         var result = ServerHostComposition.QueryLibrary(
-            new LibraryQueryRequest(), new LibraryOperationsService(_host, log), refresh, posters, _resume, new LibraryProfileService(_host, _state));
+            new LibraryQueryRequest(), new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_dir.Path)), refresh, posters, _resume, new LibraryProfileService(_host, _state));
 
         var items = Assert.IsType<JsonObject>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value)["items"]!.AsArray()
             .Cast<JsonObject>()
@@ -149,6 +147,8 @@ public sealed class ResumeRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "ResumePositionsClearedPayload");
         Assert.Equal(["movie"], payload.ItemIds);
         Assert.Null(SavedPlace("movie"));
+        var entry = Assert.Single(TestLog.Entries(_dir.Path), entry => entry.Op == "ClearResumePositions");
+        Assert.Equal((ServerLogCategory.Action, 2, 1), (entry.Cat, (int)entry.Data!["count"]!, (int)entry.Data["cleared"]!));
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed class ResumeRouteTests : IDisposable
     public void TheItemSummary_CountsTheNamedItemsWithAResumePoint_NoneWhileResumeIsOff()
     {
         _resume.Save("movie", TimeSpan.FromSeconds(1800), TimeSpan.FromSeconds(Movie));
-        var operations = new LibraryOperationsService(_host, new ServerLogService(_dir.Path));
+        var operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_dir.Path));
         var request = new LibraryItemSummaryRequest { ItemIds = ["movie", "sequel"] };
         LibraryItemSummaryResponse Summary() =>
             Assert.IsType<LibraryItemSummaryResponse>(Assert.IsAssignableFrom<IValueHttpResult>(ServerHostComposition.SummarizeItems(request, operations, _resume)).Value);

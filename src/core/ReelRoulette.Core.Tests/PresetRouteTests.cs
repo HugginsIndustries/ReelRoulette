@@ -156,8 +156,7 @@ public sealed class PresetRouteTests : IDisposable
     [Fact]
     public void UpdateRenameReorderAndDelete_Answer500WithTheServersReason_ForAWriteTheCatalogDoesNotTake()
     {
-        var log = new ServerLogService(_tempDir);
-        var presets = SeededPresets(out var ids, log);
+        var presets = SeededPresets(out var ids);
         Assert.True(CatalogOpen.Host(_tempDir).Session.DeletePreset(ids[1]));
         var before = Describe(presets);
         var revision = _state.GetCurrentRevision();
@@ -181,8 +180,7 @@ public sealed class PresetRouteTests : IDisposable
     [Fact]
     public void CreateAndUpdate_Answer500WithTheServersReason_WhenTheCatalogWriteThrows()
     {
-        var log = new ServerLogService(_tempDir);
-        var presets = SeededPresets(out var ids, log);
+        var presets = SeededPresets(out var ids);
         var before = Describe(presets);
         var revision = _state.GetCurrentRevision();
 
@@ -202,7 +200,7 @@ public sealed class PresetRouteTests : IDisposable
         Assert.Empty(PresetEvents(revision));
         var warnings = Warnings();
         Assert.Equal(2, warnings.Count);
-        Assert.All(warnings, line => Assert.Contains("was not saved: SQLite Error 5", line, StringComparison.Ordinal));
+        Assert.All(warnings, line => Assert.Contains("was not saved.", line, StringComparison.Ordinal));
     }
 
     public void Dispose()
@@ -214,7 +212,7 @@ public sealed class PresetRouteTests : IDisposable
     }
 
     /// <summary>A server with a catalog holding Night, Clips, and Ann, in that order, and their ids.</summary>
-    private LibraryPresetService SeededPresets(out List<string> ids, ServerLogService? log = null)
+    private LibraryPresetService SeededPresets(out List<string> ids)
     {
         CatalogSeed.Write(
             _tempDir,
@@ -225,14 +223,14 @@ public sealed class PresetRouteTests : IDisposable
                 new SeedPreset("Clips", """{"mediaTypeFilter":1,"maxDuration":"00:02:00"}"""),
                 new SeedPreset("Ann", AnnFilter)
             ]);
-        var presets = Restarted(log);
+        var presets = Restarted();
         ids = presets.GetPresets(LibraryPresetKind.Filter).Select(preset => preset.Id).ToList();
         return presets;
     }
 
-    private LibraryPresetService Restarted(ServerLogService? log = null)
+    private LibraryPresetService Restarted()
     {
-        return new LibraryPresetService(_state, CatalogOpen.Host(_tempDir), log);
+        return new LibraryPresetService(_state, CatalogOpen.Host(_tempDir), TestLog.Logger<LibraryPresetService>(_tempDir));
     }
 
     private LibraryProfileService Profiles() => new(CatalogOpen.Host(_tempDir), _state);

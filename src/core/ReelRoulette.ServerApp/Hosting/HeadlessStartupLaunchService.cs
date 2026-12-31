@@ -1,6 +1,6 @@
 namespace ReelRoulette.ServerApp.Hosting;
 
-internal sealed class HeadlessStartupLaunchService : IStartupLaunchService
+internal sealed class HeadlessStartupLaunchService(ILogger<HeadlessStartupLaunchService> logger) : IStartupLaunchService
 {
     private const string UnsupportedMessage = "Launch Server on Startup is not supported on this platform.";
 
@@ -12,12 +12,6 @@ internal sealed class HeadlessStartupLaunchService : IStartupLaunchService
             Message: UnsupportedMessage));
     }
 
-    public Task<StartupLaunchResult> SetEnabledAsync(bool enabled, string reason, CancellationToken cancellationToken)
-    {
-        return Task.FromResult(new StartupLaunchResult(
-            Accepted: false,
-            Supported: false,
-            LaunchServerOnStartup: false,
-            Message: UnsupportedMessage));
-    }
+    public Task<StartupLaunchResult> SetEnabledAsync(bool enabled, string reason, CancellationToken cancellationToken) =>
+        StartupLaunchLog.RefuseAsync(logger, "unsupported", UnsupportedMessage, supported: false);
 }

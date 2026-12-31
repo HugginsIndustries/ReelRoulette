@@ -36,19 +36,17 @@ public sealed class PosterRouteTests : IDisposable
             ]);
         var host = CatalogOpen.Host(_appData);
         var state = new ServerStateService();
-        var log = new ServerLogService(_appData);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), log, _appData);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_appData), _appData);
         _posters = new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(_appData));
-        _operations = new LibraryOperationsService(host, log);
+        _operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_appData));
         _resume = ResumeTestSupport.Service(host, _appData);
         _profiles = new LibraryProfileService(host, state);
         _refresh = new RefreshPipelineService(
             state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(_appData),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, state, log, posters: _posters),
+            TmdbTestSupport.Service(host, settings, state, _appData, posters: _posters),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _appData);
     }

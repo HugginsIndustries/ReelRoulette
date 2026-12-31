@@ -28,7 +28,7 @@ public sealed class RecordPlaybackRouteTests : IDisposable
                 new SeedItem("played", Path.Combine(_dir.Path, "played.mp4")) { PlayCount = 3, LastPlayedUtc = new DateTime(2025, 1, 1, 12, 0, 0, DateTimeKind.Utc) }
             ]);
         _host = CatalogOpen.Host(_dir.Path);
-        _operations = new LibraryOperationsService(_host, new ServerLogService(_dir.Path));
+        _operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_dir.Path));
     }
 
     public void Dispose() => _dir.Dispose();

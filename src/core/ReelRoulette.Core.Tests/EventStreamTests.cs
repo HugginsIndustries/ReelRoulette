@@ -115,6 +115,72 @@ public sealed class EventStreamTests
     }
 
     [Fact]
+    public async Task AStreamThatNeverOpened_LogsNoClosing()
+    {
+        using var dir = new TempDirectory();
+        var context = NewStreamContext(new MemoryStream(), new CancellationToken(canceled: true));
+        context.RequestServices = new ServiceCollection().AddSingleton<ApiTelemetryService>().AddTestLog(dir.Path).BuildServiceProvider();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ServerHostComposition.StreamEventsAsync(
+            context, new ServerStateService(), new ConnectedClientTracker(), Clock(), CancellationToken.None));
+
+        Assert.Empty(TestLog.Entries(dir.Path));
+    }
+
+    [Fact]
+    public async Task AStream_LogsItsOpeningAndItsClosing_WithWhyAndHowLong()
+    {
+        using var dir = new TempDirectory();
+        var clock = Clock();
+        var state = new ServerStateService();
+        state.PublishExternal("itemStateChanged", Favorite("private.mp4"));
+        state.PublishExternal("itemStateChanged", Favorite("private.mp4"));
+
+        // One whose client goes away, resuming with an event to replay, then one the server ends as it stops, resuming
+        // from before a restart.
+        await RunAsync("?lastEventId=1&clientId=device-1&sessionId=tab-1&deviceName=Private%20Phone", stops: false);
+        await RunAsync("?lastEventId=500", stops: true);
+
+        var entries = TestLog.Entries(dir.Path);
+        Assert.All(entries, entry => Assert.Equal((ServerLogLevel.Info, ServerLogCategory.Connection, "sse"), (entry.Lvl, entry.Cat, entry.Comp)));
+        Assert.Equal(["OpenStream", "CloseStream", "OpenStream", "CloseStream"], entries.Select(entry => entry.Op));
+        Assert.Equal(
+            [(true, false, 1), (true, true, 0)],
+            entries.Where(entry => entry.Op == "OpenStream")
+                .Select(entry => ((bool)entry.Data!["resumed"]!, (bool)entry.Data["gap"]!, (int)entry.Data["replayed"]!)));
+        Assert.Equal(
+            [("clientGone", 5_000L), ("serverStopping", 5_000L)],
+            entries.Where(entry => entry.Op == "CloseStream")
+                .Select(entry => ((string)entry.Data!["reason"]!, (long)entry.Data["durationMs"]!)));
+        Assert.Equal((string?)entries[0].Data!["connectionId"], (string?)entries[1].Data!["connectionId"]);
+        Assert.Equal(("device-1", "tab-1"), ((string?)entries[1].Data!["clientId"], (string?)entries[1].Data!["sessionId"]));
+        Assert.DoesNotContain("Private", File.ReadAllText(Path.Combine(dir.Path, "last.log")), StringComparison.OrdinalIgnoreCase);
+
+        async Task RunAsync(string query, bool stops)
+        {
+            var body = new FrameCapture();
+            using var aborted = new CancellationTokenSource();
+            using var stopping = new CancellationTokenSource();
+            var context = NewStreamContext(body, aborted.Token);
+            context.RequestServices = new ServiceCollection().AddSingleton<ApiTelemetryService>().AddTestLog(dir.Path).BuildServiceProvider();
+            context.Request.QueryString = new QueryString(query);
+            var stream = ServerHostComposition.StreamEventsAsync(context, state, new ConnectedClientTracker(), clock, stopping.Token);
+            await body.WaitForFramesAsync(1).WaitAsync(TestWait.Limit);
+            await clock.WaitUntilArmedAsync();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            if (stops)
+            {
+                stopping.Cancel();
+                await stream.WaitAsync(TestWait.Limit);
+            }
+            else
+            {
+                await EndAsync(stream, aborted);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AStreamOpenedWhileTheServerIsStoppingEndsAtOnce()
     {
         var clients = new ConnectedClientTracker();
@@ -306,7 +372,7 @@ public sealed class EventStreamTests
         return new ItemStateChangedPayload { ItemId = path, Path = path, IsFavorite = true, IsBlacklisted = false };
     }
 
-    private static DefaultHttpContext NewStreamContext(FrameCapture body, CancellationToken requestAborted)
+    private static DefaultHttpContext NewStreamContext(Stream body, CancellationToken requestAborted)
     {
         var context = new DefaultHttpContext
         {

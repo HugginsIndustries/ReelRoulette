@@ -29,7 +29,7 @@ public sealed class TrayMenuWindowTests
     public void ThemedTrayMenuWindowShowsEveryMenuItem()
     {
         var logDirectory = Path.Combine(TestIsolation.RootDirectory, "tray-menu-" + Guid.NewGuid().ToString("N"));
-        var host = CreateHost(new ServerLogService(logDirectory));
+        var host = CreateHost(new ServerLogService(logDirectory), TestLog.Logger<AvaloniaTrayHostUi>(logDirectory));
 
         var result = Run(() =>
         {

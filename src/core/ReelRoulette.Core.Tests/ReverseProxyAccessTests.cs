@@ -339,12 +339,16 @@ public sealed class ReverseProxyAccessTests : IDisposable
     public void Pairing_WithAWrongToken_SaysTheTokenIsWrong_AndSetsNoCookie()
     {
         var context = DirectRequest("/api/pair", LanClient);
+        context.RequestServices = new ServiceCollection().AddTestLog(_tempDir).BuildServiceProvider();
 
         var result = ServerHostComposition.HandlePairRequest(context, "wrong", TokenRequired(), new ServerSessionStore());
 
         Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.Equal("The pairing token is wrong.", OpenApiSpec.ErrorReason(result));
         Assert.Empty(context.Response.Headers.SetCookie.ToString());
+        var entry = Assert.Single(TestLog.Entries(_tempDir));
+        Assert.Equal((ServerLogLevel.Warn, ServerLogCategory.Access, "auth", "Pair"), (entry.Lvl, entry.Cat, entry.Comp, entry.Op));
+        Assert.Equal($$"""{"address":"{{LanClient}}"}""", entry.Data!.ToJsonString());
     }
 
     [Fact]
@@ -370,7 +374,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
         var sessions = new ServerSessionStore();
         var caller = sessions.CreateSession(ServerSessionStore.ControlScope, DateTimeOffset.UtcNow, TimeSpan.FromHours(1));
         var context = await ThroughForwardedHeadersAsync(ProxiedRequest("/control/settings", IPAddress.Loopback));
-        context.RequestServices = new ServiceCollection().AddSingleton(new ServerLogService(_tempDir)).BuildServiceProvider();
+        context.RequestServices = new ServiceCollection().AddTestLog(_tempDir).BuildServiceProvider();
         context.Request.Headers.Cookie = $"{options.ControlAdminCookieName}={caller}";
 
         ServerHostComposition.UpdateControlSettings(
@@ -387,7 +391,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     [Fact]
     public void ForwardedHeadersFromAnotherMachine_WarnOncePerAddressInLastLog()
     {
-        var forwarding = new ProxyForwarding(new ServerLogService(_tempDir));
+        var forwarding = new ProxyForwarding(TestLog.Logger<ProxyForwarding>(_tempDir));
         var fromLan = () => ProxiedRequest("/", IPAddress.Parse("192.168.1.5"));
 
         forwarding.WarnIfUntrusted(fromLan());
@@ -408,7 +412,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     private CoreSettingsService Settings(bool allowRemote)
     {
         var directory = Path.Combine(_tempDir, Guid.NewGuid().ToString("N"));
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(directory), directory);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(directory), directory);
         settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { BindOnLan = allowRemote });
         return settings;
     }
@@ -455,8 +459,7 @@ public sealed class ReverseProxyAccessTests : IDisposable
     private async Task<bool> InvokePipelineAsync(DefaultHttpContext context, CoreSettingsService settings)
     {
         var services = new ServiceCollection()
-            .AddLogging()
-            .AddSingleton(new ServerLogService(_tempDir))
+            .AddTestLog(_tempDir)
             .AddSingleton(settings)
             .AddSingleton(new ServerSessionStore())
             .AddSingleton<ApiTelemetryService>()
@@ -490,7 +493,8 @@ public sealed class ReverseProxyAccessTests : IDisposable
             },
             options,
             sessions,
-            settings);
+            settings,
+            NullLogger<ServerPairingAuthMiddleware>.Instance);
         await middleware.InvokeAsync(context);
         return nextCalled;
     }

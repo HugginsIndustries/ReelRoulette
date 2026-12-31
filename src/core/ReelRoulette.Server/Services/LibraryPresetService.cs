@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Filtering;
 using ReelRoulette.Core.Library;
@@ -21,7 +22,6 @@ public sealed class LibraryPresetService
     private readonly ServerStateService _state;
     private readonly LibraryCatalogHost? _catalog;
     private readonly ILogger<LibraryPresetService> _logger;
-    private readonly ServerLogService? _serverLog;
     private readonly object _lock = new();
 
     /// <summary>Every kind's presets, each kind's in its own order.</summary>
@@ -31,12 +31,10 @@ public sealed class LibraryPresetService
     public LibraryPresetService(
         ServerStateService state,
         LibraryCatalogHost? catalog = null,
-        ServerLogService? serverLog = null,
         ILogger<LibraryPresetService>? logger = null)
     {
         _state = state;
         _catalog = catalog;
-        _serverLog = serverLog;
         _logger = logger ?? NullLogger<LibraryPresetService>.Instance;
         Reload();
     }
@@ -86,7 +84,7 @@ public sealed class LibraryPresetService
                 Name = trimmed,
                 Content = content!.Value.Clone()
             };
-            var unsaved = WritePresetChange($"create of {preset.Id}", session =>
+            var unsaved = WritePresetChange("create", kind, preset.Id, session =>
             {
                 session.CreatePreset(new LibraryCatalogPreset { Id = preset.Id, Kind = kind, Name = preset.Name, ContentJson = preset.Content.GetRawText() });
                 return true;
@@ -138,7 +136,7 @@ public sealed class LibraryPresetService
             }
 
             var stored = content!.Value.Clone();
-            var unsaved = WritePresetChange($"update of {preset.Id}", session => session.UpdatePresetContent(preset.Id, stored.GetRawText()));
+            var unsaved = WritePresetChange("update", preset.Kind, preset.Id, session => session.UpdatePresetContent(preset.Id, stored.GetRawText()));
             if (unsaved != null)
             {
                 return unsaved;
@@ -167,7 +165,7 @@ public sealed class LibraryPresetService
                 return refused;
             }
 
-            var unsaved = WritePresetChange($"rename of {preset.Id}", session => session.RenamePreset(preset.Id, trimmed));
+            var unsaved = WritePresetChange("rename", preset.Kind, preset.Id, session => session.RenamePreset(preset.Id, trimmed));
             if (unsaved != null)
             {
                 return unsaved;
@@ -192,7 +190,7 @@ public sealed class LibraryPresetService
                 return PresetRefused(PresetWriteStatus.OrderMismatch, "The presets changed since they were loaded.");
             }
 
-            var unsaved = WritePresetChange("reorder", session => session.ReorderPresets(kind, order));
+            var unsaved = WritePresetChange("reorder", kind, id: null, session => session.ReorderPresets(kind, order));
             if (unsaved != null)
             {
                 return unsaved;
@@ -213,7 +211,7 @@ public sealed class LibraryPresetService
                 return PresetNotFound();
             }
 
-            var unsaved = WritePresetChange($"delete of {preset.Id}", session => session.DeletePreset(preset.Id));
+            var unsaved = WritePresetChange("delete", preset.Kind, preset.Id, session => session.DeletePreset(preset.Id));
             if (unsaved != null)
             {
                 return unsaved;
@@ -275,7 +273,11 @@ public sealed class LibraryPresetService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to read the presets from the catalog.");
+            _logger.LogEntry(
+                LogLevel.Warning,
+                new(ServerLogCategory.General, "storage", "ReadPresets"),
+                ex,
+                "Failed to read the presets from the catalog.");
         }
     }
 
@@ -378,34 +380,40 @@ public sealed class LibraryPresetService
     }
 
     /// <summary>
-    /// Writes one preset change to the catalog, when the server has a library. A write that throws, as when another
+    /// Writes one preset change to the catalog, when the server has a library, and logs it by the preset's id. A write that throws, as when another
     /// write holds the catalog past its busy timeout, or that changes no row, as when the catalog lacks a preset the
     /// server holds after a failed write it logged, is not saved: last.log gets a warning, and the caller changes nothing
     /// and publishes nothing. Null when the change was saved.
     /// </summary>
-    private PresetWriteResult? WritePresetChange(string change, Func<LibraryCatalogSession, bool> write)
+    private PresetWriteResult? WritePresetChange(string change, LibraryPresetKind kind, string? id, Func<LibraryCatalogSession, bool> write)
     {
         if (_catalog is not { HasLibrary: true })
         {
             return null;
         }
 
-        string reason;
+        var data = new JsonObject { ["change"] = change, ["kind"] = kind.Name() };
+        if (id != null)
+        {
+            data["presetId"] = id;
+        }
+
+        var fields = new ServerLogFields(ServerLogCategory.Action, "api", "SavePreset", data);
         try
         {
             if (write(_catalog.Session))
             {
+                _logger.LogEntry(LogLevel.Information, fields, "Preset {Change} saved.", change);
                 return null;
             }
 
-            reason = "the catalog's presets differ from the server's.";
+            _logger.LogEntry(LogLevel.Warning, fields, "Preset {Change} was not saved, since the catalog's presets differ from the server's.", change);
         }
         catch (Exception ex)
         {
-            reason = ex.Message;
+            _logger.LogEntry(LogLevel.Warning, fields, ex, "Preset {Change} was not saved.", change);
         }
 
-        _serverLog?.Append(ServerLogLevel.Warn, $"Preset {change} was not saved: {reason}");
         return PresetRefused(PresetWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
     }
 }

@@ -330,7 +330,7 @@ Boundary:
 - `src/core/ReelRoulette.Server/Services/ServerLogEntry.cs`
   - a `last.log` entry's fields in their order, and the fixed lists of levels, categories, and origins.
 - `src/core/ReelRoulette.Server/Services/ServerLogProvider.cs`
-  - the server's `ILogger` output to `last.log`: its filter rules, each entry's `comp` and `op`, the scope that gives its `cat`, `comp`, `op`, and `data`, and the message template, without its values, of an entry from a logger outside the app.
+  - the server's `ILogger` output to `last.log`: its filter rules, each entry's `comp` and `op`, the scope that gives its `cat`, `comp`, `op`, and `data`, the message's values as its `data`, Kestrel's request timeouts as a warning, and the message template, without its values, of an entry from a logger outside the app.
 - `src/core/ReelRoulette.Server/Services/ServerLogError.cs`
   - what `last.log` keeps of an exception: its root cause's type and code, and where in the app's own code it happened.
 - `src/core/ReelRoulette.Server/Services/ClientLogEntryReader.cs`

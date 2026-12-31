@@ -25,7 +25,7 @@ public sealed class CatalogExportRouteTests : IDisposable
         Directory.CreateDirectory(_dataDir);
         CatalogSeed.Write(_dataDir, items: [new SeedItem("one", Path.Combine(_dataDir, "media", "one.mp4"))]);
         _catalog = CatalogOpen.Host(_dataDir);
-        _operations = new LibraryOperationsService(_catalog, new ServerLogService(_dataDir), TestLog.Logger<LibraryOperationsService>(_dataDir));
+        _operations = new LibraryOperationsService(_catalog, TestLog.Logger<LibraryOperationsService>(_dataDir));
     }
 
     public void Dispose()
@@ -45,7 +45,9 @@ public sealed class CatalogExportRouteTests : IDisposable
         // 04:30 UTC on the 9th is still the evening of the 8th five hours behind UTC.
         var clock = new TestClock(new DateTimeOffset(2026, 10, 9, 4, 30, 0, TimeSpan.Zero), TestClock.FiveHoursBehindUtc);
 
-        var result = await ExportAsync(clock, Local());
+        var context = Local();
+        context.RequestServices = new ServiceCollection().AddTestLog(_dataDir).BuildServiceProvider();
+        var result = await ExportAsync(clock, context);
         // The copy waits beside the catalog, not in the temp folder, while it downloads, and goes once it has.
         Assert.Single(ExportCopies());
         var response = await ExecuteAsync(result);
@@ -55,6 +57,8 @@ public sealed class CatalogExportRouteTests : IDisposable
         var body = ((MemoryStream)response.Body).ToArray();
         Assert.Equal("SQLite format 3\0", Encoding.ASCII.GetString(body, 0, 16));
         Assert.Empty(ExportCopies());
+        var entry = Assert.Single(TestLog.Entries(_dataDir), entry => entry.Op == "ExportLibrary");
+        Assert.Equal((ServerLogLevel.Info, ServerLogCategory.Job, "storage", (long)body.Length), (entry.Lvl, entry.Cat, entry.Comp, (long)entry.Data!["bytes"]!));
     }
 
     [Fact]
@@ -127,8 +131,7 @@ public sealed class CatalogExportRouteTests : IDisposable
             context,
             options,
             new ServerSessionStore(),
-            new CoreSettingsService(options, new ServerLogService(_dataDir), _dataDir),
-            new ServerLogService(_dataDir),
+            new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir),
             _operations,
             _catalog,
             new LibraryCatalogGate(),

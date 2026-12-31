@@ -40,18 +40,16 @@ public sealed class ProfileRouteTests : IDisposable
         var host = CatalogOpen.Host(_dataDir);
         _host = host;
         _profiles = new LibraryProfileService(host, _state);
-        _operations = new LibraryOperationsService(host, new ServerLogService(_dataDir));
+        _operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir));
         _playback = new LibraryPlaybackService(NullLogger<LibraryPlaybackService>.Instance, host, random: new Random(1));
         var refreshState = new ServerStateService();
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
-        var log = new ServerLogService(_dataDir);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir);
         _refresh = new RefreshPipelineService(
             refreshState,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(_dataDir),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, refreshState, log),
+            TmdbTestSupport.Service(host, settings, refreshState, _dataDir),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dataDir);
     }

@@ -66,7 +66,7 @@ public sealed class ResumePositionService(
 
         if (expired > 0)
         {
-            logger.LogInformation("Removed {Count} resume positions saved longer ago than the retention.", expired);
+            logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Job, "storage", "RemoveResumePositions"), "Removed {Count} resume positions saved longer ago than the retention.", expired);
         }
 
         return outcome;
@@ -88,7 +88,17 @@ public sealed class ResumePositionService(
     /// Clears where each of the named videos was left, whatever the settings, as Clear resume points… does, apart from their
     /// playback stats.
     /// </summary>
-    public CatalogResumePositionsClear Clear(IReadOnlyCollection<string> itemIds) => catalog.Session.ClearResumePositions(itemIds);
+    public CatalogResumePositionsClear Clear(IReadOnlyCollection<string> itemIds)
+    {
+        var result = catalog.Session.ClearResumePositions(itemIds);
+        logger.LogEntry(
+            LogLevel.Information,
+            new(ServerLogCategory.Action, "api", "ClearResumePositions"),
+            "Cleared resume points count={Count} cleared={Cleared}.",
+            result.Count,
+            result.ClearedItemIds.Count);
+        return result;
+    }
 
     /// <summary>How many of the named videos have a place within the retention, none while resume is off.</summary>
     public int Count(IReadOnlyCollection<string> itemIds) => Read(itemIds).Count;

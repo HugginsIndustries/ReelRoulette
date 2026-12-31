@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Server Instrumentation
+
+- Every log line the server writes is now a structured entry with a category, a component, and an operation, so the Log Viewer can filter it, and it carries its request's trace id. Before, most were hand-written text without them.
+- A refresh logs how long each stage and each source's walk took, and warns about a walk over 30 s, a file check over 10 s, and a walk that fails, with the source's id, since a struggling share left no trace of which source it was. A walk that never returns still logs nothing.
+- Entries name things by id and hold no names, paths, or raw error text. Review found the server's own network name still in one, and it was taken out.
+- Requests that stop arriving partway, wrong pairing tokens, library exports, cleared resume points, and refused update and startup changes are logged for the first time.
+- Single resume-position saves and play counts stay out, as repetitive noise. The addresses of refused requests stay in, as before.
+- The move to .NET 11 landed partway through, and about 1 in 5 full Core test runs then hung on two thumbnail tests that blocked their own thread. The tests were fixed, and review found the app can't hang that way, since only tests set what they waited on.
+- It landed on its tests, without a developer test, since the app behaves the same: 1,717 Core and 73 ServerApp tests pass on the CachyOS desktop.
+
 ### Chore: Move to .NET 11
 
 - A system update on 2026-12-18 replaced the developer's .NET 10 SDK with .NET 11, so the repo, pinned to .NET 10, no longer built there. Of installing .NET 10 beside it, the recommendation, and moving, the developer chose moving: "I'd rather just go ahead and move to .NET 11. Generally, my preference is to just use whatever's the latest."

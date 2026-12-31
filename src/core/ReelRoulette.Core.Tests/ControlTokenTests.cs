@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Server.Auth;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
@@ -237,7 +238,7 @@ public sealed class ControlTokenTests : IDisposable
         Assert.Equal("TokenRequired", first.GetControlRuntimeSettings().AdminAuthMode);
         Assert.Equal(token, ReadSavedControlRuntime().GetProperty("adminSharedToken").GetString());
 
-        var reloaded = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
+        var reloaded = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir);
         Assert.Equal(token, reloaded.GetControlRuntimeSettings().AdminSharedToken);
     }
 
@@ -272,6 +273,8 @@ public sealed class ControlTokenTests : IDisposable
 
         Assert.False(empty.Result.Accepted);
         Assert.Equal(token, settings.GetControlRuntimeSettings().AdminSharedToken);
+        var refusal = Assert.Single(TestLog.Entries(_tempDir), entry => entry.Lvl == ServerLogLevel.Warn);
+        Assert.Equal(("SaveSettings", """{"section":"controlRuntime","reason":"missingToken"}"""), (refusal.Op, refusal.Data!.ToJsonString()));
     }
 
     [Fact]
@@ -283,7 +286,7 @@ public sealed class ControlTokenTests : IDisposable
         var sessions = new ServerSessionStore();
         var context = CreateContext("/control/pair", LanClient);
 
-        var result = ServerHostComposition.HandleControlPairRequest(context, token, options, settings, sessions, new ServerLogService(_tempDir));
+        var result = ServerHostComposition.HandleControlPairRequest(context, token, options, settings, sessions);
 
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         var setCookie = context.Response.Headers.SetCookie.ToString();
@@ -298,14 +301,14 @@ public sealed class ControlTokenTests : IDisposable
         var settings = CreateSettings(SavedOffSettings);
         var sessions = new ServerSessionStore();
         var context = CreateContext("/control/pair", LanClient);
+        context.RequestServices = new ServiceCollection().AddTestLog(_tempDir).BuildServiceProvider();
 
         var result = ServerHostComposition.HandleControlPairRequest(
             context,
             "guessed-token-value",
             new ServerRuntimeOptions(),
             settings,
-            sessions,
-            new ServerLogService(_tempDir));
+            sessions);
 
         Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.Equal("The control token is wrong.", OpenApiSpec.ErrorReason(result));
@@ -439,8 +442,7 @@ public sealed class ControlTokenTests : IDisposable
             null,
             new ServerRuntimeOptions(),
             settings,
-            sessions,
-            new ServerLogService(_tempDir));
+            sessions);
 
         Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         Assert.Equal("The control token is wrong.", OpenApiSpec.ErrorReason(result));
@@ -472,7 +474,7 @@ public sealed class ControlTokenTests : IDisposable
             File.WriteAllText(Path.Combine(_tempDir, "core-settings.json"), savedJson);
         }
 
-        return new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
+        return new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir);
     }
 
     private JsonElement ReadSavedControlRuntime()
@@ -495,7 +497,7 @@ public sealed class ControlTokenTests : IDisposable
     private DefaultHttpContext CreateServiceContext()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(new ServerLogService(_tempDir));
+        services.AddTestLog(_tempDir);
         var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
         context.Connection.RemoteIpAddress = IPAddress.Loopback;
         context.Connection.LocalIpAddress = IPAddress.Loopback;
@@ -525,7 +527,8 @@ public sealed class ControlTokenTests : IDisposable
             },
             options,
             sessions,
-            settings);
+            settings,
+            NullLogger<ServerPairingAuthMiddleware>.Instance);
         var context = CreateContext(path, remote);
         context.Response.Body = new MemoryStream();
         configure?.Invoke(context);

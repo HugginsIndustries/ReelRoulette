@@ -30,7 +30,7 @@ public sealed class ResumePositionTests : IDisposable
                 new SeedItem("clip", "/clips/Clip.mp4") { SourceId = "clips" },
                 new SeedItem("photo", "/clips/Photo.jpg") { SourceId = "clips", MediaType = 1 }
             ]);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir.Path), _dir.Path);
         _resume = Open();
     }
 

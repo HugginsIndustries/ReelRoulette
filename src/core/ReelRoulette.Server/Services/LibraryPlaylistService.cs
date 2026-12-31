@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 
@@ -18,14 +20,14 @@ public sealed class LibraryPlaylistService
 
     private readonly ServerStateService _state;
     private readonly LibraryCatalogHost _catalog;
-    private readonly ServerLogService? _serverLog;
+    private readonly ILogger<LibraryPlaylistService> _logger;
     private readonly object _lock = new();
 
-    public LibraryPlaylistService(ServerStateService state, LibraryCatalogHost catalog, ServerLogService? serverLog = null)
+    public LibraryPlaylistService(ServerStateService state, LibraryCatalogHost catalog, ILogger<LibraryPlaylistService>? logger = null)
     {
         _state = state;
         _catalog = catalog;
-        _serverLog = serverLog;
+        _logger = logger ?? NullLogger<LibraryPlaylistService>.Instance;
     }
 
     /// <summary>Every playlist in order, those the profile hides included, each as the profile shows it.</summary>
@@ -54,7 +56,7 @@ public sealed class LibraryPlaylistService
             }
 
             var id = Guid.NewGuid().ToString();
-            var unsaved = WritePlaylistChange($"create of {id}", session =>
+            var unsaved = WritePlaylistChange("create", id, itemIds?.Count ?? 0, session =>
             {
                 session.CreatePlaylist(id, trimmed, StoredPresetId(filterPresetId), itemIds ?? []);
                 return true;
@@ -89,7 +91,9 @@ public sealed class LibraryPlaylistService
             }
 
             var unsaved = WritePlaylistChange(
-                $"update of {id}",
+                "update",
+                id,
+                itemIds?.Count,
                 session => session.UpdatePlaylist(id!, itemIds, replacesFilterPreset, StoredPresetId(filterPresetId)));
             return unsaved ?? Changed(id, profile, clientId);
         }
@@ -106,7 +110,7 @@ public sealed class LibraryPlaylistService
                 return refused;
             }
 
-            var unsaved = WritePlaylistChange($"rename of {id}", session => session.RenamePlaylist(id!, trimmed));
+            var unsaved = WritePlaylistChange("rename", id, count: null, session => session.RenamePlaylist(id!, trimmed));
             return unsaved ?? Changed(id, profile, clientId);
         }
     }
@@ -118,6 +122,8 @@ public sealed class LibraryPlaylistService
         {
             var unsaved = WritePlaylistChange(
                 "reorder",
+                id: null,
+                ids?.Count ?? 0,
                 session => session.ReorderPlaylists(ids ?? []),
                 Refused(PlaylistWriteStatus.OrderMismatch, "The playlists changed since they were loaded."));
             return unsaved ?? Changed(id: null, profile: null, clientId);
@@ -134,7 +140,7 @@ public sealed class LibraryPlaylistService
                 return missing;
             }
 
-            var unsaved = WritePlaylistChange($"delete of {id}", session => session.DeletePlaylist(id!));
+            var unsaved = WritePlaylistChange("delete", id, count: null, session => session.DeletePlaylist(id!));
             return unsaved ?? Changed(id, profile: null, clientId);
         }
     }
@@ -185,23 +191,44 @@ public sealed class LibraryPlaylistService
     private static PlaylistWriteResult Refused(PlaylistWriteStatus status, string error) => new() { Status = status, Error = error };
 
     /// <summary>
-    /// Writes one playlist change to the catalog. A write that throws, as when another write holds the catalog past its
+    /// Writes one playlist change to the catalog and logs it by the playlist's id, with how many items a create or an
+    /// update gives it or how many playlists a reorder names. A write that throws, as when another write holds the catalog past its
     /// busy timeout, is not saved: last.log gets a warning, and the caller changes nothing and publishes nothing. One
     /// that changes no row answers <paramref name="unchanged"/>, or by default that the playlist is gone, as after
     /// another device deleted it. Null when the change was saved.
     /// </summary>
     private PlaylistWriteResult? WritePlaylistChange(
         string change,
+        string? id,
+        int? count,
         Func<LibraryCatalogSession, bool> write,
         PlaylistWriteResult? unchanged = null)
     {
+        var data = new JsonObject { ["change"] = change };
+        if (id != null)
+        {
+            data["playlistId"] = id;
+        }
+
+        if (count != null)
+        {
+            data["count"] = count;
+        }
+
+        var fields = new ServerLogFields(ServerLogCategory.Action, "api", "SavePlaylist", data);
         try
         {
-            return write(_catalog.Session) ? null : unchanged ?? NotFound();
+            if (!write(_catalog.Session))
+            {
+                return unchanged ?? NotFound();
+            }
+
+            _logger.LogEntry(LogLevel.Information, fields, "Playlist {Change} saved.", change);
+            return null;
         }
         catch (Exception ex)
         {
-            _serverLog?.Append(ServerLogLevel.Warn, $"Playlist {change} was not saved: {ex.Message}");
+            _logger.LogEntry(LogLevel.Warning, fields, ex, "Playlist {Change} was not saved.", change);
             return Refused(PlaylistWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
         }
     }

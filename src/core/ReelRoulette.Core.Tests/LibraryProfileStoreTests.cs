@@ -176,7 +176,7 @@ public sealed class LibraryProfileStoreTests : IDisposable
     [Fact]
     public void ResolveView_GivesAChosenList_AndEverySourceOtherwise_LoggingEachUnknownIdOnce()
     {
-        var store = Store(out _, log: new ServerLogService(_tempDir));
+        var store = Store();
         var all = store.CreateProfile("Travel", "#f5c518", followsAllSources: true, null, null).Profile!.Id;
         var chosen = store.CreateProfile("Kids", "#3e7bfa", followsAllSources: false, ["src-a"], null).Profile!.Id;
 
@@ -206,7 +206,7 @@ public sealed class LibraryProfileStoreTests : IDisposable
     /// <summary>A profile store on a new catalog, or on the catalog this test already has, as after a restart.</summary>
     private LibraryProfileService Store() => Store(out _);
 
-    private LibraryProfileService Store(out ServerStateService state, ServerLogService? log = null)
+    private LibraryProfileService Store(out ServerStateService state)
     {
         if (!File.Exists(Path.Combine(_tempDir, LibraryCatalogStore.DatabaseFileName)))
         {
@@ -214,7 +214,7 @@ public sealed class LibraryProfileStoreTests : IDisposable
         }
 
         state = new ServerStateService();
-        return new LibraryProfileService(CatalogOpen.Host(_tempDir), state, log);
+        return new LibraryProfileService(CatalogOpen.Host(_tempDir), state, TestLog.Logger<LibraryProfileService>(_tempDir));
     }
 
     private static List<string> Listed(LibraryOperationsService operations, LibraryProfileView profile)

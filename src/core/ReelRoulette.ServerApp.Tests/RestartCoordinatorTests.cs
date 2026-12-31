@@ -96,7 +96,7 @@ public sealed class RestartCoordinatorTests : IDisposable
 
         var entry = Assert.Single(TestLog.Entries(_directory));
         Assert.Equal(
-            (ServerLogLevel.Warn, "RestartCoordinator", "The replacement server couldn't be started, so the restart only stopped this one."),
+            (ServerLogLevel.Warn, "lifecycle", "The replacement server couldn't be started, so the restart only stopped this one."),
             (entry.Lvl, entry.Comp, entry.Msg));
         Assert.Equal("Win32Exception", (string?)entry.Data!["error"]!["type"]);
         Assert.DoesNotContain("Could not start", File.ReadAllText(Path.Combine(_directory, "last.log")), StringComparison.Ordinal);
@@ -183,7 +183,7 @@ public sealed class RestartCoordinatorTests : IDisposable
             TestLog.Logger<RestartCoordinator>(_directory),
             new ServerLifecycleLog(NullLogger<ServerLifecycleLog>.Instance),
             lifetime ?? new NoLifetime(),
-            new CoreSettingsService(options, new ServerLogService(_directory), _directory),
+            new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(_directory), _directory),
             options)
         {
             StartProcess = start

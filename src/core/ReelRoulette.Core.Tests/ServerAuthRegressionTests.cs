@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Server.Auth;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
@@ -38,7 +39,8 @@ public sealed class ServerAuthRegressionTests
             },
             options,
             sessions,
-            settings);
+            settings,
+            NullLogger<ServerPairingAuthMiddleware>.Instance);
 
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Options;
@@ -72,7 +74,8 @@ public sealed class ServerAuthRegressionTests
             },
             options,
             sessions,
-            CreateSettingsService(options));
+            CreateSettingsService(options),
+            NullLogger<ServerPairingAuthMiddleware>.Instance);
 
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/version";
@@ -110,7 +113,8 @@ public sealed class ServerAuthRegressionTests
             },
             options,
             sessions,
-            settings);
+            settings,
+            NullLogger<ServerPairingAuthMiddleware>.Instance);
 
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Get;
@@ -127,6 +131,6 @@ public sealed class ServerAuthRegressionTests
     {
         var tempDir = Path.Combine(TestIsolation.RootDirectory, "server-auth-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        return new CoreSettingsService(options, new ServerLogService(tempDir), tempDir);
+        return new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(tempDir), tempDir);
     }
 }

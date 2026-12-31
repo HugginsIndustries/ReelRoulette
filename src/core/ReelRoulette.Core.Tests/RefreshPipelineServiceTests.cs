@@ -308,8 +308,8 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.DoesNotContain("/media/private", JsonSerializer.Serialize(published));
 
         var entry = Assert.Single(TestLog.Entries(scope.RootPath), entry => entry.Lvl == ServerLogLevel.Error);
-        Assert.Equal("Library refresh failed stage=videoProbe.", entry.Msg);
-        Assert.Equal("IOException", (string?)entry.Data!["error"]!["type"]);
+        Assert.Equal(("EndRefresh", "videoProbe", final.RunId), (entry.Op, (string?)entry.Data!["stage"], (string?)entry.Data["runId"]));
+        Assert.Equal("IOException", (string?)entry.Data["error"]!["type"]);
         Assert.DoesNotContain("/media/private", File.ReadAllText(Path.Combine(scope.RootPath, "last.log")));
     }
 
@@ -359,7 +359,7 @@ public sealed partial class RefreshPipelineServiceTests
             (final.Stages.SourceRefresh.Source, final.Stages.SourceRefresh.SourceCount, final.Stages.SourceRefresh.Added,
                 final.Stages.SourceRefresh.Removed, final.Stages.SourceRefresh.Renamed, final.Stages.SourceRefresh.Moved,
                 final.Stages.SourceRefresh.Unmatched));
-        Assert.Empty(ReadSourceRefreshLogLines(scope.RootPath));
+        Assert.Empty(ReadKeptSourceLogLines(scope.RootPath));
         Assert.Empty(final.KeptSources);
     }
 
@@ -549,9 +549,9 @@ public sealed partial class RefreshPipelineServiceTests
 
         Assert.Equal(1, final.Stages.SourceRefresh.Removed);
 
-        var warning = Assert.Single(ReadSourceRefreshLogLines(scope.RootPath));
+        var warning = Assert.Single(ReadKeptSourceLogLines(scope.RootPath));
         Assert.Contains("[server] [warn]", warning);
-        Assert.Contains($"root={emptyDir} ", warning);
+        Assert.Contains("id=src-empty ", warning);
         Assert.Contains("2 items", warning);
 
         // The status and its event list the kept source by id with its item count, and never its folder, since the
@@ -1007,7 +1007,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         using var scope = new DataFolderScope();
         var options = new ServerRuntimeOptions { AutoRefreshEnabled = false, AutoRefreshIntervalMinutes = 15 };
-        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(scope.RootPath), scope.RootPath);
         var service = NewService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
@@ -1046,7 +1046,7 @@ public sealed partial class RefreshPipelineServiceTests
             ForceReprobeVideos = true,
             ForceRescanLoudness = false
         };
-        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(scope.RootPath), scope.RootPath);
         var service = NewService(state, logger, coreSettings, scope.RootPath);
         service.SetMediaToolsAvailable();
 
@@ -1676,7 +1676,7 @@ public sealed partial class RefreshPipelineServiceTests
             ForceRescanLoudness = forceLoudness,
             FingerprintScanMaxDegreeOfParallelism = 8
         };
-        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(scope.RootPath), scope.RootPath);
         var service = NewService(
             new ServerStateService(),
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<RefreshPipelineService>(),
@@ -1736,7 +1736,7 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 5
         };
-        var coreSettings = new CoreSettingsService(options, new ServerLogService(scope.RootPath), scope.RootPath);
+        var coreSettings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(scope.RootPath), scope.RootPath);
         var service = NewService(state, logger, coreSettings, scope.RootPath);
 
         Assert.True(service.TryStartManual().Accepted);
@@ -2252,7 +2252,8 @@ public sealed partial class RefreshPipelineServiceTests
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextThumbnailWrite(hold.Task);
-        var run = service.RunThumbnailStageAsync(CancellationToken.None);
+        // On another thread, since the hold blocks the thread the stage runs on, which is this one while nothing it awaits has to wait.
+        var run = Task.Run(() => service.RunThumbnailStageAsync(CancellationToken.None));
         await service.ThumbnailWriteEntered.WaitAsync(TestWait.Limit);
         Assert.True(Assert.Single(host.Session.SetItemsFlag(["hold-a"], CatalogItemFlag.Favorite, true)).Changed);
         Assert.True(host.Session.ApplyItemTagEdits(["hold-a"], host.Session.TagIds(["Night"]), []));
@@ -2304,7 +2305,7 @@ public sealed partial class RefreshPipelineServiceTests
         var afterWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldAfterNextThumbnailWrite(afterWrite.Task);
         using var writeCancel = new CancellationTokenSource();
-        var writeRun = service.RunThumbnailStageAsync(writeCancel.Token);
+        var writeRun = Task.Run(() => service.RunThumbnailStageAsync(writeCancel.Token));
         await service.ThumbnailAfterWriteEntered.WaitAsync(TestWait.Limit);
         writeCancel.Cancel();
         afterWrite.TrySetResult();
@@ -2319,7 +2320,7 @@ public sealed partial class RefreshPipelineServiceTests
         var cleanupHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextThumbnailCleanup(cleanupHold.Task);
         using var cleanupCancel = new CancellationTokenSource();
-        var cleanupRun = service.RunThumbnailStageAsync(cleanupCancel.Token);
+        var cleanupRun = Task.Run(() => service.RunThumbnailStageAsync(cleanupCancel.Token));
         await service.ThumbnailCleanupEntered.WaitAsync(TestWait.Limit);
         Assert.Equal(RefreshThumbnailStage.Cleanup, service.GetStatus().Stages.ThumbnailGeneration.Phase);
         Assert.True(File.Exists(orphan));
@@ -2438,7 +2439,7 @@ public sealed partial class RefreshPipelineServiceTests
             AutoRefreshEnabled = true,
             AutoRefreshIntervalMinutes = 15
         };
-        var coreSettings = new CoreSettingsService(options, new ServerLogService(appDataPathOverride), appDataPathOverride);
+        var coreSettings = new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(appDataPathOverride), appDataPathOverride);
         return NewService(state, logger, coreSettings, appDataPathOverride, catalog, probes);
     }
 
@@ -2452,9 +2453,8 @@ public sealed partial class RefreshPipelineServiceTests
         VideoProbeService? probes = null)
     {
         var host = catalog ?? CatalogOpen.Host(directory);
-        var log = new ServerLogService(directory);
         return new RefreshPipelineService(
-            state, logger, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), probes ?? new VideoProbeService(NullLogger<VideoProbeService>.Instance), directory);
+            state, logger, coreSettings, host, TmdbTestSupport.Service(host, coreSettings, state, directory), probes ?? new VideoProbeService(NullLogger<VideoProbeService>.Instance), directory);
     }
 
     /// <summary>
@@ -2549,6 +2549,184 @@ public sealed partial class RefreshPipelineServiceTests
         return (DateTimeOffset)(field!.GetValue(service) ?? DateTimeOffset.MinValue);
     }
 
+    // The clock moves on only while the source is listed and its files are checked, so each duration is exact. An item
+    // whose file is gone has the source listed a second time.
+    [Fact]
+    public async Task ARun_LogsItsStagesAndWalksWithTheirDurations_AndWarnsOfASlowWalkAndSlowFileChecks()
+    {
+        using var scope = new DataFolderScope();
+        var sourceDir = Path.Combine(scope.RootPath, "private-source");
+        Directory.CreateDirectory(sourceDir);
+        SeedItem Item(string id, string fileName) => new(id, Path.Combine(sourceDir, fileName))
+        {
+            SourceId = "src-a",
+            RelativePath = fileName,
+            FileName = fileName,
+            MediaType = 1
+        };
+        await WriteTinyPngAsync(Path.Combine(sourceDir, "one.png"));
+        await WriteTinyPngAsync(Path.Combine(sourceDir, "two.png"));
+        CatalogSeed.Write(
+            scope.RootPath,
+            sources: [new SeedSource("src-a", sourceDir)],
+            items: [Item("one", "one.png"), Item("two", "two.png"), Item("gone", "gone.png")]);
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+        var service = CreateService(new ServerStateService(), scope.RootPath);
+        service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
+        service.SetTimeProvider(clock);
+        var walks = new Queue<TimeSpan>([RefreshPipelineService.SlowWalk + TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]);
+        service.SetMediaFileLister((root, list) =>
+        {
+            clock.Advance(walks.Dequeue());
+            return list(root);
+        });
+        var checks = new Queue<TimeSpan>([RefreshPipelineService.SlowFileCheck + TimeSpan.FromSeconds(1), RefreshPipelineService.SlowFileCheck + TimeSpan.FromSeconds(5)]);
+        service.SetFileChecker((path, check) =>
+        {
+            clock.Advance(checks.Dequeue());
+            return check(path);
+        });
+
+        Assert.True(service.TryStartManual().Accepted);
+        var final = await TestWait.ForRefreshToCompleteAsync(service);
+
+        Assert.False(final.Failed);
+        var entries = TestLog.Entries(scope.RootPath).Where(entry => entry.Comp == "refresh.pipeline").ToList();
+        Assert.All(entries, entry => Assert.Equal(ServerLogCategory.Job, entry.Cat));
+        Assert.Equal(
+            [
+                (ServerLogLevel.Warn, "src-a", "first", 2, true, 31_000L),
+                (ServerLogLevel.Info, "src-a", "second", 2, false, 2_000L)
+            ],
+            entries.Where(entry => entry.Op == "ListSource").Select(entry => (
+                entry.Lvl,
+                (string)entry.Data!["sourceId"]!,
+                (string)entry.Data["listing"]!,
+                (int)entry.Data["files"]!,
+                (bool)entry.Data["slow"]!,
+                (long)entry.Data["durationMs"]!)));
+
+        // The first slow file is named by its item, and the rest are only counted.
+        var slowChecks = entries.Where(entry => entry.Op == "CheckFile").ToList();
+        Assert.Equal(2, slowChecks.Count);
+        Assert.All(slowChecks, entry => Assert.Equal(ServerLogLevel.Warn, entry.Lvl));
+        Assert.Equal(("src-a", 11_000L), ((string)slowChecks[0].Data!["sourceId"]!, (long)slowChecks[0].Data!["durationMs"]!));
+        Assert.Contains((string)slowChecks[0].Data!["itemId"]!, new[] { "one", "two" });
+        Assert.Equal((2, 15_000L), ((int)slowChecks[1].Data!["count"]!, (long)slowChecks[1].Data!["slowestMs"]!));
+
+        Assert.Equal(
+            [
+                ("sourceRefresh", 33_000L), ("nameSortKeys", 0L), ("tmdbMetadata", 0L), ("fingerprintScan", 26_000L),
+                ("videoProbe", 0L), ("loudnessScan", 0L), ("thumbnailGeneration", 0L)
+            ],
+            entries.Where(entry => entry.Op == "EndStage").Select(entry => ((string)entry.Data!["stage"]!, (long)entry.Data["durationMs"]!)));
+        Assert.All(
+            entries.Where(entry => entry.Op == "EndStage"),
+            entry => Assert.Equal((final.RunId, ServerLogLevel.Info), ((string?)entry.Data!["runId"], entry.Lvl)));
+        var end = Assert.Single(entries, entry => entry.Op == "EndRefresh");
+        Assert.Equal((final.RunId, 59_000L), ((string?)end.Data!["runId"], (long)end.Data["durationMs"]!));
+        Assert.DoesNotContain("private-source", File.ReadAllText(Path.Combine(scope.RootPath, "last.log")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AWalkThatFails_IsAWarning_OfItsSourceAndHowLongItTook()
+    {
+        using var scope = new DataFolderScope();
+        var sourceDir = Directory.CreateDirectory(Path.Combine(scope.RootPath, "private-source")).FullName;
+        CatalogSeed.Write(scope.RootPath, sources: [new SeedSource("src-a", sourceDir)]);
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+        var service = CreateService(new ServerStateService(), scope.RootPath);
+        service.SetTimeProvider(clock);
+        service.SetMediaFileLister((root, _) =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(7));
+            throw new IOException($"The share at {root} went away.");
+        });
+
+        Assert.True(service.TryStartManual().Accepted);
+        await TestWait.UntilAsync(() => service.GetStatus().Failed, "The run never failed.");
+
+        var walk = Assert.Single(TestLog.Entries(scope.RootPath), entry => entry.Op == "ListSource");
+        Assert.Equal(
+            (ServerLogLevel.Warn, "src-a", "first", 7_000L, nameof(IOException)),
+            (walk.Lvl, (string?)walk.Data!["sourceId"], (string?)walk.Data["listing"], (long)walk.Data["durationMs"]!, (string?)walk.Data["error"]!["type"]));
+        Assert.DoesNotContain("private-source", File.ReadAllText(Path.Combine(scope.RootPath, "last.log")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SlowFileChecks_AreCounted_WhenTheRunIsCanceledPartWay()
+    {
+        using var scope = new DataFolderScope();
+        var items = new List<SeedItem>();
+        foreach (var id in new[] { "one", "two", "three" })
+        {
+            var path = Path.Combine(scope.RootPath, id + ".png");
+            await WriteTinyPngAsync(path);
+            items.Add(new SeedItem(id, path) { MediaType = 1 });
+        }
+
+        CatalogSeed.Write(scope.RootPath, items: items);
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+        var service = CreateService(new ServerStateService(), scope.RootPath);
+        service.SetTimeProvider(clock);
+        using var cancel = new CancellationTokenSource();
+        var checkedFiles = 0;
+        service.SetFileChecker((path, check) =>
+        {
+            clock.Advance(RefreshPipelineService.SlowFileCheck + TimeSpan.FromSeconds(1));
+            if (++checkedFiles == 2)
+            {
+                cancel.Cancel();
+            }
+
+            return check(path);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RunFingerprintStageAsync(cancel.Token));
+
+        var slowChecks = TestLog.Entries(scope.RootPath).Where(entry => entry.Op == "CheckFile").ToList();
+        Assert.Equal(2, slowChecks.Count);
+        Assert.Equal(2, (int)slowChecks[1].Data!["count"]!);
+    }
+
+    // ffmpeg is missing for the loudness stage, and with only photos left to draw, the thumbnail stage never needs it.
+    [Fact]
+    public async Task AMissingTool_IsNamedOnlyByTheStagesThatNeededIt()
+    {
+        using var scope = new DataFolderScope();
+        var videoPath = Path.Combine(scope.RootPath, "clip.mp4");
+        await File.WriteAllBytesAsync(videoPath, [1, 2, 3]);
+        CatalogSeed.Write(scope.RootPath, items: [new SeedItem("clip", videoPath)]);
+        var service = CreateService(new ServerStateService(), scope.RootPath);
+        service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: true);
+        await InvokeLoudnessStageAsync(service);
+        File.Delete(videoPath);
+        await service.RunThumbnailStageAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [("loudnessScan", ServerLogLevel.Warn, "ffmpeg"), ("thumbnailGeneration", ServerLogLevel.Info, null)],
+            TestLog.Entries(scope.RootPath)
+                .Where(entry => entry.Op == "EndStage")
+                .Select(entry => ((string)entry.Data!["stage"]!, entry.Lvl, (string?)entry.Data["missingTool"])));
+    }
+
+    [Fact]
+    public async Task AStageWhoseToolIsMissing_EndsWithAWarningThatNamesIt()
+    {
+        using var scope = new DataFolderScope();
+        var videoPath = Path.Combine(scope.RootPath, "clip.mp4");
+        await File.WriteAllBytesAsync(videoPath, [1, 2, 3]);
+        CatalogSeed.Write(scope.RootPath, items: [new SeedItem("clip", videoPath)]);
+        var service = CreateService(new ServerStateService(), scope.RootPath);
+        service.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
+
+        Assert.True(service.TryStartManual().Accepted);
+        await TestWait.ForRefreshToCompleteAsync(service);
+
+        var end = Assert.Single(TestLog.Entries(scope.RootPath), entry => entry.Op == "EndStage" && (string?)entry.Data!["stage"] == "videoProbe");
+        Assert.Equal((ServerLogLevel.Warn, "ffprobe"), (end.Lvl, (string?)end.Data!["missingTool"]));
+    }
+
     private static List<RefreshStatusSnapshot> PublishedRefreshStatuses(ServerStateService state) =>
         state.GetReplayAfter(0).Events
             .Select(e => e.Payload)
@@ -2561,9 +2739,9 @@ public sealed partial class RefreshPipelineServiceTests
         return TestLog.Lines(appDataDirectory).Where(line => line.Contains("Library refresh run=", StringComparison.Ordinal)).ToArray();
     }
 
-    private static string[] ReadSourceRefreshLogLines(string appDataDirectory)
+    private static string[] ReadKeptSourceLogLines(string appDataDirectory)
     {
-        return TestLog.Lines(appDataDirectory).Where(line => line.Contains("Source refresh", StringComparison.Ordinal)).ToArray();
+        return TestLog.Lines(appDataDirectory).Where(line => line.Contains("lists no media files", StringComparison.Ordinal)).ToArray();
     }
 
     private static void InterlockedMax(ref int target, int value)

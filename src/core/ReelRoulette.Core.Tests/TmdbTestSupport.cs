@@ -140,14 +140,14 @@ internal static class TmdbTestSupport
     /// <summary>
     /// The TMDB service over <paramref name="host"/>'s catalog, reaching <paramref name="tmdb"/>, a stub that fails any
     /// request without one, through <paramref name="client"/> when a test sets its time limit, keeping posters in
-    /// <paramref name="posters"/>, or else in the thumbnails folder of the catalog's data folder, and waiting out no rate
-    /// limit.
+    /// <paramref name="posters"/>, or else in the thumbnails folder of the catalog's data folder, waiting out no rate
+    /// limit, and logging to the <c>last.log</c> in <paramref name="logDirectory"/>.
     /// </summary>
     public static TmdbMetadataService Service(
         LibraryCatalogHost host,
         CoreSettingsService settings,
         ServerStateService state,
-        ServerLogService log,
+        string logDirectory,
         StubTmdb? tmdb = null,
         TimeProvider? time = null,
         TmdbClient? client = null,
@@ -159,8 +159,8 @@ internal static class TmdbTestSupport
             client ?? new TmdbClient(tmdb ?? new StubTmdb()),
             posters ?? new MoviePosterStore(LibraryCatalogHost.LocalThumbnailDirectory(host.DataDirectory)),
             state,
-            new LibraryOperationsService(host, log),
-            log,
+            new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(logDirectory)),
+            TestLog.Logger<TmdbMetadataService>(logDirectory),
             time ?? TimeProvider.System)
         {
             Delay = (_, cancellationToken) => Task.Delay(0, cancellationToken)

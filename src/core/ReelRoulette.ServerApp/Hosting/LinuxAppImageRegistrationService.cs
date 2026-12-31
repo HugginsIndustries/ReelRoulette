@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.ServerApp.Hosting;
 
@@ -29,10 +30,12 @@ internal static class LinuxAppImageRegistrationService
             }
             catch (Exception ex)
             {
-                logger?.LogDebug(ex, "Linux AppImage menu registration failed (non-fatal).");
+                logger?.LogEntry(LogLevel.Debug, Fields("RegisterMenuEntry"), ex, "Linux AppImage menu registration failed (non-fatal).");
             }
         });
     }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Lifecycle, "lifecycle", operation);
 
     private static bool ShouldRegister()
     {
@@ -58,8 +61,8 @@ internal static class LinuxAppImageRegistrationService
 
         if (changes.AnyChanged)
         {
-            logger?.LogInformation(
-                "Linux AppImage menu registration updated (desktop={DesktopChanged}, icon256={Icon256Changed}, iconSvg={IconSvgChanged}, legacyIcon512Removed={LegacyIcon512Removed}).",
+            logger?.LogEntry(
+                LogLevel.Information, Fields("RegisterMenuEntry"), "Linux AppImage menu registration updated (desktop={DesktopChanged}, icon256={Icon256Changed}, iconSvg={IconSvgChanged}, legacyIcon512Removed={LegacyIcon512Removed}).",
                 changes.DesktopChanged,
                 changes.Icon256Changed,
                 changes.IconSvgChanged,
@@ -78,8 +81,8 @@ internal static class LinuxAppImageRegistrationService
         var iconSvgSource = Path.Combine(sourceDirectory, IconSvgFileName);
         if (!File.Exists(icon256Source) || !File.Exists(iconSvgSource))
         {
-            logger?.LogDebug(
-                "Skipping Linux menu registration: missing {Icon256} or {IconSvg} beside the server.",
+            logger?.LogEntry(
+                LogLevel.Debug, Fields("RegisterMenuEntry"), "Skipping Linux menu registration: missing {Icon256} or {IconSvg} beside the server.",
                 Icon256FileName,
                 IconSvgFileName);
             return default;
@@ -255,7 +258,7 @@ internal static class LinuxAppImageRegistrationService
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "Optional desktop helper {Helper} failed or is unavailable (non-fatal).", fileName);
+            logger?.LogEntry(LogLevel.Debug, Fields("RegisterMenuEntry"), ex, "Optional desktop helper {Helper} failed or is unavailable (non-fatal).", fileName);
         }
     }
 

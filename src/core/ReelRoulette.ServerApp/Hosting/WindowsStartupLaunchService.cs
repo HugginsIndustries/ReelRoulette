@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using ReelRoulette.Server.Services;
 
 namespace ReelRoulette.ServerApp.Hosting;
 
@@ -55,7 +56,7 @@ internal sealed class WindowsStartupLaunchService : IStartupLaunchService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to read Windows startup registration.");
+            _logger.LogEntry(LogLevel.Warning, StartupLaunchLog.ReadFields, ex, "Failed to read Windows startup registration.");
             return Task.FromResult(new StartupLaunchStatus(
                 Supported: true,
                 LaunchServerOnStartup: false,
@@ -67,11 +68,7 @@ internal sealed class WindowsStartupLaunchService : IStartupLaunchService
     {
         if (!OperatingSystem.IsWindows())
         {
-            return Task.FromResult(new StartupLaunchResult(
-                Accepted: false,
-                Supported: false,
-                LaunchServerOnStartup: false,
-                Message: "Launch Server on Startup is supported only on Windows."));
+            return StartupLaunchLog.RefuseAsync(_logger, "unsupported", "Launch Server on Startup is supported only on Windows.", supported: false);
         }
 
         try
@@ -79,37 +76,25 @@ internal sealed class WindowsStartupLaunchService : IStartupLaunchService
             var executablePath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(executablePath))
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Unable to update startup registration because process path is unavailable."));
+                return StartupLaunchLog.RefuseAsync(_logger, "noProcessPath", "Unable to update startup registration because process path is unavailable.");
             }
 
             if (IsDotnetHostExecutable(executablePath))
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Launch Server on Startup requires app-binary runtime."));
+                return StartupLaunchLog.RefuseAsync(_logger, "notAppBinary", "Launch Server on Startup requires app-binary runtime.");
             }
 
             using var runKey = Registry.CurrentUser.OpenSubKey(RunSubKeyPath, writable: true) ??
                                Registry.CurrentUser.CreateSubKey(RunSubKeyPath, writable: true);
             if (runKey is null)
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Unable to open Windows startup registry key."));
+                return StartupLaunchLog.RefuseAsync(_logger, "noRegistryKey", "Unable to open Windows startup registry key.");
             }
 
             if (enabled)
             {
                 runKey.SetValue(RunValueName, QuoteExecutable(executablePath), RegistryValueKind.String);
-                _logger.LogInformation("Launch Server on Startup enabled ({Reason}).", reason);
+                _logger.LogEntry(LogLevel.Information, StartupLaunchLog.SetFields, "Launch Server on Startup enabled ({Reason}).", reason);
                 return Task.FromResult(new StartupLaunchResult(
                     Accepted: true,
                     Supported: true,
@@ -118,7 +103,7 @@ internal sealed class WindowsStartupLaunchService : IStartupLaunchService
             }
 
             runKey.DeleteValue(RunValueName, throwOnMissingValue: false);
-            _logger.LogInformation("Launch Server on Startup disabled ({Reason}).", reason);
+            _logger.LogEntry(LogLevel.Information, StartupLaunchLog.SetFields, "Launch Server on Startup disabled ({Reason}).", reason);
             return Task.FromResult(new StartupLaunchResult(
                 Accepted: true,
                 Supported: true,
@@ -127,7 +112,7 @@ internal sealed class WindowsStartupLaunchService : IStartupLaunchService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to update Windows startup registration ({Reason}).", reason);
+            _logger.LogEntry(LogLevel.Warning, StartupLaunchLog.SetFields, ex, "Failed to update Windows startup registration ({Reason}).", reason);
             return Task.FromResult(new StartupLaunchResult(
                 Accepted: false,
                 Supported: true,

@@ -236,7 +236,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
             ]);
         var operations = new LibraryOperationsService(
             LibraryCatalogHost.Open(_tempDir),
-            new ServerLogService(_tempDir));
+            TestLog.Logger<LibraryOperationsService>(_tempDir));
 
         var response = operations.ScanDuplicates(new DuplicateScanRequest());
 
@@ -281,7 +281,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
     private CoreSettingsService CreateSettingsService()
     {
         Directory.CreateDirectory(_tempDir);
-        return new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir);
+        return new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir);
     }
 
     // Scans only literal MapGet/MapPost-style calls in ServerHostComposition.cs and ServerAppHost.cs.

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ReelRoulette.Server.Services;
 
@@ -19,6 +20,10 @@ internal static class TestLog
         var log = new ServerLogService(directory) { MinimumLevel = minimum };
         return LoggerFactory.Create(logging => logging.AddServerLog(log)).CreateLogger<T>();
     }
+
+    /// <summary>Adds logging that writes to the folder's <c>last.log</c>, as the server's host has it.</summary>
+    public static IServiceCollection AddTestLog(this IServiceCollection services, string directory) =>
+        services.AddLogging(logging => logging.AddServerLog(new ServerLogService(directory)));
 
     /// <summary>The folder's entries, oldest first, or none when nothing was written.</summary>
     public static List<ServerLogEntry> Entries(string directory)

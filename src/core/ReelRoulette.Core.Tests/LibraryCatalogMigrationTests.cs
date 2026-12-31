@@ -135,13 +135,12 @@ public sealed class LibraryCatalogMigrationTests
             standalone: true,
             sources: [new SeedSource("on", "/media", "On")]);
         var host = CatalogOpen.Host(dir.Path);
-        var log = new ServerLogService(dir.Path);
-        var state = new ServerStateService(log);
-        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
+        var state = new ServerStateService(TestLog.Logger<ServerStateService>(dir.Path));
+        var coreSettings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(dir.Path), dir.Path);
         var refresh = new RefreshPipelineService(
-            state, NullLogger<RefreshPipelineService>.Instance, coreSettings, host, log, TmdbTestSupport.Service(host, coreSettings, state, log), new VideoProbeService(NullLogger<VideoProbeService>.Instance), dir.Path);
+            state, TestLog.Logger<RefreshPipelineService>(dir.Path), coreSettings, host, TmdbTestSupport.Service(host, coreSettings, state, dir.Path), new VideoProbeService(NullLogger<VideoProbeService>.Instance), dir.Path);
         var transfer = new LibraryCatalogTransferService(
-            host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, log), new LibraryProfileService(host, state, log), coreSettings, log, TimeProvider.System);
+            host, new LibraryCatalogGate(), refresh, state, new LibraryPresetService(state, host, TestLog.Logger<LibraryPresetService>(dir.Path)), new LibraryProfileService(host, state, TestLog.Logger<LibraryProfileService>(dir.Path)), coreSettings, TimeProvider.System, TestLog.Logger<LibraryCatalogTransferService>(dir.Path));
 
         var restored = await transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
 
@@ -570,7 +569,7 @@ public sealed class LibraryCatalogMigrationTests
         var backup = Assert.Single(BackupPaths(dir.Path));
         Assert.Equal(
             [
-                $"[server] [info] Catalog backup before an upgrade written to {backup}.",
+                UpgradeBackupLine(backup),
                 $"[server] [warn] Running without a library: {LibraryCatalogStore.UnreadableMessage}",
                 $"[server] [warn] Library upgrade from schema version {LibraryCatalogStore.OldestUpgradableSchemaVersion} failed."
             ],
@@ -604,8 +603,11 @@ public sealed class LibraryCatalogMigrationTests
         Assert.Equal(LibraryCatalogStore.CatalogFileInspection.Older, LibraryCatalogStore.InspectCatalogFile(backup));
         Assert.Equal(13, ReadUserVersion(backup));
         Assert.Equal(before, CatalogSeed.DescribeItems(backup));
-        Assert.Contains($"[server] [info] Catalog backup before an upgrade written to {backup}.", TestLog.Lines(dir.Path));
+        Assert.Contains(UpgradeBackupLine(backup), TestLog.Lines(dir.Path));
     }
+
+    private static string UpgradeBackupLine(string backup) =>
+        $"[server] [info] Catalog backup written before=Upgrade bytes={new FileInfo(backup).Length}.";
 
     [Fact]
     public void ServerStart_UpgradeBackupThatFails_LeavesTheOlderCatalogUnchanged_AndRunsWithoutALibrary()
@@ -616,7 +618,7 @@ public sealed class LibraryCatalogMigrationTests
         var before = CatalogSeed.DescribeItems(databasePath);
         // The settings load first, as at a server start, and back themselves up in the backups folder. Then a file where
         // that folder goes keeps the library's backup from being written.
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dir.Path), dir.Path);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(dir.Path), dir.Path);
         Directory.Delete(Path.Combine(dir.Path, "backups"), recursive: true);
         File.WriteAllText(Path.Combine(dir.Path, "backups"), string.Empty);
 

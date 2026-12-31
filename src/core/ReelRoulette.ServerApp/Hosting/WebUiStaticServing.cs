@@ -8,6 +8,8 @@ namespace ReelRoulette.ServerApp.Hosting;
 /// </summary>
 internal static class WebUiStaticServing
 {
+    private static readonly ServerLogFields Fields = new(ServerLogCategory.Lifecycle, "lifecycle", "ServeApp");
+
     /// <summary>
     /// The folder the WebUI's files should be in: <c>ServerApp:WebUiStaticRootPath</c> when set, otherwise
     /// <c>wwwroot</c> in the server's content root.
@@ -20,15 +22,15 @@ internal static class WebUiStaticServing
     }
 
     /// <summary>Writes a warning to <c>last.log</c> when the WebUI's folder or its <c>index.html</c> is missing.</summary>
-    internal static void WarnIfMissing(string expectedRoot, ServerLogService logs)
+    internal static void WarnIfMissing(string expectedRoot, ILogger logger)
     {
         if (!Directory.Exists(expectedRoot))
         {
-            logs.Append(ServerLogLevel.Warn, $"The WebUI's files are missing: there is no folder at {expectedRoot}.");
+            logger.LogEntry(LogLevel.Warning, Fields, "The WebUI's files are missing: their folder isn't there.");
         }
         else if (!File.Exists(Path.Combine(expectedRoot, "index.html")))
         {
-            logs.Append(ServerLogLevel.Warn, $"The WebUI's files are missing: there is no index.html in {expectedRoot}.");
+            logger.LogEntry(LogLevel.Warning, Fields, "The WebUI's files are missing: their folder has no index.html.");
         }
     }
 

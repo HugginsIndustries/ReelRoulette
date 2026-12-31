@@ -19,14 +19,12 @@ public sealed class TmdbRouteTests : IDisposable
     private const string Token = TmdbTestSupport.Token;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "reelroulette-tmdb-route-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
-    private readonly ServerLogService _log;
     private readonly CoreSettingsService _settings;
 
     public TmdbRouteTests()
     {
         Directory.CreateDirectory(_dir);
-        _log = new ServerLogService(_dir);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), _log, _dir);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir), _dir);
         CatalogSeed.Write(
             _dir,
             sources:
@@ -165,7 +163,7 @@ public sealed class TmdbRouteTests : IDisposable
     [Fact]
     public void ItemSummary_CountsTheNamedItemsInSourcesOfMovies()
     {
-        var operations = new LibraryOperationsService(CatalogOpen.Host(_dir), _log);
+        var operations = new LibraryOperationsService(CatalogOpen.Host(_dir), TestLog.Logger<LibraryOperationsService>(_dir));
 
         var result = ServerHostComposition.SummarizeItems(
             new LibraryItemSummaryRequest { ItemIds = ["arrival", "poster", "home", "missing"] }, operations, ResumeTestSupport.Service(CatalogOpen.Host(_dir), _dir));
@@ -173,10 +171,10 @@ public sealed class TmdbRouteTests : IDisposable
         var response = Assert.IsType<LibraryItemSummaryResponse>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
         Assert.Equal((3, 2), (response.Count, response.InMovieSourceCount));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "LibraryItemSummaryResponse");
-        Assert.Contains(TestLog.Lines(_dir), line => line.Contains("requested=4 count=3 favorites=0 blacklisted=0 played=0 inMovieSources=2 details=false", StringComparison.Ordinal));
+        Assert.Contains(TestLog.Lines(_dir), line => line.Contains("requested=4 count=3 favorites=0 blacklisted=0 played=0 inMovieSources=2 details=False", StringComparison.Ordinal));
     }
 
-    private TmdbMetadataService Service(StubTmdb tmdb) => TmdbTestSupport.Service(CatalogOpen.Host(_dir), _settings, _state, _log, tmdb);
+    private TmdbMetadataService Service(StubTmdb tmdb) => TmdbTestSupport.Service(CatalogOpen.Host(_dir), _settings, _state, _dir, tmdb);
 
     private static bool TokenSet(IResult result)
     {

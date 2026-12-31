@@ -246,7 +246,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Directory.CreateDirectory(_tempDir);
         Post(CreateService(), "refresh", """{"autoRefreshIntervalMinutes":45}""");
         var before = File.ReadAllText(SettingsPath);
-        var interrupted = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path => new CrashingStream(path, crashAfterBytes: 40));
+        var interrupted = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir, path => new CrashingStream(path, crashAfterBytes: 40));
 
         Assert.Throws<IOException>(() => Post(interrupted, "refresh", """{"autoRefreshIntervalMinutes":90}"""));
 
@@ -285,7 +285,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(expected, afterStart.Trim().ToLowerInvariant());
         Assert.Equal(expected, ReadSettingsFile()["logging"]!["minimumLevel"]!.GetValue<string>());
         Assert.Equal(service.MinimumLogLevel, CreateService().MinimumLogLevel);
-        Assert.Empty(TestLog.Lines(_tempDir));
+        Assert.DoesNotContain(TestLog.Entries(_tempDir), entry => entry.Lvl >= ServerLogLevel.Warn);
     }
 
     // Numbers would name a level by its place in the list, so they aren't names either.
@@ -298,9 +298,8 @@ public sealed class CoreSettingsServiceTests : IDisposable
 
         Assert.Equal(ServerLogLevel.Info, CreateService().MinimumLogLevel);
 
-        Assert.Equal(
-            ["[server] [warn] The minimum log level in core-settings.json isn't one of trace, debug, info, warn, error, fatal, so last.log uses info."],
-            TestLog.Lines(_tempDir));
+        var entry = Assert.Single(TestLog.Entries(_tempDir));
+        Assert.Equal((ServerLogLevel.Warn, "settings", "LoadSettings"), (entry.Lvl, entry.Comp, entry.Op));
     }
 
     private void WriteLoggingSettings(string? logging)
@@ -316,14 +315,31 @@ public sealed class CoreSettingsServiceTests : IDisposable
         File.WriteAllText(SettingsPath, saved.ToJsonString());
     }
 
+    [Fact]
+    public void ASaveThatFails_IsOneError_NamingTheFieldsAndNotTheirValues()
+    {
+        var service = CreateService();
+        // A folder in the file's place, which a file can't replace.
+        File.Delete(SettingsPath);
+        Directory.CreateDirectory(SettingsPath);
+
+        Assert.ThrowsAny<Exception>(() => service.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { LanHostname = "private-host" }));
+
+        var entry = Assert.Single(TestLog.Entries(_tempDir), entry => entry.Op == "SaveSettings");
+        Assert.Equal((ServerLogLevel.Error, ServerLogCategory.Action, "settings"), (entry.Lvl, entry.Cat, entry.Comp));
+        Assert.Equal("""["lanHostname"]""", entry.Data!["fields"]!.ToJsonString());
+        Assert.NotNull(entry.Data["error"]!["type"]);
+        Assert.DoesNotContain("private-host", File.ReadAllText(Path.Combine(_tempDir, "last.log")), StringComparison.Ordinal);
+    }
+
     // A settings file the server can't read is moved aside before anything is written, so the defaults saved in its
-    // place don't replace it, and last.log says where it went.
+    // place don't replace it, and last.log says so.
     [Theory]
-    [InlineData("{ \"refresh\": { \"autoRefreshEnabled\": fal")]
-    [InlineData("")]
-    [InlineData("null")]
-    [InlineData("""{"webRuntime":{"port":"high"}}""")]
-    public void UnreadableFile_IsKeptAside_Logged_AndReplacedWithDefaults(string content)
+    [InlineData("{ \"refresh\": { \"autoRefreshEnabled\": fal", "JsonReaderException")]
+    [InlineData("", "JsonReaderException")]
+    [InlineData("null", "JsonException")]
+    [InlineData("""{"webRuntime":{"port":"high"}}""", "FormatException")]
+    public void UnreadableFile_IsKeptAside_Logged_AndReplacedWithDefaults(string content, string error)
     {
         Directory.CreateDirectory(_tempDir);
         File.WriteAllText(SettingsPath, content);
@@ -333,8 +349,10 @@ public sealed class CoreSettingsServiceTests : IDisposable
         Assert.Equal(content, File.ReadAllText(Path.Combine(_tempDir, CoreSettingsService.UnreadableFileName)));
         Assert.Equal(45123, service.GetWebRuntimeSettings().Port);
         Assert.Equal(45123, ReadSettingsFile()["webRuntime"]!["port"]!.GetValue<int>());
-        var warning = Assert.Single(TestLog.Lines(_tempDir), line => line.Contains("[warn]", StringComparison.Ordinal));
-        Assert.Contains("Couldn't read core-settings.json, so the server started with default settings and kept the file as core-settings.json.unreadable", warning, StringComparison.Ordinal);
+        var warning = Assert.Single(TestLog.Entries(_tempDir), entry => entry.Lvl == ServerLogLevel.Warn);
+        Assert.Equal(
+            (ServerLogCategory.Lifecycle, "settings", "LoadSettings", error, CoreSettingsService.UnreadableFileName),
+            (warning.Cat, warning.Comp, warning.Op, (string?)warning.Data?["error"]?["type"], (string?)warning.Data?["keptAs"]));
         Assert.Equal(
             "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.",
             service.UnreadableMessage);
@@ -633,7 +651,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         saved.Remove("tmdb");
         File.WriteAllText(SettingsPath, saved.ToJsonString());
         var writes = 0;
-        CoreSettingsService Start() => new(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path =>
+        CoreSettingsService Start() => new(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir, path =>
         {
             writes++;
             return new FileStream(path, FileMode.Create, FileAccess.Write);
@@ -660,7 +678,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
         saved.Remove(section);
         File.WriteAllText(SettingsPath, saved.ToJsonString());
         var writes = 0;
-        CoreSettingsService Start() => new(new ServerRuntimeOptions(), new ServerLogService(_tempDir), _tempDir, path =>
+        CoreSettingsService Start() => new(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir, path =>
         {
             writes++;
             return new FileStream(path, FileMode.Create, FileAccess.Write);
@@ -787,7 +805,7 @@ public sealed class CoreSettingsServiceTests : IDisposable
             MinimumBackupGapMinutes = minimumBackupGapMinutes,
             NumberOfBackups = numberOfBackups
         };
-        return new CoreSettingsService(options, new ServerLogService(_tempDir), _tempDir);
+        return new CoreSettingsService(options, TestLog.Logger<CoreSettingsService>(_tempDir), _tempDir);
     }
 
     /// <summary>A service whose every refresh, backup, web runtime, resume, and playback setting is away from its default.</summary>

@@ -41,12 +41,25 @@ public sealed class RefreshPipelineService : BackgroundService
     private const string LoudnessScanStage = "loudnessScan";
     private const string ThumbnailGenerationStage = "thumbnailGeneration";
 
+    private const string LogComponent = "refresh.pipeline";
+
+    /// <summary>
+    /// How long a source's walk takes before it's a warning: twice the slowest measured, 15 s for the largest source of a
+    /// library of 49,100 items on a NAS over SMB, so a slower one means a share that's struggling.
+    /// </summary>
+    internal static readonly TimeSpan SlowWalk = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long one file's check takes before it's a warning. The same library's checks average about 5 ms a file, so one
+    /// this slow means a share that stopped answering.
+    /// </summary>
+    internal static readonly TimeSpan SlowFileCheck = TimeSpan.FromSeconds(10);
+
     /// <summary>The integrated loudness ffmpeg's <c>ebur128</c> reports for digital silence, its floor.</summary>
     private const double DigitalSilenceLufs = -70.0;
 
     private readonly ServerStateService _state;
     private readonly ILogger<RefreshPipelineService> _logger;
-    private readonly ServerLogService _serverLog;
     private readonly FileFingerprintService _fingerprintService = new();
     private readonly object _runLock = new();
     private readonly LibraryCatalogHost _catalog;
@@ -83,20 +96,24 @@ public sealed class RefreshPipelineService : BackgroundService
     private readonly VideoProbeService _videoProbes;
     private Func<string, IEnumerable<string>> _listMediaFiles = EnumerateMediaFiles;
     private Func<string, FileFingerprintResult> _readCandidate;
+    private Func<string, FileCheck?> _checkFile = CheckFile;
+    // The clock that times a run, its stages, the walks, and the file checks.
+    private TimeProvider _time = TimeProvider.System;
+    private long _runStarted;
+    // When the stage the run is in started, which its end's entry takes its duration from.
+    private (string Stage, long Started)? _timedStage;
 
     public RefreshPipelineService(
         ServerStateService state,
         ILogger<RefreshPipelineService> logger,
         CoreSettingsService coreSettings,
         LibraryCatalogHost catalog,
-        ServerLogService serverLog,
         TmdbMetadataService tmdb,
         VideoProbeService videoProbes,
         string? appDataPathOverride = null)
     {
         _state = state;
         _logger = logger;
-        _serverLog = serverLog;
         _tmdb = tmdb;
         _coreSettings = coreSettings;
         _catalog = catalog;
@@ -245,7 +262,12 @@ public sealed class RefreshPipelineService : BackgroundService
                 // Cancel would continue the run's canceled awaits on this caller, inside the lock, so they go to the
                 // thread pool. The run sees the cancel at once either way.
                 _ = _runCancel!.CancelAsync();
-                _serverLog.Append(ServerLogLevel.Info, $"Library refresh run={_status.RunId} canceled: {change}. A new run starts once it stops.");
+                _logger.LogEntry(
+                    LogLevel.Information,
+                    Fields("RestartRefresh"),
+                    "Library refresh run={RunId} canceled: {Change}. A new run starts once it stops.",
+                    _status.RunId,
+                    change);
                 return;
             }
         }
@@ -321,6 +343,22 @@ public sealed class RefreshPipelineService : BackgroundService
     internal void SetProgressClock(Func<DateTimeOffset> clock)
     {
         _progressClock = clock ?? throw new ArgumentNullException(nameof(clock));
+    }
+
+    /// <summary>The clock that times a run, its stages, the walks, and the file checks.</summary>
+    internal void SetTimeProvider(TimeProvider time)
+    {
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+    }
+
+    /// <summary>
+    /// Checks each file in the fingerprint stage with <paramref name="check"/>, given the file's path and the check itself,
+    /// so a test can make one slow.
+    /// </summary>
+    internal void SetFileChecker(Func<string, Func<string, FileCheck?>, FileCheck?> check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        _checkFile = path => check(path, CheckFile);
     }
 
     /// <summary>
@@ -468,6 +506,9 @@ public sealed class RefreshPipelineService : BackgroundService
             Trigger = trigger,
             StartedUtc = DateTimeOffset.UtcNow
         };
+        _runStarted = _time.GetTimestamp();
+        _timedStage = null;
+        _logger.LogEntry(LogLevel.Information, Fields("StartRefresh"), "Library refresh started run={RunId} trigger={Trigger}.", _status.RunId, trigger);
         PublishStatusLocked();
         return _status.RunId;
     }
@@ -547,14 +588,15 @@ public sealed class RefreshPipelineService : BackgroundService
                 _status.IsRunning = false;
                 _status.CurrentStage = null;
                 _status.CompletedUtc = DateTimeOffset.UtcNow;
+                LogRunEnd(LogLevel.Information, error: null, "Library refresh finished run={RunId} keptSources={KeptSources} durationMs={DurationMs}.", _status.KeptSources.Count);
                 PublishStatusLocked();
             }
         }
         catch (Exception ex) when (IsPipelineCancellation(ex, cancellationToken))
         {
-            _logger.LogInformation("Refresh pipeline canceled.");
             lock (_runLock)
             {
+                LogRunEnd(LogLevel.Information, error: null, "Library refresh canceled run={RunId} stage={Stage} durationMs={DurationMs}.", _status.CurrentStage);
                 _status.IsRunning = false;
                 _status.CurrentStage = null;
                 // Leave CompletedUtc unset so clients do not treat shutdown as a finished refresh.
@@ -563,17 +605,11 @@ public sealed class RefreshPipelineService : BackgroundService
         }
         catch (Exception ex)
         {
-            string? stage;
             lock (_runLock)
             {
-                stage = _status.CurrentStage;
-            }
-
-            // The status goes to every client, and the error can name a file, so the error is only logged, before the
-            // failed status, so last.log has it before any client relays the failure.
-            _logger.LogError(ex, "Library refresh failed stage={Stage}.", stage);
-            lock (_runLock)
-            {
+                // The status goes to every client, and the error can name a file, so only its entry has the error, written
+                // before the failed status goes out, so last.log has why before any client asks.
+                LogRunEnd(LogLevel.Error, ex, "Library refresh failed run={RunId} stage={Stage} durationMs={DurationMs}.", _status.CurrentStage);
                 // CurrentStage stays the stage the run stopped in, which clients name in their failed line.
                 _status.IsRunning = false;
                 _status.Failed = true;
@@ -582,6 +618,17 @@ public sealed class RefreshPipelineService : BackgroundService
             }
         }
     }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Job, LogComponent, operation);
+
+    /// <summary>
+    /// Logs how the run ended, whose message names its id, then <paramref name="detail"/>, then how long it took. Called
+    /// under <see cref="_runLock"/>.
+    /// </summary>
+    private void LogRunEnd(LogLevel level, Exception? error, string message, object? detail) =>
+        _logger.LogEntry(level, Fields("EndRefresh"), error, message, _status.RunId, detail, ElapsedMs(_runStarted));
+
+    private long ElapsedMs(long started) => (long)_time.GetElapsedTime(started).TotalMilliseconds;
 
     private static bool IsPipelineCancellation(Exception exception, CancellationToken cancellationToken)
     {
@@ -622,7 +669,7 @@ public sealed class RefreshPipelineService : BackgroundService
             .ToList();
         var itemsBySource = _catalog.Session.ReadRefreshItems().ToLookup(item => item.SourceId, StringComparer.OrdinalIgnoreCase);
 
-        var listed = ListSources(sources, cancellationToken);
+        var listed = ListSources(sources, FirstListing, cancellationToken);
 
         // Each present item's path as it was listed. Paths compare ignoring case, so on a case-sensitive disk the item's
         // own spelling may not open the file.
@@ -639,9 +686,12 @@ public sealed class RefreshPipelineService : BackgroundService
             // none of its items match, since a new file elsewhere may be a copy.
             if (paths.Count == 0 && sourceItems.Count > 0)
             {
-                _serverLog.Append(
-                    ServerLogLevel.Warn,
-                    $"Source refresh root={source.RootPath} lists no media files but the library has {sourceItems.Count} items from it; none were removed. Check that its drive or share is mounted.");
+                _logger.LogEntry(
+                    LogLevel.Warning,
+                    Fields("ListSource"),
+                    "Source id={SourceId} lists no media files but the library has {Items} items from it; none were removed. Check that its drive or share is mounted.",
+                    source.Id,
+                    sourceItems.Count);
                 RecordKeptSource(source.Id, sourceItems.Count);
                 continue;
             }
@@ -683,7 +733,7 @@ public sealed class RefreshPipelineService : BackgroundService
             // A file that moved while the sources were listed may have been seen in neither place, so they're listed
             // again, and an item that a file which appeared since could be is kept. So are the items of a source whose
             // folder is missing now or lists no media files, since its drive or share may have gone.
-            var listedAgain = ListSources(sources, cancellationToken);
+            var listedAgain = ListSources(sources, SecondListing, cancellationToken);
             var knownPaths = newFiles.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var appeared = FindNewFiles(listedAgain, itemsBySource).Where(file => !knownPaths.Contains(file.Path)).ToList();
             ReadInfo(appeared, cancellationToken);
@@ -794,9 +844,10 @@ public sealed class RefreshPipelineService : BackgroundService
     /// <summary>
     /// The media files in each source whose folder exists, of every type whatever the source takes, since a source that
     /// lists none may be a drive or share that isn't mounted. The stage's percent and source count follow it, from 0
-    /// each time the sources are listed.
+    /// each time the sources are listed. Each source's walk is logged with its time and which <paramref name="listing"/> of
+    /// the run it's in, as a warning when it took longer than <see cref="SlowWalk"/> or failed.
     /// </summary>
-    private List<ListedSource> ListSources(IReadOnlyList<CatalogRefreshSource> sources, CancellationToken cancellationToken)
+    private List<ListedSource> ListSources(IReadOnlyList<CatalogRefreshSource> sources, string listing, CancellationToken cancellationToken)
     {
         var listed = new List<ListedSource>();
         for (var index = 0; index < sources.Count; index++)
@@ -812,13 +863,56 @@ public sealed class RefreshPipelineService : BackgroundService
                 stage.Percent = StagePercent(index, sources.Count);
             });
             var source = sources[index];
-            if (Directory.Exists(source.RootPath))
+            var started = _time.GetTimestamp();
+            HashSet<string>? paths;
+            try
             {
-                listed.Add(new ListedSource(source, _listMediaFiles(source.RootPath).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+                paths = Directory.Exists(source.RootPath)
+                    ? _listMediaFiles(source.RootPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    : null;
+            }
+            catch (Exception ex)
+            {
+                // It fails the run, whose own entry doesn't say which source it was or how long its walk had taken.
+                _logger.LogEntry(
+                    LogLevel.Warning,
+                    Fields("ListSource"),
+                    ex,
+                    "Listing source id={SourceId} failed, listing={Listing} durationMs={DurationMs}.",
+                    source.Id,
+                    listing,
+                    ElapsedMs(started));
+                throw;
+            }
+
+            LogWalk(source.Id, listing, paths, _time.GetElapsedTime(started));
+            if (paths != null)
+            {
+                listed.Add(new ListedSource(source, paths));
             }
         }
 
         return listed;
+    }
+
+    // Which of a run's two listings of the sources a walk is in: the second is made only when items' files are gone.
+    private const string FirstListing = "first";
+    private const string SecondListing = "second";
+
+    private void LogWalk(string sourceId, string listing, HashSet<string>? paths, TimeSpan elapsed)
+    {
+        var slow = elapsed > SlowWalk;
+        _logger.LogEntry(
+            slow || paths == null ? LogLevel.Warning : LogLevel.Information,
+            Fields("ListSource"),
+            paths == null
+                ? "Source id={SourceId} has no folder to list, listing={Listing} files={Files} slow={Slow} durationMs={DurationMs}."
+                : "Source listed id={SourceId} listing={Listing} files={Files} slow={Slow} durationMs={DurationMs}.",
+            sourceId,
+            listing,
+            paths?.Count ?? 0,
+            slow,
+            (long)elapsed.TotalMilliseconds);
     }
 
     /// <summary>A source whose folder exists, and the media files in it.</summary>
@@ -941,6 +1035,28 @@ public sealed class RefreshPipelineService : BackgroundService
         stage.Problem = result.Problem is { } problem ? TmdbMetadataService.ProblemName(problem) : null;
     }
 
+    /// <summary>A file the fingerprint stage found, with its size and write time, or null for those when they can't be read.</summary>
+    internal sealed record FileCheck((long Size, DateTime LastWriteUtc)? Stat);
+
+    /// <summary>Looks at a file on disk, answering null when it isn't there.</summary>
+    private static FileCheck? CheckFile(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            return new FileCheck((info.Length, info.LastWriteTimeUtc));
+        }
+        catch
+        {
+            return new FileCheck(Stat: null);
+        }
+    }
+
     internal async Task RunFingerprintStageAsync(CancellationToken cancellationToken)
     {
         var parallelism = Math.Clamp(_coreSettings.GetRefreshSettings().FingerprintScanMaxDegreeOfParallelism, 1, 16);
@@ -962,59 +1078,92 @@ public sealed class RefreshPipelineService : BackgroundService
             UpdateStage(FingerprintScanStage, status => SetCount(status.Stages.FingerprintScan, checkedCount, itemCount));
         }
 
-        PublishCheckProgress(force: true);
-        foreach (var item in items)
+        // A drive or share that stopped answering can make every check slow, so the first slow one is logged at once and the rest counted.
+        var slowChecks = 0;
+        var slowest = TimeSpan.Zero;
+
+        FileCheck? TimedCheck(CatalogRefreshItem item)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath))
+            var started = _time.GetTimestamp();
+            var check = _checkFile(item.FullPath);
+            var elapsed = _time.GetElapsedTime(started);
+            if (elapsed > SlowFileCheck)
             {
+                slowest = elapsed > slowest ? elapsed : slowest;
+                if (++slowChecks == 1)
+                {
+                    _logger.LogEntry(
+                        LogLevel.Warning,
+                        Fields("CheckFile"),
+                        "Checking the file of item {ItemId} in source {SourceId} took durationMs={DurationMs}. Its drive or share may not be answering.",
+                        item.Id,
+                        item.SourceId,
+                        (long)elapsed.TotalMilliseconds);
+                }
+            }
+
+            return check;
+        }
+
+        PublishCheckProgress(force: true);
+        try
+        {
+            foreach (var item in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(item.FullPath) || TimedCheck(item) is not { } check)
+                {
+                    checkedCount++;
+                    PublishCheckProgress(force: false);
+                    continue;
+                }
+
+                var defaultsChanged = ApplyFingerprintDefaults(item);
+                // A file that's there but can't be read keeps the size and time the item has.
+                var haveStat = check.Stat != null;
+                long? size = check.Stat?.Size ?? item.FileSizeBytes;
+                DateTime? write = check.Stat?.LastWriteUtc ?? item.LastWriteTimeUtc;
+
+                if (haveStat &&
+                    !string.IsNullOrWhiteSpace(item.Fingerprint) &&
+                    ((item.FileSizeBytes.HasValue && item.FileSizeBytes.Value != size) ||
+                     (item.LastWriteTimeUtc.HasValue && !FileStamp.SameTime(item.LastWriteTimeUtc, write))))
+                {
+                    item.FingerprintStatus = 3;
+                    changedOnDisk.Add(item);
+                }
+
+                if (!NeedsFingerprintProcessing(item))
+                {
+                    PersistObservedFingerprint(item, size, write, haveStat, defaultsChanged);
+                    checkedCount++;
+                    PublishCheckProgress(force: false);
+                    continue;
+                }
+
+                if (haveStat)
+                {
+                    item.FileSizeBytes = size;
+                    item.LastWriteTimeUtc = write;
+                }
+
+                workList.Add(item);
                 checkedCount++;
                 PublishCheckProgress(force: false);
-                continue;
             }
-
-            var defaultsChanged = ApplyFingerprintDefaults(item);
-            long? size = item.FileSizeBytes;
-            DateTime? write = item.LastWriteTimeUtc;
-            var haveStat = false;
-            try
+        }
+        finally
+        {
+            // Also for a run canceled part way, as by a source change or the server stopping.
+            if (slowChecks > 1)
             {
-                var info = new FileInfo(item.FullPath);
-                size = info.Length;
-                write = info.LastWriteTimeUtc;
-                haveStat = true;
+                _logger.LogEntry(
+                    LogLevel.Warning,
+                    Fields("CheckFile"),
+                    "Slow file checks count={Count} slowestMs={SlowestMs}.",
+                    slowChecks,
+                    (long)slowest.TotalMilliseconds);
             }
-            catch
-            {
-                // Preserve prior metadata on read failures.
-            }
-
-            if (haveStat &&
-                !string.IsNullOrWhiteSpace(item.Fingerprint) &&
-                ((item.FileSizeBytes.HasValue && item.FileSizeBytes.Value != size) ||
-                 (item.LastWriteTimeUtc.HasValue && !FileStamp.SameTime(item.LastWriteTimeUtc, write))))
-            {
-                item.FingerprintStatus = 3;
-                changedOnDisk.Add(item);
-            }
-
-            if (!NeedsFingerprintProcessing(item))
-            {
-                PersistObservedFingerprint(item, size, write, haveStat, defaultsChanged);
-                checkedCount++;
-                PublishCheckProgress(force: false);
-                continue;
-            }
-
-            if (haveStat)
-            {
-                item.FileSizeBytes = size;
-                item.LastWriteTimeUtc = write;
-            }
-
-            workList.Add(item);
-            checkedCount++;
-            PublishCheckProgress(force: false);
         }
 
         PublishCheckProgress(force: true);
@@ -1192,7 +1341,7 @@ public sealed class RefreshPipelineService : BackgroundService
 
         if (!await VerifyFfprobeAsync(MediaTools.ResolveTool("ffprobe"), cancellationToken))
         {
-            CompleteStage(VideoProbeStage, status => status.FfprobeNotFound = true);
+            CompleteStage(VideoProbeStage, status => status.FfprobeNotFound = true, missingTool: "ffprobe");
             return false;
         }
 
@@ -1289,7 +1438,7 @@ public sealed class RefreshPipelineService : BackgroundService
         var ffmpegPath = MediaTools.ResolveTool("ffmpeg");
         if (!await VerifyFfmpegAsync(ffmpegPath, cancellationToken))
         {
-            CompleteStage(LoudnessScanStage, status => status.FfmpegNotFound = true);
+            CompleteStage(LoudnessScanStage, status => status.FfmpegNotFound = true, missingTool: "ffmpeg");
             return false;
         }
 
@@ -1434,7 +1583,7 @@ public sealed class RefreshPipelineService : BackgroundService
         {
             status.Stages.ThumbnailGeneration.Failed = failed;
             status.FfmpegNotFound |= ffmpegChecked && !ffmpegAvailable;
-        });
+        }, missingTool: ffmpegChecked && !ffmpegAvailable ? "ffmpeg" : null);
     }
 
     private void PersistThumbnail(CatalogRefreshItem item, string? revision, int width, int height)
@@ -2089,6 +2238,12 @@ public sealed class RefreshPipelineService : BackgroundService
         lock (_runLock)
         {
             _status.CurrentStage = stage;
+            if (_timedStage?.Stage != stage)
+            {
+                _timedStage = (stage, _time.GetTimestamp());
+                _logger.LogEntry(LogLevel.Information, Fields("StartStage"), "Refresh stage {Stage} started run={RunId}.", stage, _status.RunId);
+            }
+
             update(_status);
             PublishStatusLocked();
         }
@@ -2107,8 +2262,11 @@ public sealed class RefreshPipelineService : BackgroundService
         }
     }
 
-    /// <summary>Applies the stage's last counts in <paramref name="update"/>, marks it complete at 100%, and publishes the status.</summary>
-    private void CompleteStage(string stage, Action<RefreshStatusSnapshot>? update = null)
+    /// <summary>
+    /// Applies the stage's last counts in <paramref name="update"/>, marks it complete at 100%, and publishes the status.
+    /// <paramref name="missingTool"/> is a tool this stage needed and didn't find.
+    /// </summary>
+    private void CompleteStage(string stage, Action<RefreshStatusSnapshot>? update = null, string? missingTool = null)
     {
         UpdateStage(stage, status =>
         {
@@ -2116,7 +2274,33 @@ public sealed class RefreshPipelineService : BackgroundService
             var progress = StageOf(status.Stages, stage);
             progress.IsComplete = true;
             progress.Percent = 100;
+            LogStageEnd(status, stage, progress, missingTool);
         });
+    }
+
+    /// <summary>
+    /// Logs a completed stage's duration and its counts, as the status gives them, with the tool it needed
+    /// and didn't find, if any. Called under <see cref="_runLock"/>.
+    /// </summary>
+    private void LogStageEnd(RefreshStatusSnapshot status, string stage, RefreshStageProgress progress, string? missingTool)
+    {
+        var durationMs = ElapsedMs(_timedStage!.Value.Started);
+        _timedStage = null;
+        var counts = JsonSerializer.SerializeToNode(progress, progress.GetType(), JsonSerializerOptions.Web)!.AsObject();
+        counts.Remove("percent");
+        counts.Remove("isComplete");
+        var data = new JsonObject { ["runId"] = status.RunId, ["stage"] = stage, ["durationMs"] = durationMs, ["counts"] = counts };
+        if (missingTool != null)
+        {
+            data["missingTool"] = missingTool;
+        }
+
+        _logger.LogEntry(
+            missingTool != null ? LogLevel.Warning : LogLevel.Information,
+            Fields("EndStage") with { Data = data },
+            "Refresh stage {Stage} finished durationMs={DurationMs}.",
+            stage,
+            durationMs);
     }
 
     private void PublishStatusLocked()
@@ -2213,7 +2397,7 @@ public sealed class RefreshPipelineService : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to clear one-shot refresh rescan flags");
+            _logger.LogEntry(LogLevel.Warning, Fields("ClearRescanFlags"), ex, "Failed to clear one-shot refresh rescan flags.");
         }
     }
 

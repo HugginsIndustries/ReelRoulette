@@ -1,3 +1,5 @@
+using ReelRoulette.Server.Services;
+
 namespace ReelRoulette.ServerApp.Hosting;
 
 internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
@@ -52,7 +54,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to read Linux XDG autostart registration.");
+            _logger.LogEntry(LogLevel.Warning, StartupLaunchLog.ReadFields, ex, "Failed to read Linux XDG autostart registration.");
             return Task.FromResult(new StartupLaunchStatus(
                 Supported: true,
                 LaunchServerOnStartup: false,
@@ -67,31 +69,19 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
             var executablePath = ResolveExecutablePath();
             if (string.IsNullOrWhiteSpace(executablePath))
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Unable to update startup registration because process path is unavailable."));
+                return StartupLaunchLog.RefuseAsync(_logger, "noProcessPath", "Unable to update startup registration because process path is unavailable.");
             }
 
             if (IsDotnetHostExecutable(executablePath))
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Launch Server on Startup requires app-binary runtime."));
+                return StartupLaunchLog.RefuseAsync(_logger, "notAppBinary", "Launch Server on Startup requires app-binary runtime.");
             }
 
             var desktopEntryPath = GetDesktopEntryPath();
             var autostartDir = Path.GetDirectoryName(desktopEntryPath);
             if (string.IsNullOrWhiteSpace(autostartDir))
             {
-                return Task.FromResult(new StartupLaunchResult(
-                    Accepted: false,
-                    Supported: true,
-                    LaunchServerOnStartup: false,
-                    Message: "Unable to resolve XDG autostart directory."));
+                return StartupLaunchLog.RefuseAsync(_logger, "noAutostartFolder", "Unable to resolve XDG autostart directory.");
             }
 
             Directory.CreateDirectory(autostartDir);
@@ -99,7 +89,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
             if (enabled)
             {
                 File.WriteAllText(desktopEntryPath, BuildDesktopEntryContent(executablePath));
-                _logger.LogInformation("Launch Server on Startup enabled via XDG autostart ({Reason}).", reason);
+                _logger.LogEntry(LogLevel.Information, StartupLaunchLog.SetFields, "Launch Server on Startup enabled via XDG autostart ({Reason}).", reason);
                 return Task.FromResult(new StartupLaunchResult(
                     Accepted: true,
                     Supported: true,
@@ -112,7 +102,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
                 File.Delete(desktopEntryPath);
             }
 
-            _logger.LogInformation("Launch Server on Startup disabled via XDG autostart ({Reason}).", reason);
+            _logger.LogEntry(LogLevel.Information, StartupLaunchLog.SetFields, "Launch Server on Startup disabled via XDG autostart ({Reason}).", reason);
             return Task.FromResult(new StartupLaunchResult(
                 Accepted: true,
                 Supported: true,
@@ -121,7 +111,7 @@ internal sealed class LinuxXdgStartupLaunchService : IStartupLaunchService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to update Linux XDG autostart registration ({Reason}).", reason);
+            _logger.LogEntry(LogLevel.Warning, StartupLaunchLog.SetFields, ex, "Failed to update Linux XDG autostart registration ({Reason}).", reason);
             return Task.FromResult(new StartupLaunchResult(
                 Accepted: false,
                 Supported: true,

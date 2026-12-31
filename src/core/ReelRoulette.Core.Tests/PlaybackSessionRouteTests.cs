@@ -92,7 +92,7 @@ public sealed class PlaybackSessionRouteTests : IDisposable
         var probes = new VideoProbeService(NullLogger<VideoProbeService>.Instance);
         probes.SetProbe((_, _) => throw new InvalidOperationException("A video with a current probe result isn't probed."));
         _decisions = new PlaybackDecisionService(_catalog, probes, TestLog.Logger<PlaybackDecisionService>(_dir.Path));
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir.Path), _dir.Path);
         _streams = new PlaybackStreamService(
             _tokens,
             _settings,

@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Auth;
@@ -34,7 +35,7 @@ public sealed class SourceRouteTests : IDisposable
         _mediaDir = Path.Combine(_tempDir, "media");
         Directory.CreateDirectory(_dataDir);
         Directory.CreateDirectory(_mediaDir);
-        _settings = new CoreSettingsService(_options, new ServerLogService(_dataDir), _dataDir);
+        _settings = new CoreSettingsService(_options, TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir);
     }
 
     public void Dispose()
@@ -90,7 +91,7 @@ public sealed class SourceRouteTests : IDisposable
         var (sources, _, _, host) = Create();
 
         var listed = sources.GetSources();
-        var stats = new LibraryOperationsService(host, new ServerLogService(_dataDir)).GetLibraryStats().Sources;
+        var stats = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir)).GetLibraryStats().Sources;
 
         Assert.Equal(["archive", "unnamed", "clips-low", "clips-high", "drive", "media", "zoo"], listed.Select(source => source.Id));
         Assert.Equal(["archive", "Beach", "Clips", "Clips", @"D:\", "media", "Zoo"], listed.Select(source => source.DisplayName));
@@ -174,7 +175,7 @@ public sealed class SourceRouteTests : IDisposable
         var payload = Assert.IsType<SourceAddedPayload>(envelope.Payload);
         Assert.Equal((added.Id, photos, "Photos"), (payload.Source.Id, payload.Source.RootPath, payload.Source.DisplayName));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(payload), "SourceAddedPayload");
-        Assert.Contains(LogLines(), line => line.EndsWith($"Source added id={added.Id} root={photos} name=Photos.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith($"Source added id={added.Id} mediaTypes={added.MediaTypes} contents={added.Contents}.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -302,7 +303,7 @@ public sealed class SourceRouteTests : IDisposable
         Assert.True(File.Exists(poster));
         var listed = Assert.Single(sources.GetSources());
         Assert.Equal(("Films", "videos"), (listed.DisplayName, listed.MediaTypes));
-        var stats = new LibraryOperationsService(host, new ServerLogService(_dataDir)).GetLibraryStats();
+        var stats = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir)).GetLibraryStats();
         Assert.Equal("videos", Assert.Single(stats.Sources).MediaTypes);
         var envelope = Assert.Single(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "sourceUpdated");
         var source = Assert.IsType<SourceUpdatedPayload>(envelope.Payload).Source;
@@ -405,7 +406,7 @@ public sealed class SourceRouteTests : IDisposable
         Assert.Equal(
             [("Cinema", films), ("Clips", clips), ("Shows", shows)],
             host.Session.ReadSources().Select(source => (source.DisplayName, source.RootPath)).Order());
-        Assert.Contains(LogLines(), line => line.EndsWith($"Source added id={named.Id} root={films} name=Cinema.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith($"Source added id={named.Id} mediaTypes={named.MediaTypes} contents={named.Contents}.", StringComparison.Ordinal));
         OpenApiSpec.AssertMatchesSchema(
             OpenApiSpec.SerializeAsServer(new AddSourceRequest { RootPath = films, DisplayName = "Cinema", MediaTypes = SourceMediaTypes.All, Contents = SourceContents.Any }),
             "AddSourceRequest");
@@ -450,7 +451,7 @@ public sealed class SourceRouteTests : IDisposable
         Assert.False(status.Failed);
         Assert.Equal(SourceContents.Movies, Assert.Single(sources.GetSources()).Contents);
         Assert.Equal(SourceContents.Movies, Assert.Single(host.Session.ReadRefreshSources()).Contents);
-        var stats = Assert.Single(new LibraryOperationsService(host, new ServerLogService(_dataDir)).GetLibraryStats().Sources);
+        var stats = Assert.Single(new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(_dataDir)).GetLibraryStats().Sources);
         Assert.Equal(SourceContents.Movies, stats.Contents);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(stats), "SourceStatsResponse");
         var envelope = Assert.Single(_state.GetReplayAfter(revision).Events, envelope => envelope.EventType == "sourceUpdated");
@@ -522,8 +523,8 @@ public sealed class SourceRouteTests : IDisposable
         Assert.Equal("sourceMoved", Assert.IsType<ResyncRequiredPayload>(events[1].Payload).Reason);
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(events[0].Payload), "SourceUpdatedPayload");
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(events[1].Payload), "ResyncRequiredPayload");
-        Assert.Contains(LogLines(), line => line.EndsWith($"Source moved id=src-1 root={moved} items=2.", StringComparison.Ordinal));
-        Assert.Contains(LogLines(), line => line.EndsWith("Source renamed id=src-1 name=Trips.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source moved id=src-1 items=2.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source renamed id=src-1.", StringComparison.Ordinal));
         var clip = host.Session.ReadListedItem("clip")!;
         Assert.Equal((Path.Combine(moved, "clip.mp4"), 2, 1), (clip.FullPath, clip.PlayCount, clip.TagIds.Count));
 
@@ -652,7 +653,7 @@ public sealed class SourceRouteTests : IDisposable
 
         Assert.Null(CheckedFor(sources, empty, "src-1"));
         Assert.Equal(empty, Moved(Move(sources, "src-1", empty)).RootPath);
-        Assert.Contains(LogLines(), line => line.EndsWith($"Source moved id=src-1 root={empty} items=0.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source moved id=src-1 items=0.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -781,7 +782,7 @@ public sealed class SourceRouteTests : IDisposable
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(removed), "SourceRemovedPayload");
         var changed = Assert.IsType<ProfilesChangedPayload>(events[2].Payload);
         Assert.Empty(changed.Profiles.Single(profile => profile.Id == onlyGone).SourceIds);
-        Assert.Contains(LogLines(), line => line.EndsWith($"Source removed id=src-gone root={gone} items=2 profiles=2.", StringComparison.Ordinal));
+        Assert.Contains(LogLines(), line => line.EndsWith("Source removed id=src-gone items=2 profiles=2.", StringComparison.Ordinal));
 
         var again = RemoveSource(sources, "src-gone");
         Assert.Equal(StatusCodes.Status404NotFound, Status(again));
@@ -926,20 +927,18 @@ public sealed class SourceRouteTests : IDisposable
     {
         var host = CatalogOpen.Host(_dataDir);
         var profiles = new LibraryProfileService(host, _state);
-        var settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dataDir), _dataDir);
-        var log = new ServerLogService(_dataDir);
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dataDir), _dataDir);
         var refresh = new RefreshPipelineService(
             _state,
-            NullLogger<RefreshPipelineService>.Instance,
+            TestLog.Logger<RefreshPipelineService>(_dataDir),
             settings,
             host,
-            log,
-            TmdbTestSupport.Service(host, settings, _state, log),
+            TmdbTestSupport.Service(host, settings, _state, _dataDir),
             new VideoProbeService(NullLogger<VideoProbeService>.Instance),
             _dataDir);
         // The refresh skips the work that needs ffmpeg and ffprobe, whatever the machine has.
         refresh.SetMediaToolsAvailable(ffmpeg: false, ffprobe: false);
-        return (new LibrarySourceService(host, _state, profiles, refresh, new ServerLogService(_dataDir)), refresh, profiles, host);
+        return (new LibrarySourceService(host, _state, profiles, refresh, TestLog.Logger<LibrarySourceService>(_dataDir)), refresh, profiles, host);
     }
 
     /// <summary>A folder in the test's media folder, created when asked, with this OS's separators.</summary>
@@ -962,7 +961,7 @@ public sealed class SourceRouteTests : IDisposable
         var request = new SourcePathRequest { RootPath = path, SourceId = sourceId };
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(request), "SourcePathRequest");
         var response = Assert.IsType<SourcePathCheckResponse>(
-            Value(ServerHostComposition.CheckSourcePath(Local(), request, _options, _sessions, _settings, Log(), sources)));
+            Value(ServerHostComposition.CheckSourcePath(Local(), request, _options, _sessions, _settings, sources)));
         OpenApiSpec.AssertMatchesSchema(OpenApiSpec.SerializeAsServer(response), "SourcePathCheckResponse");
         return response.Message;
     }
@@ -1018,7 +1017,7 @@ public sealed class SourceRouteTests : IDisposable
     }
 
     private IResult CheckPath(LibrarySourceService sources, string? path, HttpContext? context = null) =>
-        ServerHostComposition.CheckSourcePath(context ?? Local(), new SourcePathRequest { RootPath = path }, _options, _sessions, _settings, Log(), sources);
+        ServerHostComposition.CheckSourcePath(context ?? Local(), new SourcePathRequest { RootPath = path }, _options, _sessions, _settings, sources);
 
     private IResult AddSource(
         LibrarySourceService sources,
@@ -1033,7 +1032,6 @@ public sealed class SourceRouteTests : IDisposable
             _options,
             _sessions,
             _settings,
-            Log(),
             sources);
 
     /// <summary>
@@ -1061,26 +1059,24 @@ public sealed class SourceRouteTests : IDisposable
             _options,
             _sessions,
             _settings,
-            Log(),
             sources);
 
     private IResult SetEnabled(LibrarySourceService sources, string id, bool isEnabled, HttpContext? context = null) =>
-        ServerHostComposition.SetSourceEnabled(context ?? Local(), id, new UpdateSourceEnabledRequest { IsEnabled = isEnabled }, _options, _sessions, _settings, Log(), sources);
+        ServerHostComposition.SetSourceEnabled(context ?? Local(), id, new UpdateSourceEnabledRequest { IsEnabled = isEnabled }, _options, _sessions, _settings, sources);
 
     private IResult RemoveSource(LibrarySourceService sources, string id, HttpContext? context = null) =>
-        ServerHostComposition.RemoveSource(context ?? Local(), id, _options, _sessions, _settings, Log(), sources);
+        ServerHostComposition.RemoveSource(context ?? Local(), id, _options, _sessions, _settings, sources);
 
-    private ServerLogService Log() => new(_dataDir);
+    private DefaultHttpContext Local() => Request(IPAddress.Loopback, IPAddress.Loopback);
 
-    private static DefaultHttpContext Local() => Request(IPAddress.Loopback, IPAddress.Loopback);
+    private DefaultHttpContext Lan() => Request(LanClient, ServerLanAddress);
 
-    private static DefaultHttpContext Lan() => Request(LanClient, ServerLanAddress);
-
-    private static DefaultHttpContext Request(IPAddress remote, IPAddress local)
+    private DefaultHttpContext Request(IPAddress remote, IPAddress local)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/api/sources/add";
+        context.RequestServices = new ServiceCollection().AddTestLog(_dataDir).BuildServiceProvider();
         context.Connection.RemoteIpAddress = remote;
         context.Connection.LocalIpAddress = local;
         return context;

@@ -43,7 +43,7 @@ public sealed class TagIdWriteTests : IDisposable
                 new SeedItem("z", Path.Combine(_tempDir, "z.mp4")) { Tags = ["Anna"] }
             ]);
         _host = CatalogOpen.Host(_tempDir);
-        _operations = new LibraryOperationsService(_host, new ServerLogService(_tempDir));
+        _operations = new LibraryOperationsService(_host, TestLog.Logger<LibraryOperationsService>(_tempDir));
         _profiles = new LibraryProfileService(_host, _state);
         _presets = new LibraryPresetService(_state, _host);
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", true, null, null).Profile!.Id;

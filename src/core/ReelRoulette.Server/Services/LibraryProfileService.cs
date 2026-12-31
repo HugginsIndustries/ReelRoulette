@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Library;
 using ReelRoulette.Server.Contracts;
 
@@ -18,17 +19,22 @@ public sealed class LibraryProfileService
     /// <summary>The reason for a 404 about a profile the library doesn't have, as after another device deleted it.</summary>
     internal const string ProfileGone = "That profile no longer exists.";
 
+    private const string LogComponent = "api";
+
+    // The most ids a visibility change's entry lists. A change of more gives its count.
+    private const int LoggedIds = 20;
+
     private readonly LibraryCatalogHost _catalog;
     private readonly ServerStateService _state;
-    private readonly ServerLogService? _serverLog;
+    private readonly ILogger<LibraryProfileService> _logger;
     private readonly object _writeLock = new();
     private readonly HashSet<string> _loggedUnknownIds = new(StringComparer.Ordinal);
 
-    public LibraryProfileService(LibraryCatalogHost catalog, ServerStateService state, ServerLogService? serverLog = null)
+    public LibraryProfileService(LibraryCatalogHost catalog, ServerStateService state, ILogger<LibraryProfileService>? logger = null)
     {
         _catalog = catalog;
         _state = state;
-        _serverLog = serverLog;
+        _logger = logger ?? NullLogger<LibraryProfileService>.Instance;
     }
 
     /// <summary>Every profile, in the order they were added, so the default profile comes first.</summary>
@@ -90,7 +96,11 @@ public sealed class LibraryProfileService
 
             if (first)
             {
-                _serverLog?.Append(ServerLogLevel.Info, $"Profile id={profileId} is not in the library; using the default profile.");
+                _logger.LogEntry(
+                    LogLevel.Information,
+                    new(ServerLogCategory.General, LogComponent, "ResolveProfile"),
+                    "Profile id={ProfileId} is not in the library; using the default profile.",
+                    profileId);
             }
 
             return LibraryProfileView.Everything;
@@ -133,7 +143,7 @@ public sealed class LibraryProfileService
                 DefaultFilterJson = profiles.FirstOrDefault(IsDefault)?.DefaultFilterJson,
                 Hidden = Hiding(hidden, _catalog.Session.ReadHiddenInNewProfiles())
             };
-            var unsaved = WriteProfileChange($"create of {profile.Id}", session =>
+            var unsaved = WriteProfileChange("create", profile.Id, session =>
             {
                 session.CreateProfile(profile);
                 return true;
@@ -199,7 +209,7 @@ public sealed class LibraryProfileService
                 DefaultFilterJson = defaultFilter,
                 Hidden = IsDefault(stored) ? LibraryCatalogHidden.Nothing : Hiding(update.Hidden, stored.Hidden)
             };
-            var unsaved = WriteProfileChange($"update of {profile.Id}", session => session.UpdateProfile(profile));
+            var unsaved = WriteProfileChange("update", profile.Id, session => session.UpdateProfile(profile));
             return unsaved ?? Changed(profile, clientId);
         }
     }
@@ -220,7 +230,7 @@ public sealed class LibraryProfileService
                 return ProfileRefused(ProfileWriteStatus.DefaultProfile, "The default profile can't be deleted.");
             }
 
-            var unsaved = WriteProfileChange($"delete of {stored.Id}", session => session.DeleteProfile(stored.Id));
+            var unsaved = WriteProfileChange("delete", stored.Id, session => session.DeleteProfile(stored.Id));
             return unsaved ?? Changed(stored, clientId);
         }
     }
@@ -235,6 +245,16 @@ public sealed class LibraryProfileService
         {
             var session = _catalog.Session;
             var anyFound = false;
+            var fields = new ServerLogFields(
+                ServerLogCategory.Action,
+                LogComponent,
+                "SaveVisibility",
+                new JsonObject
+                {
+                    ["count"] = changes.Count,
+                    ["kinds"] = new JsonArray([.. changes.Select(change => change.Kind.ToString().ToLowerInvariant()).Distinct().Select(kind => (JsonNode)kind)]),
+                    ["ids"] = new JsonArray([.. changes.Take(LoggedIds).Select(change => (JsonNode)change.Id)])
+                });
             try
             {
                 session.RunInTransaction(() =>
@@ -247,8 +267,7 @@ public sealed class LibraryProfileService
             }
             catch (Exception ex)
             {
-                var described = string.Join(", ", changes.Select(change => $"{change.Kind.ToString().ToLowerInvariant()} {change.Id}"));
-                _serverLog?.Append(ServerLogLevel.Warn, $"Visibility of {described} was not saved: {ex.Message}");
+                _logger.LogEntry(LogLevel.Warning, fields, ex, "Visibility was not saved.");
                 return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
             }
 
@@ -257,6 +276,7 @@ public sealed class LibraryProfileService
                 return VisibilityTargetMissing(changes[0].Kind);
             }
 
+            _logger.LogEntry(LogLevel.Information, fields, "Visibility saved.");
             PublishProfiles(clientId);
             return new ProfileWriteResult { Status = ProfileWriteStatus.Done };
         }
@@ -310,7 +330,7 @@ public sealed class LibraryProfileService
     private ProfileWriteResult WriteState(string? id, string change, Func<LibraryCatalogSession, bool> write) =>
         ReadState(id) == null
             ? ProfileNotFound()
-            : WriteProfileChange($"{change} in {id}", write) ?? new ProfileWriteResult { Status = ProfileWriteStatus.Done };
+            : WriteProfileChange(change, id!, write) ?? new ProfileWriteResult { Status = ProfileWriteStatus.Done };
 
     /// <summary>
     /// Runs a tag, category, preset, playlist, or source write, such as a rename or a delete, and publishes
@@ -445,28 +465,32 @@ public sealed class LibraryProfileService
     private static ProfileWriteResult ProfileRefused(ProfileWriteStatus status, string error) => new() { Status = status, Error = error };
 
     /// <summary>
-    /// Writes one profile change to the catalog. A write that throws, as when another write holds the catalog past its
+    /// Writes one profile change to the catalog and logs it by the profile's id. A write that throws, as when another write holds the catalog past its
     /// busy timeout, or that changes no row, as when another request deleted the profile meanwhile, is not saved:
     /// last.log gets a warning, and the caller publishes nothing. Null when the change was saved.
     /// </summary>
-    private ProfileWriteResult? WriteProfileChange(string change, Func<LibraryCatalogSession, bool> write)
+    private ProfileWriteResult? WriteProfileChange(string change, string id, Func<LibraryCatalogSession, bool> write)
     {
-        string reason;
+        var fields = new ServerLogFields(
+            ServerLogCategory.Action,
+            LogComponent,
+            "SaveProfile",
+            new JsonObject { ["change"] = change, ["profileId"] = id });
         try
         {
             if (write(_catalog.Session))
             {
+                _logger.LogEntry(LogLevel.Information, fields, "Profile {Change} saved.", change);
                 return null;
             }
 
-            reason = "the profile is no longer in the library.";
+            _logger.LogEntry(LogLevel.Warning, fields, "Profile {Change} was not saved, since the profile is no longer in the library.", change);
         }
         catch (Exception ex)
         {
-            reason = ex.Message;
+            _logger.LogEntry(LogLevel.Warning, fields, ex, "Profile {Change} was not saved.", change);
         }
 
-        _serverLog?.Append(ServerLogLevel.Warn, $"Profile {change} was not saved: {reason}");
         return ProfileRefused(ProfileWriteStatus.NotSaved, LibraryCatalogHost.WriteFailed);
     }
 

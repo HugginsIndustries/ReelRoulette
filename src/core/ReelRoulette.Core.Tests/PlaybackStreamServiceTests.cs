@@ -167,7 +167,7 @@ public sealed class PlaybackStreamServiceTests
         _fragmentedFiles = fragmentedFiles;
         _root = Path.Combine(_dir.Path, "streams");
         _tokens = new ServerMediaTokenStore(_clock);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir.Path), _dir.Path);
         _streams = new PlaybackStreamService(_tokens, _settings, TestLog.Logger<PlaybackStreamService>(_dir.Path), _clock, _root);
     }
 

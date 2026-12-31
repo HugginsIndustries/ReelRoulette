@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ReelRoulette.Core.Tests;
+using ReelRoulette.Server.Contracts;
+using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
 using ReelRoulette.ServerApp.Hosting;
 using Xunit;
@@ -133,6 +136,72 @@ public sealed class ServerAppLogTests : IDisposable
         }
 
         AssertOnlyEntry(ServerLogLevel.Info, "Launch Server on Startup enabled via XDG autostart (a test).", error: null);
+    }
+
+    // Run through dotnet, which the AppImage's own variable stands in for, no autostart entry can start the server.
+    [Fact]
+    public async Task ARefusedAutostartChange_IsOneWarning_WithItsReason()
+    {
+        var dotnet = Path.Combine(_directory, "dotnet");
+        File.WriteAllText(dotnet, "");
+        var appImageBefore = Environment.GetEnvironmentVariable("APPIMAGE");
+        Environment.SetEnvironmentVariable("APPIMAGE", dotnet);
+        try
+        {
+            var autostart = new LinuxXdgStartupLaunchService(TestLog.Logger<LinuxXdgStartupLaunchService>(_directory));
+            Assert.False((await autostart.SetEnabledAsync(true, "a test", CancellationToken.None)).Accepted);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPIMAGE", appImageBefore);
+        }
+
+        var entry = Assert.Single(TestLog.Entries(_directory));
+        Assert.Equal(
+            (ServerLogLevel.Warn, ServerLogCategory.Action, "settings", "SetStartupLaunch", "notAppBinary"),
+            (entry.Lvl, entry.Cat, entry.Comp, entry.Op, (string?)entry.Data!["reason"]));
+    }
+
+    [Fact]
+    public async Task AutostartThatCantBeRead_IsAWarning_AndNoActionOfTheUsers()
+    {
+        // The entry, held open so that nothing else can read it.
+        var appImage = Path.Combine(_directory, "server.AppImage");
+        File.WriteAllText(appImage, "");
+        var entryPath = Path.Combine(Directory.CreateDirectory(Path.Combine(_directory, "autostart")).FullName, "reelroulette-server.desktop");
+        using var held = new FileStream(entryPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        var appImageBefore = Environment.GetEnvironmentVariable("APPIMAGE");
+        Environment.SetEnvironmentVariable("APPIMAGE", appImage);
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _directory);
+        try
+        {
+            await new LinuxXdgStartupLaunchService(TestLog.Logger<LinuxXdgStartupLaunchService>(_directory)).GetStatusAsync(CancellationToken.None);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APPIMAGE", appImageBefore);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", TestIsolation.XdgConfigHome);
+        }
+
+        var entry = Assert.Single(TestLog.Entries(_directory));
+        Assert.Equal((ServerLogLevel.Warn, ServerLogCategory.General, "ReadStartupLaunch"), (entry.Lvl, entry.Cat, entry.Op));
+    }
+
+    [Fact]
+    public async Task AdvertisingTheServer_IsLoggedWithoutItsHostName()
+    {
+        var settings = new CoreSettingsService(new ServerRuntimeOptions(), NullLogger<CoreSettingsService>.Instance, _directory);
+        settings.UpdateWebRuntimeSettings(new WebRuntimeSettingsUpdateRequest { BindOnLan = true, MdnsEnabled = true, LanHostname = "private-host" });
+        var advertised = new List<string>();
+        using var mdns = new WebUiMdnsService(TestLog.Logger<WebUiMdnsService>(_directory), settings) { Advertise = (host, _) => advertised.Add(host) };
+
+        await mdns.StartAsync(CancellationToken.None);
+        await mdns.StopAsync(CancellationToken.None);
+
+        Assert.Equal(["private-host"], advertised);
+        var entry = Assert.Single(TestLog.Entries(_directory));
+        Assert.Equal(("mdns", "AdvertiseMdns", """{"reason":"startup","port":45123}"""), (entry.Comp, entry.Op, entry.Data!.ToJsonString()));
+        Assert.DoesNotContain("private-host", File.ReadAllText(Path.Combine(_directory, "last.log")), StringComparison.Ordinal);
     }
 
     private AvaloniaTrayHostUi Tray(Action runTray, string iconPath = "", ServerLogLevel minimum = ServerLogLevel.Info) =>

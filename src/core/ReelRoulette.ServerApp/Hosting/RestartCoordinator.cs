@@ -50,7 +50,7 @@ internal sealed class RestartCoordinator
             "A lifecycle operation is already in progress.",
             TimeSpan.FromMilliseconds(300),
             cancellationToken,
-            () => _logger.LogInformation("Server stop requested ({Reason}).", reason)));
+            () => _logger.LogEntry(LogLevel.Information, Fields("Stop"), "Server stop requested ({Reason}).", reason)));
 
     /// <summary>
     /// Stops the server <paramref name="delay"/> after <paramref name="request"/> logs the request, unless a restart
@@ -87,7 +87,7 @@ internal sealed class RestartCoordinator
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "{Action} request failed before scheduling shutdown.", action);
+            _logger.LogEntry(LogLevel.Warning, Fields("ScheduleStop"), ex, "{Action} request failed before scheduling shutdown.", action);
             return new RestartResult(false, $"{action} failed before scheduling.");
         }
         finally
@@ -98,6 +98,8 @@ internal sealed class RestartCoordinator
             }
         }
     }
+
+    private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Lifecycle, "lifecycle", operation);
 
     /// <summary>Starts the server again, once this one has stopped.</summary>
     internal void LaunchReplacement()
@@ -120,11 +122,11 @@ internal sealed class RestartCoordinator
             start.Environment["CoreServer__TrustLocalhost"] = _runtimeOptions.TrustLocalhost ? "true" : "false";
 
             using var replacement = StartProcess(start);
-            _logger.LogInformation("The replacement server was started.");
+            _logger.LogEntry(LogLevel.Information, Fields("LaunchReplacement"), "The replacement server was started.");
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "The replacement server couldn't be started, so the restart only stopped this one.");
+            _logger.LogEntry(LogLevel.Warning, Fields("LaunchReplacement"), ex, "The replacement server couldn't be started, so the restart only stopped this one.");
         }
     }
 

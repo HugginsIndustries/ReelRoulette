@@ -88,7 +88,6 @@ public sealed class MediaResponseTests : IDisposable
         var token = tokens.StartDirectSession(mediaPath);
         var missingToken = tokens.StartDirectSession(Path.Combine(_appData, "gone.mp4"));
         var logDirectory = Path.Combine(_appData, "logs");
-        var logs = new ServerLogService(logDirectory);
 
         var missing = await Serve(missingToken);
         Assert.Equal(StatusCodes.Status404NotFound, missing.Status);
@@ -108,8 +107,10 @@ public sealed class MediaResponseTests : IDisposable
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, unreadable.Status);
         Assert.Contains("Media can't be read", System.Text.Encoding.UTF8.GetString(unreadable.Body), StringComparison.Ordinal);
-        var line = Assert.Single(TestLog.Lines(logDirectory));
-        Assert.Matches(@"\[server\] \[warn\] Media read failed error=\w+\.$", line);
+        var entry = Assert.Single(TestLog.Entries(logDirectory));
+        Assert.Equal((ServerLogLevel.Warn, ServerLogCategory.Action, "Media read failed."), (entry.Lvl, entry.Cat, entry.Msg));
+        Assert.NotNull(entry.Data?["error"]?["type"]);
+        var line = entry.Msg + entry.Data.ToJsonString();
         Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
         Assert.DoesNotContain(token, line, StringComparison.Ordinal);
 
@@ -124,7 +125,7 @@ public sealed class MediaResponseTests : IDisposable
         {
             var context = new DefaultHttpContext
             {
-                RequestServices = new ServiceCollection().AddLogging().AddSingleton(logs).BuildServiceProvider()
+                RequestServices = new ServiceCollection().AddTestLog(logDirectory).BuildServiceProvider()
             };
             context.Request.Method = HttpMethods.Get;
             if (rangeHeader != null)

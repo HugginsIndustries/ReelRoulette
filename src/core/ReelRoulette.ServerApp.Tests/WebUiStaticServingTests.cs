@@ -69,10 +69,10 @@ public sealed class WebUiStaticServingTests : IDisposable
 
         Assert.Empty(WarningsFor(withFiles));
         Assert.Equal(
-            [$"[server] [warn] The WebUI's files are missing: there is no index.html in {withoutIndex}."],
+            ["[server] [warn] The WebUI's files are missing: their folder has no index.html."],
             WarningsFor(withoutIndex));
         Assert.Equal(
-            [$"[server] [warn] The WebUI's files are missing: there is no folder at {missing}."],
+            ["[server] [warn] The WebUI's files are missing: their folder isn't there."],
             WarningsFor(missing));
     }
 
@@ -80,7 +80,7 @@ public sealed class WebUiStaticServingTests : IDisposable
     private string[] WarningsFor(string root)
     {
         var logDirectory = Directory.CreateDirectory(Path.Combine(_tempDir, "logs", Guid.NewGuid().ToString("N"))).FullName;
-        WebUiStaticServing.WarnIfMissing(root, new ServerLogService(logDirectory));
+        WebUiStaticServing.WarnIfMissing(root, TestLog.Logger<WebUiStaticServingTests>(logDirectory));
         return TestLog.Lines(logDirectory);
     }
 

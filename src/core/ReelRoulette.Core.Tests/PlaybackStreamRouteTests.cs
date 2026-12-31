@@ -63,7 +63,7 @@ public sealed class PlaybackStreamRouteTests : IClassFixture<CopyClipsFixture>, 
         var decisions = new PlaybackDecisionService(catalog, new VideoProbeService(NullLogger<VideoProbeService>.Instance), TestLog.Logger<PlaybackDecisionService>(_dir.Path));
         _streams = new PlaybackStreamService(
             _tokens,
-            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(_dir.Path), _dir.Path),
+            new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir.Path), _dir.Path),
             TestLog.Logger<PlaybackStreamService>(_dir.Path),
             _clock,
             Path.Combine(_dir.Path, "streams"));

@@ -20,15 +20,13 @@ public sealed class TmdbPosterTests : IDisposable
     private const string PosterBase = "https://image.tmdb.org/t/p/w342";
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "reelroulette-tmdb-poster-tests", Guid.NewGuid().ToString("N"));
     private readonly ServerStateService _state = new();
-    private readonly ServerLogService _log;
     private readonly CoreSettingsService _settings;
     private readonly MoviePosterStore _posters;
 
     public TmdbPosterTests()
     {
         Directory.CreateDirectory(_dir);
-        _log = new ServerLogService(_dir);
-        _settings = new CoreSettingsService(new ServerRuntimeOptions(), _log, _dir);
+        _settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(_dir), _dir);
         _settings.SetTmdbToken(TmdbTestSupport.Token);
         _posters = new MoviePosterStore(Path.Combine(_dir, "thumbnails"));
     }
@@ -432,7 +430,7 @@ public sealed class TmdbPosterTests : IDisposable
     private List<ServerEventEnvelope> Events(long after) => [.. _state.GetReplayAfter(after).Events];
 
     private TmdbMetadataService Service(LibraryCatalogHost host, StubTmdb tmdb) =>
-        TmdbTestSupport.Service(host, _settings, _state, _log, tmdb, posters: _posters);
+        TmdbTestSupport.Service(host, _settings, _state, _dir, tmdb, posters: _posters);
 
     private (int Width, int Height)? Size(string itemId) => _posters.Find(itemId) is { } poster ? (poster.Width, poster.Height) : null;
 }

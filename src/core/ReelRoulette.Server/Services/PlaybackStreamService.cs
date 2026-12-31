@@ -696,7 +696,7 @@ public sealed class PlaybackStreamService : BackgroundService
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "The playback session sweep failed.");
+                    _logger.LogEntry(LogLevel.Warning, new(ServerLogCategory.Job, LogComponent, "Sweep"), ex, "The playback session sweep failed.");
                 }
             }
         }
@@ -1445,8 +1445,7 @@ public sealed class PlaybackStreamService : BackgroundService
             ["lastSegment"] = writing - 1,
             ["asked"] = run.Asked.Index
         };
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "Pause", data));
-        _logger.LogInformation("Paused the stream of item {ItemId}, far enough ahead of its player.", session.ItemId);
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, "Pause", data), "Paused the stream of item {ItemId}, far enough ahead of its player.", session.ItemId);
     }
 
     /// <summary>Stops a run's ffmpeg and removes its folder, as far as it can.</summary>
@@ -1529,8 +1528,7 @@ public sealed class PlaybackStreamService : BackgroundService
             data["exitCode"] = code;
         }
 
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "Fail", data));
-        _logger.LogWarning("Stream of item {ItemId} failed ({Reason}).", session.ItemId, reasonName);
+        _logger.LogEntry(LogLevel.Warning, new(ServerLogCategory.Action, LogComponent, "Fail", data), "Stream of item {ItemId} failed ({Reason}).", session.ItemId, reasonName);
     }
 
     /// <param name="queued">How long the run waited for an encode slot, or null when it didn't.</param>
@@ -1549,8 +1547,7 @@ public sealed class PlaybackStreamService : BackgroundService
             data["queuedMs"] = (long)wait.TotalMilliseconds;
         }
 
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "Start", data));
-        _logger.LogInformation("Stream of item {ItemId} started at segment {Segment}.", session.ItemId, startSegment);
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, "Start", data), "Stream of item {ItemId} started at segment {Segment}.", session.ItemId, startSegment);
     }
 
     /// <summary>Logs a request that waits for an encode slot, with how many are taken, the limit, and how many wait.</summary>
@@ -1559,8 +1556,7 @@ public sealed class PlaybackStreamService : BackgroundService
         var (taken, waiting) = _encodeSlots.InUse();
         var limit = _encodeSlots.Limit;
         var data = new JsonObject { ["itemId"] = session.ItemId, ["taken"] = taken, ["limit"] = limit, ["waiting"] = waiting };
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "Queue", data));
-        _logger.LogInformation(
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, "Queue", data),
             "Stream of item {ItemId} waits for an encode slot: {Taken} of {Limit} taken.",
             session.ItemId,
             taken,
@@ -1587,8 +1583,7 @@ public sealed class PlaybackStreamService : BackgroundService
             data["lastSegment"] = session.Options.CopiesVideo ? SegmentBeingWritten(session, run) : run.StartSegment + written - 1;
         }
 
-        using var scope = _logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "End", data));
-        _logger.LogInformation("Stream of item {ItemId} ended with exit code {ExitCode}.", session.ItemId, exitCode);
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, "End", data), "Stream of item {ItemId} ended with exit code {ExitCode}.", session.ItemId, exitCode);
     }
 
     /// <summary>
@@ -1672,7 +1667,7 @@ public sealed class PlaybackStreamService : BackgroundService
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Ending an expired playback session's stream failed.");
+                    _logger.LogEntry(LogLevel.Warning, new(ServerLogCategory.Job, LogComponent, "End"), ex, "Ending an expired playback session's stream failed.");
                 }
             }
         });
@@ -1809,8 +1804,7 @@ public sealed class PlaybackStreamService : BackgroundService
                 data["runStart"] = runStart;
             }
 
-            using var scope = _service._logger.BeginScope(new ServerLogFields(ServerLogCategory.Action, LogComponent, "Request", data));
-            _service._logger.LogInformation(
+            _service._logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, "Request", data),
                 "Stream of item {ItemId} answered a request for {Part} {Outcome}, sending {Bytes} bytes {Delivery} in {Ms} ms.",
                 _itemId,
                 _part switch

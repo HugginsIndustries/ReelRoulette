@@ -30,6 +30,8 @@ public sealed class LibrarySourceService
     /// <summary>How many of a source's files a new folder is checked for, spread through the source.</summary>
     internal const int FilesCheckSample = 20;
 
+    private const string LogComponent = "storage";
+
     private const string UnknownMediaTypes = "mediaTypes must be all, videos, or photos";
     private const string UnknownContents = "contents must be any or movies";
 
@@ -37,7 +39,7 @@ public sealed class LibrarySourceService
     private readonly ServerStateService _state;
     private readonly LibraryProfileService _profiles;
     private readonly RefreshPipelineService _refresh;
-    private readonly ServerLogService _serverLog;
+    private readonly ILogger<LibrarySourceService> _logger;
     private readonly object _writeLock = new();
 
     public LibrarySourceService(
@@ -45,13 +47,13 @@ public sealed class LibrarySourceService
         ServerStateService state,
         LibraryProfileService profiles,
         RefreshPipelineService refresh,
-        ServerLogService serverLog)
+        ILogger<LibrarySourceService> logger)
     {
         _catalog = catalog;
         _state = state;
         _profiles = profiles;
         _refresh = refresh;
-        _serverLog = serverLog;
+        _logger = logger;
     }
 
     /// <summary>Every source, ordered by name (<see cref="LibrarySourcePath.OrderByName"/>).</summary>
@@ -139,7 +141,7 @@ public sealed class LibrarySourceService
             };
             _catalog.Session.InsertSource(source.Id, source.RootPath, source.DisplayName, source.IsEnabled, source.MediaTypes, source.Contents);
             added = ApiContractMapper.MapSource(source);
-            _serverLog.Append(ServerLogLevel.Info, $"Source added id={source.Id} root={folder} name={added.DisplayName}.");
+            LogChange("AddSource", "Source added id={SourceId} mediaTypes={MediaTypes} contents={Contents}.", source.Id, source.MediaTypes, source.Contents);
             _state.PublishExternal("sourceAdded", new SourceAddedPayload { Source = added });
         }
 
@@ -210,8 +212,8 @@ public sealed class LibrarySourceService
                 }
 
                 updated = ApiContractMapper.MapSource(source);
-                LogValueChanges(stored, source, updated);
-                _serverLog.Append(ServerLogLevel.Info, $"Source moved id={source.Id} root={source.RootPath} items={items}.");
+                LogValueChanges(stored, source);
+                LogChange("MoveSource", "Source moved id={SourceId} items={Items}.", source.Id, items);
                 _state.PublishExternal("sourceUpdated", new SourceUpdatedPayload { Source = updated });
                 // Every item of the source has a new full path, which views of items, the player's included, hold.
                 _state.PublishResyncRequired(MovedResyncReason);
@@ -226,7 +228,7 @@ public sealed class LibrarySourceService
                 }
 
                 _catalog.Session.UpdateSource(source.Id, source.DisplayName, source.MediaTypes, source.Contents);
-                var (mediaTypesChanged, contentsChanged) = LogValueChanges(stored, source, updated);
+                var (mediaTypesChanged, contentsChanged) = LogValueChanges(stored, source);
                 refreshChange = (mediaTypesChanged, contentsChanged) switch
                 {
                     (true, true) => "a source's media types and contents changed",
@@ -247,27 +249,31 @@ public sealed class LibrarySourceService
     }
 
     /// <summary>Writes a source's changed name, media types, and contents to <c>last.log</c>, and answers which changed.</summary>
-    private (bool MediaTypesChanged, bool ContentsChanged) LogValueChanges(LibraryCatalogSource stored, LibraryCatalogSource source, SourceResponse updated)
+    private (bool MediaTypesChanged, bool ContentsChanged) LogValueChanges(LibraryCatalogSource stored, LibraryCatalogSource source)
     {
         if (source.DisplayName != stored.DisplayName)
         {
-            _serverLog.Append(ServerLogLevel.Info, $"Source renamed id={source.Id} name={updated.DisplayName}.");
+            LogChange("RenameSource", "Source renamed id={SourceId}.", source.Id);
         }
 
         var mediaTypesChanged = source.MediaTypes != stored.MediaTypes;
         if (mediaTypesChanged)
         {
-            _serverLog.Append(ServerLogLevel.Info, $"Source media types changed id={source.Id} mediaTypes={source.MediaTypes}.");
+            LogChange("ChangeSource", "Source media types changed id={SourceId} mediaTypes={MediaTypes}.", source.Id, source.MediaTypes);
         }
 
         var contentsChanged = source.Contents != stored.Contents;
         if (contentsChanged)
         {
-            _serverLog.Append(ServerLogLevel.Info, $"Source contents changed id={source.Id} contents={source.Contents}.");
+            LogChange("ChangeSource", "Source contents changed id={SourceId} contents={Contents}.", source.Id, source.Contents);
         }
 
         return (mediaTypesChanged, contentsChanged);
     }
+
+    /// <summary>Writes a change to a source to <c>last.log</c>, which names the source by its id alone.</summary>
+    private void LogChange(string operation, string message, params object?[] values) =>
+        _logger.LogEntry(LogLevel.Information, new(ServerLogCategory.Action, LogComponent, operation), message, values);
 
     /// <summary>Enables or disables a source. Setting the state it already has publishes nothing.</summary>
     public SourceWriteResult SetEnabled(string sourceId, bool isEnabled)
@@ -287,7 +293,7 @@ public sealed class LibrarySourceService
             }
 
             _catalog.Session.SetSourceEnabled(stored.Id, isEnabled);
-            _serverLog.Append(ServerLogLevel.Info, $"Source {(isEnabled ? "enabled" : "disabled")} id={stored.Id}.");
+            LogChange("ChangeSource", "Source {State} id={SourceId}.", isEnabled ? "enabled" : "disabled", stored.Id);
             _state.PublishExternal("sourceStateChanged", new SourceStateChangedPayload { SourceId = stored.Id, IsEnabled = isEnabled });
             return SourceWriteResult.Done(updated);
         }
@@ -325,9 +331,12 @@ public sealed class LibrarySourceService
                 return SourceWriteResult.NotFound();
             }
 
-            _serverLog.Append(
-                ServerLogLevel.Info,
-                $"Source removed id={stored.Id} root={stored.RootPath} items={removal.RemovedItemIds.Count} profiles={removal.ProfilesChanged}.");
+            LogChange(
+                "RemoveSource",
+                "Source removed id={SourceId} items={Items} profiles={Profiles}.",
+                stored.Id,
+                removal.RemovedItemIds.Count,
+                removal.ProfilesChanged);
         }
 
         _refresh.RestartForSourceChange("a source was removed", startWhenIdle: false);

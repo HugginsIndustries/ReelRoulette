@@ -10,7 +10,7 @@ internal static class ResumeTestSupport
     public static ResumePositionService Service(LibraryCatalogHost host, string dataDirectory, TimeProvider? time = null) =>
         new(
             host,
-            new CoreSettingsService(new ServerRuntimeOptions(), new ServerLogService(dataDirectory), dataDirectory),
+            new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(dataDirectory), dataDirectory),
             time ?? TimeProvider.System,
             NullLogger<ResumePositionService>.Instance);
 }

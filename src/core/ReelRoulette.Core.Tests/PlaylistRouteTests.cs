@@ -39,7 +39,7 @@ public sealed class PlaylistRouteTests : IDisposable
             items: [Item("a1", "src-a"), Item("a2", "src-a"), Item("b1", "src-b"), Item("off1", "src-off")],
             presets: [new SeedPreset("Night", """{"favoritesMode":"only"}""")]);
         var host = CatalogOpen.Host(_tempDir);
-        _playlists = new LibraryPlaylistService(_state, host, new ServerLogService(_tempDir));
+        _playlists = new LibraryPlaylistService(_state, host, TestLog.Logger<LibraryPlaylistService>(_tempDir));
         _profiles = new LibraryProfileService(host, _state);
         _night = new LibraryPresetService(_state, host).GetPresets(LibraryPresetKind.Filter).Single().Id;
         _kids = _profiles.CreateProfile("Kids", "#3e7bfa", followsAllSources: false, ["src-a"], null).Profile!.Id;
@@ -178,7 +178,7 @@ public sealed class PlaylistRouteTests : IDisposable
         Assert.Empty(PlaylistEvents(revision));
         var warnings = TestLog.Lines(_tempDir).Where(line => line.Contains("[warn]", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, warnings.Count);
-        Assert.All(warnings, line => Assert.Contains("was not saved: SQLite Error 5", line, StringComparison.Ordinal));
+        Assert.All(warnings, line => Assert.Contains("was not saved.", line, StringComparison.Ordinal));
     }
 
     public void Dispose()

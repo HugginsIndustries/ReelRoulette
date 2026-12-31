@@ -145,6 +145,6 @@ public sealed partial class RefreshPipelineServiceTests
         Assert.Empty(library.Items());
         Assert.True(File.Exists(library.PathOf("movies", "poster.jpg")));
         Assert.Empty(service.GetStatus().KeptSources);
-        Assert.Empty(ReadSourceRefreshLogLines(scope.RootPath));
+        Assert.Empty(ReadKeptSourceLogLines(scope.RootPath));
     }
 }

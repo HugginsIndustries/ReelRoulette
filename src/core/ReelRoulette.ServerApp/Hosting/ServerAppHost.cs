@@ -24,8 +24,9 @@ internal static class ServerAppHost
         }
         catch (Exception ex)
         {
-            using var provider = new ServerLogProvider(serverLog);
-            provider.CreateLogger(typeof(ServerAppHost).FullName!).LogError(ex, "The server couldn't start.");
+            using var logging = LoggingBeforeHost(serverLog);
+            logging.CreateLogger(typeof(ServerAppHost).FullName!)
+                .LogEntry(LogLevel.Error, new(ServerLogCategory.Lifecycle, "lifecycle", "Start"), ex, "The server couldn't start.");
             throw;
         }
     }
@@ -40,7 +41,8 @@ internal static class ServerAppHost
             ContentRootPath = AppContext.BaseDirectory
         });
         var runtimeOptions = ServerRuntimeOptions.FromConfiguration(builder.Configuration);
-        var settings = new CoreSettingsService(runtimeOptions, serverLog);
+        // The settings load before the host has any logging, since they set its minimum level.
+        var settings = new CoreSettingsService(runtimeOptions, LoggingBeforeHost(serverLog).CreateLogger<CoreSettingsService>());
         serverLog.MinimumLevel = settings.MinimumLogLevel;
         var startupWebRuntime = settings.GetWebRuntimeSettings();
         ApplyWebRuntimeSettingsToRuntimeOptions(runtimeOptions, startupWebRuntime);
@@ -77,6 +79,12 @@ internal static class ServerAppHost
         return app;
     }
 
+    /// <summary>
+    /// Logging to <c>last.log</c> alone, for what runs before the host's logging or without it. It passes every level on,
+    /// and the log leaves out those below its minimum.
+    /// </summary>
+    private static LoggerFactory LoggingBeforeHost(ServerLogService serverLog) => new([new ServerLogProvider(serverLog)]);
+
     private static IStartupLaunchService CreateStartupLaunchService(ILoggerFactory loggerFactory)
     {
 #if WINDOWS
@@ -90,7 +98,7 @@ internal static class ServerAppHost
             return new LinuxXdgStartupLaunchService(loggerFactory.CreateLogger<LinuxXdgStartupLaunchService>());
         }
 
-        return new HeadlessStartupLaunchService();
+        return new HeadlessStartupLaunchService(loggerFactory.CreateLogger<HeadlessStartupLaunchService>());
     }
 
     private static void MapRuntimeConfig(
@@ -169,7 +177,7 @@ internal static class ServerAppHost
     private static void MapWebUiStaticServing(WebApplication app, ServerAppOptions options)
     {
         var staticRoot = WebUiStaticServing.ExpectedRoot(app.Environment.ContentRootPath, options.WebUiStaticRootPath);
-        WebUiStaticServing.WarnIfMissing(staticRoot, app.Services.GetRequiredService<ServerLogService>());
+        WebUiStaticServing.WarnIfMissing(staticRoot, app.Logger);
 
         if (Directory.Exists(staticRoot))
         {
