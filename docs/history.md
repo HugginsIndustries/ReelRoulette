@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Update the server's packages, SkiaSharp 4 and Avalonia 12.2 among them
+
+- The move to .NET 11 found five sets of packages behind, and the developer had them all updated, following their preference for the latest version of everything.
+- SkiaSharp 4 was the risk, since it makes the photo thumbnails. Old and new builds gave byte-identical files for 15 generated test images, among them a 6000x4000 photo, rotated ones, and one with transparency.
+- SkiaSharp 4 no longer decodes camera RAW files. The recommendation was to accept RAW photos without thumbnails; the developer went further and took them out of the library: "I don't think it really makes sense to have raw files in ReelRoulette anyway." Their library had none, of 56,560 items.
+- RAW items already in a library stay listed but don't open, since removing them would have taken refresh code only for old data.
+- SkiaSharp 4 also accepts a progressive JPEG cut short, which the poster check used to refuse. A check for the file's end was considered and left out, since a download that stops early already fails before it.
+- Avalonia doesn't test its 12.2.2 with SkiaSharp 4, so every member it uses was checked to exist, and the developer tried the tray on their desktop: "everything looks fine."
+- 1,718 Core and 73 ServerApp tests pass on the CachyOS desktop, and the packaged Linux server's smoke test passed before the RAW change. The AppImage grew from 70.0 to 70.5 MB. The Windows build and tests wait for CI.
+- The same test showed the tray's link opening the ChatGPT app instead of Firefox, a fault in `run-server.ps1`'s isolation rather than in the packages, left to its own change.
+
 ### WebUI Instrumentation
 
 - The WebUI's log lines were copies of its popup and status texts, which the Log Viewer couldn't filter or tie together. Each is now an entry with a component, an operation, a category, and a fixed message, and a guard test keeps text lines from coming back.

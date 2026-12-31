@@ -56,6 +56,7 @@ public sealed class MoviePosterStoreTests : IDisposable
         var store = new MoviePosterStore(_thumbnails);
         var kept = store.Save("item-1", TestImages.Jpeg(34, 51));
         // At a poster's size, half of it still reads as a JPEG of that size, and only decoding it finds it cut short.
+        // That holds for a baseline JPEG, as this one is: a progressive one cut short can still pass.
         var jpeg = TestImages.Jpeg(342, 513, shade: 20);
 
         Assert.Null(store.Save("item-1", TestImages.Png(30, 45)));

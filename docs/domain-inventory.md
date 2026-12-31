@@ -180,7 +180,7 @@ Core/server domain services own business rules and persisted state semantics.
   - The token's save checks it with TMDB: a refused one isn't saved, and one TMDB can't check is saved unchecked.
   - Its `last.log` lines hold counts, status codes, exception types, and elapsed times.
 - `src/core/ReelRoulette.Server/Services/MoviePosterStore.cs`
-  - the movies' posters in the thumbnails folder's `movie-posters/`, one JPEG for each movie named by its item's id: saves one only when it decodes whole as a JPEG, in one move, and removes one.
+  - the movies' posters in the thumbnails folder's `movie-posters/`, one JPEG for each movie named by its item's id: saves one only when it decodes as a JPEG, in one move, and removes one.
   - answers each poster's version, size, and write time from an index of the folder it builds on first use and keeps as it saves and removes, and adds a list query's poster fields from it.
 - `src/core/ReelRoulette.Server/Services/ServedImage.cs`
   - the version in a served image's URL, thumbnails' and posters', from its file's write time and length.

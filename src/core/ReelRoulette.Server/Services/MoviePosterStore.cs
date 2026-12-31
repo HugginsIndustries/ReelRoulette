@@ -50,8 +50,8 @@ public sealed class MoviePosterStore
     }
 
     /// <summary>
-    /// Keeps <paramref name="image"/> as the item's poster, replacing the one before in one move, when it decodes whole as
-    /// a JPEG; anything else is refused, keeping the one before, and answers null. A file that can't be written, as on
+    /// Keeps <paramref name="image"/> as the item's poster, replacing the one before in one move, when it decodes as a
+    /// JPEG; anything else is refused, keeping the one before, and answers null. A file that can't be written, as on
     /// Windows while the one before is being served, throws, and keeps the one before.
     /// </summary>
     public MoviePoster? Save(string itemId, byte[] image)
@@ -159,7 +159,10 @@ public sealed class MoviePosterStore
     private static MoviePoster Describe(FileInfo file, int width, int height) =>
         new(ServedImage.Version(file), width, height, file.LastWriteTimeUtc);
 
-    /// <summary>The image's size when it decodes whole as a JPEG, or null.</summary>
+    /// <summary>
+    /// The image's size when it decodes as a JPEG, or null. One cut short is refused when it's a baseline JPEG, but a
+    /// progressive one can still pass, since SkiaSharp fills in what's missing.
+    /// </summary>
     private static (int Width, int Height)? ReadJpegSize(byte[] image)
     {
         using var data = SKData.CreateCopy(image);

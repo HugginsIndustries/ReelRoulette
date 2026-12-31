@@ -14,7 +14,7 @@ public static class SupportedMediaExtensions
     private static readonly HashSet<string> PhotoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
-        ".tiff", ".tif", ".heic", ".heif", ".avif", ".ico", ".svg", ".raw", ".cr2", ".nef", ".orf", ".sr2"
+        ".tiff", ".tif", ".heic", ".heif", ".avif", ".ico", ".svg"
     };
 
     public static bool IsSupportedFilePath(string filePath)

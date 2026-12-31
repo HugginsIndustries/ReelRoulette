@@ -38,6 +38,20 @@ public sealed partial class RefreshPipelineServiceTests
     }
 
     [Fact]
+    public async Task SourceRefresh_LeavesOutACameraRawPhoto()
+    {
+        using var scope = new DataFolderScope();
+        var library = new MovedFilesLibrary(scope, ["photos"]);
+        library.Seed([]);
+        library.Write("photos", "photo.jpg", "a photo");
+        library.Write("photos", "photo.CR2", "the same photo as the camera's raw file");
+
+        Assert.Equal((1, 0, 0, 0, 0), Counts(await RefreshSourcesAsync(library.CreateService())));
+
+        Assert.Equal(["photo.jpg"], library.Items().Values.Select(item => item.FileName));
+    }
+
+    [Fact]
     public async Task SourceRefresh_MissingPhoto_MatchesOnlyAFileInASourceThatTakesPhotos()
     {
         using var scope = new DataFolderScope();
