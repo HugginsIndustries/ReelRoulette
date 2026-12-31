@@ -6,7 +6,7 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Move every server and WebUI log to the structured API.
 
-### M16a1 - Server Instrumentation
+### Server Instrumentation
 
 - **Status**: ⏳ Planned
 - **Goal**: The server logs its meaningful decisions and failures as structured entries, not only transport events.
@@ -58,7 +58,7 @@ Move every server and WebUI log to the structured API.
 - Logging playback decisions, which `PlaybackDecisionService` already does.
 - Logging login and session outcomes, which is PIN Login API and Sessions.
 
-### M16a2 - WebUI Instrumentation
+### WebUI Instrumentation
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI logs its key flows as structured entries instead of relaying notification text.
@@ -95,7 +95,7 @@ Move every server and WebUI log to the structured API.
 
 - Logging the login flow, which is WebUI Login Gate.
 
-### M16b - Client Log Relay Reliability
+### Client Log Relay Reliability
 
 - **Status**: ⏳ Planned
 - **Goal**: Client log relay never blocks or interrupts user actions, and its retries are bounded and predictable.
@@ -121,7 +121,7 @@ Move every server and WebUI log to the structured API.
 
 Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.
 
-### M17a1 - Ordinal Path Identity on Linux
+### Ordinal Path Identity on Linux
 
 - **Status**: ⏳ Planned
 - **Goal**: On Linux, treat paths that differ only by case as different paths in refresh, and keep the ignore-case path compare on Windows.
@@ -157,7 +157,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 - Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in refresh.
 
-### M17a2 - Catalog Corruption Detection Off the Startup Path
+### Catalog Corruption Detection Off the Startup Path
 
 - **Status**: ⏳ Planned
 - **Goal**: Detect a corrupt `library.db` anywhere in the file without adding to startup time.
@@ -182,7 +182,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Startup time does not grow with catalog size because of the check, in a startup timing comparison on a large catalog.
 - A corrupt catalog is not written over the last good backup.
 
-### M17a3 - Sharper Thumbnails
+### Sharper Thumbnails
 
 - **Status**: ⏳ Planned
 - **Goal**: Library tiles stay sharp at every zoom level on high-density screens, through larger thumbnails, a sharper photo resize, and one rebuild of every thumbnail.
@@ -231,7 +231,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Manual: On the iPad, library tiles at the largest zoom look sharp after the first refresh following the update.
 - Agent: The release notes say that the first refresh after updating rebuilds every thumbnail and takes a few hours.
 
-### M17b1 - Server Robustness Findings
+### Server Robustness Findings
 
 - **Status**: ⏳ Planned
 - **Goal**: Close the server robustness findings that no other milestone owns, so a stalled or unreadable drive or share cannot stall or fail a refresh, deleted and system files never become items, and the server does no needless work.
@@ -287,7 +287,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - Logging slow sources and refresh durations, which is Server Instrumentation.
 - The server's known bugs, which `ISSUES.md` lists.
 
-### M17b2 - Failed Thumbnail Memory
+### Failed Thumbnail Memory
 
 - **Status**: ⏳ Planned
 - **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
@@ -310,7 +310,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 - A thumbnail remembered as failed still counts as failed in the refresh's counts, in refresh pipeline tests.
 - `dotnet test ReelRoulette.sln` passes.
 
-### M17c - Catalog Write Speed
+### Catalog Write Speed
 
 - **Status**: ⏳ Planned
 - **Goal**: A catalog write no longer pays a flush to disk each, so bulk changes such as adding thousands of files or a metadata backfill spend seconds on writes rather than minutes.
@@ -406,7 +406,7 @@ Keep refreshes, thumbnails, and the catalog fast and dependable on a large libra
 
 Show subtitles from files beside a video and tracks inside it, over the picture on every device, and download missing ones for movies.
 
-### M18a - Sidecar Subtitles
+### Sidecar Subtitles
 
 - **Status**: ⏳ Planned
 - **Goal**: A video's subtitle files beside it show over the picture on every device, chosen in the player's menu or by the profile's default.
@@ -538,7 +538,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 - Picture subtitles, PGS and VobSub, which would need OCR or an encode.
 - ASS styling beyond a cue's top or bottom placement.
 
-### M18b - Subtitle Tracks Inside Files
+### Subtitle Tracks Inside Files
 
 - **Status**: ⏳ Planned
 - **Goal**: A video's text subtitle tracks inside its file show as its subtitle files do, each read out once and kept.
@@ -617,7 +617,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 - Picture tracks, PGS, VobSub, and DVB, which would need OCR or an encode.
 - Reading every track out in the background after a refresh.
 
-### M18c - Subtitle Timing Nudge
+### Subtitle Timing Nudge
 
 - **Status**: ⏳ Planned
 - **Goal**: A subtitle that runs early or late can be moved in half-second steps from the player's menu, kept for that video and subtitle on every device.
@@ -683,7 +683,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 - Syncing subtitles to the audio on their own, such as with ffsubsync.
 - Stretching a downloaded subtitle made for another frame rate, which is Subtitle Search and Download.
 
-### M18d - OpenSubtitles Account
+### OpenSubtitles Account
 
 - **Status**: ⏳ Planned
 - **Goal**: Admin holds the server owner's OpenSubtitles login, checked as it's saved, so the server can download subtitles.
@@ -761,7 +761,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 
 - Searching and downloading, which is Subtitle Search and Download.
 
-### M18e - Subtitle Search and Download
+### Subtitle Search and Download
 
 - **Status**: ⏳ Planned
 - **Goal**: A movie missing subtitles gets them on demand from OpenSubtitles, picked from a list of results through the player's menu, and kept in the server's data folder.
@@ -860,7 +860,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 
 Require an account PIN from other devices, with per-user source access and each account's own library data.
 
-### M19a1 - Source Access Policy
+### Source Access Policy
 
 - **Status**: ⏳ Planned
 - **Goal**: Every path that reads or serves library items asks one server-side source access policy, which allows everything until per-user permissions exist.
@@ -889,7 +889,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Accounts, which is Account Store.
 - Per-user grants and their admin UI, which is Per-User Source Permissions.
 
-### M19a2 - Account Store
+### Account Store
 
 - **Status**: ⏳ Planned
 - **Goal**: Accounts live in their own server store, separate from the library catalog.
@@ -926,7 +926,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Handling the first-run setup state, which is Admin First-Run Setup.
 - Trusting localhost connections as admin without an account session, which is PIN Login API and Sessions.
 
-### M19b - PIN Login API and Sessions
+### PIN Login API and Sessions
 
 - **Status**: ⏳ Planned
 - **Goal**: LAN and remote clients log in with an account PIN and get a session; localhost stays trusted.
@@ -963,7 +963,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Login, lockout, logout, and session outcomes each write a structured entry with no PIN or session token, shown by a captured entry for each.
 - OpenAPI and `docs/api.md` describe the login and session payloads and the lockout error, checked by reading them.
 
-### M19c - Auth Cutover for API and Admin
+### Auth Cutover for API and Admin
 
 - **Status**: ⏳ Planned
 - **Goal**: Every API route, the event stream, and the admin section require an account session from LAN and remote clients, and the separate control token is gone.
@@ -1024,7 +1024,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - External programmatic API access.
 
-### M19d - Admin First-Run Setup
+### Admin First-Run Setup
 
 - **Status**: ⏳ Planned
 - **Goal**: The first admin account is created in the admin section, from localhost directly or from another machine with a one-time setup code, before any LAN or remote client can log in.
@@ -1057,7 +1057,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On a fresh install, LAN login is blocked until the first admin is created: from localhost without a code, and from another machine only with the setup code from the server log; the code is refused afterwards.
 
-### M19e1 - Per-Account Library Data
+### Per-Account Library Data
 
 - **Status**: ⏳ Planned
 - **Goal**: Each account has its own favorites, blacklist, ratings, play history, tags, categories, presets, playlists, and profiles, and the library's data from before accounts belongs to the first account.
@@ -1108,7 +1108,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Switching accounts from the header, which is Account and Profile Picker.
 
-### M19e2 - WebUI Login Gate
+### WebUI Login Gate
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI asks for a PIN before any library or player surface when it is not opened from the server machine.
@@ -1151,7 +1151,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Biometrics.
 - Switching accounts and signing out from the header, which is Account and Profile Picker.
 
-### M19f1 - Account Administration
+### Account Administration
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins create and maintain accounts in the admin section.
@@ -1178,7 +1178,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The first account cannot be deleted or demoted, in server tests of first-account protection.
 - Changes persist across restart and apply to later logins, in server tests of account changes and level changes.
 
-### M19f2 - Client Robustness Findings
+### Client Robustness Findings
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI's client and session ids never become an auth secret once login sessions exist.
@@ -1207,7 +1207,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - The weak build check, which is New Logo and Icons, since it already changes that code.
 - Known bugs in the WebUI and the dev scripts, which `ISSUES.md` lists.
 
-### M19g1 - Account and Profile Picker
+### Account and Profile Picker
 
 - **Status**: ⏳ Planned
 - **Goal**: The header's profile picker also switches accounts, opening another account with its PIN.
@@ -1240,7 +1240,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Manual: On two devices, switching between two accounts from the picker asks for each PIN and shows only that account's library data and profiles.
 
-### M19g2 - Per-User Source Permissions
+### Per-User Source Permissions
 
 - **Status**: ⏳ Planned
 - **Goal**: Admins choose which sources each user sees, and the source access policy enforces it.
@@ -1272,7 +1272,7 @@ Require an account PIN from other devices, with per-user source access and each 
 - Invitations.
 - Audit reporting.
 
-### M19h1 - Self-Service PIN Change
+### Self-Service PIN Change
 
 - **Status**: ⏳ Planned
 - **Goal**: Logged-in users change their own PIN from the WebUI.
@@ -1297,7 +1297,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 - Changing the account's own name and color, which is Account and Profile Picker.
 
-### M19h2 - Permission-Aware WebUI
+### Permission-Aware WebUI
 
 - **Status**: ⏳ Planned
 - **Goal**: The WebUI shows only what the server allows the logged-in user, with clear empty and denied states.
@@ -1335,7 +1335,7 @@ Require an account PIN from other devices, with per-user source access and each 
 
 A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and smaller touches across the WebUI.
 
-### M20a - WebUI Cleanup and Tooltips
+### WebUI Cleanup and Tooltips
 
 - **Status**: ⏳ Planned
 - **Goal**: The app's screens are tidier and show less text, with explanations moved into tooltips that the app draws in its own theme and also shows on a long press, so icon names, explanations, and disabled buttons' reasons can be read without a mouse.
@@ -1405,7 +1405,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In Firefox on the desktop, hovering an icon button shows the app's tip in the dark and light themes, and on the iPad and an Android phone, long-pressing an icon button and a disabled button shows the same tip without pressing it.
 
-### M20b1 - Animations
+### Animations
 
 - **Status**: ⏳ Planned
 - **Goal**: The side panels, dialogs, the phone's full-screen overlays, and the bell's list open and close with short animations in one style across devices.
@@ -1464,7 +1464,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Settings that turn animations on or off or adjust them, which is Animation Settings and More Surfaces.
 - The motion of dragging tab icons and panels, which is Two Side Panels.
 
-### M20b2 - Customizable Keyboard Shortcuts
+### Customizable Keyboard Shortcuts
 
 - **Status**: ⏳ Planned
 - **Goal**: Let WebUI users rebind keyboard shortcuts in each profile while keeping the defaults.
@@ -1487,7 +1487,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Browser-reserved keys cannot be bound.
 - `npm run verify` passes.
 
-### M20b3 - WebUI Ratings on Tiles
+### WebUI Ratings on Tiles
 
 - **Status**: ⏳ Planned
 - **Goal**: Library tiles show each item's rating. Low priority, since the rating filters and sorts already find files by their rating, and rating badges would clutter the tiles.
@@ -1514,7 +1514,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - The tile rating looks as this milestone's plan describes, checked in the spot check.
 - `npm run verify` passes, and a spot check on a desktop browser, the iPad, and an Android phone.
 
-### M20c1 - Animation Settings and More Surfaces
+### Animation Settings and More Surfaces
 
 - **Status**: ⏳ Planned
 - **Goal**: Most other surfaces animate in the style Animations sets, and a Settings section turns animations on or off and adjusts them in each profile.
@@ -1543,7 +1543,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - With the system's reduce-motion setting on, nothing animates whatever the profile's choice, and with it off, the choice decides, in WebUI tests of each combination.
 - `npm run verify` passes.
 
-### M20c2 - Player Zoom and Pan
+### Player Zoom and Pan
 
 - **Status**: ⏳ Planned
 - **Goal**: The playing photo or video can be zoomed into and the zoomed view panned, by Ctrl+scroll or a trackpad pinch on a desktop and a pinch on touch screens.
@@ -1577,7 +1577,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 - Manual: In a desktop browser with Ctrl+scroll and on the iPad with a pinch, zooming into a playing video and panning it works, and a swipe outside a zoomed view still plays the next item.
 
-### M20c3 - WebUI Grid Scrollbar Seek
+### WebUI Grid Scrollbar Seek
 
 - **Status**: ⏳ Planned
 - **Goal**: Dragging the library grid's scrollbar, or an optional timeline rail of the results' dates, letters, or ratings, reaches any part of the results without loading every page before it. Low priority, since filters, sorts, and search already find files without scrolling far down the grid.
@@ -1666,7 +1666,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 - Manual: In a desktop browser and on a phone, dragging the library grid's scrollbar to the end of a large library shows its last tiles without loading every page before them.
 - Manual: In a desktop browser, the timeline rail's labels follow the sort, and dragging along it jumps the grid to that point.
 
-### M20d - WebUI Volume Boost
+### WebUI Volume Boost
 
 - **Status**: ⏳ Planned
 - **Goal**: With Enhanced audio on, the volume slider goes above 100%, so a quiet video can play louder than the device's own volume allows.
@@ -1702,7 +1702,7 @@ A UI cleanup, themed tooltips, animations, custom shortcuts, player zoom, and sm
 
 Detect faces in photos, then in videos.
 
-### M21a - Photo Face Detection Baseline
+### Photo Face Detection Baseline
 
 - **Status**: ⏳ Planned
 - **Goal**: Deliver reliable face detection for photos with practical UX and performance controls.
@@ -1729,7 +1729,7 @@ Detect faces in photos, then in videos.
 
 - Video face detection, which is Video Face Detection Expansion.
 
-### M21b - Video Face Detection Expansion
+### Video Face Detection Expansion
 
 - **Status**: ⏳ Planned
 - **Goal**: Extend face detection to video with sampling suited to long media.
@@ -1757,7 +1757,7 @@ Detect faces in photos, then in videos.
 
 Wrap the WebUI in an optional desktop app for native folder browsing and Save as.
 
-### M22a - Desktop App Shell
+### Desktop App Shell
 
 - **Status**: ⏳ Planned
 - **Goal**: An optional desktop app wraps the WebUI as-is and adds the native features a browser can't offer: browsing for a source folder and saving the library export with Save as.
@@ -1803,7 +1803,7 @@ Wrap the WebUI in an optional desktop app for native folder browsing and Save as
 
 Fill TV episodes' metadata from TMDB, as movies' is.
 
-### M23a - TV Show Metadata from TMDB
+### TV Show Metadata from TMDB
 
 - **Status**: ⏳ Planned
 - **Goal**: Episodes in a source marked as holding TV shows take their metadata from TMDB, as movies do.
@@ -1884,7 +1884,7 @@ Fill TV episodes' metadata from TMDB, as movies' is.
 
 Show charts and summaries of what's been played, from the server's playback history.
 
-### M24a - Playback Analytics
+### Playback Analytics
 
 - **Status**: ⏳ Planned
 - **Goal**: Show analytics from the server's playback history in the WebUI.
