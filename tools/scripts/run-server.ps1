@@ -2,9 +2,9 @@
 # Builds the WebUI and runs the server from the repo on a fresh copy of the live data, serving a copy of that build, so
 # a later build changes nothing the running server serves until this script runs again. First installs the WebUI's
 # packages with npm ci when node_modules is missing or package-lock.json changed since the last install.
-# copy-live-data.sh makes the data copy in the main checkout's scratch folder, also from a git worktree, and the copy is
-# deleted when the server stops. The server never opens the real data, since the repo's catalog upgrade step can still
-# change until its release ships. It runs on Linux only, like copy-live-data.sh.
+# copy-live-data.sh makes the data copy in the main checkout's artifacts/scratch/live-copies/.work/, also from a git
+# worktree, and the copy is deleted when the server stops. The server never opens the real data, since the repo's catalog
+# upgrade step can still change until its release ships. It runs on Linux only, like copy-live-data.sh.
 [CmdletBinding()]
 param(
     [int]$Port = 45123,
@@ -66,17 +66,17 @@ Copy-Item -LiteralPath $webUiDist -Destination $webUiCopy -Recurse
 $savedVariables = @{}
 $copy = $null
 try {
-    # copy-live-data.sh copies into the main checkout's scratch folder, also from a worktree. The main checkout holds the
+    # copy-live-data.sh copies into this folder of the main checkout, also from a worktree. The main checkout holds the
     # git dir every worktree shares, the common dir.
     $commonGitDir = git -C $repoRoot rev-parse --path-format=absolute --git-common-dir
-    $mainScratch = Join-Path (Split-Path $commonGitDir) "artifacts" "scratch"
+    $copiesDir = Join-Path (Split-Path $commonGitDir) "artifacts" "scratch" "live-copies" ".work"
     $copierOutput = @(& bash (Join-Path $PSScriptRoot "copy-live-data.sh") --thumbnails)
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Copying the live data failed."
     }
     # Checked before anything uses it, since the copy is deleted recursively when the server stops.
     $printed = "$($copierOutput | Select-Object -Last 1)"
-    if (-not $printed -or (Split-Path $printed) -cne $mainScratch -or
+    if (-not $printed -or (Split-Path $printed) -cne $copiesDir -or
         (Split-Path $printed -Leaf) -notlike "live-copy-*" -or
         -not (Test-Path -LiteralPath $printed -PathType Container)) {
         Write-Error "copy-live-data.sh printed '$printed' instead of the folder of a new copy."

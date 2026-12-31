@@ -71,8 +71,8 @@ function Test-Case {
 }
 
 # Makes a git repo at $Name under the work folder and returns the checkout to run a script from, with the repo's
-# scratch folder: the checkout is the repo itself, or with -Worktree a worktree of it under .claude/worktrees/, where
-# sessions work.
+# scratch folder and the folder in it that live data copies go to. The checkout is the repo itself, or with -Worktree a
+# worktree of it under .claude/worktrees/, where sessions work.
 function New-GitCheckout {
     param([string]$Name, [switch]$Worktree)
 
@@ -85,7 +85,8 @@ function New-GitCheckout {
         & git -C $repo worktree add -q --orphan -b worktree $checkout
         if ($LASTEXITCODE -ne 0) { throw "git worktree add failed" }
     }
-    return [pscustomobject]@{ Path = $checkout; Scratch = Join-Path $repo "artifacts" "scratch" }
+    $scratch = Join-Path $repo "artifacts" "scratch"
+    return [pscustomobject]@{ Path = $checkout; Scratch = $scratch; Copies = Join-Path $scratch "live-copies" ".work" }
 }
 
 try {
@@ -155,8 +156,8 @@ try {
 
     # Runs a copy of copy-live-data.sh in its own git repo under the work folder, or with -Worktree in a worktree of
     # that repo, so its copies land in that repo's scratch folder, and returns its exit code, stdout, stderr, that
-    # scratch folder, and the checkout it ran from. HOME and the XDG folders point into the work folder too, so no lookup
-    # can reach real data. $Environment sets more variables.
+    # scratch folder, its folder of copies, and the checkout it ran from. HOME and the XDG folders point into the work
+    # folder too, so no lookup can reach real data. $Environment sets more variables.
     function Invoke-Copier {
         param([string]$Name, [hashtable]$Environment, [string[]]$Arguments = @(), [switch]$Worktree)
 
@@ -179,6 +180,7 @@ try {
                 Output = ($output -join "`n").Trim()
                 Errors = (Get-Content -Path $errorsPath -Raw)
                 Scratch = $checkout.Scratch
+                Copies = $checkout.Copies
                 Checkout = $checkout.Path
             }
         }
@@ -189,7 +191,8 @@ try {
         param($Result)
 
         if ($Result.Code -ne 0) { $script:copyProblem = "exit $($Result.Code): $($Result.Errors)"; return $null }
-        $copies = @(Get-ChildItem -Path $Result.Scratch -Directory)
+        if (-not (Test-Path $Result.Copies)) { $script:copyProblem = "there is no $($Result.Copies)"; return $null }
+        $copies = @(Get-ChildItem -Path $Result.Copies -Force)
         if ($copies.Count -ne 1 -or $copies[0].Name -notmatch '^live-copy-\d{4}-\d{2}-\d{2}-\d{6}$') {
             $script:copyProblem = "expected one live-copy-<timestamp> folder, found: $($copies.Name -join ', ')"
             return $null
@@ -203,7 +206,7 @@ try {
         return (Get-ChildItem -Path $Path -Force | ForEach-Object Name | Sort-Object) -join ", "
     }
 
-    Test-Case "copies the catalog and the settings file into a new scratch folder, and prints only its path" {
+    Test-Case "copies the catalog and the settings file into a new folder in live-copies/.work, and prints only its path" {
         $data = New-DataFolder (Join-Path $workDir "copy-basic-data")
         $result = Invoke-Copier "copy-basic" @{ REELROULETTE_DATA_DIR = $data }
         $copy = Get-OnlyCopy $result
@@ -234,7 +237,7 @@ try {
     Test-Case "leaves the data folder as it was, with no -wal or -shm file beside the catalog" {
         $data = New-DataFolder (Join-Path $workDir "copy-untouched-data")
         $before = Get-FolderSnapshot $data
-        $result = Invoke-Copier "copy-untouched" @{ REELROULETTE_DATA_DIR = $data } @("--thumbnails", "--logs")
+        $result = Invoke-Copier "copy-untouched" @{ REELROULETTE_DATA_DIR = $data } @("--thumbnails", "--logs", "--backups")
         if (-not (Get-OnlyCopy $result)) { return $script:copyProblem }
         $after = Get-FolderSnapshot $data
         if ($after -cne $before) { return "the data folder changed. Before:`n$before`nAfter:`n$after" }
@@ -249,6 +252,25 @@ try {
         if (-not (Test-Path (Join-Path $copy "thumbnails" "item.jpg"))) { return "the thumbnail was not copied" }
         $oldest = Get-Content (Join-Path $copy "last.log.10")
         if ($oldest -cne "the oldest rotated line") { return "last.log.10 holds '$oldest'" }
+    }
+
+    Test-Case "--backups adds the backups folder" {
+        $data = New-DataFolder (Join-Path $workDir "copy-backups-data")
+        $copy = Get-OnlyCopy (Invoke-Copier "copy-backups" @{ REELROULETTE_DATA_DIR = $data } @("--backups"))
+        if (-not $copy) { return $script:copyProblem }
+        $names = Get-CopiedNames $copy
+        if ($names -cne "backups, core-settings.json, library.db") { return "copied $names" }
+        $backups = Get-CopiedNames (Join-Path $copy "backups")
+        if ($backups -cne "core-settings.json.backup.1") { return "the copied backups folder holds: $backups" }
+    }
+
+    Test-Case "--backups copies the rest when there is no backups folder" {
+        $data = New-DataFolder (Join-Path $workDir "copy-no-backups-data")
+        Remove-Item -Path (Join-Path $data "backups") -Recurse
+        $copy = Get-OnlyCopy (Invoke-Copier "copy-no-backups" @{ REELROULETTE_DATA_DIR = $data } @("--backups"))
+        if (-not $copy) { return $script:copyProblem }
+        $names = Get-CopiedNames $copy
+        if ($names -cne "core-settings.json, library.db") { return "copied $names" }
     }
 
     Test-Case "waits while a connection holds the catalog open, and copies what it wrote" {
@@ -322,8 +344,9 @@ fi
         $result = Invoke-Copier "copy-failed" @{ REELROULETTE_DATA_DIR = $data }
         if ($result.Code -eq 0) { return "expected a failure, got exit 0. Errors:`n$($result.Errors)" }
         if (-not $result.Errors.Contains("Permission denied")) { return "it failed for another reason:`n$($result.Errors)" }
-        $left = @(Get-ChildItem -Path $result.Scratch -Force)
-        if ($left.Count -ne 0) { return "the scratch folder holds: $($left.Name -join ', ')" }
+        if (-not (Test-Path $result.Copies)) { return "it never made $($result.Copies)" }
+        $left = @(Get-ChildItem -Path $result.Copies -Force)
+        if ($left.Count -ne 0) { return "the folder of copies holds: $($left.Name -join ', ')" }
     }
 
     Test-Case "copies the contents of a thumbnails folder that is a symlink, not the link" {
@@ -473,8 +496,8 @@ exit "$STUB_DOTNET_EXIT"
         }
     }
 
-    # From either kind of checkout, the server gets a fresh copy of the live data in the main checkout's scratch folder,
-    # on port 45123, and the copy is deleted afterward.
+    # From either kind of checkout, the server gets a fresh copy of the live data in the main checkout's
+    # live-copies/.work, on port 45123, and the copy is deleted afterward.
     function Test-RunsOnCopy {
         param([string]$Name, [switch]$Worktree)
 
@@ -484,9 +507,8 @@ exit "$STUB_DOTNET_EXIT"
         $run = Invoke-RunServer $checkout.Path $data
         if ($run.Code -ne 0) { return "exit $($run.Code):`n$($run.Output)" }
         $copy = $run.Server.REELROULETTE_DATA_DIR
-        $scratch = $checkout.Scratch
         $problems = @()
-        if (-not $copy -or (Split-Path $copy) -cne $scratch -or (Split-Path $copy -Leaf) -notmatch '^live-copy-') {
+        if (-not $copy -or (Split-Path $copy) -cne $checkout.Copies -or (Split-Path $copy -Leaf) -notmatch '^live-copy-') {
             return "the server got data folder '$copy'"
         }
         if ($run.Calls -cnotcontains "npm run build") { $problems += "the WebUI wasn't built: $($run.Calls -join '; ')" }
@@ -495,14 +517,14 @@ exit "$STUB_DOTNET_EXIT"
         if ($run.Server.XDG_DATA_HOME -cne (Join-Path $copy "xdg-data")) { $problems += "XDG_DATA_HOME was '$($run.Server.XDG_DATA_HOME)'" }
         if ($run.Server.CoreServer__ListenUrl -cne "http://localhost:45123") { $problems += "the listen URL was '$($run.Server.CoreServer__ListenUrl)'" }
         if ($run.Server.ServerApp__EnableSelfRestart -cne "false") { $problems += "self-restart was '$($run.Server.ServerApp__EnableSelfRestart)'" }
-        $left = @(Get-ChildItem -Path $scratch -Force)
-        if ($left) { $problems += "the scratch folder still holds: $($left.Name -join ', ')" }
+        $left = @(Get-ChildItem -Path $checkout.Copies -Force)
+        if ($left) { $problems += "the folder of copies still holds: $($left.Name -join ', ')" }
         if ((Get-FolderSnapshot $data) -cne $before) { $problems += "the live data changed" }
         if ($run.Changed) { $problems += "left changed in the session: $($run.Changed -join ', ')" }
         if ($problems) { return $problems -join "`n" }
     }
 
-    Test-Case "from the main checkout, runs the server on a fresh copy of the live data in its scratch folder on port 45123, and deletes it afterward" {
+    Test-Case "from the main checkout, runs the server on a fresh copy of the live data in its live-copies/.work on port 45123, and deletes it afterward" {
         Test-RunsOnCopy "server-main"
     }
 
@@ -516,8 +538,9 @@ exit "$STUB_DOTNET_EXIT"
         $run = Invoke-RunServer $checkout.Path $data -ServerExitCode 3
         if ($run.Code -eq 0) { return "expected a failure, got exit 0" }
         if (-not $run.Server.REELROULETTE_DATA_DIR) { return "the server never started:`n$($run.Output)" }
-        $left = @(Get-ChildItem -Path $checkout.Scratch -Force)
-        if ($left) { return "the scratch folder still holds: $($left.Name -join ', ')" }
+        if ((Split-Path $run.Server.REELROULETTE_DATA_DIR) -cne $checkout.Copies) { return "the server got data folder '$($run.Server.REELROULETTE_DATA_DIR)'" }
+        $left = @(Get-ChildItem -Path $checkout.Copies -Force)
+        if ($left) { return "the folder of copies still holds: $($left.Name -join ', ')" }
         if ($run.Changed) { return "left changed in the session: $($run.Changed -join ', ')" }
     }
 
@@ -550,6 +573,18 @@ exit "$STUB_DOTNET_EXIT"
 
     Test-Case "stops before the server starts when the copier prints the scratch folder, and leaves it as it was" {
         Test-PrintedFolderRefused "server-printed-scratch" { param($data, $checkout) $checkout.Scratch }
+    }
+
+    Test-Case "stops before the server starts when the copier prints the folder of copies, and leaves it as it was" {
+        Test-PrintedFolderRefused "server-printed-copies" { param($data, $checkout) $checkout.Copies }
+    }
+
+    Test-Case "stops before the server starts when the copier prints a live-copy folder outside live-copies/.work, and leaves it as it was" {
+        Test-PrintedFolderRefused "server-printed-outside" { param($data, $checkout) Join-Path $checkout.Scratch "live-copy-2026-01-01-000000" }
+    }
+
+    Test-Case "stops before the server starts when the copier prints another folder in live-copies/.work, and leaves it as it was" {
+        Test-PrintedFolderRefused "server-printed-other" { param($data, $checkout) Join-Path $checkout.Copies "notes" }
     }
 
     Write-Host ""

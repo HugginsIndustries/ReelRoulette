@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# Copies the data folder the server uses into a new artifacts/scratch/live-copy-<timestamp>/ folder in the repo's main
-# checkout, so it can be measured or inspected without touching the original, and prints that folder's path. Run from a
-# git worktree, it still copies into the main checkout, so removing the worktree doesn't remove the copy.
-# It copies the catalog and the settings files; --thumbnails adds the thumbnails folder, and --logs adds last.log and
-# the rotated logs, last.log.1 and so on.
+# Copies the data folder the server uses into a new artifacts/scratch/live-copies/.work/live-copy-<timestamp>/ folder in
+# the repo's main checkout, so it can be measured or inspected without touching the original, and prints that folder's
+# path. A .work folder holds what isn't worth keeping, so it can be cleaned up without looking. Run from a git worktree,
+# it still copies into the main checkout, so removing the worktree doesn't remove the copy.
+# It copies the catalog and the settings files; --thumbnails adds the thumbnails folder, --logs adds last.log and the
+# rotated logs, last.log.1 and so on, and --backups adds the backups folder.
 # It never writes to the data folder and takes no destination.
 set -euo pipefail
 
 copy_thumbnails=0
 copy_logs=0
+copy_backups=0
 for arg in "$@"; do
     case "$arg" in
         --thumbnails) copy_thumbnails=1 ;;
         --logs) copy_logs=1 ;;
+        --backups) copy_backups=1 ;;
         *)
-            echo "Unknown argument '$arg'. Usage: $0 [--thumbnails] [--logs]" >&2
-            echo "The copy always goes to a new artifacts/scratch/live-copy-<timestamp>/ folder in the main checkout." >&2
+            echo "Unknown argument '$arg'. Usage: $0 [--thumbnails] [--logs] [--backups]" >&2
+            echo "The copy always goes to a new artifacts/scratch/live-copies/.work/live-copy-<timestamp>/ folder in the main checkout." >&2
             exit 2
             ;;
     esac
@@ -52,8 +55,9 @@ fi
 # script here rather than leaving an empty path.
 common_git_dir="$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"
 main_checkout="$(dirname -- "$common_git_dir")"
-mkdir -p -- "$main_checkout/artifacts/scratch"
-destination="$main_checkout/artifacts/scratch/live-copy-$(date +%Y-%m-%d-%H%M%S)"
+copies_dir="$main_checkout/artifacts/scratch/live-copies/.work"
+mkdir -p -- "$copies_dir"
+destination="$copies_dir/live-copy-$(date +%Y-%m-%d-%H%M%S)"
 if ! mkdir -- "$destination"; then
     echo "Could not create $destination." >&2
     exit 1
@@ -129,6 +133,16 @@ if [[ "$copy_thumbnails" == 1 ]]; then
         echo "  thumbnails/ from $thumbnails_dir" >&2
     else
         echo "  No thumbnails folder at $thumbnails_dir." >&2
+    fi
+fi
+
+if [[ "$copy_backups" == 1 ]]; then
+    if [[ -d "$source_dir/backups" ]]; then
+        # -H as for the thumbnails.
+        cp -rpH -- "$source_dir/backups" "$destination/backups"
+        echo "  backups/" >&2
+    else
+        echo "  No backups folder at $source_dir/backups." >&2
     fi
 fi
 

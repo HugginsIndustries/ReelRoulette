@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Keep live data copies where they're cleaned up, and copy backups when asked
+
+- `copy-live-data.sh` puts its copies in `artifacts/scratch/live-copies/.work/`, since the developer's scratch folder rules now clean up only `.work/` folders, after 3 days without a change, and its copies were never cleaned up. All copies share the one folder, so a new copy keeps the older ones until all have been still that long.
+- `--backups` came in with it from `TODO.md`, so a check on a backup, such as the one an upgrade takes, works on a copy.
+- `CLAUDE.md`'s line on the script names the new place and the flag.
+
 ### Docs: Name the planned milestones by their titles alone
 
 - The 40 planned milestones lose the numbers in front of their titles, since the tracker's format now knows a milestone by its title. Nothing else in the plan changed, and the finished milestones keep the headings they have here.

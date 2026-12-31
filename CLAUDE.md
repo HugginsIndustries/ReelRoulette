@@ -42,7 +42,7 @@ These run without approval:
   - runs `copy-live-data.sh` and `set-release-version.ps1` against folders and small repos it creates;
   - runs `run-server.ps1` with stand-in tools;
   - checks that `docs/dev-setup.md` lists every script and npm script and has the version example `set-release-version.ps1` rewrites.
-- `./tools/scripts/copy-live-data.sh`, with `--thumbnails` or `--logs` when needed. It copies the developer's live data folder into a new `artifacts/scratch/live-copy-<timestamp>/` folder in the main checkout, even when run from a worktree, and prints its path.
+- `./tools/scripts/copy-live-data.sh`, with `--thumbnails`, `--logs`, or `--backups` when needed. It copies the developer's live data folder into a new `artifacts/scratch/live-copies/.work/live-copy-<timestamp>/` folder in the main checkout, even when run from a worktree, and prints its path. Move a copy that's needed for longer out of `.work/`, which is deleted once nothing in it has changed for 3 days.
 - `./tools/scripts/verify-linux-packaged-server-smoke.sh`, which runs an isolated packaged server, and `pwsh ./tools/scripts/verify-web-deploy.ps1`.
   - Each runs `npm ci` first when the WebUI's packages are missing or older than `package-lock.json`. For the smoke test, that's only when it builds its own AppImage.
   - When it would, ask before running it.
