@@ -22,8 +22,8 @@ Scripts in `tools/scripts/`:
 
 - `dotnet build ReelRoulette.sln`: builds every project.
 - `dotnet test ReelRoulette.sln`: runs the Core and server host tests.
-- `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Linux or macOS, without the WebUI unless you point it at a build.
-- `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Windows, with its tray.
+- `dotnet run --framework net11.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Linux or macOS, without the WebUI unless you point it at a build.
+- `dotnet run --framework net11.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`: runs the server on Windows, with its tray.
 - Both server `dotnet run` commands use your real data folders unless `REELROULETTE_DATA_DIR` points at a copy, as [Server data folder override](#server-data-folder-override) describes. Only a released build opens your real data, so run main or a branch with `run-server.ps1`.
 - `dotnet run --project ./src/core/ReelRoulette.Core.SystemChecks/ReelRoulette.Core.SystemChecks.csproj -- --verbose`: runs the Core system checks.
 
@@ -41,7 +41,7 @@ npm commands, in `src/clients/web/ReelRoulette.WebUI`:
 
 ## Prerequisites
 
-- .NET SDK 10.0.1xx, 10.0.112 or a later patch, as pinned in `global.json`. Check it with `dotnet --version` in the repo. A 10.0.2xx or later SDK alone, such as the one Visual Studio installs, does not satisfy it. Running the server also needs the ASP.NET Core 10.0 runtime.
+- .NET SDK 11.0.1xx, 11.0.101 or a later patch, as pinned in `global.json`. Check it with `dotnet --version` in the repo. An 11.0.2xx or later SDK alone, such as the one Visual Studio installs, does not satisfy it. Running the server also needs the ASP.NET Core 11.0 runtime.
 - Node.js 24 with npm, as CI and release use. Check them with `node --version` and `npm --version`.
 - PowerShell 7 or later (`pwsh`) for the scripts in `tools/scripts/`. Windows PowerShell 5.1 is not enough.
 - FFmpeg, with `ffmpeg` and `ffprobe` on your `PATH`, for library refresh, remuxes, and transcodes in a server run from source, and for the Core tests, which make their clips with it and transcode them with its libx264 encoder. Velopack Windows packages bundle it, but a Windows `dotnet run` uses the one on your `PATH`.
@@ -51,19 +51,19 @@ npm commands, in `src/clients/web/ReelRoulette.WebUI`:
 Install them on:
 
 - **Arch-based, such as CachyOS:**
-  - `sudo pacman -S dotnet-sdk aspnet-runtime nodejs-lts-krypton npm ffmpeg sqlite curl python`
+  - `sudo pacman -S dotnet-sdk aspnet-runtime aspnet-targeting-pack nodejs-lts-krypton npm ffmpeg sqlite curl python`
   - PowerShell from the AUR: `paru -S powershell-bin` or `yay -S powershell-bin`.
 - **Fedora:**
-  - `sudo dnf install dotnet-sdk-10.0 ffmpeg-free sqlite curl python3`
+  - `sudo dnf install dotnet-sdk-11.0 ffmpeg-free sqlite curl python3`
   - Fedora's own `ffmpeg-free` can't read HEVC videos and has no libx264, so a library with HEVC videos, a transcode, and the Core tests need the full `ffmpeg` from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia) instead.
   - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download), and PowerShell from [Microsoft's Linux install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux).
 - **Debian and Ubuntu:**
   - `sudo apt install ffmpeg sqlite3 curl python3`
-  - The .NET SDK from Microsoft's guide for [Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu) or [Debian](https://learn.microsoft.com/dotnet/core/install/linux-debian), installing `dotnet-sdk-10.0`.
+  - The .NET SDK from Microsoft's guide for [Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu) or [Debian](https://learn.microsoft.com/dotnet/core/install/linux-debian), installing `dotnet-sdk-11.0`.
   - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download), and PowerShell from [Microsoft's Linux install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux).
 - **Windows:**
   - PowerShell: `winget install Microsoft.PowerShell`. Restart the terminal if `pwsh` isn't found yet.
-  - A 10.0.1xx .NET SDK from [the .NET 10.0 download page](https://dotnet.microsoft.com/download/dotnet/10.0).
+  - An 11.0.1xx .NET SDK from [the .NET 11.0 download page](https://dotnet.microsoft.com/download/dotnet/11.0).
   - Node.js 24 from [Node.js's download page](https://nodejs.org/en/download).
   - FFmpeg's `ffmpeg` and `ffprobe` on your `PATH`.
 
@@ -112,15 +112,15 @@ Install them on:
   - The media files are the real ones, so moving or deleting files while testing moves or deletes them. The script prints a warning saying so when it starts.
   - A restart from the Control card or the tray only stops the server, since a restarted server would outlive the copy. Run the script again for a fresh copy.
 - `dotnet run` runs the server alone:
-  - Windows (`net10.0-windows`), with the tray: `dotnet run --framework net10.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
-  - Linux/macOS (`net10.0`), with the Avalonia tray when the session supports it and headless otherwise: `dotnet run --framework net10.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
+  - Windows (`net11.0-windows`), with the tray: `dotnet run --framework net11.0-windows --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
+  - Linux/macOS (`net11.0`), with the Avalonia tray when the session supports it and headless otherwise: `dotnet run --framework net11.0 --project ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj`
   - It uses your real data folders unless `REELROULETTE_DATA_DIR` points at a copy, as [Server data folder override](#server-data-folder-override) describes. Only a released build opens your real data, so run main or a branch with `run-server.ps1`.
   - It serves the WebUI only when `ServerApp__WebUiStaticRootPath` points at a WebUI build, such as the WebUI's `dist` or the copy `run-server.ps1` makes.
 - To check the Windows tray as the app binary runs it, without a console window, build it and run the executable:
 
   ```bash
-  dotnet build ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj -f net10.0-windows
-  ./src/core/ReelRoulette.ServerApp/bin/Debug/net10.0-windows/ReelRoulette.ServerApp.exe
+  dotnet build ./src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj -f net11.0-windows
+  ./src/core/ReelRoulette.ServerApp/bin/Debug/net11.0-windows/ReelRoulette.ServerApp.exe
   ```
 
 Runtime notes:

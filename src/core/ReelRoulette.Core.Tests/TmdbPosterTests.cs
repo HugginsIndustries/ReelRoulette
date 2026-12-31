@@ -252,14 +252,19 @@ public sealed class TmdbPosterTests : IDisposable
             new() { [1] = Movie(1), [2] = Movie(2) },
             path =>
             {
-                cancel.Cancel();
+                // The second poster's request, once the first is saved.
+                if (path.EndsWith("/poster-2.jpg", StringComparison.Ordinal))
+                {
+                    cancel.Cancel();
+                }
+
                 return StubTmdb.Image(TestImages.Jpeg(30, 45));
             });
         var revision = _state.GetCurrentRevision();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(host, tmdb).FetchItemsAsync(["m1", "m2"], null, cancel.Token));
 
-        Assert.Equal([1], tmdb.MovieIds);
+        Assert.Equal([1, 2], tmdb.MovieIds);
         var posters = Assert.Single(Events(revision), e => e.EventType == "itemPostersChanged");
         Assert.Equal(["m1"], Assert.IsType<ItemPostersChangedPayload>(posters.Payload).ItemIds);
         Assert.Contains(TestLog.Lines(_dir), line => line.EndsWith("TMDB fetch posters saved=1 failed=0 removed=0.", StringComparison.Ordinal));

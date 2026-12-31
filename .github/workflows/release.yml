@@ -93,7 +93,7 @@ jobs:
                 runner="ubuntu-latest"
                 rid="linux-x64"
                 os_key="linux"
-                framework="net10.0"
+                framework="net11.0"
                 exe_suffix=""
                 icon="assets/logo/png/icon-256.png"
                 ;;
@@ -101,7 +101,7 @@ jobs:
                 runner="windows-latest"
                 rid="win-x64"
                 os_key="win"
-                framework="net10.0-windows"
+                framework="net11.0-windows"
                 exe_suffix=".exe"
                 icon="assets/logo/app.ico"
                 ;;
@@ -338,6 +338,8 @@ jobs:
         shell: bash
         continue-on-error: true
         env:
+          # vpk has no .NET 11 build, so it runs on .NET 11 where .NET 10 isn't installed. Remove once vpk ships one.
+          DOTNET_ROLL_FORWARD: Major
           B2_RELEASES_KEY_ID: ${{ secrets.B2_RELEASES_KEY_ID }}
           B2_RELEASES_SECRET_KEY: ${{ secrets.B2_RELEASES_SECRET_KEY }}
         run: |
@@ -356,6 +358,8 @@ jobs:
       - name: Pack Velopack release
         shell: bash
         env:
+          # As in the download step above.
+          DOTNET_ROLL_FORWARD: Major
           BARE_VERSION: ${{ needs.validate.outputs.bare_version }}
         run: |
           set -euo pipefail
@@ -386,6 +390,8 @@ jobs:
       - name: Upload to Backblaze B2
         shell: bash
         env:
+          # As in the download step above.
+          DOTNET_ROLL_FORWARD: Major
           B2_RELEASES_KEY_ID: ${{ secrets.B2_RELEASES_KEY_ID }}
           B2_RELEASES_SECRET_KEY: ${{ secrets.B2_RELEASES_SECRET_KEY }}
         run: |

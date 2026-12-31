@@ -57,14 +57,15 @@ build_velopack_server_appimage() {
 
   dotnet publish "$REPO_ROOT/src/core/ReelRoulette.ServerApp/ReelRoulette.ServerApp.csproj" \
     -c Release -r linux-x64 --self-contained true \
-    -f net10.0 \
+    -f net11.0 \
     -p:PublishSingleFile=false -p:PublishTrimmed=false \
     -p:Version="$bare" -p:AssemblyVersion="$assembly" -p:FileVersion="$assembly" \
     -o "$publish_dir"
 
   pwsh "$REPO_ROOT/tools/scripts/stage-webui-assets.ps1" -RepoRoot "$REPO_ROOT" -PublishDir "$publish_dir"
 
-  "$vpk_dir/vpk" pack \
+  # vpk has no .NET 11 build, so it runs on .NET 11 where .NET 10 isn't installed. Remove once vpk ships one.
+  DOTNET_ROLL_FORWARD=Major "$vpk_dir/vpk" pack \
     -o "$out_dir" \
     --channel linux-server-smoke \
     --packId ReelRoulette.Server \

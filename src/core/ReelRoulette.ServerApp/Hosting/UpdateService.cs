@@ -40,6 +40,9 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
     private VelopackAsset? _sessionReadyRelease;
     private bool? _velopackInstalled;
 
+    // Settable so a test can run without an installed build or the real feed.
+    internal Func<bool, UpdateManager> CreateManager { get; init; } = CreateUpdateManager;
+
     public UpdateService(
         ILogger<UpdateService> logger,
         CoreSettingsService settings,
@@ -107,7 +110,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
 
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
-        var manager = CreateUpdateManager(devChannelEnabled);
+        var manager = CreateManager(devChannelEnabled);
         _velopackInstalled = manager.IsInstalled;
         _runningVersion = ServerRunningVersion.Resolve(manager);
         if (!manager.IsInstalled)
@@ -126,7 +129,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
 
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
         var (feedUrl, explicitChannel) = ComposeFeedAndChannel(devChannelEnabled);
-        var manager = CreateUpdateManager(devChannelEnabled);
+        var manager = CreateManager(devChannelEnabled);
 
         if (!manager.IsInstalled)
         {
@@ -285,7 +288,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
 
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
-        var manager = CreateUpdateManager(devChannelEnabled);
+        var manager = CreateManager(devChannelEnabled);
 
         _logger.LogInformation("Downloading server update {TargetVersion}.", targetVersion);
 
@@ -293,7 +296,11 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         {
             await manager.DownloadUpdatesAsync(updateInfo, progress: null, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Answered below, with a download canceled as it finished.
+        }
+        catch (Exception ex)
         {
             _logger.LogWarning(ex, "Server update download failed.");
             lock (_stateLock)
@@ -356,7 +363,7 @@ public sealed class UpdateService : IServerUpdateChannelCoordinator
         }
 
         var devChannelEnabled = _settings.GetControlRuntimeSettings().DevChannelEnabled.GetValueOrDefault();
-        var manager = CreateUpdateManager(devChannelEnabled);
+        var manager = CreateManager(devChannelEnabled);
 
         _lifecycleLog.ApplyingUpdate(targetVersion);
 

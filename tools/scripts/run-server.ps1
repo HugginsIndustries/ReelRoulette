@@ -123,7 +123,7 @@ try {
     Write-Host "Verification hint: GET $healthUrl"
 
     # On Ctrl+C the server gets the signal too, and the finally block runs once it has stopped.
-    dotnet run --framework net10.0 --project $serverAppProject
+    dotnet run --framework net11.0 --project $serverAppProject
     if ($LASTEXITCODE -ne 0) {
         Write-Error "ServerApp exited with code $LASTEXITCODE."
     }

@@ -148,7 +148,7 @@ try {
 
     $serverPort = Get-FreeLocalPort
     $listenUrl = "http://localhost:$serverPort"
-    $framework = if ($IsWindows) { "net10.0-windows" } else { "net10.0" }
+    $framework = if ($IsWindows) { "net11.0-windows" } else { "net11.0" }
     if (Test-Path $serverOutLogPath) {
         Remove-Item $serverOutLogPath -Force
     }

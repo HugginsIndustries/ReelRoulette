@@ -4,6 +4,15 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Move to .NET 11
+
+- A system update on 2026-12-18 replaced the developer's .NET 10 SDK with .NET 11, so the repo, pinned to .NET 10, no longer built there. Of installing .NET 10 beside it, the recommendation, and moving, the developer chose moving: "I'd rather just go ahead and move to .NET 11. Generally, my preference is to just use whatever's the latest."
+- Microsoft supports .NET 10 and 11 until the same day, 2028-11-14 (https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core), so the move gives up no support time.
+- Microsoft's lists of breaking changes were read against the code. One reaches the app: HttpClient drops a response whose request is canceled as it arrives, so a poster canceled then is downloaded at the next refresh instead. A background service that fails unexpectedly now also ends the server with a non-zero exit code, and a restart still brings up the replacement.
+- vpk 1.2.161, its newest, has no .NET 11 build, so the packaging steps let it roll forward.
+- Review found that a canceled update download left updating stuck until the server restarted, an older bug, fixed with it. It also found that Arch needs `aspnet-targeting-pack` to restore, which had been installed by hand on the developer's desktop.
+- It landed on its tests, with the packaged Linux server built and smoke-tested on .NET 11. The Windows build and tests wait for CI.
+
 ### Chore: Keep live data copies where they're cleaned up, and copy backups when asked
 
 - `copy-live-data.sh` puts its copies in `artifacts/scratch/live-copies/.work/`, since the developer's scratch folder rules now clean up only `.work/` folders, after 3 days without a change, and its copies were never cleaned up. All copies share the one folder, so a new copy keeps the older ones until all have been still that long.

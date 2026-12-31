@@ -15,6 +15,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Fixed
 
+- **Interrupted update downloads:** when the download of a ReelRoulette update is interrupted, such as by closing the page, you can now check for updates and download it again right away, rather than only after restarting the server.
+
 ### Security
 
 ---

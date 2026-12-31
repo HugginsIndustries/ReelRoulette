@@ -965,7 +965,7 @@ Reconnect/resync behavior:
 
 - `GET /control/update/status` — current Velopack self-update phase (`notInstalled`, `idle`, `noReleases`, `checkFailed`, `upToDate`, `updateAvailable`, `downloading`, `updateReady`, `restarting`), running/target versions when relevant, and `velopackInstalled`.
 - `POST /control/update/check` — query the configured feed; does not download or apply.
-- `POST /control/update/download` — download the update from the last successful check; does not apply.
+- `POST /control/update/download` — download the update from the last successful check; does not apply. A download that fails, or whose request is canceled, goes back to `updateAvailable`, so it can be started again.
 - `POST /control/update/apply` — apply a downloaded update and restart the server process (the WebUI's admin section disconnects).
 - A failed check, download, or apply, the background check's included, writes one `last.log` entry with its error as `data.error`.
 
