@@ -28,11 +28,10 @@ const LOG_CONTEXT_FIELDS = [
   "clientId",
   "sessionId",
   "ver",
-  "build",
-  "clientTs"
+  "build"
 ] as const satisfies ReadonlyArray<keyof components["schemas"]["ClientLogRequest"]>;
 
-/** What ties an entry to others, and the client's version and time, each sent as the entry's own field. */
+/** What ties an entry to others, and the client's version, each sent as the entry's own field. */
 export type LogContext = Pick<components["schemas"]["ClientLogRequest"], (typeof LOG_CONTEXT_FIELDS)[number]>;
 
 /** The rule an entry broke, which the safe entry that replaces it names. */
@@ -151,6 +150,11 @@ function objectRule(data: unknown, topLevel: boolean): LogRule | null {
   return null;
 }
 
+/**
+ * The rule a value breaks under its key. Text is refused under a key whose last word says it holds a name, a path, search
+ * text, an id, or a secret, and a number only under a secret's, such as `pin`. So a number under any other key is sent,
+ * and so is text under one whose last word says none of those, such as `sourceType` or `pinAttempts`.
+ */
 function valueRule(key: string, value: unknown): LogRule | null {
   // Undefined is left out of the JSON that's sent, and null and booleans hold nothing private.
   if (value === undefined || value === null || typeof value === "boolean") return null;

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using ReelRoulette.Server.Contracts;
 using ReelRoulette.Server.Hosting;
 using ReelRoulette.Server.Services;
@@ -84,6 +85,23 @@ public sealed class ClientLogRouteTests : IDisposable
         Assert.Equal(
             [$$"""{"error":{{error}}}""", $$"""{"count":2,"error":{{error}}}"""],
             written.Select(entry => entry["data"]!.ToJsonString()));
+    }
+
+    [Fact]
+    public void ClientAndServerEntries_GoToOneLog_InTheOrderTheyCame()
+    {
+        using var loggers = LoggerFactory.Create(logging => logging.AddServerLog(_log));
+        var server = loggers.CreateLogger<ClientLogRouteTests>();
+
+        server.LogInformation("Before.");
+        AssertAccepted(Send(Valid));
+        server.LogInformation("After.");
+
+        var entries = Lines().Select(line => JsonNode.Parse(line)!).ToList();
+        Assert.Equal(
+            [("server", "Before."), ("webui", "Library panel updated."), ("server", "After.")],
+            entries.Select(entry => ((string?)entry["svc"], (string?)entry["msg"])));
+        Assert.Equal(entries.Select(entry => (string?)entry["ts"]).Order(StringComparer.Ordinal), entries.Select(entry => (string?)entry["ts"]));
     }
 
     // ex is the one way a client sends an error.

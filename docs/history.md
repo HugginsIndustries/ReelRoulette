@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Client Log Relay Reliability
+
+- The WebUI's log entries go to the server one at a time from a queue in memory, each with a 10 s limit. Before, each was a request of its own with no limit, so slow ones could use up the browser's connections to the server, and a failed one was lost.
+- Entries logged while the server can't be reached wait and go once it's back, in order, with the time they happened, so a dropped connection shows in the log. Any other failure gets five tries, and the queue holds 200 entries.
+- Review found that the first version took only an outright failed request as an outage. A phone that lost its route, or a server restarting behind `tailscale serve`, would still have lost the oldest entries, the ones saying the connection dropped. Both now count as outages, and simulations of each lose nothing.
+- Entries still waiting when a page closes during an outage are lost. Keeping them in the browser's storage was passed over as more code than logs are worth.
+- The manual release check with a failing log endpoint was dropped, since tests cover it.
+- It landed on its tests and review, without a developer test, since the app behaves the same: 4,246 WebUI, 1,719 Core, and 73 ServerApp tests pass on the CachyOS desktop. It wasn't tried in a real browser or behind a real `tailscale serve`.
+- It was the last milestone planned for v0.18.0.
+
 ### Chore: Move the C# tests to xUnit.net v3
 
 - xUnit 2.9.3 is marked legacy, and the package updates had left it as the one still behind, since moving to v3 is more than a version change.

@@ -14,6 +14,7 @@ import { CONTROL_TOKEN_REQUIRED } from "../api/controlRequest";
 import { createServerRequester, gaveUp, HttpStatusError, readJson, refusalError, sendRequest } from "../api/serverRequest";
 import { sendUpload } from "../api/upload";
 import { createLog, errorData, type Log } from "../logging/log";
+import { createLogRelay, type LogRelay } from "../logging/logRelay";
 import { newTrace, traceparent } from "../logging/trace";
 
 /** A request that fails the same way again within this time adds no entry of its own to `last.log`. */
@@ -74,8 +75,10 @@ export interface AppApi {
     payload?: unknown,
     ...options: RouteOptionsArg<R, "post">
   ): Promise<RouteResponse<R, "post">>;
-  /** Logs a structured entry to the server's `last.log`, as `logging/log.ts` describes. Best effort: a failure is ignored. */
+  /** Logs a structured entry to the server's `last.log`, as `logging/log.ts` describes. Best effort: it never fails. */
   log: Log;
+  /** What the log's entries wait in, which the page tells as it goes and as it unmounts. */
+  logRelay: Pick<LogRelay, "pageGoes" | "stop">;
   /**
    * The POSTs sent through these requests and not yet answered, which a reload would cut off: every write is one, and so
    * are reads that send a body, such as the library's query. The `last.log` entries aren't counted.
@@ -98,10 +101,11 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
   const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
   const postsInFlight = signal(0);
   /**
-   * `send`, counting each POST until it is answered or fails. It hands back `send`'s own promise, so an answer reaches
-   * its caller no later than it would without the count.
+   * `send`, counting each POST until it is answered or fails, and telling the log's relay of an answer from the server,
+   * which a proxy's 5xx isn't. It hands back `send`'s own promise, so an answer reaches its caller no later than it would
+   * without them.
    */
-  const sendCounted: typeof fetch = (input, init) => {
+  const sendTracked: typeof fetch = (input, init) => {
     const sent = send(input, init);
     if (init?.method?.toUpperCase() === "POST") {
       postsInFlight.value += 1;
@@ -110,16 +114,22 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
       };
       void sent.then(settled, settled);
     }
+    void sent.then(
+      ({ status }) => status < 500 && logRelay.serverAnswered(),
+      () => {}
+    );
     return sent;
   };
-  const request = createServerRequester(sendCounted, options.onUnauthorized);
+  const request = createServerRequester(sendTracked, options.onUnauthorized);
 
   function url(path: string): string {
     const normalized = path.startsWith("/") ? path.slice(1) : path;
     return new URL(normalized, `${base}/`).toString();
   }
 
-  const log = createLog((entry) => send(url("/api/logs/client"), jsonPost(entry)));
+  // Past the requester and the count, so a 401 never asks for pairing and a waiting entry never holds a reload.
+  const logRelay = createLogRelay((entry, signal) => send(url("/api/logs/client"), { ...jsonPost(entry), keepalive: true, signal }));
+  const log = createLog(logRelay.add);
 
   /** When each failure was last logged, by what repeats: its endpoint, method, and error. */
   const failuresLoggedAt = new Map<string, number>();
@@ -201,7 +211,7 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
   }
 
   const asAnswered = (response: Response): Response => response;
-  const sendAround = (input: string, init: RequestInit): Promise<Response> => sendRequest(sendCounted, input, init);
+  const sendAround = (input: string, init: RequestInit): Promise<Response> => sendRequest(sendTracked, input, init);
 
   return {
     url,
@@ -217,6 +227,7 @@ export function createAppApi(apiBaseUrl: string, options: AppApiOptions): AppApi
     postJson: ((route: string, payload?: unknown, options: RouteFill & RequestInit = {}) =>
       sendToRoute("POST", route, { ...jsonPost(payload), ...options }, request, readSuccess)) as AppApi["postJson"],
     log,
+    logRelay,
     postsInFlight
   };
 }

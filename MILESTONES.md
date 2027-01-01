@@ -6,28 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Move every server and WebUI log to the structured API.
 
-### Client Log Relay Reliability
-
-- **Status**: ⏳ Planned
-- **Goal**: Client log relay never blocks or interrupts user actions, and its retries are bounded and predictable.
-
-#### Scope
-
-- The WebUI relays asynchronously with bounded retries and a bounded queue.
-- A failing log endpoint drops entries after the bound instead of slowing the WebUI.
-
-#### Acceptance
-
-- A failing or slow `POST /api/logs/client` does not delay or interrupt any user action in the WebUI, in WebUI relay tests with a failing and a slow endpoint.
-- Retry and drop behavior matches its documented bounds, in WebUI relay tests.
-- `last.log` holds server and WebUI entries through the same writer, in server tests.
-- `dotnet test ReelRoulette.sln` and `npm run verify` pass.
-
-#### Release checks
-
-- Manual: One end-to-end flow shows a combined trace across the server and the WebUI.
-- Manual: A simulated log endpoint failure during normal use does not delay or interrupt any user action in the WebUI.
-
 ## v0.19.0 — Library Robustness and Speed
 
 Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.

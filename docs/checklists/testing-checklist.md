@@ -54,6 +54,8 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 
 These need a person or real devices.
 
+- [ ] In the Log Viewer, one play shows its entries from the page and from the server under the same trace id.
+
 ## Release Flow
 
 During the pass, on the release's dev build:

@@ -1,10 +1,10 @@
 /**
- * The WebUI's log API: a method for each level, each taking an entry with its component and operation, which goes to
- * the server's `last.log` through `POST /api/logs/client`. Privacy is by construction: the types take `msg`, `op`,
- * `evt`, and `data`'s keys and text only as written in the source, which can't hold the user's names, paths, or
- * secrets, and `logRules.ts` checks each entry before it's sent. An entry that breaks a rule is replaced by one that
- * names only the rule. An error is sent as the entry's `ex`, with its type and code, never its message or stack, and
- * the server writes it as `data.error`.
+ * The WebUI's log API: a method for each level, each taking an entry with its component and operation, which
+ * `logRelay.ts` sends to the server's `last.log` through `POST /api/logs/client`. Privacy is by construction: the types
+ * take `msg`, `op`, `evt`, and `data`'s keys and text only as written in the source, which can't hold the user's names,
+ * paths, or secrets, and `logRules.ts` checks each entry before it's sent. An entry that breaks a rule is replaced by one
+ * that names only the rule. An error is sent as the entry's `ex`, with its type and code, never its message or stack,
+ * and the server writes it as `data.error`.
  */
 
 import { HttpStatusError } from "../api/serverRequest";
@@ -65,7 +65,10 @@ export type Checked<E, Allowed> = {
           : never;
 };
 
-/** Logs an entry at the method's level. Best effort: it never fails, and a failure to send is ignored. */
+/**
+ * Logs an entry at the method's level. Best effort: it never fails, and its promise settles once the entry is sent or
+ * dropped, for the page's own reload, which waits for its entry a limited time. Nothing the user does waits for one.
+ */
 type LogMethod = <const E extends WebLogEntry>(entry: E & Checked<E, WebLogEntry>) => Promise<void>;
 type ErrorLogMethod = <const E extends WebLogErrorEntry>(entry: E & Checked<E, WebLogErrorEntry>) => Promise<void>;
 
@@ -84,21 +87,13 @@ export const REFUSED_MESSAGE = "Refused a log entry that broke the privacy rules
 /** An error's name, which `ex` keeps only when it is a plain identifier. */
 const ERROR_TYPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/** The log API, sending each entry with `post`. */
-export function createLog(post: (entry: ClientLogRequest) => Promise<unknown>): Log {
-  async function send(entry: ClientLogRequest): Promise<void> {
-    try {
-      await post(entry);
-    } catch {
-      // Client logging is best-effort and must never break UX flow.
-    }
-  }
-
+/** The log API, handing each entry to `relay`, which never rejects. */
+export function createLog(relay: (entry: ClientLogRequest) => Promise<void>): Log {
   const method =
     (lvl: LogLevel) =>
     (entry: WebLogErrorEntry): Promise<void> => {
       const rule = brokenRule(entry);
-      return send(rule ? refusal(lvl, entry, rule) : request(lvl, entry));
+      return relay(rule ? refusal(lvl, entry, rule) : request(lvl, entry));
     };
 
   return {

@@ -17,6 +17,9 @@ export function App({ services }: { services: AppServices }) {
   // Unmounting stops admin's reads too, which run while it shows.
   useLayoutEffect(() => {
     services.reloadPlace.start();
+    // After the reload place's own listener, so a video's place goes first as the page goes.
+    const sendLog = services.api.logRelay.pageGoes;
+    window.addEventListener("pagehide", sendLog);
     const stopFollowing = services.followServerBuild();
     services.connection.start();
     return () => {
@@ -24,6 +27,8 @@ export function App({ services }: { services: AppServices }) {
       services.reloadPlace.stop();
       services.connection.stop();
       services.admin.close();
+      window.removeEventListener("pagehide", sendLog);
+      services.api.logRelay.stop();
     };
   }, []);
 

@@ -12,6 +12,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 ### Changed
 
 - **Log Viewer:** entries from ReelRoulette's pages now say plainly what happened, such as a play starting, the connection dropping and coming back, or a request that failed, each with its own category, so the Log Viewer's filters find them. A file that won't play now says whether it was missing or the server couldn't read it, and the steps of one play can be found together. Entries never name your files, tags, or searches.
+- **Connection problems in the Log Viewer:** when the connection to the server drops, the page now holds its log entries and sends them once it's back, so the Log Viewer shows what happened meanwhile. Each entry's details give the time it happened on the device.
 - **Private names stay out of the server's log:** its entries about sources and backups no longer show folders or names, only a source's id.
 - **Camera RAW photos:** ReelRoulette no longer adds camera RAW photos, such as CR2 and NEF files, to the library, since browsers mostly can't show them. Any already in it stay, but no longer open.
 - **Tray icon:** on Linux, pointing at the server's tray icon now shows its name.

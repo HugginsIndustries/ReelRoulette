@@ -39,6 +39,11 @@ import { pickedItem, progressive, remuxAnswer, sessionAnswer, transcodeAnswer } 
 import { startedItem, type PlaybackStart } from "../playback/playbackSessions";
 import type { HlsFailure, HlsStarter, SourcedVideo } from "../playback/videoSource";
 
+/** Lets every entry logged so far go, since they're sent one at a time. */
+async function entriesSent(): Promise<void> {
+  await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
 const VIDEO: PlayingItem = {
   id: "/media/clip.mp4",
   itemId: "item-video",
@@ -491,6 +496,7 @@ describe("createPlayer", () => {
     page.player.videoFailed();
     page.player.videoMetadataLoaded();
     page.player.videoEnded();
+    await entriesSent();
     expect(page.said("Playing.")).toEqual([]);
     expect(seekSlider.max).toBe("100");
 
@@ -503,12 +509,13 @@ describe("createPlayer", () => {
     expect(page.notified).toEqual([]);
   });
 
-  it("only logs events from an attempt once another item is playing", () => {
+  it("only logs events from an attempt once another item is playing", async () => {
     const page = setup();
     page.play(VIDEO);
     page.store.playItem({ ...SECOND_VIDEO }, "end");
 
     page.player.videoPlaying();
+    await entriesSent();
     expect(page.said("Playing.")).toEqual([]);
     expect(page.said("Dropped what came after another play took over.")).toContainEqual({ attempt: 1, hasCurrent: true, step: "videoPlaying" });
   });
@@ -528,7 +535,7 @@ describe("createPlayer", () => {
     );
   });
 
-  it("logs the video's loading events with its place, ready state, and what's buffered there, but not a stale attempt's", () => {
+  it("logs the video's loading events with its place, ready state, and what's buffered there, but not a stale attempt's", async () => {
     const page = setup();
     answerProbe(page, VIDEO, () => media(206));
     page.play(VIDEO);
@@ -543,6 +550,7 @@ describe("createPlayer", () => {
     page.player.videoLoadingEvent({ type: "stalled" });
 
     const at = { attempt: 1, hasCurrent: true, position: 12, readyState: 1, bufferedBefore: { start: 0, end: 10 }, bufferedAfter: { start: 14, end: 20 } };
+    await entriesSent();
     expect(page.said("Video loading event.")).toEqual([
       { ...at, event: "seeking" },
       { ...at, event: "seeked" },
@@ -699,6 +707,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-photo");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(playing ? ["item-video", "item-photo"] : ["item-photo"]);
+    await entriesSent();
     expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
@@ -713,6 +722,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-photo");
     expect(page.requests("/api/random")).toHaveLength(1);
+    await entriesSent();
     expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
@@ -778,6 +788,7 @@ describe("createPlayer", () => {
     await pick;
     expect(page.store.current.value?.itemId).toBe("item-video");
     expect(page.store.queue.value.map((entry) => entry.item.itemId)).toEqual(["item-photo", "item-other", "item-video"]);
+    await entriesSent();
     expect(page.said("Dropped the random pick, since the user started another play.")).toEqual([]);
   });
 
@@ -1024,7 +1035,7 @@ describe("createPlayer", () => {
     expect(values).not.toContain(true);
   });
 
-  it("pauses a playing video for Auto-Pause and resumes it, and leaves a paused one paused", () => {
+  it("pauses a playing video for Auto-Pause and resumes it, and leaves a paused one paused", async () => {
     const page = setup();
     page.play(VIDEO);
     const { video } = page.elements;
@@ -1034,6 +1045,7 @@ describe("createPlayer", () => {
     expect(page.player.playButton.value.showsPause).toBe(false);
     page.player.autoResume();
     expect(video.paused).toBe(false);
+    await entriesSent();
     expect(page.said("Auto-Pause changed playback.")).toEqual([
       { attempt: 1, hasCurrent: true, change: "pause", mediaType: "video" },
       { attempt: 1, hasCurrent: true, change: "resume", mediaType: "video" }
@@ -2382,6 +2394,7 @@ describe("the loop", () => {
     page.player.videoEnded();
     expect([video.currentTime, video.plays.length]).toEqual([20, plays + 1]);
     page.player.videoPlaying();
+    await entriesSent();
     expect(page.said("Playing.")).toHaveLength(1);
     await vi.waitFor(() => expect(page.requests("/api/record-playback")).toHaveLength(1));
     expect([video.src, page.store.playAttemptId.value, page.store.loading.shown.value]).toEqual([source, 1, false]);
@@ -3724,6 +3737,7 @@ describe("queue steps", () => {
     await vi.waitFor(() => expect(page.store.pairingRequired.value).toBe(true));
     await vi.waitFor(() => expect(page.store.loading.shown.value).toBe(false));
     expect(page.notices).toEqual([]);
+    await entriesSent();
     expect(page.said("A playback session didn't start.")).toEqual([]);
   });
 
@@ -5627,6 +5641,7 @@ describe("HLS playback", () => {
 
     hls.plays[0]!.failed({ details: "fragLoadError", statusCode: 404 });
 
+    await entriesSent();
     expect(page.said("Media failed to play.")).toEqual([
       { attempt: 1, hasCurrent: true, mediaType: "video", cause: "hls", hlsDetails: "fragLoadError", hlsStatusCode: 404 }
     ]);
@@ -5851,6 +5866,7 @@ describe("retrying a video the browser can't play", () => {
     page.elements.video.readyState = 3;
     page.player.videoSeeked();
     expect(page.store.loading.shown.value).toBe(false);
+    await entriesSent();
     expect(page.said("Playing.")).toContainEqual({ attempt: 1, hasCurrent: true, mediaType: "video" });
     await vi.advanceTimersByTimeAsync(2 * VIDEO_START_LIMIT_MS);
 
@@ -5985,6 +6001,7 @@ describe("resuming a copied stream the browser plays itself", () => {
     expect(video.currentTime).toBe(2400);
     expect([video.muted, video.style.visibility, page.store.loading.shown.value]).toEqual([true, "hidden", true]);
     expect(page.said("Jumping to where the video was left.")).toContainEqual({ attempt: 1, hasCurrent: true, position: 2400 });
+    await entriesSent();
     expect(page.said("Playing.")).toEqual([]);
 
     // Its seek ends before the data comes, and it plays once the data does.

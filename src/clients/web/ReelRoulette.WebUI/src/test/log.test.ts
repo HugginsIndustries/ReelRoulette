@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HttpStatusError, ServerUnreachableError } from "../api/serverRequest";
 import { createLog, REFUSED_MESSAGE, type ClientLogRequest, type Log } from "../logging/log";
 import type { LogRule } from "../logging/logRules";
@@ -65,8 +65,7 @@ describe("log", () => {
       clientId: "c1",
       sessionId: "s1",
       ver: "0.15.1",
-      build: "abc123",
-      clientTs: "2026-12-02T10:00:00.000Z"
+      build: "abc123"
     };
 
     await log.info({ ...BASE, context });
@@ -276,10 +275,11 @@ describe("log", () => {
     ]);
   });
 
-  it("posts each entry to the server's client log, and ignores a failure to send it", async () => {
+  it("posts each entry to the server's client log, past the pairing prompt", async () => {
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const onUnauthorized = vi.fn();
     const api = createAppApi("http://localhost:51301", {
-      onUnauthorized: () => {},
+      onUnauthorized,
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(input), init });
         return new Response(null, { status: 401 });
@@ -290,12 +290,8 @@ describe("log", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ url: "http://localhost:51301/api/logs/client", init: { method: "POST", headers: { "Content-Type": "application/json" } } });
-    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ lvl: "info", svc: "webui", ...BASE });
-
-    const failing = createLog(async () => {
-      throw new TypeError("Failed to fetch");
-    });
-    await expect(failing.error({ ...BASE, ex: new Error("x") })).resolves.toBeUndefined();
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ lvl: "info", svc: "webui", ...BASE, clientTs: expect.any(String) });
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
 

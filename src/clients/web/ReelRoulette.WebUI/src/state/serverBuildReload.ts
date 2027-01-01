@@ -10,17 +10,16 @@ export interface ServerBuildReloadOptions {
   api: Pick<AppApi, "log">;
   /** Reloads the page, keeping its place first, as every reload the page makes itself does. */
   reload: () => void;
-  /** How long the reload waits for its `last.log` entry to be answered. Defaults to a request's time limit. */
+  /** How long the reload waits for its `last.log` entry to be sent or dropped. Defaults to a request's time limit. */
   entryWaitMs?: number;
 }
 
 /**
  * Follows the server's build: once the server serves another build than the page runs, the page reloads itself onto
  * it as soon as nothing holds it and Reconnecting… doesn't show, since a reload while the server can't be reached lands
- * on the browser's error page, which an installed iOS app can't leave. It sends one `last.log` entry first and waits for
- * its answer, a request's time limit at most, since a reload cuts off an entry on its way, then checks the holds again: a
- * hold that came meanwhile keeps the page until it goes. Returns the function that stops following, which a reload
- * still waiting for its entry then gives up too.
+ * on the browser's error page, which an installed iOS app can't leave. It logs one entry first and waits until it's sent
+ * or dropped, a request's time limit at most, then checks the holds again: a hold that came meanwhile keeps the page
+ * until it goes. Returns the function that stops following, which a reload still waiting for its entry then gives up too.
  */
 export function followServerBuild(options: ServerBuildReloadOptions): () => void {
   const { store, holds, api } = options;

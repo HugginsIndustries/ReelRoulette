@@ -172,6 +172,37 @@ describe("createAppApi", () => {
   });
 });
 
+describe("entries waiting for the server to be reachable", () => {
+  it("go once another request is answered, though not by a proxy's 5xx", async () => {
+    let logAnswer: () => Promise<Response> = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    let status = 502;
+    let entries = 0;
+    const api = createAppApi("http://localhost:51301", {
+      onUnauthorized: () => {},
+      fetch: (async (input: RequestInfo | URL) => {
+        if (!String(input).endsWith("/api/logs/client")) return new Response("{}", { status });
+        entries += 1;
+        return logAnswer();
+      }) as typeof fetch
+    });
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+    void api.log.info({ comp: "web.app", op: "Test", msg: "Ready." });
+    await settled();
+    logAnswer = async () => new Response(null, { status: 204 });
+
+    await api.request(api.url("/index.html"));
+    await settled();
+    expect(entries).toBe(1);
+
+    status = 200;
+    await api.request(api.url("/index.html"));
+    await settled();
+    expect(entries).toBe(2);
+  });
+});
+
 describe("the entries of failed requests", () => {
   /** An API whose requests get `reply`, and the entries it logged. */
   function loggingApi(reply: (init: RequestInit | undefined) => Response | Promise<Response>) {
