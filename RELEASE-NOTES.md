@@ -31,7 +31,15 @@ Big libraries live in messy folders: trash, system leftovers, that one folder no
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.19.0, and a smoke test of the packaged Linux server passed on its test build, v0.19.0-dev.1.
+
+That test build also went onto a real library, backed up first, through the in-app update from v0.18.0 on the CachyOS desktop running the server. There, we checked:
+
+- **The basics:** The app menu entry still opening ReelRoulette after the update, the admin section's version and uptime, and browsing the library and playing a video in Firefox on the desktop and on a Pixel 8 Pro over Tailscale.
+- **Refreshing:** A refresh of the whole library on a NAS, which removed nothing it shouldn't have.
+- **Stopping and starting:** The tray icon's restart and stop, with a change made just before the stop still there when the server came back.
+
+Everything passed. Nothing on Windows or an iPad was tested by hand this time: the Windows build and its automated tests passed.
 
 ## Notes
 

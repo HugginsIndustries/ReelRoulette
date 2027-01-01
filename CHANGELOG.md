@@ -9,19 +9,27 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Changed
 
-- **Adding files finishes sooner:** the server no longer waits for the disk after every change to the library, so a refresh that adds many files takes less time. If the power goes out, the last few changes, such as tags or plays, may be lost, but the library itself stays intact.
-
 ### Deprecated
 
 ### Removed
 
 ### Fixed
 
+### Security
+
+---
+
+## [0.19.0] — Clean Sweep (2026-12-31)
+
+### Changed
+
+- **Adding files finishes sooner:** the server no longer waits for the disk after every change to the library, so a refresh that adds many files takes less time. If the power goes out, the last few changes, such as tags or plays, may be lost, but the library itself stays intact.
+
+### Fixed
+
 - **Hidden and deleted files stay out of the library:** a refresh no longer adds hidden files, or files in the recycle bin, index, and snapshot folders of a NAS or a desktop. Any already in the library stay while their files do. Moving a file into one of those folders now removes it from the library, with its tags, ratings, and play history.
 - **A folder the server can't read no longer stops a refresh:** the refresh skips it, keeps the files it already had from there, and carries on with everything else. The log says how many folders were skipped. A file moved into such a folder is removed from the library, with its tags, ratings, and play history.
 - **Files renamed only by upper or lower case keep playing:** on Linux, changing just the case of a file's or folder's name left its files in the library but unable to play. A refresh now follows the new name, keeping their tags, ratings, and play history.
-
-### Security
 
 ---
 
@@ -1307,7 +1315,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...v0.16.0

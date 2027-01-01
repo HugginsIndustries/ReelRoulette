@@ -33,10 +33,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
-- [ ] The WebUI loads, browses the library, and plays a video on a phone.
-- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
+- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [x] The WebUI loads, browses the library, and plays a video on a phone.
+- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -53,21 +53,21 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 
 These need a person or real devices.
 
-- [ ] A refresh of the real library finishes, and the **Library refresh** card shows nothing removed that you didn't remove yourself.
-- [ ] After the server is stopped and started again, the library is as it was, with a change made just before the stop.
+- [x] A refresh of the real library finishes, and the **Library refresh** card shows nothing removed that you didn't remove yourself.
+- [x] After the server is stopped and started again, the library is as it was, with a change made just before the stop.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
+- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
-- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
+- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
+- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [x] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
 
 After the squash merge:
 
@@ -82,7 +82,7 @@ After publishing the release, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [ ] PASS
+  - [x] PASS
   - [ ] FAIL
-- [ ] All failures and skipped checks documented.
-- [ ] Ready to publish.
+- [x] All failures and skipped checks documented.
+- [x] Ready to publish.

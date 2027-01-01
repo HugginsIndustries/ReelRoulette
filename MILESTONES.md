@@ -2,10 +2,6 @@
 
 Planned work, release by release, with each milestone's scope, acceptance criteria, and evidence. Its format and upkeep rules are in the tracker skill.
 
-## v0.19.0 — Library Robustness and Speed
-
-Keep library changes fast, and refreshes dependable whatever a source's folders hold.
-
 ## v0.20.0 — Subtitles
 
 Show subtitles from files beside a video and tracks inside it, over the picture on every device, and download missing ones for movies.

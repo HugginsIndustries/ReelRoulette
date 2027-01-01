@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Release v0.19.0, Clean Sweep
+
+- The developer's manual pass ran on v0.19.0-dev.1, on their real library through the in-app update from v0.18.0. They reported "All passed", and signed the release off: "It's ready to publish. It's good."
+- It was the first run of both changes on the real library: a refresh over the NAS removed nothing it shouldn't have, and a change made just before a stop was still there after the start.
+- No fix was needed during the pass, so dev.1 was the only test build.
+- Nothing was tested by hand on Windows or the iPad.
+
 ### Chore: Prepare v0.19.0, Clean Sweep, for its manual pass
 
 - Every automated and agent check passed on the CachyOS desktop, the packaged Linux smoke test included. The developer reviewed the release notes and took the proposed name.
