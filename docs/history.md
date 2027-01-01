@@ -4,6 +4,13 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Move the C# tests to xUnit.net v3
+
+- xUnit 2.9.3 is marked legacy, and the package updates had left it as the one still behind, since moving to v3 is more than a version change.
+- The tests keep VSTest, through `xunit.v3.mtp-off`, so every documented and CI command works as before. Microsoft Testing Platform was tried and worked, but CI's Linux command would have had to change. xunit.net expects to retire the VSTest package one day, without a date.
+- The analyzer rule xUnit1051 is off: it flagged about 180 calls that could take the test's cancellation token, which only matters when a run is canceled or a test has a timeout, and none has one.
+- The same 1,718 Core and 73 ServerApp tests pass before and after, in five runs on the CachyOS desktop. The Core median went from 36.3 to 37.5 s, within the spread between runs. Windows waits for CI.
+
 ### Bugfix: Open links from the development server in the default browser
 
 - While testing the package updates, the developer clicked Open ReelRoulette in the test server's tray, and it opened in the ChatGPT app instead of Firefox. `run-server.ps1` gives the server its own settings folders, and the desktop looked for the default browser there.

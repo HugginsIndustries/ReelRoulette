@@ -33,7 +33,7 @@ public sealed class RecordedServerRun : IAsyncLifetime
 
     private string DataDirectory => Path.Combine(_root, "data");
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Environment.SetEnvironmentVariable(ServerDataPaths.DataDirectoryVariable, DataDirectory);
         try
@@ -66,10 +66,10 @@ public sealed class RecordedServerRun : IAsyncLifetime
         }
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         Directory.Delete(_root, recursive: true);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     private async Task RunAsync()

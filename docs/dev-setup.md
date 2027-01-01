@@ -140,6 +140,7 @@ Runtime notes:
 
 - `dotnet build ReelRoulette.sln`
 - `dotnet test ReelRoulette.sln`
+- Both test projects use [xUnit.net v3](https://xunit.net/docs/getting-started/v3/whats-new), which builds each into a program of its own. They take it from `xunit.v3.mtp-off`, without Microsoft Testing Platform, since `dotnet test` with VSTest [needs that package](https://xunit.net/releases/v3/4.0.0) on the .NET 10 SDK and later.
 - Server host tests open the tray menu window Avalonia uses on Windows, headlessly with `Avalonia.Headless`, and check that it shows every menu item.
 - Core and server host tests set `REELROULETTE_DATA_DIR` to a temporary folder, removed when the run ends, so server code they run never falls back to your real data folders. On Linux they also point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders.
 
