@@ -5,6 +5,43 @@ The notes published with each GitHub release, newest first. Their format and sty
 
 ---
 
+## v0.19.0 — Clean Sweep
+
+Big libraries live in messy folders: trash, system leftovers, that one folder nobody can open. Refreshes now sweep right through all of it, leave the junk behind, and get your new files in sooner.
+
+## What's New
+
+**Your trash stays in the trash.** Delete a video on your NAS, and the next refresh takes it out of ReelRoulette too, instead of following it into the recycle bin. Refreshes now skip hidden files and the recycle bins, indexes, and snapshots that a NAS or a desktop keeps, so deleted clips and stray system files don't turn up among the things you want to watch. Any that are already in your library stay as long as their files do.
+
+**One locked folder doesn't spoil the rest.** A single folder the server wasn't allowed to read used to stop every refresh, for every source. Now a refresh skips it, keeps the files you already had from there, and gets on with everything else. The Log Viewer tells you how many folders were skipped.
+
+**New files show up sooner.** Just dropped a big batch of videos into a folder? The server no longer stops to wait for the disk after every little change, so a refresh with a lot to add gets through it faster.
+
+## Also in This Release
+
+- On Linux, changing only the upper or lower case in a file's or folder's name no longer leaves its files unable to play. The next refresh follows the new name, and your tags, ratings, and play history come along.
+
+## What's Coming
+
+- Subtitles on every device, from files beside your videos or tracks inside them, and downloads for movies that are missing them.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with tooltips, animations, and shortcuts you can change.
+- Finding faces in your photos and videos.
+- Charts of what you've watched.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **Moving a file into a hidden or recycle folder now counts as deleting it.** The next refresh takes it out of your library, and its tags, ratings, and play history go with it. The same goes for a file you move into a folder the server isn't allowed to read. Moving it back later adds it as a new file.
+- **A power cut can cost you the last few changes.** If the server computer loses power, a tag you just added or a play it just counted may be gone when it's back. The library itself stays intact.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.18.0...v0.19.0
+
+---
+
 ## v0.18.0 — Behind the Scenes
 
 Ever wonder what ReelRoulette was up to when something went sideways? This one's about the crew you never see: the server and every device now keep a clear account of what they did, and it's all waiting for you in the Log Viewer.

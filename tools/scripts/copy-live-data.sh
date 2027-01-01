@@ -5,7 +5,7 @@
 # it still copies into the main checkout, so removing the worktree doesn't remove the copy.
 # It copies the catalog and the settings files; --thumbnails adds the thumbnails folder, --logs adds last.log and the
 # rotated logs, last.log.1 and so on, and --backups adds the backups folder.
-# It never writes to the data folder and takes no destination.
+# It never changes the data, though SQLite's own files can be left beside the catalog, and takes no destination.
 set -euo pipefail
 
 copy_thumbnails=0

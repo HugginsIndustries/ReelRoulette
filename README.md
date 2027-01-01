@@ -434,7 +434,7 @@ Shortcuts work while you're not typing in a field and no dialog is open. Press *
   - Add a folder with **Add source**, the plus button, using its path on the server computer.
   - Each folder's checkbox turns it on or off, and **Edit** renames it, changes its media type or what it **Holds**, **Any files** or **Movies**, or removes it. Removing a folder takes its files out of the library but leaves them on disk.
   - After moving a folder's files somewhere else, such as to a new drive or share, change its **Path** in **Edit** to where they are now. Its files keep their tags, ratings, and play history. ReelRoulette refuses a path that holds none of the folder's files, and **Save** can't change the path while a refresh runs.
-  - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files. It leaves out hidden files and folders, and the recycle bin, index, and snapshot folders of a NAS or a desktop, so moving a file into one removes it from the library. Folders the server isn't allowed to read are skipped, and their files stay in the library.
+  - **Refresh sources**, the button with two arrows, scans every folder for new, changed, and removed files. It leaves out hidden files and folders, and the recycle bin, index, and snapshot folders of a NAS or a desktop, so moving a file into one removes it from the library. Folders the server isn't allowed to read are skipped, and the files already in the library from them stay, but moving a file into one removes it from the library too. A file removed from the library loses its tags, ratings, and play history.
 - **Library refresh:** **Refresh Now**, and whether and how often the server refreshes by itself. **Clear All Playback Stats…** forgets every play.
 - **Library transfer:** **Export Library** downloads your whole library, with its tags, presets, playlists, profiles, and play history. **Import Library…** replaces the library with an exported one, asking where each folder is on this server.
 - **Backups:** how often the server backs up the library and its settings, and how many backups it keeps. **Restore…** on a backup puts it back, after backing up the library it replaces. The backups taken before an import, a restore, or an update that changed how the library is stored come first, marked "(before import)", "(before restore)", or "(before upgrade)".
@@ -467,7 +467,7 @@ ReelRoulette keeps its library, settings, backups, and log in its data folder, a
 
 In the data folder:
 
-- `library.db` is your library.
+- `library.db` is your library. While the server runs, `library.db-wal` and `library.db-shm` sit beside it and can hold the newest changes, so stop the server before you copy the data folder yourself.
 - `core-settings.json` holds the server's settings, including the control token.
 - `backups/` holds the library's and the settings' backups.
   - Before an update changes how the library is stored, the server backs up the library there first, as a `library.db.backup.*.before-upgrade` file, which the release before it can open.
@@ -536,6 +536,7 @@ In the data folder:
 
 ### The library or settings went missing
 
+- After a power cut, the last few changes, such as tags or plays, may be missing. The library itself isn't damaged, so there's nothing to restore.
 - When the server can't use its library, it keeps running without one, and the admin section says why. The **Backups** card's **Restore…** brings back a backup while the server runs.
 - When the server can't read its settings file, it starts with default settings, which turn **Allow remote connections** off and make a new control token. To get your settings back, stop the server, copy the newest `core-settings.json.backup.*` file from `backups/` into the data folder as `core-settings.json`, and start the server again.
 - If the admin section won't open, restore a library backup by hand:

@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Prepare v0.19.0, Clean Sweep, for its manual pass
+
+- Every automated and agent check passed on the CachyOS desktop, the packaged Linux smoke test included. The developer reviewed the release notes and took the proposed name.
+- The pass found that the changelog promised too much: changing many items at once already saved everything in one write, so only adding files gets noticeably faster.
+- It also found that a file moved into a folder the server can't read, which then leaves the library with its tags and plays, was missing from the changelog. The notes and the README say it too.
+- The README now says to stop the server before copying the data folder by hand, since the newest changes can be in the files beside the library while it runs.
+- Two manual checks cover what hasn't run on the developer's real library yet: a refresh over the NAS, and a stop and start of the server.
+
 ### Docs: Plan an index for faster adding in v0.20.0
 
 - The index was dropped from Catalog Write Speed when it was thought to save only seconds. That milestone then measured that finding the last position is most of the time an add still takes, about 35 s on a refresh that adds 2,190 files, and the developer agreed to add it to v0.20.0.

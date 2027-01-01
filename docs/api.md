@@ -826,10 +826,10 @@ Reconnect/resync behavior:
   - It counts `source`, the source it is listing from 1, or the last one once it has listed them all, of `sourceCount`, and its percent follows them.
   - It counts `newFilesFingerprinted` of `newFilesToFingerprint`, every source's new files that could be missing files moved or renamed, and its percent starts again at 0 and follows them. The counts stay at N of N until it lists the sources again or the stage ends.
   - Before it removes a missing file's item, it lists the sources again, and `source` and the percent start again.
-  - It lists every media file in a source, whatever the source takes. It never adds or matches a file of a type its source doesn't take, and such a file never keeps a missing item.
+  - It lists every media file in a source, whatever the source takes, except hidden files and those in system folders, such as a NAS's recycle bin. A file moved into one of those counts as missing, so its item is removed. It never adds or matches a file of a type its source doesn't take, and such a file never keeps a missing item.
   - It removes a listed item of a type its source doesn't take while its file is there, leaving the file on disk. If the file has gone since it was listed, the item waits for the next refresh, and isn't counted as `unmatched`.
   - It publishes one `itemsRemoved` for every item it removed, when it removed any, even when the run is canceled after removing some, or `resyncRequired` in its place past 1,000.
-  - It counts `added`, `removed`, which includes the items their source doesn't take, `renamed`, and `moved`, which counts a file moved between sources, and `unmatched`, what's left for the next refresh:
+  - It counts `added`, `removed`, which includes the items their source doesn't take, `renamed`, which includes a file or folder renamed only by case, `moved`, which counts a file now in another folder, in its source or another, and `unmatched`, what's left for the next refresh:
     - missing files kept because an unmatched new file could be them by type and size, even one with other content, which is added,
     - missing files kept because, when the sources were listed again, a file that could be them had appeared, or their source's folder was missing or listed no media files,
     - and new files left out because they couldn't be read or might be files that were just moved.

@@ -75,7 +75,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 - The share matches names ignoring case, and an exact-path check on it took 0.27 ms (measured).
 - A movie's folder holds at most 3 videos, while the developer's other sources hold up to 2,980 videos in one folder, or 5,754 items with photos, and 5 folders hold over 1,000 videos (measured 2026-12-13 on a catalog copy).
   - Listing such a folder at each play may be slow (inferred), so measure a listing of the largest folder before choosing between listing the folder and checking exact names. Listing a folder on the NAS needs the developer's approval.
-- The refresh lists every file and skips anything that isn't media by its extension (`EnumerateMediaFiles` in `RefreshPipelineService.cs`), and keeps nothing about subtitles.
+- The refresh walks each source folder by folder and takes only media files, by extension, leaving out hidden files and system folders (`EnumerateMediaFiles` in `RefreshPipelineService.cs`), and keeps nothing about subtitles.
 - Only a direct session's token keeps the file's path (`PlaybackSessionService.cs`, `ServerMediaTokenStore.cs`), so the cues route finds the file by the session's item id.
 - .NET decodes only ASCII, ISO-8859-1, and the UTF encodings until `Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)` is called ([CodePagesEncodingProvider](https://learn.microsoft.com/en-us/dotnet/api/system.text.codepagesencodingprovider)).
 - ffmpeg's SubRip-to-WebVTT conversion drops `{\an8}` placement, and a code-page file needs its encoding named in advance with `-sub_charenc` ([ffmpeg codecs](https://ffmpeg.org/ffmpeg-codecs.html)), so the server parses subtitles itself.
