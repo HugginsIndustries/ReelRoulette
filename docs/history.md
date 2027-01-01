@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Docs: Cut v0.19.0 down to two smaller milestones
+
+- The developer dropped Sharper Thumbnails: "I've been using it for a while, and I think the thumbnails overall look fine, even at the highest, like the largest zoom level. So I don't think it's really worth doing that."
+- The advisor then checked the release's other milestones against the code and a copy of the developer's library and log, and proposed dropping most of them. The developer agreed: "Yes, cut it down".
+- Catalog Write Speed keeps only its keeper connection. With it, a commit takes 0.18 ms instead of 26 ms, so one commit per item and an index on `items.position` would save only seconds. Without the index, v0.19.0 needs no new catalog version.
+- Refresh Past Hidden, Unreadable, and Renamed Files takes two storage findings from Server Robustness Findings, and a small fix in place of Ordinal Path Identity on Linux. The fix needs no schema change and no check on Windows.
+- Dropped Failed Thumbnail Memory: none of the library's 55,560 items is missing its thumbnail.
+- Dropped Catalog Corruption Detection Off the Startup Path: the best-effort rule leaves storage corruption out.
+- Dropped the rest of Ordinal Path Identity on Linux: no two items' paths differ only by case.
+- Dropped the rest of Server Robustness Findings: the telemetry and session list speedups nobody would notice, the second check of each file, since an hourly refresh now takes about 30 seconds, and giving up on a stalled source, which is complex to build and which the log now shows.
+
 ### Docs: Start dev builds and publish releases with commands
 
 - v0.18.0's two dev builds and its release were started with commands instead of on GitHub's pages, and the developer preferred it: "I really like triggering the release workflow for the dev builds with the commands. It's nice to not have to jump over to GitHub to do that."

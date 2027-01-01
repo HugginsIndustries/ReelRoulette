@@ -4,288 +4,92 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 ## v0.19.0 — Library Robustness and Speed
 
-Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.
-
-### Ordinal Path Identity on Linux
-
-- **Status**: ⏳ Planned
-- **Goal**: On Linux, treat paths that differ only by case as different paths in refresh, and keep the ignore-case path compare on Windows.
-
-#### Scope
-
-- Refresh uses ordinal path identity on Linux. Windows keeps the ignore-case compare, since an ordinal compare there risks removing and re-adding items.
-- A case-only rename on Linux rewrites the stored full path, relative path, and file name together.
-- Two files that differ only by case stay two items.
-- Decides source-root casing in the same change, including two directories that differ only by case on Linux.
-- Ordinal lookups on Linux get matching indexes on the stored paths, or fold columns that keep case on Linux, so this is a catalog schema change with its own migration.
-
-#### Traps
-
-- Windows enumeration casing hasn't been measured, so the session that starts it measures it on the Windows VM first: add a source typed in a casing that differs from its folder on disk, rename a file by case only, and refresh.
-- An ordinal compare on Windows may treat an operating-system casing difference as a removed file plus a new file (inferred).
-- Path identity is built into the catalog: source and item paths are matched on lowercase `root_path_fold`, `full_path_fold`, and `relative_path_fold` columns, and only those columns are indexed.
-- Source roots have the same case problem: `/Media` and `/media` can be different directories on Linux and are still compared ignoring case.
-- On Linux, refresh after `Clip.mp4` is renamed to `clip.mp4` reported 0 added, 0 removed, 0 renamed, and 0 moved, and the thumbnail stage 1 missing source (measured after a folder import of the rename, before Moves Between Sources and the import's removal).
-- An ignore-case set of a folder that contains both `clip.mp4` and `Clip.mp4` keeps one path; an ordinal set keeps both (measured).
-- A query of a real 48,938-item catalog found no case-only path collisions (measured).
-
-#### Acceptance
-
-- On Linux, refresh of a case-only rename of an existing file reports the rename and stores the new full path, relative path, and file name, and that stored full path exists, in Linux refresh tests of the rename.
-- On Linux, two files in one folder that differ only by case both remain in the catalog, in Linux tests of the two files.
-- On Windows, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in tests of the Windows ignore-case compare.
-- Source-root casing is decided in the same change, including two directories that differ only by case on Linux.
-- Path lookups stay indexed after the change.
-- The catalog schema change migrates an existing catalog, in schema migration tests.
-
-#### Release checks
-
-- Manual: On the Windows VM, a casing difference between the stored path and the enumerated path does not remove the item or add a second one, in refresh.
-
-### Catalog Corruption Detection Off the Startup Path
-
-- **Status**: ⏳ Planned
-- **Goal**: Detect a corrupt `library.db` anywhere in the file without adding to startup time.
-
-#### Scope
-
-- Candidate: run a full integrity check when a catalog backup is made, and on failure keep the last good backup, log it, and report it on the admin section's status.
-- Decides whether a failed check also refuses the next startup. If it does, the server runs without a library, as it does for a damaged catalog (Catalog Open and Backup Safety).
-- Startup keeps its revision-row read.
-- The integrity check also decides how rotation and the restore list treat a backup that fails it, so rotation never deletes the last good backup while it keeps a bad one.
-
-#### Traps
-
-- Startup reads only the schema and the catalog's `revision` row, so corruption confined to item, tag, or preset pages passes the open and surfaces at the first query that reads those pages.
-- A full check on every open reads the whole file and slows startup on large catalogs.
-- Admin Refresh, Backup, and Duplicate Review adds daily retention, which decides which backups rotation deletes without knowing whether they are good.
-- Admin Library Catalog Transfer can restore any listed backup.
-
-#### Acceptance
-
-- A catalog with corrupt item pages is reported without opening it in full at startup, in a corrupt-item-page test.
-- Startup time does not grow with catalog size because of the check, in a startup timing comparison on a large catalog.
-- A corrupt catalog is not written over the last good backup.
-
-### Sharper Thumbnails
-
-- **Status**: ⏳ Planned
-- **Goal**: Library tiles stay sharp at every zoom level on high-density screens, through larger thumbnails, a sharper photo resize, and one rebuild of every thumbnail.
-
-#### Scope
-
-- Raise the thumbnails' long edge from 480 px (`ThumbnailMaxEdge` in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`) to a size chosen when this milestone is planned, from the measured options in Traps.
-- Photo thumbnails are scaled with a sharper resize filter than today's linear one.
-- A video smaller than the thumbnail size keeps its own size instead of being enlarged.
-- A marker in the catalog's meta table makes the next refresh rebuild every thumbnail once, and is set only when the thumbnail stage finishes, so an interrupted rebuild carries on at the next refresh.
-- The larger size, the photo filter, and the small-video rule share that one rebuild, so the library is rebuilt only once.
-
-#### Traps
-
-- Thumbnails are made one at a time, as the last stage of a refresh, and only when one is missing or its source's revision changed, so raising the size alone leaves existing thumbnails at 480 px (`RefreshPipelineService.cs`).
-- Nothing rebuilds existing thumbnails: no admin action, size marker, or migration does it (measured).
-- The catalog's meta table already holds a version marker that rebuilds every item's name sort key when it differs (`SetNameSortKeyVersion` in `src/core/ReelRoulette.Core/Library/LibraryCatalogSession.cs`, `NameSortKeyVersionKey` in `LibraryCatalogStore.cs`), which a thumbnail marker can follow.
-- Videos are made with ffmpeg's `scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos`, which enlarges a smaller source, so a 320×240 video gets a 480×360 thumbnail (measured).
-- Photos are decoded whole by SkiaSharp, scaled with linear filtering and linear mipmaps without being enlarged, and saved as JPEG at quality 85 (`RefreshPipelineService.cs`).
-- At 100 to 160 px tiles, Skia's linear filter keeps 65 to 90% of a photo's fine detail, where a Lanczos resize to the same 480 px keeps about all of it, for 4 to 10% more bytes (measured).
-- A thumbnail's `thumbnailVersion` comes from its file's write time and length, and the WebUI puts it in the thumbnail's URL, so browsers fetch a rebuilt thumbnail without further work.
-- A movie's thumbnail is its TMDB poster once TMDB Movie Posters lands, downloaded at a TMDB size rather than scaled from its file, so the size choice and the rebuild treat posters on their own (inferred).
-- While the thumbnail stage rebuilds, its refresh runs long and the next refresh waits for it (inferred).
-- The library's 49,466 thumbnails take 1.24 GB as 480 px JPEGs: 430 MB for 17,839 videos and 814 MB for 31,627 photos (measured).
-- About 76% of videos and 66% of photos are portrait, and on a 2× screen a portrait tile needs about 2× its height in pixels along its long edge, where a landscape tile needs about 3.6× (measured).
-- On an iPad, with the library panel at each width it can have and the grid's layout over the real catalog, these shares of tiles stretch their thumbnail more than 1.1×, slightly soft, and more than 1.3×, clearly soft with under half the fine detail kept (measured):
-  - At 480 px: 0 to 6% and none at 160 px rows, 2 to 9% and 0 to 7% at 200, 8 to 27% and 2 to 8% at 240, and 33 to 63% and 8 to 27% at 300.
-  - At 720 px: none up to 200 px rows, 0 to 1% and none at 240, and 0 to 8% and 0 to 1% at 300.
-  - At 960 px: none up to 300 px rows.
-- A larger size adds 0 to 10 ms per video thumbnail and 5 to 15% per photo thumbnail, since seeking and decoding the source take most of the time (measured).
-- Thumbnail files grow about 1.8× for videos and 2.0× for photos at 720 px, and 2.6× and 3.4× at 960 px (measured on 18 samples).
-- At those rates the library's thumbnails would take about 2.4 GB at 720 px and 3.9 GB at 960 px (inferred).
-- A tile's download grows with its file, and at the default 160 px rows a 960 px thumbnail has up to three times the pixels a tile needs along its long edge on a 2× screen (inferred).
-- One video thumbnail reads a median of 1.7 MB of its file, and a photo reads its whole file, a median of 2.8 MB (measured).
-- A rebuild of every thumbnail takes about 2 to 3 hours, at about 0.2 s per video over the NAS, from six videos in one refresh, and about 0.2 s per photo (inferred).
-
-#### Acceptance
-
-- Thumbnails come out at the chosen long edge, and a smaller video keeps its own size, in thumbnail generation tests.
-- Photo thumbnails keep more fine detail than with the linear filter, in thumbnail generation tests.
-- The first refresh after the update rebuilds every thumbnail once and carries on after an interruption, and later refreshes rebuild none, in refresh pipeline tests.
-- `dotnet build ReelRoulette.sln` and `dotnet test ReelRoulette.sln` pass.
-
-#### Release checks
-
-- Manual: On the iPad, library tiles at the largest zoom look sharp after the first refresh following the update.
-- Agent: The release notes say that the first refresh after updating rebuilds every thumbnail and takes a few hours.
-
-### Server Robustness Findings
-
-- **Status**: ⏳ Planned
-- **Goal**: Close the server robustness findings that no other milestone owns, so a stalled or unreadable drive or share cannot stall or fail a refresh, deleted and system files never become items, and the server does no needless work.
-
-#### Scope
-
-- Storage:
-  - Stalled source: the refresh stops working on a source whose storage stops responding, keeps that source's items as they are, and logs a warning, instead of crawling on. Decides the threshold and whether the rest of the run continues.
-  - Two stats per file: the fingerprint stage's check loop stats each file once, or takes each file's size and write time from the walk.
-  - Unreadable folder: a subfolder the server can't read no longer fails the refresh. The walk goes folder by folder, keeps the items under a folder it can't read as they are, and logs a warning.
-  - Hidden and recycled files: the walk skips hidden files and folders, AppleDouble `._` files, and the NAS recycle and index folders `#recycle`, `@eaDir`, and `.Trash-*`, so files deleted to a recycle bin and system files never become items.
-- Needless work:
-  - Telemetry reads: `ApiTelemetryService` keeps a ring buffer that reads newest first.
-  - Session list under lock: `ServerSessionStore.GetActiveSessions` copies the records under the lock and sorts outside it.
-
-#### Traps
-
-- Storage:
-  - Stalled source: the source walk (`EnumerateMediaFiles`, which calls `Directory.EnumerateFiles` with `AllDirectories`) and the fingerprint stage's check loop have no timeout and run synchronously on one thread pool thread.
-  - With the media on a soft CIFS mount whose server answered slowly, the largest source's walk took 17 min 48 s against 8.5–15 s normally, the check loop advanced one file every 50–65 s, and the run took 48.5 min against 3.5–6.5 min (measured).
-  - `Directory.EnumerateFiles` with `AllDirectories` throws on an I/O error rather than returning a partial list.
-  - A source whose folder lists no media files while the library holds items from it already keeps them, with a `last.log` warning.
-  - Two stats per file: the check loop calls `File.Exists` and then `new FileInfo` for every item, and on a 49,100-item library on a CIFS share it takes 3.4–4.6 min (measured).
-  - On a CIFS mount with a 1 s attribute cache (`actimeo=1`), the second stat is answered from the client's cache, so the share sees about one request per item, about 49,500 a run at 4.2–5.6 ms each (inferred, from the kernel's CIFS operation counters).
-  - So statting each file once saves few share requests on such a mount, while reading size and write time in the walk, right after each folder is listed, is answered from the attribute cache the listing fills and spares about one share request per item (inferred).
-  - The walk (`EnumerateMediaFiles`) returns only paths and reads no size or write time.
-  - Unreadable folder: a subfolder with permissions `000` makes the walk throw `UnauthorizedAccessException` (measured), and nothing catches it, so every refresh fails at "Refreshing sources failed." and no later stage runs for any source.
-  - Setting `IgnoreInaccessible = true` alone would make the unreadable folder's items look missing, so refresh would remove them.
-  - Unreadable folder: the source stage can list the sources twice, and it can move a missing item to another source, not only remove it. So items under a folder that can't be read in either listing must stay out of matching as well as removal. Until then, a folder that can't be read only in the second listing also fails the refresh, before it saves anything.
-  - The tests also run on Windows in CI, where a folder can't be made unreadable with Unix permissions (inferred).
-  - Hidden and recycled files: the walk skips no folders. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
-  - A file deleted through the app, or on a NAS whose recycle bin is on, can come back from `#recycle` as a new or moved item, and an AppleDouble `._` file becomes a video that can't play (inferred).
-  - On Linux, .NET reports a name starting with a dot as hidden, and `EnumerationOptions` skips hidden and system entries by default, while the `SearchOption` overload the walk uses skips nothing (inferred).
-  - On Windows, an AppleDouble `._` file written over SMB isn't marked hidden, so skipping it takes a name rule (inferred).
-  - No item in the user's catalog sits in `#recycle`, `.Trash-*`, `@eaDir`, a dot-folder, or a `._` file: 0 of 49,778 (measured), so skipping them removes nothing today.
-- Needless work:
-  - Telemetry reads: `ApiTelemetryService.GetIncoming` and `GetOutgoing` call `Reverse()` over the whole queue on every control status poll.
-  - Session list under lock: `ServerSessionStore.GetActiveSessions` filters, sorts, and projects inside the session lock.
-
-#### Acceptance
-
-- A refresh stops working on a source whose storage stops responding, keeps that source's items, and logs a warning, in its finding's tests with a source whose walk stalls and one whose file checks stall.
-- The refresh stats each file once, in the walk or in the check loop, in its finding's test.
-- A refresh with an unreadable subfolder refreshes the rest of the source, keeps that folder's items, and logs a warning, in refresh pipeline tests with an unreadable folder.
-- The walk skips hidden entries, `._` files, and `#recycle`, `@eaDir`, and `.Trash-*` folders, in refresh pipeline tests of each.
-- Each finding above is fixed or explicitly declined with a reason in this entry.
-- Each fixed finding has a test.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Not included
-
-- The server's own settings findings (partial posts, the non-atomic write, and the silent load failure), which is Server Settings Robustness, since the admin section saves server settings from any device.
-- Logging slow sources and refresh durations, which the server already does.
-- The server's known bugs, which `ISSUES.md` lists.
-
-### Failed Thumbnail Memory
-
-- **Status**: ⏳ Planned
-- **Goal**: A thumbnail that fails isn't made again on every refresh until its file changes, so a file that can't be thumbnailed isn't read from the share again at each refresh.
-
-#### Scope
-
-- The catalog remembers a failed thumbnail with its file's size and write time, and the refresh tries it again only once either changes.
-- A thumbnail remembered as failed still counts as failed in each refresh's summary, as Library Refresh Progress and Summary shows a failure that happens again on every refresh in every summary.
-- `CONTEXT.md` describes when a failed thumbnail is tried again.
-
-#### Traps
-
-- A failed thumbnail stores no revision, so the next refresh tries it again (`RefreshPipelineService.cs`).
-- A photo SkiaSharp can't decode is read whole from the share each time, and a video that fails runs ffmpeg up to six times, with up to 30 s each (inferred).
-- Remembering a failure takes columns the items table doesn't have, so it extends v0.19.0's one catalog upgrade step, which the release's first milestone to change the catalog adds (inferred).
-
-#### Acceptance
-
-- A failed thumbnail isn't tried again until its file's size or write time changes, in refresh pipeline tests.
-- A thumbnail remembered as failed still counts as failed in the refresh's counts, in refresh pipeline tests.
-- `dotnet test ReelRoulette.sln` passes.
+Keep library changes fast, and refreshes dependable whatever a source's folders hold.
 
 ### Catalog Write Speed
 
 - **Status**: ⏳ Planned
-- **Goal**: A catalog write no longer pays a flush to disk each, so bulk changes such as adding thousands of files or a metadata backfill spend seconds on writes rather than minutes.
+- **Goal**: A catalog write no longer waits for the disk each time, so adding thousands of files, a metadata backfill, and other bulk changes take seconds of writes rather than minutes.
 
-#### Decisions
+#### Scope
 
-- The catalog session holds one connection open for its life, a keeper connection, rather than turning on connection pooling, since a running-server import or restore has to release every connection before it renames files, and the global pool is harder to release on Windows.
-- Each refresh stage writes an item's changes in one commit.
-
-#### Slices
-
-| Slice | Status | Delivers |
-| --- | --- | --- |
-| Keeper connection | ⏳ Planned | One connection the catalog session holds open, so closing a call's own connection no longer flushes the log to disk. |
-| One commit per item | ⏳ Planned | Each refresh stage's writes for an item in one commit. |
-| Position index | ⏳ Planned | An index on `items.position` in a new catalog schema step, so adding an item no longer reads every row. |
-
-#### Keeper connection slice
-
-**Scope**
-
-- `LibraryCatalogSession` opens one connection when it starts and holds it until it is disposed, so no call's own connection is ever the last one open.
+- `LibraryCatalogSession` opens one connection when it starts and holds it until it is disposed, a keeper connection, so no call's own connection is ever the last one open and closing it no longer flushes the log to disk.
+- The keeper is used rather than connection pooling, since a running-server import or restore has to release every connection before it renames files, and the global pool is harder to release on Windows.
 - A running-server library import or backup restore releases the keeper before it renames the database files and opens it again afterwards.
-- `tools/scripts/copy-live-data.sh` copies the catalog with a read-only `.backup` while the server's `-wal` and `-shm` already exist, through SQLite's own locks, instead of waiting for no `-wal`, keeps its immutable copy for a catalog with no `-wal`, as when the server is stopped, and still creates no file in the data folder.
+- `tools/scripts/copy-live-data.sh` copies the catalog with a read-only `.backup` while the server's `-wal` and `-shm` already exist, through SQLite's own locks, instead of waiting for no `-wal`. It keeps its immutable copy for a catalog with no `-wal`, as when the server is stopped, and still creates no file in the data folder.
 
-**Traps**
+#### Traps
 
 - `ConnectionString` sets `Pooling = false` (`LibraryCatalogStore.cs`), every session call opens and closes its own connection, and nothing holds the database open between calls.
 - Closing the last connection makes SQLite checkpoint the log into the database, flush it to disk, and delete `-wal` and `-shm`.
 - Pooling has been off since the catalog's first commit (f7e0028), with no recorded reason, likely so Windows tests can delete their temp folders (inferred).
 - On a 49,001-item catalog, 300 `SetFileSize` calls took 25.8–26.2 ms each with no other connection open, and 0.18 ms each with one read-only connection held open (measured).
 - 200 `InsertItem` calls took 28.9–29.3 ms each with no other connection open, and 3.7–5.2 ms each with one held open (measured).
-- A user's single clicks each pay the 26 ms, which nobody notices.
-- Admin Library Catalog Transfer's Report slice lists the catalog session and its SQLite connections among the holders its running-server import stops before a replace, including how the connections close before the rename on Windows.
-- `tools/scripts/copy-live-data.sh` backs up the catalog from an immutable open, which takes no locks, so it copies only while no `-wal` file exists and fails after waiting 30 s.
-- With the keeper holding the catalog open, `-wal` always exists, so every run of that script would wait its 30 s and fail (inferred).
+- A refresh that added 2,190 videos to the developer's library on 2026-12-31 took about 20 minutes, and one that added 1,419 about 10 (inferred, from the gaps between hourly refreshes in `last.log`). At about seven commits a file, commits were about a third of that (inferred).
+- Writes use `synchronous=NORMAL` with a write-ahead log, so with the log no longer flushed at each close, a power cut can lose the last changes without damaging the catalog (inferred).
+- The running-server import already stops the catalog session and its SQLite connections before a replace, including on Windows, where an open connection blocks the rename.
+- `tools/scripts/copy-live-data.sh` backs up the catalog from an immutable open, which takes no locks, so it copies only while no `-wal` file exists and fails after waiting 30 s. With the keeper holding the catalog open, `-wal` always exists, so every run would fail (inferred).
 - It avoids a read-only open because one creates `-wal` and `-shm` beside a catalog that has none and leaves them there (measured).
 - While another connection holds the catalog open, a read-only `.backup` creates no new files and copies that connection's committed writes, and once that connection closes only `library.db` is left (measured).
 - `test-scripts.ps1`'s case "waits while a connection holds the catalog open, and copies what it wrote" expects that wait, so it changes with the script.
 
-**Acceptance**
+#### Acceptance
 
 - The session keeps one connection open between calls, so the log file stays after a write, in catalog session tests.
 - Import or restore releases the keeper before it renames files and opens it again afterwards, in server tests of running-server import and restore.
 - The copy script copies a catalog that a connection holds open without waiting, with that connection's committed writes and no new file beside the catalog, in a `test-scripts.ps1` case run with a held-open connection.
 - Each test still deletes its temp folder, in the Core tests on the Windows CI run.
+- The time per write, before and after, is measured on a copy of the developer's catalog and recorded in the Evidence.
 - `dotnet test ReelRoulette.sln` passes.
 
-#### One commit per item slice
+#### Not included
 
-**Scope**
+- Writing each item's changes in one commit, and an index on `items.position`: with the keeper, they would save seconds on thousands of files, and the index would take a new catalog version.
 
-- Each refresh stage writes an item's changes in one commit: a hashed fingerprint's, a new or removed file's, and each later stage's result.
-- Each commit still bumps the catalog's revision once, and each stage still writes only its own columns.
+### Refresh Past Hidden, Unreadable, and Renamed Files
 
-**Traps**
+- **Status**: ⏳ Planned
+- **Goal**: A refresh never adds hidden or deleted files, carries on past a folder the server can't read, and follows a file renamed only by case on Linux.
 
-- `PersistHashedFingerprint` makes 3 commits per item (`RefreshPipelineService.cs`).
-- Moved items are already saved up to 1,000 in one commit, through `LibraryCatalogSession.MoveItems`.
-- Each new file, removed file, thumbnail, duration, and loudness result is its own commit.
-- At 26 ms a commit, adding files costs about 1.5 min of commits per 1,000 files on top of hashing, and a metadata backfill of every item about 21 min at 49,000 items (inferred, from the measured cost).
-- A normal refresh changes few items, and Server Robustness Findings measured normal runs at 3.5–6.5 min, mostly the walk and the file checks on the share.
-- Stage writes touch only their own columns, so a user's favorite, tag, or rating made mid-stage stays, which refresh pipeline tests check.
-- Every write bumps `catalog_meta.revision` in its own transaction, which keeps the list counts' cache correct.
-- Admin Source Management relies on a canceled run keeping what it wrote, since every refresh write commits per item, or per 1,000 moved items or name sort keys.
+#### Scope
 
-**Acceptance**
+- Hidden and recycled files: the walk skips, anywhere below a source's own folder:
+  - files and folders whose name starts with a dot, which covers AppleDouble `._` files and `.Trash-*`, and those the system marks hidden;
+  - the recycle, index, and snapshot folders of NAS and desktop systems: `@Recycle`, `@Recently-Snapshot`, `#recycle`, `@eaDir`, `$RECYCLE.BIN`, and `System Volume Information`.
+- Unreadable folder: a subfolder the server can't read no longer fails the refresh. The walk goes folder by folder, keeps the items under a folder it can't read as they are, and logs one warning for the source, with how many folders it couldn't read.
+- Case-only rename: when a file is listed in another casing than its item's stored path, and nothing opens at the stored path, the refresh stores the listed full path, relative path, and file name, and counts it as it counts any other rename.
 
-- The catalog revision rises once per item in each stage that changes it, since the thumbnail, duration, and loudness stages each still write their own commit, in refresh pipeline tests of a hashed, a new, and a removed file.
-- A user's favorite, tag, or rating made mid-stage still stays, in the existing refresh pipeline tests.
+#### Traps
+
+- Hidden and recycled files:
+  - The walk (`EnumerateMediaFiles` in `RefreshPipelineService.cs`) uses `Directory.EnumerateFiles` with `AllDirectories`, which skips nothing. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
+  - A source's own folder may be hidden, or inside a hidden folder, and is still walked.
+  - On Windows, an AppleDouble `._` file written over SMB isn't marked hidden, so skipping it takes the name rule (inferred).
+  - An item whose file is still there but wasn't listed stays as it is, so an item already in a skipped folder isn't removed.
+  - No item in the developer's catalog sits in a hidden, recycle, index, or snapshot folder: 0 of 55,560, on 2026-12-31 (measured).
+- Unreadable folder:
+  - A subfolder with permissions `000` makes the walk throw `UnauthorizedAccessException` (measured), and nothing catches it, so every refresh fails at "Refreshing sources failed." and no later stage runs for any source. A Linux drive's own `lost+found`, which only root can read, does the same when the drive's top folder is a source (inferred).
+  - `IgnoreInaccessible = true` alone would make the unreadable folder's items look missing, so refresh would remove them.
+  - The source stage can list the sources twice, and it can move a missing item to another source, not only remove it. So items under a folder that can't be read in either listing stay out of matching as well as removal.
+  - An I/O error, as from a share that stopped answering, isn't an unreadable folder: it still fails the run, which keeps every item.
+  - The tests also run on Windows in CI, where a folder can't be made unreadable with Unix permissions (inferred).
+- Case-only rename:
+  - The source stage compares paths ignoring case, and already keeps each present item's path as it was listed (`presentPaths`), so the stored path stays in the old casing. On a case-sensitive disk it then opens nothing, and the item can't play.
+  - Checking that nothing opens at the stored path leaves Windows and case-insensitive shares as they are, and leaves an item alone while both casings exist.
+  - `LibraryCatalogSession.MoveItems` already rewrites an item's full path, relative path, and file name together, with their lowercase columns and its name sort key.
+  - A query of the developer's 55,560-item catalog found no two items whose paths differ only by case, on 2026-12-31 (measured).
+
+#### Acceptance
+
+- The walk skips hidden files and folders and each named folder, and still walks a source whose own folder is hidden, in refresh pipeline tests.
+- A refresh with an unreadable subfolder refreshes the rest of the source, neither removes nor moves that folder's items, and logs the warning, in refresh pipeline tests with an unreadable folder.
+- On Linux, a refresh after a file or its folder is renamed only by case keeps the item with its data, and its stored path opens the file, in refresh pipeline tests.
 - `dotnet test ReelRoulette.sln` passes.
 
-#### Position index slice
+#### Not included
 
-**Scope**
-
-- v0.19.0's one catalog upgrade step adds `idx_items_position` on `items(position)`, extending the step if Failed Thumbnail Memory added it first.
-- `WriteEmptyDatabase` creates the same index.
-
-**Traps**
-
-- `InsertItem` calls `NextPosition`, which runs `SELECT MAX(position) FROM items` (`LibraryCatalogSession.cs`), and `items.position` has no index.
-- That query took 2.3–3.3 ms on 49,000 items, reading the table with no index, and is most of an insert's 3.7–5.2 ms with a connection held open (measured).
-- The schema-equality test compares an upgraded catalog's indexes and their SQL with a new one's (`Open_OlderCatalog_UpgradesToTheCurrentSchemaAndKeepsItsItems`).
-
-**Acceptance**
-
-- An upgraded catalog and a new one both have `idx_items_position`, in the schema-equality test.
-- `NextPosition`'s query uses the index, in a catalog test of its query plan.
-- `dotnet test ReelRoulette.sln` passes.
+- Two files in one folder whose names differ only by case, which stay one item.
+- Giving up on a source whose storage stops responding: the server logs a slow source, and the refresh ends once the storage answers or fails.
 
 ## v0.20.0 — Subtitles
 
