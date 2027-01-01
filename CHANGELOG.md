@@ -11,7 +11,7 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Changed
 
-- **Clearer entries from your devices:** what each device logs now says plainly what happened, such as a play starting or a request failing, and the Log Viewer can filter it by category and find every step of one play together. A file that won't play says whether it was missing or the server couldn't read it. When the connection drops, a device keeps its entries and sends them once it's back, each with the time it happened in its details.
+- **Clearer entries from your devices:** what each device logs now says plainly what happened, such as a play starting or a request failing, and the Log Viewer can filter it by category. To follow one play, right-click or long-press any of its entries and choose Find related entries, which shows every step of it together, from the device and the server. A file that won't play says whether it was missing or the server couldn't read it. When the connection drops, a device keeps its entries and sends them once it's back, each with the time it happened in its details.
 - **Names stay out of the log:** new entries no longer show your files, folders, sources, tags, or searches by name.
 - **Camera RAW photos:** ReelRoulette no longer adds camera RAW photos, such as CR2 and NEF files, to the library, since browsers mostly can't show them. Any already in it stay, but no longer open.
 - **Tray icon:** on Linux, pointing at the server's tray icon now shows its name.

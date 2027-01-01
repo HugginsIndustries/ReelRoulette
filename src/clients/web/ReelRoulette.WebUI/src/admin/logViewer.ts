@@ -131,6 +131,12 @@ export interface LogViewer {
   setComponent(component: string): void;
   setText(text: string): void;
   setWindow(window: LogWindow): void;
+  /**
+   * Shows every entry of one trace, such as a play's from the page and the server: searches for its id, with every other
+   * filter letting all entries through, so none hides one. Time is All rather than its default, which would hide a trace
+   * older than a day.
+   */
+  findRelated(traceId: string): void;
   /** The list reached its newest entries, which asks for newer ones at once, or moved away from them. */
   setLive(live: boolean): void;
   /** Whether the Log Viewer shows: while admin shows its Activity tab, it reads the log and polls. */
@@ -358,6 +364,10 @@ export function createLogViewer({ control, failed, heldMax }: LogViewerOptions):
 
     setWindow(window) {
       change({ window });
+    },
+
+    findRelated(traceId) {
+      change({ ...DEFAULT_FILTERS, text: traceId, window: "all" });
     },
 
     setLive(next) {

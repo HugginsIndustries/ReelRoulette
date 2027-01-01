@@ -5,6 +5,7 @@ import { useApp } from "./appContext";
 import { copyItem } from "./copyText";
 import { Icon } from "./Icon";
 import { useLightDismiss } from "./LightDismiss";
+import type { MenuItem } from "./menuModel";
 
 /** How far from its top the list can scroll and still show its newest lines. */
 const LIVE_SLACK_PX = 24;
@@ -13,7 +14,7 @@ const NEWEST_SHOWN_REASON = "Already showing the newest lines.";
 /**
  * The Log Viewer, on admin's Activity tab: Filters, which opens its filters over it under its toolbar, the chips that
  * say what they are, the live indicator with Resume, and Copy; then the matching entries, newest first, each expanding to
- * its JSON, with a menu that copies it. The next older page is asked for while less than a screen of rows is left below.
+ * its JSON, with a menu that finds the entries of its trace and copies it. The next older page is asked for while less than a screen of rows is left below.
  */
 export function LogViewer({ shown }: { shown: boolean }) {
   const { admin, copyText, contextMenu } = useApp();
@@ -42,7 +43,8 @@ export function LogViewer({ shown }: { shown: boolean }) {
   }, [open]);
 
   // One surface for every row, which can number thousands, finding the row under the press, or its expanded entry, as
-  // Auto Tag's results do: Copy line copies the entry's line as the log holds it.
+  // Auto Tag's results do: Find related entries, for an entry with a trace, shows the trace's entries from the newest,
+  // and Copy line copies the entry's line as the log holds it.
   useLayoutEffect(
     () =>
       contextMenu.addSurface({
@@ -50,9 +52,13 @@ export function LogViewer({ shown }: { shown: boolean }) {
         menuAt(target) {
           const row = target.closest<HTMLElement>(".log-line, .log-raw");
           const found = row ? log.rows.peek()?.find((one) => String(one.id) === row.dataset.id) : undefined;
-          return row && found ? { row, line: found.line } : null;
+          return row && found ? { row, found } : null;
         },
-        open: ({ row, line }, point) => contextMenu.open({ point, target: row, groups: [[copyItem(copyText, "line", line)]] }),
+        open({ row, found }, point) {
+          const { traceId } = found.entry;
+          const finding: MenuItem[] = traceId ? [{ label: "Find related entries", icon: "manage_search", onPick: () => findRelated(traceId) }] : [];
+          contextMenu.open({ point, target: row, groups: [finding, [copyItem(copyText, "line", found.line)]] });
+        },
         pressOn: ".log-line"
       }),
     []
@@ -81,6 +87,11 @@ export function LogViewer({ shown }: { shown: boolean }) {
   function resume(): void {
     rows.current!.scrollTop = 0;
     log.setLive(true);
+  }
+
+  function findRelated(traceId: string): void {
+    log.findRelated(traceId);
+    resume();
   }
 
   function toggleRow(id: number): void {

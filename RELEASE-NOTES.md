@@ -13,7 +13,7 @@ Ever wonder what ReelRoulette was up to when something went sideways? This one's
 
 **The whole story, in one place.** When a refresh drags or a setting changes, you can now find out why. The Log Viewer shows how long each part of a library refresh took, and how long each source did, along with changes to your settings, presets, playlists, profiles, tags, and sources, devices coming and going, and requests the server turned away. If a drive or network share is slow to answer, it says so.
 
-**Entries that make sense.** Your devices now log what happened in plain words, like a play starting or a request failing, and you can filter them by category. Want to follow one play from start to finish? Search for its trace id, and you'll see every step, on the device and on the server. And when a file won't play, you can tell whether it's missing or the server just couldn't read it.
+**Entries that make sense.** Your devices now log what happened in plain words, like a play starting or a request failing, and you can filter them by category. Want to follow one play from start to finish? Right-click or long-press any of its entries, choose **Find related entries**, and you'll see every step, on the device and on the server. And when a file won't play, you can tell whether it's missing or the server just couldn't read it.
 
 **Dropped connections leave a trail.** When a device loses the server, it holds on to its log entries and sends them once it's back, each with the time it really happened. So the moment things went wrong isn't the part that's missing.
 

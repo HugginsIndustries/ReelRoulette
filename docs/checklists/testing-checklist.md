@@ -53,7 +53,7 @@ An agent verifies these from the repo, its docs, or the release workflow's runs 
 
 These need a person or real devices.
 
-- [ ] In the Log Viewer, one play shows its entries from the page and from the server under the same trace id.
+- [ ] In the Log Viewer, **Find related entries** in the menu of one of a play's entries shows that play's entries from the page and from the server.
 - [ ] After **Restart Server** in the tray with ReelRoulette open in the browser, the Log Viewer shows that page losing the connection and getting it back.
 
 ## Release Flow

@@ -2333,6 +2333,7 @@ describe("admin Playback sessions", () => {
 describe("admin Log Viewer", () => {
   const NOW = Date.now();
   const DAY_MS = 24 * 60 * 60 * 1000;
+  const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
 
   /** An entry as the server writes it, `secondsAgo` before the test began. */
   function entry(secondsAgo: number, msg: string, patch: Partial<LogEntry> = {}): LogEntry {
@@ -2918,6 +2919,64 @@ describe("admin Log Viewer", () => {
     rightClick(byId("admin-log-rows").querySelector(".log-raw")!);
     await flush();
     expect(await copiedBy("Copy line")).toEqual([line]);
+  });
+
+  it("offers Find related entries only for an entry with a trace id, on its row and its expanded entry", async () => {
+    const server = serveLog(serveAdmin(new FakeServer()), () => [entry(60, "No trace"), entry(30, "Traced", { traceId: TRACE })]);
+    await openActivity(server);
+    const list = byId("admin-log-rows");
+
+    for (const [index, icons] of [["manage_search Find related entries", "content_copy Copy line"], ["content_copy Copy line"]].entries()) {
+      const row = list.querySelectorAll<HTMLElement>(".log-line")[index]!;
+      rightClick(row);
+      await flush();
+      expect(menuIcons(contextMenuShown()!)).toEqual(icons);
+
+      await click(row);
+      rightClick(list.querySelectorAll<HTMLElement>(".log-raw")[index]!);
+      await flush();
+      expect(menuIcons(contextMenuShown()!)).toEqual(icons);
+    }
+  });
+
+  it("shows every entry of a trace, whatever the filters were, from the newest, with Find related entries, and all entries again once Search is cleared", async () => {
+    const days = 3 * 24 * 60 * 60;
+    const log = [
+      entry(days + 2, "Play started", { svc: "webui", cat: "action", comp: "player", traceId: TRACE }),
+      entry(days + 1, "Session created", { comp: "LibraryPlaybackService", lvl: "debug", traceId: TRACE }),
+      entry(days, "Another play", { svc: "webui", cat: "action", comp: "player", traceId: "0af7651916cd43dd8448eb211c80319c" })
+    ];
+    const server = serveLog(serveAdmin(new FakeServer()), () => log);
+    await openActivity(server, true);
+    await click(byId("admin-log-filters-toggle"));
+    const filters = byId("admin-log-filters");
+    fireEvent.change(byId("admin-log-time"), { target: { value: "week" } });
+    await click(within(filters).getByLabelText("debug"));
+    await click(within(filters).getByLabelText("job"));
+    await click(within(filters).getByLabelText("server"));
+    await type(byId("admin-log-component"), "player");
+    await waitFor(() => expect(logQueries(server).at(-1)!.get("comp")).toBe("player"));
+    expect(messages()).toEqual(["Another play", "Play started"]);
+    await scrollRows(200);
+    expect(byId("admin-log-live").textContent).toBe("Paused");
+    const asked = logQueries(server).length;
+
+    rightClick(byId("admin-log-rows").querySelectorAll<HTMLElement>(".log-line")[1]!);
+    await flush();
+    await click(menuItemIn(contextMenuShown()!, "Find related entries"));
+    await settle();
+
+    // One read, at once, without the wait for typing.
+    const queries = logQueries(server).slice(asked);
+    expect(queries.map((query) => Object.fromEntries(query))).toEqual([{ limit: String(LOG_PAGE), text: TRACE }]);
+    expect(messages()).toEqual(["Session created", "Play started"]);
+    expect(chips()).toEqual(["Levels: All", "Category: All", "Source: All", "Component: any", `Search: “${TRACE}”`, "All"]);
+    expect(byId<HTMLInputElement>("admin-log-text").value).toBe(TRACE);
+    expect(byId("admin-log-rows").scrollTop).toBe(0);
+    expect(byId("admin-log-live").textContent).toBe("Live");
+
+    await type(byId("admin-log-text"), "");
+    await waitFor(() => expect(messages()).toEqual(["Another play", "Session created", "Play started"]));
   });
 
   it("says in the notice that reading the log failed, with the server's reason, for a page but not a poll", async () => {

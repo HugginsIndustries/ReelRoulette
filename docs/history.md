@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Improvement: Find a play's other entries from any one of them in the Log Viewer
+
+- The v0.18.0 pass asked for one play's entries to be found by their trace id, and the developer found no easy way to do it: "I don't think there's an easy way for me to copy the trace ID unless I'm missing something." Text in the app can't be selected, and Copy line copies the whole entry.
+- Find related entries does it in one step instead of copying the id. The advisor suggested adding it after the release, since nothing was broken, and the developer chose to add it during the pass: "I would just go ahead and add that now."
+- It sets Time to All, since the default of the last 24 hours would hide an older play, even when it's chosen from one of that play's own entries.
+- It needs a new dev build, v0.18.0-dev.2. On v0.18.0-dev.1, the developer reported the pass's other six manual checks passing.
+- It hasn't been tried in a real browser yet: the pass's last manual check covers it.
+
 ### Chore: Prepare the v0.18.0 release, Behind the Scenes, for its testing pass
 
 - The release is named Behind the Scenes, since most of it is about what happens where users don't see it. Flight Recorder and Paper Trail were the other ideas.

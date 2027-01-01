@@ -1194,7 +1194,10 @@ ReelRoulette is a thin-client, API-first system:
   - Polls that would take it past 5000 rows read the newest 200 again in their place.
   - Scrolled away from the newest entries, it shows Paused, with a grey dot, and stops polling; Resume, always shown and disabled with "Already showing the newest lines." while live, scrolls back and asks at once.
   - A row shows its entry's time on the device's clock, the time of day with milliseconds, with MM-DD before it for an entry from another day; its level, red for error, orange for warn, and violet for fatal; its source; and its message. A press expands it to the entry's JSON, pretty-printed with one field per line.
-  - A row's menu and its expanded entry's, by right-click or a long press, hold Copy line, which copies the entry's line exactly as `last.log` holds it, as Context menus below describes.
+  - A row's menu and its expanded entry's, by right-click or a long press, hold Find related entries, for an entry with a trace id, then Copy line, as Context menus below describes.
+  - Find related entries puts the entry's whole trace id in Search and sets every other filter to show everything, so the list holds each entry of that play or change, from the page and the server alike, from the newest.
+    - It sets Time to All, not its default, which would hide a play from more than 24 hours ago.
+    - Clearing Search then lists every entry in the log.
   - Copy copies the lines of the entries it holds, oldest first, exactly as `last.log` holds them, saying "Logs copied.".
   - A failed read shows "Reading the log failed: {reason}" in the notice, and a failed poll says nothing.
 
@@ -1685,7 +1688,7 @@ ReelRoulette is a thin-client, API-first system:
   - A long press that opens a popup's menu ends its swipe, so sliding on leaves the popup in place.
   - Copy text copies the message, with its second line on a line of its own, saying "Text copied." or "Couldn't copy the text.".
   - A menu opened from the list keeps it open while it is used.
-- A Log Viewer row's menu and its expanded entry's hold Copy line (`content_copy`), which copies the entry's line exactly as `last.log` holds it, saying "Line copied." or "Couldn't copy the line.".
+- A Log Viewer row's menu and its expanded entry's hold Find related entries (`manage_search`), shown only for an entry with a trace id, which shows the entries that share it, then Copy line (`content_copy`), which copies the entry's line exactly as `last.log` holds it, saying "Line copied." or "Couldn't copy the line.".
 - An Auto Tag file row's menu holds Copy path and Show in File Manager, the file items without Copy title and Copy name, with the file's name, the last part of its path, as the popups' second line.
 - An in-app dialog's message, a confirmation's, a choice's, or a notice's, has a menu with Copy text, which shows in the dialog.
 - Diagnostics' values, the Server card's Version, Running for, Library, and update line, and each API events box, all of its events at once, have a menu with Copy (`content_copy`), which names what it copied, as in "Client ID copied." and "Couldn't copy the client ID.".
