@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Docs: End v0.18.0's release notes with its Full Changelog link
+
+- The developer usually adds this line on GitHub, with its generated release notes. They're trying out creating the release with a command that reads the notes from `RELEASE-NOTES.md`, so the line has to be in the file: "we could go ahead and just add those to the release notes file itself."
+- Earlier releases' entries stay as they are.
+
 ### Chore: Release v0.18.0, Behind the Scenes
 
 - The developer's manual pass ran on v0.18.0-dev.1, on their real library through the in-app update from v0.17.0, and on v0.18.0-dev.2 for Find related entries. All seven checks passed, and they signed the release off.

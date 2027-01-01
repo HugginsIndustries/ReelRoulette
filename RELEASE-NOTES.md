@@ -49,6 +49,8 @@ Everything passed. Nothing on Windows or an iPad was tested by hand this time: t
 
 - **Older log entries still have names in them.** Entries written before this update stay as they were, so if you share your log, share only what's been written since. New entries do include your devices' network addresses and browsers.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.17.0...v0.18.0
+
 ---
 
 ## v0.17.0 — Play On
