@@ -5,6 +5,45 @@ The notes published with each GitHub release, newest first. Their format and sty
 
 ---
 
+## v0.18.0 — Behind the Scenes
+
+Ever wonder what ReelRoulette was up to when something went sideways? This one's about the crew you never see: the server and every device now keep a clear account of what they did, and it's all waiting for you in the Log Viewer.
+
+## What's New
+
+**The whole story, in one place.** When a refresh drags or a setting changes, you can now find out why. The Log Viewer shows how long each part of a library refresh took, and how long each source did, along with changes to your settings, presets, playlists, profiles, tags, and sources, devices coming and going, and requests the server turned away. If a drive or network share is slow to answer, it says so.
+
+**Entries that make sense.** Your devices now log what happened in plain words, like a play starting or a request failing, and you can filter them by category. Want to follow one play from start to finish? Search for its trace id, and you'll see every step, on the device and on the server. And when a file won't play, you can tell whether it's missing or the server just couldn't read it.
+
+**Dropped connections leave a trail.** When a device loses the server, it holds on to its log entries and sends them once it's back, each with the time it really happened. So the moment things went wrong isn't the part that's missing.
+
+**Your library stays your business.** New log entries never show your files, folders, sources, tags, or searches by name, so you can share them when you need a hand without sharing what you watch.
+
+## Also in This Release
+
+- If an update's download gets cut short, such as by closing the page, just check again and download it. No server restart needed.
+- Camera RAW photos, such as CR2 and NEF files, no longer get added to your library, since browsers mostly can't show them. Any already there stay, but won't open.
+- On Linux, pointing at the server's tray icon shows its name.
+
+## What's Coming
+
+- Faster, sturdier refreshes on big libraries over a network share, and sharper thumbnails.
+- Subtitles on every device, from files beside your videos or tracks inside them, and downloads for movies that are missing them.
+- Accounts and a PIN, with control over who sees which sources.
+- More polish, with tooltips, animations, and shortcuts you can change.
+- Finding faces in your photos and videos.
+- Charts of what you've watched.
+
+## Verification
+
+<!-- TODO: manual validation -->
+
+## Notes
+
+- **Older log entries still have names in them.** Entries written before this update stay as they were, so if you share your log, share only what's been written since. New entries do include your devices' network addresses and browsers.
+
+---
+
 ## v0.17.0 — Play On
 
 Videos your browser couldn't play now play anyway, each one picks up right where you left it, and everything lines up in a queue you can see and shape. Hit play and let it run.

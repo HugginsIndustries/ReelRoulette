@@ -671,7 +671,7 @@ Reconnect/resync behavior:
   - Each answers `{ count }`, how many named items are in the library, and when that is above 0 publishes one `bulkItemStateChanged` or `bulkItemRatingChanged` for the whole request, in place of one event per item, or `resyncRequired` in its place when it would list more than 1,000 changed items.
   - No item ids, a flag that isn't `favorite` or `blacklist`, or a rating `POST /api/rating` refuses returns **400**.
   - Each request writes one `last.log` line with what it set, its counts, and its elapsed time.
-  - The single favorite, blacklist, and rating routes write through the same code, one item at a time, and write no such line.
+  - The single favorite, blacklist, and rating routes write through the same code, one item at a time, and each writes one `last.log` line with the item's id, what it set, and whether it changed.
 - `POST /api/metadata` (`{ itemId, metadata, clientId? }`) changes one item's metadata, named by catalog id only, and `POST /api/bulk/metadata` (`{ itemIds, metadata, clientId? }`) the same fields on every named item in one write, skipping ids no item has.
   - `metadata` names the fields to change, `title`, `releaseDate`, or both: a field it names is set, text trimmed, or cleared with null or blank text, and a field it leaves out keeps its value.
   - A release date is text holding a day written `YYYY-MM-DD`, from `0001-01-01` to `9999-12-31`, read after trimming its padding.
@@ -945,9 +945,9 @@ Reconnect/resync behavior:
 - A server entry's `data` is the values its message names, in camelCase, such as `itemId` and `durationMs`, unless the code gives data of its own. Items, sources, tags, presets, playlists, and profiles are named by id.
 - The components, which new code can add to:
   - Server:
-    - `lifecycle`: the server's start, stop, and restart.
+    - `lifecycle`: the server's start, stop, and restart, its menu entry on Linux, and the WebUI's files missing.
     - `api`: routes, and changes to items, tags, presets, playlists, profiles, and visibility.
-    - `auth`: rejected requests, refused admin actions, pairing, and the control token.
+    - `auth`: rejected requests, refused admin actions, pairing, the control token, and ignored proxy headers.
     - `sse`: event streams.
     - `settings`: settings changes, and the settings file's errors.
     - `storage`: the catalog's opening, backups, imports, and exports, and sources.
@@ -973,7 +973,7 @@ Reconnect/resync behavior:
   - `StartRefresh` with the `trigger`, and `EndRefresh` with `durationMs`, as an error when it failed.
   - `StartStage` and `EndStage` for each stage, the end with its `durationMs` and `counts`, as a warning with `missingTool` when the stage needed ffmpeg or ffprobe and didn't find it.
   - `ListSource` for each source's walk, with the `sourceId`, `files`, `durationMs`, and which `listing` of the run it's in, `first` or `second`. It's a warning when the walk took over 30 seconds or failed, or the source has no folder. A failed one has the error as `data.error` and no `files`, and fails the run.
-  - `CheckFile`, a warning, for the first file whose check took over 10 seconds, with its `itemId`, and one once the checks end, or the run is canceled, with the `count` of slow checks and the slowest.
+  - `CheckFile`, a warning, for the first file whose check took over 10 seconds, with its `itemId` and `sourceId`, and, when there was more than one, another once the checks end, or the run is canceled, with the `count` of slow checks and the slowest.
 
 ### Control plane (admin/runtime)
 

@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Prepare the v0.18.0 release, Behind the Scenes, for its testing pass
+
+- The release is named Behind the Scenes, since most of it is about what happens where users don't see it. Flight Recorder and Paper Trail were the other ideas.
+- The release notes invite users to share their log, so the advisor's review added that new entries still include devices' network addresses and browsers.
+- The docs review found lines in three docs still saying that popup texts and a refresh's summary go to the log, left over from before the logging milestones, and corrected them.
+- All automated checks pass on the CachyOS desktop, with 1,719 Core, 73 ServerApp, and 4,246 WebUI tests.
+- The release workflow hasn't run since the move to .NET 11, so the checklist has a check for it, which waits for the first dev build.
+
 ### Client Log Relay Reliability
 
 - The WebUI's log entries go to the server one at a time from a queue in memory, each with a 10 s limit. Before, each was a request of its own with no limit, so slow ones could use up the browser's connections to the server, and a failed one was lost.

@@ -4,9 +4,9 @@ The release pass: automated checks, a short smoke test, checks for this release'
 
 ## Test Run Metadata
 
-- Test date/time: 2026-12-16 01:13:01
+- Test date/time: 2026-12-31 16:51:10
 - Tester: Christian Huggins
-- Release version: v0.17.0
+- Release version: v0.18.0
 - Environment (OS + device(s) + browser(s)): CachyOS desktop (server, WebUI in Firefox); Pixel 8 Pro (WebUI installed from Chrome, over Tailscale); iPad Pro 13-inch M4 (WebUI installed from Safari, over Tailscale)
 
 ---
@@ -33,14 +33,10 @@ An agent runs these and ticks them.
 
 A quick pass over the basics no automated test covers end to end.
 
-- [x] The WebUI loads, browses the library, and plays a video in a desktop browser.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] The WebUI loads, browses the library, and plays a video on a phone.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
-  - Covered: in normal use (the developer, 2026-12-16).
-- [x] The WebUI's admin section opens and shows the server's version and how long it has been running.
-  - Covered: in normal use (the developer, 2026-12-16).
+- [ ] The WebUI loads, browses the library, and plays a video in a desktop browser.
+- [ ] The WebUI loads, browses the library, and plays a video on a phone.
+- [ ] The server starts with its tray icon, and tray **Restart Server** and **Stop Server / Exit** work.
+- [ ] The WebUI's admin section opens and shows the server's version and how long it has been running.
 
 ## Release Specific
 
@@ -50,24 +46,28 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
+- [ ] `release.yml` builds, packs, and uploads this version's dev build for Linux and Windows on .NET 11.
+  - Pending: no dev build of v0.18.0 has been published yet, and the workflow last ran for v0.17.0.
+
 ### Manual checks
 
 These need a person or real devices.
 
 - [ ] In the Log Viewer, one play shows its entries from the page and from the server under the same trace id.
+- [ ] After **Restart Server** in the tray with ReelRoulette open in the browser, the Log Viewer shows that page losing the connection and getting it back.
 
 ## Release Flow
 
 During the pass, on the release's dev build:
 
-- [x] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
+- [ ] Server in-app update from the previous release: the check finds the new version without downloading, Download reaches ready, and Apply & Restart relaunches on it, on Linux, where menu entries still launch the updated AppImage.
 
 When finishing the release, an agent ticks these:
 
-- [x] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
-- [x] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
-- [x] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
-- [x] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
+- [ ] Version set with `pwsh ./tools/scripts/set-release-version.ps1 -Version v{VERSION} -NoRunVerify`, and `.version` matches the release's tag.
+- [ ] `CHANGELOG.md` `[Unreleased]` is cut into the new release section titled with the release name, and a fresh `[Unreleased]` with empty headings is above it.
+- [ ] `CHANGELOG.md` footer links: `[Unreleased]` compares the new version with `HEAD`, and a new line for this version compares the previous version with it.
+- [ ] `RELEASE-NOTES.md` has the new release entry, it follows the release skill's format and style, and its Verification section is filled in from this pass.
 
 After the squash merge:
 
@@ -82,7 +82,7 @@ After publishing the release, keep an eye on:
 ## Sign-Off
 
 - Overall result:
-  - [x] PASS
+  - [ ] PASS
   - [ ] FAIL
-- [x] All failures and skipped checks documented.
-- [x] Ready to publish.
+- [ ] All failures and skipped checks documented.
+- [ ] Ready to publish.

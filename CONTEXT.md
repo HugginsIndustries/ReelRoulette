@@ -94,9 +94,9 @@ ReelRoulette is a thin-client, API-first system:
     - Any other 5xx, or a request past its limit while others are answered, gets five tries, 1, 2, 4, and 8 s apart, and the entry is then dropped. Any other refusal drops it at once, without the pairing prompt.
     - The queue holds 200 entries, and new ones are dropped while it's full. Once sending works again and the queue has emptied, one `RelayLog` warning says how many were dropped, by a full queue or after five tries.
     - As the page goes, what waits is sent with `keepalive`, up to 60 KiB. What can't be sent is lost with the page.
-  - A failed API request logs one entry with its route's name in the contract, its method, how long it took, and its status or error's type, never the server's reason, and so does one whose answer stops partway. The same failure again within a minute logs nothing, and neither does a 401, which shows the pairing prompt.
+  - A failed API request logs one entry with its route's name in the contract, its method, how long it took, and its status or error's type, never the server's reason, and so does one whose answer stops partway. The same failure again within a minute logs nothing, and neither does a 401, which shows the pairing prompt, or a refusal that asks for the control token.
   - Each API request carries a W3C `traceparent`, and its entry the same trace id. A play's requests and entries share one, and so do an item change's.
-  - No server entry holds a path, a file name, a name the user gave, a token, or an error's message: items, sources, tags, presets, playlists, and profiles show as ids.
+  - No server entry holds a path, a media file's name, a name the user gave, a token, or an error's message: items, sources, tags, presets, playlists, and profiles show as ids.
 - `POST /api/logs/client` takes only valid structured entries, and answers 400 with every error for any other.
 - The server console shows only what the server logs through its loggers: its starting, shutting down, restarting, and applying an update, `Microsoft.Hosting.Lifetime`'s entries, and warnings and errors. Everything else goes only to `last.log`, the settings', Avalonia's, and clients' entries and requests that stop arriving included. A restart's replacement server has no console.
 - When the server starts stopping, it ends open event streams and cuts media responses still being sent, so stop, restart, and update apply do not wait for connected clients.
@@ -225,7 +225,7 @@ ReelRoulette is a thin-client, API-first system:
   - `POST /api/metadata` changes one item's metadata and `POST /api/bulk/metadata` the same fields on many items in one write, skipping ids no item has. Each changes only the fields its `metadata` names, trimmed, clears a field named with null or blank text, and keeps the rest.
   - A release date is a day written YYYY-MM-DD, from 0001-01-01 to 9999-12-31, read after trimming its padding, and any other text is refused with 400 and a sentence for the user.
   - C# and the WebUI read typed release date text by one rule, locked to `shared/fixtures/release-date-text.json`.
-  - Each publishes one `itemMetadataChanged` with the items it changed, only when it changed any, and the bulk write a `last.log` line with the fields it named, never their values, and its counts.
+  - Each publishes one `itemMetadataChanged` with the items it changed, only when it changed any, and writes one `last.log` line with the fields it named, never their values: the bulk write with its counts, and the single write with the item's id.
 - A favorite clears blacklist, and a blacklist clears favorite.
 - Clear-stats clears every played row only with `allItems`, and an id list clears only those items; a request with neither, or both, is refused and clears nothing.
   - It answers `count`, how many of the named items are in the library, or every item with `allItems`, and publishes `resyncRequired` when it cleared any item's stats.
@@ -549,7 +549,7 @@ ReelRoulette is a thin-client, API-first system:
 - An automatic refresh whose summary names no library change, "No changes" or only problems, goes only to the list behind the bell, unmarked, and the badge doesn't count it, since its problems come back on every refresh until they're fixed.
   - A forced rescan's result counts as a change, so it pops up.
   - A refresh the user starts pops up whatever it found, and a failed refresh always pops up.
-- `last.log` gets the summary, and the server writes a failed run's error to it itself.
+- The summary isn't logged. The server logs each stage's counts, how the run ended, and a failed run's error.
 - A run that ends without finishing or failing, such as one cancelled at shutdown, shows nothing.
 
 #### Theme
@@ -592,14 +592,14 @@ ReelRoulette is a thin-client, API-first system:
     - "Opened in the file manager.", "Name copied.", and "Path copied.", with the file name as the second line, and "Title copied.", with the item's title, or else its file name without the extension.
     - "Rated {rating}", with {rating} as a rating reads, such as "3.5 stars", and "Rating cleared", with the item's title, or else its file name without the extension, as the second line, under one key, so a second rating replaces the first.
   - Other devices:
-    - "Added to favorites on another device", "Removed from favorites on another device", "Blacklisted on another device", and "Removed from blacklist on another device", with the item's title the event carries, or else its file name without the extension, as the second line, which `last.log` leaves out, for an `itemStateChanged` whose `clientId` isn't this device's, one without a client id counting as another device's.
-    - "Rated {rating} on another device" and "Rating cleared on another device", with the item's title, or else its file name without the extension, as the second line, which `last.log` leaves out, for such an `itemRatingChanged`, under a key per item apart from the favorite's.
+    - "Added to favorites on another device", "Removed from favorites on another device", "Blacklisted on another device", and "Removed from blacklist on another device", with the item's title the event carries, or else its file name without the extension, as the second line, for an `itemStateChanged` whose `clientId` isn't this device's, one without a client id counting as another device's.
+    - "Rated {rating} on another device" and "Rating cleared on another device", with the item's title, or else its file name without the extension, as the second line, for such an `itemRatingChanged`, under a key per item apart from the favorite's.
     - None of these shows for an item in a source the active profile hides, by the event's `sourceId`.
     - One message for another device's batch of favorites, blacklistings, or ratings, counting the items it changed that the active profile shows, and none when it changed none of them, "Added {n} items to favorites on another device", "Removed {n} items from favorites on another device", "Blacklisted {n} items on another device", "Removed {n} items from the blacklist on another device", "Rated {n} items {rating} on another device", or "Cleared the rating on {n} items on another device", with "1 item" for one and {n} grouped as the count line is, under one key for favorites and blacklistings and one for ratings.
     - For presets another device added, renamed, updated, or deleted, told apart by `presetCatalogChanged`'s `clientId` and by comparing the reloaded list with each preset as the page held it when its event came, `Preset "{name}" added on another device`, `Preset "{name}" renamed to "{new name}" on another device`, `Preset "{name}" updated on another device`, or `Preset "{name}" deleted on another device`, with "Settings preset" or "Randomization preset" in place of "Preset" for those kinds, a preset renamed and updated in one burst reading as updated by its new name, and several in one burst `{n} presets changed on another device`, all under one key.
       - A reorder and this device's own changes show none.
       - The preset this device has applied keeps a popup of its own, under its own key, for an update its filter followed, `Your preset "{name}" was updated on another device. The library has been updated.`, and for a delete, `Your preset "{name}" was deleted on another device. Its filter is still applied.`, which are all a resync shows.
-    - `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, which `last.log` gets without the names, as Profiles below describes.
+    - `Your profile "{name}" was deleted on another device. This device now shows "{default profile's name}".`, as Profiles below describes.
   - Library refresh (how a refresh ended).
   - Skipped files ("Skipped a file this browser can't play." or "Skipped a missing file.", with the file name on the second line).
   - Connection ("Reconnected." when Reconnecting… ends, and a further library page that fails).
@@ -661,7 +661,6 @@ ReelRoulette is a thin-client, API-first system:
 - A video or photo that fails logs "Media failed to play.", with what failed, the browser's `MediaError` code for a video, and what the server answered about the file, with its status, once the WebUI has asked, so a missing file and one the server can't read log differently. A video that had played and recovers through a fresh session logs its failure without an answer, since the WebUI doesn't ask then.
 - A video's loading events, `waiting`, `stalled`, `seeking`, `seeked`, and `canplay`, each log a `LoadVideo` entry with its place, `readyState`, and the buffered ranges around the place (`src/playback/videoEventLog.ts`).
   - A play's events log 8 entries at once, then one more every 10 s, and the entry after any dropped says how many, so a stall writes a handful of entries.
-- The probe's `401` logs its route as `/api/media/{token}`.
 
 #### Profiles (`src/profiles/profiles.ts`, `src/ui/ProfilePicker.tsx`, `src/ui/ProfileDialog.tsx`)
 

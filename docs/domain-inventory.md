@@ -828,7 +828,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/queue/queueAdds.ts`
   - files joining the queue without playing: Library files and a playlist's (`addFiles`), which ask first, through the in-app dialogs' choice, while any are already anywhere in the queue, offering Add anyway, and, while some aren't, Add without, with a `last.log` line of the answer, and the queue's own entries (`requeueEntries`), copies of the ordinary ones and the picks moved, which ask nothing; each checks the queue's room through `queueFull` as they join and pops up how many joined.
 - `src/clients/web/ReelRoulette.WebUI/src/queue/queueLimit.ts`
-  - the store's queue limit kept at Admin's Max queue size: read from the playback settings once the server is ready and after a resync, and taken from each `playbackSettingsChanged`, a failed read keeping the limit and writing a `last.log` line.
+  - the store's queue limit kept at Admin's Max queue size: read from the playback settings once the server is ready and after a resync, and taken from each `playbackSettingsChanged`, a failed read keeping the limit.
 - `src/clients/web/ReelRoulette.WebUI/src/queue/queueActions.ts`
   - Play next and Add to queue, which the Library's menus and the Queue's share, a playlist's Add to queue and a tile dropped on the Queue tab's icon using Add to queue's: each one's place in the queue, label, icon, and popup, and their menu items for a number of files, disabled while they don't fit the queue's room, and Remove duplicates…'s label, icon, and question, which Queue actions and a playlist row's menu share.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/SelectionActions.tsx`
@@ -836,10 +836,10 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/ui/QueueFullDialog.tsx`
   - the Queue is full dialog, with its text, its Settings, which opens the Settings tab's Playback section, Repeat all, which turns Repeat all on and plays the queue's first entry unless it's the one playing, Clear queue, through the Queue tab's, and Close.
 - `src/clients/web/ReelRoulette.WebUI/src/queue/pickAhead.ts`
-  - the picks ahead at the queue's end: how many it wants, from Pick ahead, the playing entry, and the room for picks, while the device's Autoplay is on, its Repeat isn't Repeat all, the server is ready with a library, the profile's values are read, no reload's queue is being restored, and no tile drags; one `POST /api/random/ahead` a fill, each pick entering once `queuedItems.ts` read its pictures, an answer from before a drop or a re-pick dropped by its generation, and a failure or none eligible stopping it with a `last.log` line.
-  - the picks that join the queue, from the store's `picksJoined`, sent to `POST /api/random/record`, one request per change, a failure writing a `last.log` line, and the waiting picks of the files a `randomCycleChanged` on the active profile names taken out through the store's `dropPicks`.
+  - the picks ahead at the queue's end: how many it wants, from Pick ahead, the playing entry, and the room for picks, while the device's Autoplay is on, its Repeat isn't Repeat all, the server is ready with a library, the profile's values are read, no reload's queue is being restored, and no tile drags; one `POST /api/random/ahead` a fill, each pick entering once `queuedItems.ts` read its pictures, an answer from before a drop or a re-pick dropped by its generation, and a failure or none eligible stopping it, none eligible with a log entry.
+  - the picks that join the queue, from the store's `picksJoined`, sent to `POST /api/random/record`, one request per change, and the waiting picks of the files a `randomCycleChanged` on the active profile names taken out through the store's `dropPicks`.
 - `src/clients/web/ReelRoulette.WebUI/src/queue/queuedItems.ts`
-  - what the queued entries know of their items, read through `POST /api/library/items` one read at a time, each read giving their entries both their states and their pictures: the pictures of each entry that joins without a library read's, as a random pick's does, so its tile takes its picture's shape, each item's answer, or that the read left it out, kept for the page and given to a later entry of it without a read; a movie's answer dropped and its entries' item read again once a TMDB fetch saves or removes its poster (`itemPostersChanged`); every queued item read again on `resyncRequired`; and a failed read writing a `last.log` line, the items still without pictures asked for again when the queue next changes.
+  - what the queued entries know of their items, read through `POST /api/library/items` one read at a time, each read giving their entries both their states and their pictures: the pictures of each entry that joins without a library read's, as a random pick's does, so its tile takes its picture's shape, each item's answer, or that the read left it out, kept for the page and given to a later entry of it without a read; a movie's answer dropped and its entries' item read again once a TMDB fetch saves or removes its poster (`itemPostersChanged`); every queued item read again on `resyncRequired`; and after a failed read, the items still without pictures asked for again when the queue next changes.
   - every queued entry of an item kept current from `itemStateChanged`, `bulkItemStateChanged`, `resumePositionChanged`, and `resumePositionsCleared` through the store's `takeItemStates`.
 - `src/clients/web/ReelRoulette.WebUI/src/ui/ItemPicture.tsx`
   - an item's frame thumbnail, which duplicate review's cards show, left out once its image fails to load.
@@ -1300,7 +1300,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryOverlayModel.ts`
   - the Library tab's loading, error, and empty messages, with the timeout message for a load answered 408 or 504 and nothing for a 401, and the message for a search or filter that matches nothing.
 - `src/clients/web/ReelRoulette.WebUI/src/library/keptSources.ts`
-  - the kept-source notice's wording, naming each source as the Filter tab labels it with the items kept, and its `last.log` text, which names no folder.
+  - the kept-source notice's wording, naming each source as the Filter tab labels it with the items kept.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryProjectionModel.ts`
   - an item as the WebUI keeps it, from the contract's item: its times in milliseconds, its media type by name, its metadata as one object, and null for what it lacks, for one item and a list-query page.
 - `src/clients/web/ReelRoulette.WebUI/src/library/itemMetadata.ts`
@@ -1338,7 +1338,7 @@ WebUI is runtime-config-driven API/SSE client orchestration. Its screens are Pre
   - a menu's file items:
     - Copy title and Copy name, in a menu that gives the item's shown name, and Copy path, through `src/ui/copyText.ts`.
     - Show in File Manager, `POST /api/show-in-file-manager/{itemId}`, offered while the server lists `api.showInFileManager`, whose refusal shows in the notice with the server's reason.
-  - Each pops up as Your actions with the file name, or for Copy title the shown name, as the second line, which `last.log` never gets.
+  - Each pops up as Your actions with the file name, or for Copy title the shown name, as the second line.
 - `src/clients/web/ReelRoulette.WebUI/src/library/libraryQuerySession.ts`
   - list-query window: first page, fill-on-scroll, hide/show, patch or reload, resync, and the filter and search of the query it shows, for Select all, and whether a new query changes them, which ends selection.
   - places from the place events patched onto loaded tiles without reading the library again (`applyResumePositions`), replaying a query still on its way, whose answer may hold the places from before.
