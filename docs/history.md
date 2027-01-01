@@ -2,6 +2,13 @@
 
 What landed on main, by date, newest first: what changed and why, the decisions made, and the numbers worth keeping. Its format is in the tracker skill. The entries from M0 to M13h were converted from the completed milestones' full entries, which are in `git show 87e2515d:MILESTONES-COMPLETED.md`, and mark a decision as the developer's only where that record or its commit named them.
 
+## 2027-01-01
+
+### Chore: Start v0.20.0 at v0.20.0-dev.1
+
+- v0.19.0 is published from `a29ebe0c`. Its package build passed on Linux and Windows, and only the AppImage and the Setup.exe are attached.
+- Its release-specific checks leave the testing checklist, the milestone checker compares against the v0.19.0 tag, and the version moves to v0.20.0-dev.1 for v0.20.0, Subtitles.
+
 ## 2026-12-31
 
 ### Chore: Release v0.19.0, Clean Sweep

@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.18.0 -Release` passes.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.19.0 -Release` passes.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -46,15 +46,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [x] CI passes on Linux and Windows on the commit with both of this release's changes.
-  - It passed on its second attempt (run 53089184440). On the first, one Windows test failed, `TmdbPosterTests.Refresh_RemovesThePosters…(token: False)`, which kept a poster it should have removed. It hasn't been reproduced.
-
 ### Manual checks
 
 These need a person or real devices.
-
-- [x] A refresh of the real library finishes, and the **Library refresh** card shows nothing removed that you didn't remove yourself.
-- [x] After the server is stopped and started again, the library is as it was, with a change made just before the stop.
 
 ## Release Flow
 
