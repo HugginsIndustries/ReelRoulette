@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Docs: Start dev builds and publish releases with commands
+
+- v0.18.0's two dev builds and its release were started with commands instead of on GitHub's pages, and the developer preferred it: "I really like triggering the release workflow for the dev builds with the commands. It's nice to not have to jump over to GitHub to do that."
+- The commands, and the Full Changelog line that ends each release's notes, are in the release skill rather than here, since the developer wants them "for every project that has a similar release flow". `CLAUDE.md` keeps only ReelRoulette's own values for them.
+
 ### Chore: Start v0.19.0 at v0.19.0-dev.1
 
 - v0.18.0 is published from `81200dfc`. Its package build passed on Linux and Windows, and only the AppImage and the Setup.exe are attached.

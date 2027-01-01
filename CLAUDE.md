@@ -111,7 +111,8 @@ What to know while testing:
 - **Publishing:**
   - `release.yml` builds the Windows and Linux servers with Velopack, for the dev and stable channels. It uploads them to B2, and mirrors a stable release to GitHub, where the only attached files are the AppImage and the Setup.exe.
   - After the squash merge, CI must pass on Linux and Windows.
-  - The developer then creates the GitHub release on that commit: tag `v{VERSION}`, title `v{VERSION} — {Release Name}`, and the release notes entry as its body. Creating it tags the commit and runs `release.yml`.
+  - The release skill's commands for dev builds and releases use the repo `HugginsIndustries/ReelRoulette` and the workflow `release.yml`.
+  - A dev build's version has to match `.version`, and it goes only to the dev update channel.
 - **History:** `docs/history.md`'s older entries describe tooling and a desktop client that have since been retired. Treat them as history, not instructions. Packaging is Velopack through `release.yml`. The Inno, AppImage, portable, and install scripts no longer exist, and the WebUI is the only client.
 
 ## For the advisor
