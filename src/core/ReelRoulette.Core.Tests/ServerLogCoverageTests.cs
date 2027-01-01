@@ -68,7 +68,7 @@ public sealed class RecordedServerRun : IAsyncLifetime
 
     public ValueTask DisposeAsync()
     {
-        Directory.Delete(_root, recursive: true);
+        CatalogOpen.DeleteFolder(_root);
         return ValueTask.CompletedTask;
     }
 

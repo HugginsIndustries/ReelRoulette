@@ -145,7 +145,7 @@ public sealed class MediaResponseTests : IDisposable
     {
         if (Directory.Exists(_appData))
         {
-            Directory.Delete(_appData, recursive: true);
+            CatalogOpen.DeleteFolder(_appData);
         }
     }
 

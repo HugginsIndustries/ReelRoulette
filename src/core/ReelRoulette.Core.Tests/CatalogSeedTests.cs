@@ -33,7 +33,7 @@ public sealed class CatalogSeedTests
         {
             if (Directory.Exists(root))
             {
-                Directory.Delete(root, recursive: true);
+                CatalogOpen.DeleteFolder(root);
             }
         }
     }
@@ -129,7 +129,7 @@ public sealed class CatalogSeedTests
         {
             if (Directory.Exists(directory))
             {
-                Directory.Delete(directory, recursive: true);
+                CatalogOpen.DeleteFolder(directory);
             }
         }
     }

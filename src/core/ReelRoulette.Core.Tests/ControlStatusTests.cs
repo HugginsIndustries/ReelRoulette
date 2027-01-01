@@ -16,7 +16,7 @@ public sealed class ControlStatusTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dataDirectory, recursive: true);
+            CatalogOpen.DeleteFolder(_dataDirectory);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -228,7 +228,7 @@ public sealed class VisibilityRouteTests : IDisposable
     {
         if (Directory.Exists(_dataDir))
         {
-            Directory.Delete(_dataDir, recursive: true);
+            CatalogOpen.DeleteFolder(_dataDir);
         }
     }
 

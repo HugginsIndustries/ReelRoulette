@@ -4,6 +4,17 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Catalog Write Speed
+
+- The server now keeps one connection to the library open while it runs. Before, each write opened and closed the last connection, and that close emptied SQLite's log into the library and waited for the disk.
+- On a copy of the developer's 55,560-item library, on the CachyOS desktop, changing one item went from about 26 ms to 0.3 ms, and adding one from about 48 ms to 20 ms. A refresh adding 2,190 files should spend about 50 s on writes instead of 7.5 minutes (estimated).
+- About 16 ms of each add is the search for the last position. An index would save about 35 s on 2,190 files, more than the "only seconds" given when it was dropped from this milestone. It stays out, since it needs a new catalog version.
+- An import or a restore closes the connection before it renames the library's files, and a server that stops leaves only `library.db`. A power cut can now lose the last few changes, though by SQLite's design it doesn't damage the library.
+- `copy-live-data.sh` used to wait for the library to be closed, which now never happens while the server runs, so it copies from the open library.
+- The advisor's review found that the new script stopped with "database is locked" when it met a closing connection: 130 of 237 copies failed against a library opened and closed in a loop. It now tries again, and all 88 copies in the same test succeeded.
+- About 50 test files now close their library before deleting its folder, as Windows needs. That was checked on Linux with locks that imitate Windows, and not on Windows yet.
+- It landed on its tests and the advisor's check, without a test by the developer.
+
 ### Refresh Past Hidden, Unreadable, and Renamed Files
 
 - A refresh now leaves out hidden files and the folders a NAS or a desktop keeps deleted files, indexes, and snapshots in, carries on past a folder it has no permission to read, and follows a file or folder renamed only by case on Linux.

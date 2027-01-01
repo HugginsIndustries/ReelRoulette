@@ -11,7 +11,12 @@ using ReelRoulette.Core.Tags;
 
 namespace ReelRoulette.Core.Library;
 
-public sealed class LibraryCatalogSession
+/// <summary>
+/// The catalog's reads and writes. Each call opens a connection of its own, while the session keeps one more open, the
+/// keeper, until it is disposed. Closing a catalog's last connection copies the write-ahead log into the database and
+/// waits for the disk, so without the keeper every write would.
+/// </summary>
+public sealed class LibraryCatalogSession : IDisposable
 {
     private const int ItemIdChunk = 500;
     private const double DefaultBaselineLoudnessLufs = -18.0;
@@ -37,11 +42,53 @@ public sealed class LibraryCatalogSession
     private readonly Dictionary<string, int> _listCounts = new(StringComparer.Ordinal);
     private long _listCountRevision = -1;
     private int _listCountQueries;
+    private readonly object _keeperLock = new();
+    private SqliteConnection? _keeper;
+    private bool _disposed;
 
     public LibraryCatalogSession(string databasePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         _databasePath = databasePath;
+        HoldDatabase();
+    }
+
+    /// <summary>
+    /// Opens the keeper, unless it is open or the session is disposed. It throws when there is no catalog to open, rather
+    /// than creating one.
+    /// </summary>
+    public void HoldDatabase()
+    {
+        lock (_keeperLock)
+        {
+            if (!_disposed)
+            {
+                _keeper ??= LibraryCatalogStore.OpenKeeper(_databasePath);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Closes the keeper, for an import to rename the database's files. With no call running, that leaves only the
+    /// database file, with every write in it. Calls still work meanwhile.
+    /// </summary>
+    public void ReleaseDatabase()
+    {
+        lock (_keeperLock)
+        {
+            _keeper?.Dispose();
+            _keeper = null;
+        }
+    }
+
+    /// <summary>Closes the keeper for good, as <see cref="ReleaseDatabase"/> does.</summary>
+    public void Dispose()
+    {
+        lock (_keeperLock)
+        {
+            _disposed = true;
+            ReleaseDatabase();
+        }
     }
 
     public string DatabasePath => _databasePath;

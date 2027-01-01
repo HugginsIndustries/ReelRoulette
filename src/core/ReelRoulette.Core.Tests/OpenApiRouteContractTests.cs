@@ -235,7 +235,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
                 new SeedItem("plain", Path.Combine(_tempDir, "plain.mp4")) { Fingerprint = "fp-same", FingerprintStatus = 1 }
             ]);
         var operations = new LibraryOperationsService(
-            LibraryCatalogHost.Open(_tempDir),
+            CatalogOpen.Host(_tempDir),
             TestLog.Logger<LibraryOperationsService>(_tempDir));
 
         var response = operations.ScanDuplicates(new DuplicateScanRequest());
@@ -274,7 +274,7 @@ public sealed class OpenApiRouteContractTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
         {
-            Directory.Delete(_tempDir, recursive: true);
+            CatalogOpen.DeleteFolder(_tempDir);
         }
     }
 

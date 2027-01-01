@@ -31,7 +31,7 @@ public sealed class LogViewerRouteTests : IDisposable
 
     public void Dispose()
     {
-        Directory.Delete(_directory, recursive: true);
+        CatalogOpen.DeleteFolder(_directory);
     }
 
     [Fact]

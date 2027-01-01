@@ -47,7 +47,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Core/Library/TmdbMoviePath.cs`
   - the TMDB movie a path names: the `{tmdb-N}` in its file name or its own folder's name, never a folder further up, and the `{edition-X}` in its file name, with `/` and `\` alike.
 - `src/core/ReelRoulette.Core/Library/LibraryCatalogStore.cs` and `LibraryCatalogSession.cs`
-  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 15) is the live library store.
+  - SQLite catalog at `library.db` (WAL, synchronous=NORMAL, `user_version` 15) is the live library store. `LibraryCatalogSession` keeps one connection to it open from start to stop, and `LibraryCatalogHost` closes it.
   - Opening a catalog at an older version from 2 upgrades it in place in one transaction, one step per version:
     - Version 3 brings the stored file name sort key, the sort indexes, and neither a separate item tag index nor a file name fold index, which no query uses.
     - Version 4 brings each item's loudness analysis version, with every stored peak cleared.

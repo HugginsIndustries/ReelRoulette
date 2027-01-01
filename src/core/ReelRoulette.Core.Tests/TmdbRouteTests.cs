@@ -45,7 +45,7 @@ public sealed class TmdbRouteTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            CatalogOpen.DeleteFolder(_dir);
         }
         catch (IOException)
         {

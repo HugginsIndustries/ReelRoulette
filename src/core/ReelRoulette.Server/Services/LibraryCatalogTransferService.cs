@@ -467,7 +467,8 @@ public sealed class LibraryCatalogTransferService
 
     /// <summary>
     /// The part of a replace that runs while requests wait at the gate: the live catalog, when there is one, is backed up
-    /// first; the store renames the files; and once the new catalog opens, the backups rotate, everything that held the
+    /// first; the session closes the connection it keeps open, since Windows renames no open file; the store renames the
+    /// files; and once the new catalog opens, the backups rotate, everything that held the
     /// old catalog follows the new one, and backups attach to it, so a write that waited at the gate gets its backup.
     /// False with the refusal of a replace that didn't happen, which leaves the library as it was.
     /// </summary>
@@ -481,7 +482,8 @@ public sealed class LibraryCatalogTransferService
         opened = null;
         backedUp = false;
         refused = null;
-        if (_catalog.HasLibrary)
+        var replaced = _catalog.HasLibrary ? _catalog.Session : null;
+        if (replaced != null)
         {
             try
             {
@@ -496,18 +498,21 @@ public sealed class LibraryCatalogTransferService
             }
         }
 
+        replaced?.ReleaseDatabase();
         try
         {
             LibraryCatalogStore.PublishIncoming(directory, ReplaceStop ?? new LibraryCatalogReplaceOptions { RetainPrevious = true });
         }
         catch (LibraryCatalogNewerException)
         {
+            HoldAgain(replaced);
             LibraryCatalogStore.DiscardIncoming(directory);
             refused = Refuse(ImportOperation, "newer", StatusCodes.Status422UnprocessableEntity, LibraryNewer);
             return false;
         }
         catch (LibraryCatalogUnreadableException)
         {
+            HoldAgain(replaced);
             LibraryCatalogStore.DiscardIncoming(directory);
             refused = Refuse(ImportOperation, "unreadable", StatusCodes.Status422UnprocessableEntity, LibraryUnreadable);
             return false;
@@ -515,6 +520,7 @@ public sealed class LibraryCatalogTransferService
         catch (Exception ex)
         {
             // The store put the live catalog back if it had moved it, so the library is as it was.
+            HoldAgain(replaced);
             LibraryCatalogStore.DiscardIncoming(directory);
             refused = Failed(ImportOperation, "Library import failed replacing the library", ex, ReplaceFailed);
             return false;
@@ -532,6 +538,7 @@ public sealed class LibraryCatalogTransferService
         {
             // The host still holds its session on library.db, which is the library before the import again.
             LibraryCatalogStore.RestorePrevious(directory);
+            HoldAgain(replaced);
             _logger.LogEntry(LogLevel.Error, Fields(ImportOperation), "Library import failed: the new library didn't open, so the library before it is back.");
             refused = LibraryTransferOutcome.Refused(StatusCodes.Status500InternalServerError, ReplaceFailed);
             return false;
@@ -553,6 +560,22 @@ public sealed class LibraryCatalogTransferService
         _refresh.ForgetLastRun();
         LibraryCatalogBackup.Attach(opened, directory, _coreSettings, _logger);
         return true;
+    }
+
+    /// <summary>
+    /// Keeps the library a failed replace left in place open again. A failure only slows its writes, so it is logged and
+    /// the replace's own refusal stands.
+    /// </summary>
+    private void HoldAgain(LibraryCatalogSession? session)
+    {
+        try
+        {
+            session?.HoldDatabase();
+        }
+        catch (SqliteException ex)
+        {
+            _logger.LogEntry(LogLevel.Warning, Fields(ImportOperation), ex, "The library couldn't be kept open after a failed import, so its writes are slower until a restart.");
+        }
     }
 
     private static ServerLogFields Fields(string operation) => new(ServerLogCategory.Job, "storage", operation);

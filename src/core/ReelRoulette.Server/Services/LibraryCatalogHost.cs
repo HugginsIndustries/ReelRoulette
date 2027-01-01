@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ReelRoulette.Core.Library;
 
 namespace ReelRoulette.Server.Services;
@@ -6,9 +7,9 @@ namespace ReelRoulette.Server.Services;
 /// The server's catalog. When the catalog cannot be used, because a newer build wrote it, it was
 /// refused, only backups are left, or a catalog file could not be read, the server runs without a
 /// library and this says why. An import replaces the catalog while the server runs, and this then
-/// holds the new one.
+/// holds the new one. Disposing it, as the server's shutdown does, closes the catalog.
 /// </summary>
-public sealed class LibraryCatalogHost
+public sealed class LibraryCatalogHost : IDisposable
 {
     /// <summary>The reason for a write the catalog didn't take, as when another write holds it past its busy timeout.</summary>
     internal const string WriteFailed = "The server couldn't write to the library.";
@@ -101,10 +102,23 @@ public sealed class LibraryCatalogHost
             return null;
         }
 
-        var session = new LibraryCatalogSession(databasePath);
+        LibraryCatalogSession session;
+        try
+        {
+            session = new LibraryCatalogSession(databasePath);
+        }
+        catch (SqliteException)
+        {
+            return null;
+        }
+
+        var before = _state.Session;
         _state = new State(session, LibraryCatalogOpenStatus.Opened, null, null, null);
+        before?.Dispose();
         return session;
     }
+
+    public void Dispose() => _state.Session?.Dispose();
 
     private static State StateOf(LibraryCatalogOpenResult result)
     {

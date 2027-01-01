@@ -29,7 +29,7 @@ internal sealed class TempDirectory : IDisposable
                 }
             }
 
-            Directory.Delete(Path, recursive: true);
+            CatalogOpen.DeleteFolder(Path);
         }
         catch (IOException)
         {

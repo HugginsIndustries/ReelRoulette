@@ -939,7 +939,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
         await TestWait.ForRefreshToCompleteAsync(service);
@@ -970,7 +970,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
         await TestWait.ForRefreshToCompleteAsync(service);
@@ -1936,7 +1936,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         Assert.True(service.TryStartManual().Accepted);
         var completed = await TestWait.ForRefreshToCompleteAsync(service);
@@ -2015,7 +2015,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextFingerprintWrite(hold.Task);
@@ -2053,7 +2053,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var stored = Assert.Single(host.Session.ReadRefreshItems());
         Assert.NotNull(stored.FileSizeBytes);
         Assert.NotNull(stored.LastWriteTimeUtc);
@@ -2090,7 +2090,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var stored = Assert.Single(host.Session.ReadRefreshItems());
         var revision = $"{stored.Fingerprint}|{stored.FileSizeBytes}|{stored.LastWriteTimeUtc!.Value.ToString("O", CultureInfo.InvariantCulture)}";
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
@@ -2185,7 +2185,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var keptThumb = service.GetThumbnailPath("kept-thumb");
         var goneThumb = service.GetThumbnailPath("gone-thumb");
@@ -2212,7 +2212,7 @@ public sealed partial class RefreshPipelineServiceTests
     {
         using var scope = new DataFolderScope();
         CatalogSeed.Write(scope.RootPath, sources: [], items: []);
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var orphanThumb = service.GetThumbnailPath("never-in-catalog");
         var poster = new MoviePosterStore(Path.GetDirectoryName(orphanThumb)!).PathOf("never-in-catalog");
@@ -2248,7 +2248,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.HoldNextThumbnailWrite(hold.Task);
@@ -2297,7 +2297,7 @@ public sealed partial class RefreshPipelineServiceTests
                 }
             ]);
 
-        var host = LibraryCatalogHost.Open(scope.RootPath);
+        var host = CatalogOpen.Host(scope.RootPath);
         var service = CreateService(new ServerStateService(), scope.RootPath, host);
         var orphan = service.GetThumbnailPath("orphan-cancel");
         Directory.CreateDirectory(Path.GetDirectoryName(orphan)!);
@@ -2804,7 +2804,7 @@ public sealed partial class RefreshPipelineServiceTests
             {
                 if (Directory.Exists(RootPath))
                 {
-                    Directory.Delete(RootPath, recursive: true);
+                    CatalogOpen.DeleteFolder(RootPath);
                 }
             }
             catch

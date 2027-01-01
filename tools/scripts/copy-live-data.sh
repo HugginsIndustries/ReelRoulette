@@ -66,17 +66,25 @@ fi
 trap '[[ $? == 0 ]] || rm -rf -- "$destination"' EXIT
 echo "Copying $source_dir" >&2
 
-# A read-only SQLite open of the WAL catalog leaves -wal and -shm files beside it, so the backup opens it immutable,
-# which writes nothing. That reads without locks, so it runs only while no server connection is open (no -wal file)
-# and keeps the copy only if the catalog file didn't change meanwhile; a write ends with a checkpoint that changes it.
+# While the server runs, it keeps the catalog open, so its -wal and -shm files exist. A read-only backup then takes
+# SQLite's own locks, creates no file, and copies every committed write. It runs in a read transaction, since one
+# without starts over whenever the server writes, and would never finish during a refresh.
+# A connection that closes last locks the catalog while it empties the log and removes those files, so a read-only
+# backup that fails then is tried again, from whatever state the files are in by then.
+# With no server, a read-only open would leave -wal and -shm files behind, so the backup opens the catalog immutable,
+# which writes nothing. That reads without locks, so it keeps the copy only if no server opened or changed the catalog
+# meanwhile.
 catalog="$source_dir/library.db"
 # SQLite reads the path in a file: URI with %XX decoded and ending at ? or #.
 catalog_uri="${catalog//\%/%25}"
 catalog_uri="${catalog_uri//\?/%3F}"
 catalog_uri="${catalog_uri//\#/%23}"
 catalog_state() {
-    if [[ -e "$catalog-wal" ]]; then
+    if [[ -e "$catalog-wal" && -e "$catalog-shm" ]]; then
         echo open
+    elif [[ -s "$catalog-wal" ]]; then
+        # A log with writes in it and no -shm: the server is opening or closing the catalog.
+        echo changing
     else
         stat -c '%i %s %.9Y' -- "$catalog"
     fi
@@ -85,9 +93,16 @@ catalog_state() {
 if [[ -f "$catalog" ]]; then
     copied=0
     waiting=0
+    backup_error=""
     for _ in $(seq 120); do
         before="$(catalog_state)"
-        if [[ "$before" != open ]]; then
+        if [[ "$before" == open ]]; then
+            if backup_error="$(sqlite3 -readonly "file:$catalog_uri?mode=ro" "BEGIN; SELECT 1 FROM sqlite_schema LIMIT 1;" ".backup '$destination/library.db'" 2>&1 >/dev/null)"; then
+                copied=1
+                break
+            fi
+            rm -f -- "$destination"/library.db*
+        elif [[ "$before" != changing ]]; then
             sqlite3 -readonly "file:$catalog_uri?mode=ro&immutable=1" ".backup '$destination/library.db'"
             if [[ "$(catalog_state)" == "$before" ]]; then
                 copied=1
@@ -101,7 +116,8 @@ if [[ -f "$catalog" ]]; then
         sleep 0.25
     done
     if [[ "$copied" != 1 ]]; then
-        echo "The catalog kept changing for 30 seconds, so no consistent copy was made. Try again once the server is idle." >&2
+        echo "No consistent copy of the catalog could be made. Try again once the server is idle." >&2
+        [[ -z "$backup_error" ]] || echo "SQLite's last error: $backup_error" >&2
         exit 1
     fi
     echo "  library.db" >&2

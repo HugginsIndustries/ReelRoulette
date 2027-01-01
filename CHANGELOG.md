@@ -9,6 +9,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Changed
 
+- **Adding files and changing many at once finish sooner:** the server no longer waits for the disk after every change to the library, so a refresh that adds many files, and a change to many items at once, take less time. If the power goes out, the last few changes may be lost, but the library itself stays intact.
+
 ### Deprecated
 
 ### Removed

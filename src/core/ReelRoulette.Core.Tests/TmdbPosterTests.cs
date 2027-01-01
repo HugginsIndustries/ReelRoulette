@@ -35,7 +35,7 @@ public sealed class TmdbPosterTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            CatalogOpen.DeleteFolder(_dir);
         }
         catch (IOException)
         {

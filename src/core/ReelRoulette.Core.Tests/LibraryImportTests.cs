@@ -42,7 +42,7 @@ public sealed class LibraryImportTests : IDisposable
     {
         try
         {
-            Directory.Delete(_root, recursive: true);
+            CatalogOpen.DeleteFolder(_root);
         }
         catch (IOException)
         {
@@ -175,11 +175,72 @@ public sealed class LibraryImportTests : IDisposable
         await server.Transfer.ImportAsync(null);
 
         // As the server starts again after a crash at that point.
-        var reopened = LibraryCatalogStore.Open(_serverDir);
+        var reopened = CatalogOpen.Open(_serverDir);
         Assert.Equal(LibraryCatalogOpenStatus.Opened, reopened.Status);
         Assert.Equal([expectedItem], reopened.Snapshot()!.Items.Select(item => item.Id));
         Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.IncomingFileName)));
         Assert.False(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName)));
+    }
+
+    // Windows renames no open file, so the connection the library is kept open with closes before the files are renamed.
+    // One still open would leave its log beside the library moved aside.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replace_ClosesTheLibraryBeforeItsFilesAreRenamed_AndKeepsTheNewOneOpenAfterwards(bool restore)
+    {
+        SeedServerLibrary();
+        var export = ExportOtherLibrary();
+        var backup = Path.GetFileName(PlaceBackup(export, _clock.Now.AddHours(-1), ".before-import"));
+        var server = Server();
+        AssertKeptOpen(server);
+        server.Transfer.ReplaceStop = new LibraryCatalogReplaceOptions { StopAfterMovingPrevious = true };
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, (await ReplaceAsync()).StatusCode);
+
+        Assert.Equal(["library.db.previous"], Directory.GetFiles(_serverDir, "library.db.previous*").Select(Path.GetFileName));
+
+        File.Move(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName), Path.Combine(_serverDir, LibraryCatalogStore.DatabaseFileName));
+        server.Transfer.ReplaceStop = null;
+
+        Assert.Equal(StatusCodes.Status204NoContent, (await ReplaceAsync()).StatusCode);
+
+        Assert.Equal(["y1"], server.Host.Session.ReadItemsByIds(["x1", "y1"]).Select(item => item.Id));
+        AssertKeptOpen(server);
+
+        async Task<LibraryTransferOutcome> ReplaceAsync()
+        {
+            if (restore)
+            {
+                return await server.Transfer.ImportAsync(new LibraryImportRequest { Backup = backup });
+            }
+
+            await UploadAsync(server.Transfer, export);
+            return await server.Transfer.ImportAsync(null);
+        }
+    }
+
+    [Fact]
+    public async Task Import_ThatCantMoveTheLibraryAside_KeepsTheLibraryBeforeItOpen()
+    {
+        SeedServerLibrary();
+        var server = Server();
+        await UploadAsync(server.Transfer, ExportOtherLibrary());
+        // A folder where the library would be moved aside makes the rename fail.
+        Directory.CreateDirectory(Path.Combine(_serverDir, LibraryCatalogStore.PreviousFileName));
+
+        var failed = await server.Transfer.ImportAsync(null);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, failed.StatusCode);
+        Assert.Equal(["x1"], server.Host.Session.ReadItemsByIds(["x1", "y1"]).Select(item => item.Id));
+        AssertKeptOpen(server);
+    }
+
+    /// <summary>The log stays after a call only while another connection holds the library open.</summary>
+    private void AssertKeptOpen(ServerParts server)
+    {
+        Assert.True(server.Host.Session.CountItems() > 0);
+        Assert.True(File.Exists(Path.Combine(_serverDir, LibraryCatalogStore.DatabaseFileName + "-wal")));
     }
 
     [Fact]
@@ -528,7 +589,7 @@ public sealed class LibraryImportTests : IDisposable
         Assert.Equal("No folder on the server has that path.", server.Sources.CheckPath(Path.Combine(_root, "missing"), forImport: true));
         Assert.StartsWith("Use a full path on the server", server.Sources.CheckPath("videos", forImport: true));
 
-        Directory.Delete(_serverDir, recursive: true);
+        CatalogOpen.DeleteFolder(_serverDir);
         Directory.CreateDirectory(Path.Combine(_serverDir, "backups"));
         File.WriteAllBytes(Path.Combine(_serverDir, "backups", "library.db.backup.2026-11-28_06-00-00_p0000"), [1]);
         var withoutLibrary = Server();

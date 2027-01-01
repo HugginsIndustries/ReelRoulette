@@ -400,7 +400,7 @@ public sealed partial class RefreshPipelineServiceTests
             if (++listings == 1)
             {
                 // As a drive goes: with its folder, or leaving the empty one it was mounted on.
-                Directory.Delete(root, recursive: true);
+                CatalogOpen.DeleteFolder(root);
                 if (!folderMissing)
                 {
                     Directory.CreateDirectory(root);

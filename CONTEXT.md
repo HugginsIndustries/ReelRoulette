@@ -115,6 +115,8 @@ ReelRoulette is a thin-client, API-first system:
 
 - API-authoritative library operations (sources, duplicates, auto-tag, playback stats, refresh pipeline).
 - The server opens a SQLite `library.db` at startup (WAL, synchronous=NORMAL, `user_version` 15).
+  - It keeps one connection open until it stops, so a write doesn't wait for the disk, and `library.db-wal` and `library.db-shm` stay beside the catalog while it runs. A power cut can lose the last changes, without damaging the catalog.
+  - A clean stop closes it, which leaves only `library.db`.
   - A catalog at an older version from 2 is upgraded in place on open in one transaction, one step per version, and `last.log` records it:
     - Version 2 to 3 adds the stored file name sort key and the sort indexes and drops the item tag index that duplicates its primary key and the file name fold index that no query uses.
     - Version 3 to 4 adds each item's loudness analysis version, clears every stored peak, and marks every video as scanned under analysis version 1.
@@ -157,7 +159,7 @@ ReelRoulette is a thin-client, API-first system:
 - An import replaces the catalog while the server runs, with or without a library, with an upload or, as a restore, with one of the server's backups:
   - The upload streams to `library.db.upload` beside the catalog, up to 1 GiB, and a file that isn't a ReelRoulette library, or one a newer version saved, is refused and deleted; a restart deletes an upload left waiting.
   - The import refuses while a refresh runs or a source's folder is being changed, and no refresh starts while it runs.
-  - Requests that read or write the catalog pass a gate (`LibraryCatalogGate`): the import waits up to a minute for those in flight and holds new ones until the new catalog opens, so none sees both catalogs and no catalog connection is open while the files are renamed, which Windows needs. Events, media, and thumbnails skip the gate, and the export holds it only while it writes its copy.
+  - Requests that read or write the catalog pass a gate (`LibraryCatalogGate`): the import waits up to a minute for those in flight and holds new ones until the new catalog opens, so none sees both catalogs. It closes the connection the server keeps open before the files are renamed, which Windows needs, and the new catalog gets one of its own; a replace that fails opens it again. Events, media, and thumbnails skip the gate, and the export holds it only while it writes its copy.
   - Backups are deferred and a backup in flight finishes first; then the catalog store's replace moves `library.db` aside, puts the upload, remapped and upgraded, in its place, and deletes the old file once the new one opens.
   - The remap points each remapped source's items at their relative paths in its new folder, and the folder each profile's last picks of them keep, which Spread by folder reads, at their new folders.
   - The server then reads the presets again, starts the refresh status over, and publishes `resyncRequired` (`libraryReplaced`), so every client reads the library again.

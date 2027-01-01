@@ -52,7 +52,7 @@ public sealed class ShowInFileManagerRouteTests : IDisposable
     {
         try
         {
-            Directory.Delete(_tempDir, recursive: true);
+            CatalogOpen.DeleteFolder(_tempDir);
         }
         catch (IOException)
         {

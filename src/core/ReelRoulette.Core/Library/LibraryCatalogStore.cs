@@ -771,6 +771,14 @@ public static class LibraryCatalogStore
             // The upgrade's own time, without the backup's.
             stopwatch.Restart();
             MigrateToCurrentSchema(databasePath);
+            var elapsed = stopwatch.Elapsed;
+            return new LibraryCatalogOpenResult
+            {
+                Status = LibraryCatalogOpenStatus.Opened,
+                Session = new LibraryCatalogSession(databasePath),
+                MigratedFromSchemaVersion = version,
+                MigrationElapsed = elapsed
+            };
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
         {
@@ -784,14 +792,6 @@ public static class LibraryCatalogStore
                 FailureError = ex
             };
         }
-
-        return new LibraryCatalogOpenResult
-        {
-            Status = LibraryCatalogOpenStatus.Opened,
-            Session = new LibraryCatalogSession(databasePath),
-            MigratedFromSchemaVersion = version,
-            MigrationElapsed = stopwatch.Elapsed
-        };
     }
 
     /// <summary>
@@ -2247,20 +2247,45 @@ public static class LibraryCatalogStore
     /// </summary>
     public static string Fold(string value) => value.ToLowerInvariant();
 
-    private static string ConnectionString(string databasePath, bool readOnly)
+    private static string ConnectionString(string databasePath, bool readOnly) =>
+        ConnectionString(databasePath, readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate);
+
+    private static string ConnectionString(string databasePath, SqliteOpenMode mode)
     {
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
-            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
+            Mode = mode,
             Pooling = false
         };
         return builder.ToString();
     }
 
-    internal static SqliteConnection OpenWrite(string databasePath)
+    internal static SqliteConnection OpenWrite(string databasePath) => OpenWrite(databasePath, SqliteOpenMode.ReadWriteCreate);
+
+    /// <summary>
+    /// The connection a session keeps open between its calls. It never creates a missing database. It reads the database
+    /// once its journal mode is set: SQLite opens a file only when it is read, and a catalog an import put in place only
+    /// switches to the write-ahead log here.
+    /// </summary>
+    internal static SqliteConnection OpenKeeper(string databasePath)
     {
-        var connection = new SqliteConnection(ConnectionString(databasePath, readOnly: false));
+        var connection = OpenWrite(databasePath, SqliteOpenMode.ReadWrite);
+        try
+        {
+            ExecuteScalarInt(connection, "SELECT COUNT(*) FROM sqlite_schema;");
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    private static SqliteConnection OpenWrite(string databasePath, SqliteOpenMode mode)
+    {
+        var connection = new SqliteConnection(ConnectionString(databasePath, mode));
         try
         {
             connection.Open();

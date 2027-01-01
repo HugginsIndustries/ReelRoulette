@@ -749,7 +749,7 @@ public sealed class ItemIdContractTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
         {
-            Directory.Delete(_tempDir, recursive: true);
+            CatalogOpen.DeleteFolder(_tempDir);
         }
     }
 

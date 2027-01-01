@@ -285,8 +285,11 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 - It finds the folder as the server does: `REELROULETTE_DATA_DIR` when set, otherwise `~/.config/ReelRoulette/` (under `XDG_CONFIG_HOME` when that is set), with thumbnails in `~/.local/share/ReelRoulette/thumbnails/` (under `XDG_DATA_HOME` when that is set).
 - It copies `library.db` and the settings file, `core-settings.json`, which holds the server's tokens. `--thumbnails` adds the thumbnails folder, `--logs` adds `last.log` and the rotated logs, `last.log.1` and so on, and `--backups` adds `backups/`.
 - It never writes to the data folder:
-  - A read-only SQLite open would leave `-wal` and `-shm` files beside the catalog, so it copies the catalog with SQLite's backup from an immutable open, which writes nothing.
-  - An immutable open takes no locks, so it copies only while no server connection holds the catalog open, and keeps the copy only if the catalog didn't change meanwhile. It waits up to 30 seconds for such a moment, so a copy taken while the server runs is consistent.
+  - While the server runs, it keeps the catalog open, with its `-wal` and `-shm` files. The script then copies it at once with SQLite's backup from a read-only open, in one read transaction, so the copy is consistent and holds every committed write, even during a refresh.
+  - With no server running, a read-only open would leave `-wal` and `-shm` files beside the catalog, so it copies from an immutable open, which writes nothing. That takes no locks, so it keeps the copy only if the catalog didn't change meanwhile, and tries again for up to 30 seconds.
+  - A server that is just closing the catalog locks it, so the read-only copy fails. The script then checks the files again and retries, in the same way, and prints SQLite's last error if no try works.
+  - A server that stops while the script copies can leave the `-wal` and `-shm` files there. The `-wal` file is empty if the server stopped just before the copy opened the catalog, and holds the last changes if it stopped during the copy. Leave both files in place: the server reads those changes when it next starts, and removes the files when it next stops.
+  - A release that doesn't keep the catalog open closes it after every call, so any call can leave those files in the same way, and its next call removes them.
 - It takes no destination and refuses any other argument. A run that fails removes its partial copy.
 - Delete the copy when you're done with it. A `.work/` folder holds only what can be cleaned up at any time, so move a copy you want to keep out of it.
 
@@ -302,7 +305,7 @@ Per-user data uses .NET `Environment.SpecialFolder` mappings:
 
 ### Library catalog
 
-- The server opens `library.db` in the roaming directory, or the data folder override, at startup (`user_version` 15).
+- The server opens `library.db` in the roaming directory, or the data folder override, at startup (`user_version` 15), and keeps it open until it stops, so `library.db-wal` and `library.db-shm` stay beside it while the server runs. SQLite empties the log into the catalog about every 4 MiB, and one very large change can leave a larger file until the server stops.
 - A `user_version` 2 or 3 catalog, from v0.14.x or earlier, 13, from v0.15.x, 14, from v0.16.x, or 4 through 12, from a development build, is upgraded in place on that start in one transaction, one step per version, and `last.log` records how long it took; an interrupted upgrade leaves the older catalog as it was.
 - The upgrade from version 3 clears every stored peak, so the next refresh scans every video with audio again to measure its true peak, one video at a time, which takes hours for a large library on a network share.
 - The upgrade from version 14 adds no probe results, so the next refresh probes every video once, a few at a time: about 11 minutes for 20,319 videos on a network share (inferred from rates measured 2026-12-09 on a Ryzen 9 7950X, with the media on a NAS over SMB 3.0 and 2.5 GbE).

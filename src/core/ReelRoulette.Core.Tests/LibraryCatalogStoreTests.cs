@@ -87,7 +87,7 @@ public sealed class LibraryCatalogStoreTests
             items: [new SeedItem("kept", "/kept.mp4") { Fingerprint = new string('x', 20_000) }]);
         CorruptPagesAfterHeader(live);
         var damagedBytes = File.ReadAllBytes(live);
-        var previous = CatalogSeed.WriteAtVersion(dir.Path, LibraryCatalogStore.SchemaVersion, "library.db.previous", items: [new SeedItem("previous", "/previous.mp4")], standalone: true);
+        var previous = CatalogSeed.WriteAtVersion(dir.Path, LibraryCatalogStore.SchemaVersion, "library.db.previous", items: [new SeedItem("previous", "/previous.mp4")]);
         var previousBytes = File.ReadAllBytes(previous);
 
         var opened = CatalogOpen.Open(dir.Path);
@@ -97,9 +97,10 @@ public sealed class LibraryCatalogStoreTests
         // usable previous catalog back.
         Assert.Equal(LibraryCatalogOpenStatus.Opened, opened.Status);
         Assert.False(File.Exists(previous));
+        Assert.Equal("previous", Assert.Single(opened.Snapshot()!.Items).Id);
+        CatalogOpen.CloseIn(dir.Path);
         Assert.Equal(previousBytes, File.ReadAllBytes(live));
         Assert.Equal(damagedBytes, File.ReadAllBytes(Path.Combine(dir.Path, "library.db.refused")));
-        Assert.Equal("previous", Assert.Single(opened.Snapshot()!.Items).Id);
     }
 
     [Fact]
@@ -310,6 +311,7 @@ public sealed class LibraryCatalogStoreTests
         var incoming = Path.Combine(dir.Path, "incoming");
         CatalogSeed.Write(incoming, items: [new SeedItem("incoming", "/clips/new.mp4")]);
         LibraryCatalogStore.PrepareIncomingFromFile(dir.Path, Path.Combine(incoming, "library.db"));
+        CatalogOpen.CloseIn(dir.Path);
         LibraryCatalogStore.PublishIncoming(dir.Path, new LibraryCatalogReplaceOptions { StopAfterMovingPrevious = true });
 
         Assert.False(File.Exists(Path.Combine(dir.Path, "library.db")));
@@ -334,6 +336,7 @@ public sealed class LibraryCatalogStoreTests
         var incoming = Path.Combine(dir.Path, "incoming");
         CatalogSeed.Write(incoming, items: [new SeedItem("landed", "/clips/new.mp4")]);
         LibraryCatalogStore.PrepareIncomingFromFile(dir.Path, Path.Combine(incoming, "library.db"));
+        CatalogOpen.CloseIn(dir.Path);
         LibraryCatalogStore.PublishIncoming(dir.Path, new LibraryCatalogReplaceOptions { StopAfterPublishingIncoming = true });
         Assert.True(File.Exists(Path.Combine(dir.Path, "library.db.previous")));
 
@@ -473,14 +476,14 @@ public sealed class LibraryCatalogStoreTests
                     FileName = "clip.mp4"
                 }
             ]);
-        var opened = CatalogOpen.Open(dir.Path);
+        var databasePath = Path.Combine(dir.Path, LibraryCatalogStore.DatabaseFileName);
         var result = LibraryCatalogStore.RemapSources(
-            opened.Session!.DatabasePath,
+            databasePath,
             new Dictionary<string, string> { [oldRoot] = newRoot },
             new HashSet<string>());
 
         Assert.True(result.Success);
-        var stored = LibraryCatalogStore.Read(opened.Session.DatabasePath);
+        var stored = LibraryCatalogStore.Read(databasePath);
         Assert.Equal(newRoot, Assert.Single(stored.Sources).RootPath);
         var item = Assert.Single(stored.Items);
         Assert.Equal(newFullPath, item.FullPath);

@@ -806,7 +806,7 @@ public sealed class LibraryListQueryTests
         {
             if (Directory.Exists(appData))
             {
-                Directory.Delete(appData, recursive: true);
+                CatalogOpen.DeleteFolder(appData);
             }
         }
     }
@@ -850,7 +850,7 @@ public sealed class LibraryListQueryTests
         Assert.True(session.SetThumbnail("tagged", "r1", 320, 180));
         Assert.True(session.SetThumbnail("plain", "r2", 180, 320));
 
-        var host = LibraryCatalogHost.Open(dir.Path);
+        var host = CatalogOpen.Host(dir.Path);
         var operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(dir.Path));
         var outcome = operations.QueryLibrary(new LibraryQueryRequest { Limit = 10 });
         Assert.True(outcome.Accepted);
@@ -908,7 +908,7 @@ public sealed class LibraryListQueryTests
         {
             if (Directory.Exists(appData))
             {
-                Directory.Delete(appData, recursive: true);
+                CatalogOpen.DeleteFolder(appData);
             }
         }
     }
@@ -960,7 +960,7 @@ public sealed class LibraryListQueryTests
         Assert.Null(session.ReadListedItem("/media/keep.mp4"));
         Assert.Null(session.ReadListedItem("missing"));
 
-        var host = LibraryCatalogHost.Open(dir.Path);
+        var host = CatalogOpen.Host(dir.Path);
         var operations = new LibraryOperationsService(host, TestLog.Logger<LibraryOperationsService>(dir.Path));
         var item = operations.ReadLibraryItem("keep");
         Assert.NotNull(item);
@@ -1289,7 +1289,7 @@ public sealed class LibraryListQueryTests
     /// </summary>
     internal static List<string> DescribeAudioReads(string directory, params string[] itemIds)
     {
-        var operations = new LibraryOperationsService(LibraryCatalogHost.Open(directory), TestLog.Logger<LibraryOperationsService>(directory));
+        var operations = new LibraryOperationsService(CatalogOpen.Host(directory), TestLog.Logger<LibraryOperationsService>(directory));
 
         string Listed(AudioFilterModeValue mode)
         {

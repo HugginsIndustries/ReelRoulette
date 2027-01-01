@@ -29,7 +29,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
     {
         try
         {
-            Directory.Delete(_root, recursive: true);
+            CatalogOpen.DeleteFolder(_root);
         }
         catch (IOException)
         {
@@ -41,7 +41,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
     {
         var dataDirectory = Path.Combine(_root, "data");
         CatalogSeed.WriteAtVersion(dataDirectory, LibraryCatalogStore.SchemaVersion + 1);
-        var catalog = LibraryCatalogHost.Open(dataDirectory);
+        var catalog = CatalogOpen.Host(dataDirectory);
         var settings = new CoreSettingsService(
             new ServerRuntimeOptions { AutoRefreshEnabled = true, AutoRefreshIntervalMinutes = 15 },
             TestLog.Logger<CoreSettingsService>(dataDirectory),
@@ -165,7 +165,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
     {
         var dataDirectory = Path.Combine(_root, "ready");
         CatalogSeed.Write(dataDirectory);
-        var catalog = LibraryCatalogHost.Open(dataDirectory);
+        var catalog = CatalogOpen.Host(dataDirectory);
 
         Assert.True(catalog.HasLibrary);
         Assert.Equal("ready", catalog.StateName);
@@ -182,7 +182,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         var dataDirectory = Path.Combine(_root, "ready");
         CatalogSeed.Write(dataDirectory);
 
-        var version = ReadVersion(LibraryCatalogHost.Open(dataDirectory));
+        var version = ReadVersion(CatalogOpen.Host(dataDirectory));
 
         Assert.Equal("ready", version.LibraryState);
         Assert.Null(version.LibraryMessage);
@@ -199,7 +199,7 @@ public sealed class LibraryUnavailableServerTests : IDisposable
         File.WriteAllText(Path.Combine(dataDirectory, "core-settings.json"), "{ \"refresh\": ");
         var settings = new CoreSettingsService(new ServerRuntimeOptions(), TestLog.Logger<CoreSettingsService>(dataDirectory), dataDirectory);
 
-        var version = ReadVersion(LibraryCatalogHost.Open(dataDirectory), settings);
+        var version = ReadVersion(CatalogOpen.Host(dataDirectory), settings);
 
         Assert.Equal(
             "The server couldn't read core-settings.json, so it started with default settings and kept the file as core-settings.json.unreadable. To get your settings back, stop the server, copy the newest core-settings.json.backup file from the backups folder, which also holds the library's backups, over core-settings.json, and start it again.",
@@ -247,11 +247,11 @@ public sealed class LibraryUnavailableServerTests : IDisposable
             case "unreadable":
                 using (CatalogSeed.HoldUnreadable(CatalogSeed.WriteAtVersion(dataDirectory, LibraryCatalogStore.SchemaVersion + 1)))
                 {
-                    return LibraryCatalogHost.Open(dataDirectory);
+                    return CatalogOpen.Host(dataDirectory);
                 }
         }
 
-        return LibraryCatalogHost.Open(dataDirectory);
+        return CatalogOpen.Host(dataDirectory);
     }
 
     private static PathString RequestPath(string operation)
@@ -277,7 +277,7 @@ public sealed class LibraryUnavailableCompositionTests : IDisposable
         Environment.SetEnvironmentVariable(ServerDataPaths.DataDirectoryVariable, TestIsolation.DataDirectory);
         try
         {
-            Directory.Delete(_dataDirectory, recursive: true);
+            CatalogOpen.DeleteFolder(_dataDirectory);
         }
         catch
         {

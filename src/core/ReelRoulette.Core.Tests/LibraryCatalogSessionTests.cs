@@ -9,6 +9,59 @@ namespace ReelRoulette.Core.Tests;
 public sealed class LibraryCatalogSessionTests
 {
     [Fact]
+    public void ASession_KeepsTheCatalogOpenBetweenCalls_AndDisposingIt_LeavesOnlyTheDatabaseWithEveryWrite()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        Assert.True(session.InsertSource("source-1", "/clips", "Clips", true));
+
+        // SQLite deletes the log as the last connection closes, so a log that stays means one is still open.
+        var log = new FileInfo(session.DatabasePath + "-wal");
+        Assert.True(log.Exists);
+        Assert.True(log.Length > 0);
+
+        session.Dispose();
+
+        Assert.Equal(["library.db"], Directory.GetFiles(dir.Path).Select(Path.GetFileName));
+        Assert.Equal("source-1", Assert.Single(LibraryCatalogStore.Read(session.DatabasePath).Sources).Id);
+    }
+
+    [Fact]
+    public void ASessionHeldOpen_KeepsItsLogSmall_OverManyWrites()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        Assert.True(session.InsertSource("source-1", "/clips", "Clips", true));
+
+        long written = 0;
+        long largest = 0;
+        for (var write = 0; write < 1500; write++)
+        {
+            Assert.True(session.SetSourceEnabled("source-1", write % 2 != 0));
+            // Each write adds at least the source's page and the revision's.
+            written += 2 * 4096;
+            largest = Math.Max(largest, new FileInfo(session.DatabasePath + "-wal").Length);
+        }
+
+        // SQLite copies the log into the database every 1,000 pages, about 4 MiB, and then starts it over.
+        Assert.InRange(largest, 1, 5L << 20);
+        Assert.True(written > 2 * largest);
+    }
+
+    [Fact]
+    public void HoldingACatalogThatIsGone_Throws_AndCreatesNone()
+    {
+        using var dir = new TempDirectory();
+        var session = CatalogOpen.Open(dir.Path).Session!;
+        session.ReleaseDatabase();
+        File.Delete(session.DatabasePath);
+
+        Assert.Throws<SqliteException>(session.HoldDatabase);
+
+        Assert.False(File.Exists(session.DatabasePath));
+    }
+
+    [Fact]
     public void FavoriteAndProbeUpdates_OnTwoConnections_BothRemain()
     {
         using var dir = new TempDirectory();
@@ -22,7 +75,7 @@ public sealed class LibraryCatalogSessionTests
             IsBlacklisted = true
         }));
 
-        var second = new LibraryCatalogSession(first.DatabasePath);
+        var second = CatalogOpen.Session(first.DatabasePath);
         Assert.True(Assert.Single(first.SetItemsFlag(["item-1"], CatalogItemFlag.Favorite, true)).Changed);
         // A first result replaces none.
         Assert.False(second.SetVideoProbe(
@@ -52,7 +105,7 @@ public sealed class LibraryCatalogSessionTests
         var cafe = session.TagIds(["Café"]);
         Assert.True(session.ApplyItemTagEdits(["item-1"], cafe, []));
 
-        var other = new LibraryCatalogSession(session.DatabasePath);
+        var other = CatalogOpen.Session(session.DatabasePath);
         Assert.True(other.SetSourceEnabled("source-1", true));
 
         var catalog = LibraryCatalogStore.Read(session.DatabasePath);

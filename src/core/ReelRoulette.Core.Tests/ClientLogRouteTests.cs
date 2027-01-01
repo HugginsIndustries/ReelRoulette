@@ -30,7 +30,7 @@ public sealed class ClientLogRouteTests : IDisposable
 
     public void Dispose()
     {
-        Directory.Delete(_directory, recursive: true);
+        CatalogOpen.DeleteFolder(_directory);
     }
 
     // Sent through the request's binding, as the route does, with the trace of the request that carries it active.

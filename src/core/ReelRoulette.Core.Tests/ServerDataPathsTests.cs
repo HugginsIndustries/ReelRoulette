@@ -68,7 +68,7 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
         Environment.SetEnvironmentVariable(ServerDataPaths.DataDirectoryVariable, TestIsolation.DataDirectory);
         try
         {
-            Directory.Delete(_dataDirectory, recursive: true);
+            CatalogOpen.DeleteFolder(_dataDirectory);
         }
         catch
         {
@@ -127,6 +127,8 @@ public sealed class ServerDataFolderOverrideTests : IDisposable
         }
 
         Assert.True(File.Exists(Path.Combine(_dataDirectory, "library.db")));
+        // The stopped server closed the library, which takes its log with it.
+        Assert.False(File.Exists(Path.Combine(_dataDirectory, "library.db-wal")));
         Assert.True(File.Exists(Path.Combine(_dataDirectory, "core-settings.json")));
         Assert.NotEmpty(Directory.GetFiles(Path.Combine(_dataDirectory, "backups"), "core-settings.json.backup.*"));
         Assert.Contains("data folder override test", File.ReadAllText(Path.Combine(_dataDirectory, "last.log")));

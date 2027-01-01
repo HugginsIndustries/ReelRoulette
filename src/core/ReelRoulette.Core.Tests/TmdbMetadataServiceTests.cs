@@ -31,7 +31,7 @@ public sealed class TmdbMetadataServiceTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dir, recursive: true);
+            CatalogOpen.DeleteFolder(_dir);
         }
         catch (IOException)
         {

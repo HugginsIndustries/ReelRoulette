@@ -6,46 +6,6 @@ Planned work, release by release, with each milestone's scope, acceptance criter
 
 Keep library changes fast, and refreshes dependable whatever a source's folders hold.
 
-### Catalog Write Speed
-
-- **Status**: ⏳ Planned
-- **Goal**: A catalog write no longer waits for the disk each time, so adding thousands of files, a metadata backfill, and other bulk changes take seconds of writes rather than minutes.
-
-#### Scope
-
-- `LibraryCatalogSession` opens one connection when it starts and holds it until it is disposed, a keeper connection, so no call's own connection is ever the last one open and closing it no longer flushes the log to disk.
-- The keeper is used rather than connection pooling, since a running-server import or restore has to release every connection before it renames files, and the global pool is harder to release on Windows.
-- A running-server library import or backup restore releases the keeper before it renames the database files and opens it again afterwards.
-- `tools/scripts/copy-live-data.sh` copies the catalog with a read-only `.backup` while the server's `-wal` and `-shm` already exist, through SQLite's own locks, instead of waiting for no `-wal`. It keeps its immutable copy for a catalog with no `-wal`, as when the server is stopped, and still creates no file in the data folder.
-
-#### Traps
-
-- `ConnectionString` sets `Pooling = false` (`LibraryCatalogStore.cs`), every session call opens and closes its own connection, and nothing holds the database open between calls.
-- Closing the last connection makes SQLite checkpoint the log into the database, flush it to disk, and delete `-wal` and `-shm`.
-- Pooling has been off since the catalog's first commit (f7e0028), with no recorded reason, likely so Windows tests can delete their temp folders (inferred).
-- On a 49,001-item catalog, 300 `SetFileSize` calls took 25.8–26.2 ms each with no other connection open, and 0.18 ms each with one read-only connection held open (measured).
-- 200 `InsertItem` calls took 28.9–29.3 ms each with no other connection open, and 3.7–5.2 ms each with one held open (measured).
-- A refresh that added 2,190 videos to the developer's library on 2026-12-31 took about 20 minutes, and one that added 1,419 about 10 (inferred, from the gaps between hourly refreshes in `last.log`). At about seven commits a file, commits were about a third of that (inferred).
-- Writes use `synchronous=NORMAL` with a write-ahead log, so with the log no longer flushed at each close, a power cut can lose the last changes without damaging the catalog (inferred).
-- The running-server import already stops the catalog session and its SQLite connections before a replace, including on Windows, where an open connection blocks the rename.
-- `tools/scripts/copy-live-data.sh` backs up the catalog from an immutable open, which takes no locks, so it copies only while no `-wal` file exists and fails after waiting 30 s. With the keeper holding the catalog open, `-wal` always exists, so every run would fail (inferred).
-- It avoids a read-only open because one creates `-wal` and `-shm` beside a catalog that has none and leaves them there (measured).
-- While another connection holds the catalog open, a read-only `.backup` creates no new files and copies that connection's committed writes, and once that connection closes only `library.db` is left (measured).
-- `test-scripts.ps1`'s case "waits while a connection holds the catalog open, and copies what it wrote" expects that wait, so it changes with the script.
-
-#### Acceptance
-
-- The session keeps one connection open between calls, so the log file stays after a write, in catalog session tests.
-- Import or restore releases the keeper before it renames files and opens it again afterwards, in server tests of running-server import and restore.
-- The copy script copies a catalog that a connection holds open without waiting, with that connection's committed writes and no new file beside the catalog, in a `test-scripts.ps1` case run with a held-open connection.
-- Each test still deletes its temp folder, in the Core tests on the Windows CI run.
-- The time per write, before and after, is measured on a copy of the developer's catalog and recorded in the Evidence.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Not included
-
-- Writing each item's changes in one commit, and an index on `items.position`: with the keeper, they would save seconds on thousands of files, and the index would take a new catalog version.
-
 ## v0.20.0 — Subtitles
 
 Show subtitles from files beside a video and tracks inside it, over the picture on every device, and download missing ones for movies.

@@ -32,7 +32,7 @@ public sealed class CatalogExportRouteTests : IDisposable
     {
         try
         {
-            Directory.Delete(_dataDir, recursive: true);
+            CatalogOpen.DeleteFolder(_dataDir);
         }
         catch (IOException)
         {
@@ -92,6 +92,7 @@ public sealed class CatalogExportRouteTests : IDisposable
     [Fact]
     public async Task Export_ThatCantWriteItsCopy_AnswersWithASentenceForTheUser()
     {
+        CatalogOpen.CloseIn(_dataDir);
         File.WriteAllBytes(Path.Combine(_dataDir, "library.db"), Encoding.ASCII.GetBytes(new string('x', 4096)));
 
         var response = await ExecuteAsync(await ExportAsync(TimeProvider.System, Local()));

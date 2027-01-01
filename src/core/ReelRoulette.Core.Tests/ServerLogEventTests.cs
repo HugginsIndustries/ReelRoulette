@@ -27,7 +27,7 @@ public sealed class ServerLogEventTests : IDisposable
 
     public void Dispose()
     {
-        Directory.Delete(_directory, recursive: true);
+        CatalogOpen.DeleteFolder(_directory);
     }
 
     [Fact]
@@ -131,7 +131,11 @@ public sealed class ServerLogEventTests : IDisposable
         Assert.DoesNotContain("library.db", text, StringComparison.Ordinal);
     }
 
-    private void Garble() => File.WriteAllBytes(DatabasePath, Encoding.ASCII.GetBytes(new string('x', 4096)));
+    private void Garble()
+    {
+        CatalogOpen.CloseIn(_directory);
+        File.WriteAllBytes(DatabasePath, Encoding.ASCII.GetBytes(new string('x', 4096)));
+    }
 
     private void Execute(string sql)
     {

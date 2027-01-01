@@ -273,32 +273,153 @@ try {
         if ($names -cne "core-settings.json, library.db") { return "copied $names" }
     }
 
-    Test-Case "waits while a connection holds the catalog open, and copies what it wrote" {
-        $data = New-DataFolder (Join-Path $workDir "copy-wait-data")
-        $catalog = Join-Path $data "library.db"
-        # A writer adds item 'c' and keeps its connection open for two seconds, as the server does during an operation.
-        $startInfo = [System.Diagnostics.ProcessStartInfo]::new("bash")
-        foreach ($argument in @("-c", '{ printf "%s\n" "$2"; sleep 2; } | sqlite3 "$1"', "writer", $catalog, "INSERT INTO items VALUES ('c');")) {
-            $startInfo.ArgumentList.Add($argument)
-        }
-        $writer = [System.Diagnostics.Process]::Start($startInfo)
+    $realSqlite = (Get-Command sqlite3 -CommandType Application | Select-Object -First 1).Source
+
+    # A sqlite3 first on PATH that stops the real one after 10 seconds, so a copy that never finishes fails.
+    function New-LimitedSqliteShim {
+        param([string]$Name)
+
+        $shimDir = Join-Path $workDir "$Name-bin"
+        New-Item -ItemType Directory -Path $shimDir | Out-Null
+        $shim = Join-Path $shimDir "sqlite3"
+        Set-Content -Path $shim -Value "#!/usr/bin/env bash`nexec timeout 10 `"`$REAL_SQLITE3`" `"`$@`""
+        & chmod +x $shim
+        return $shimDir
+    }
+
+    # Starts a sqlite3 that runs $Sql on the catalog in $DataFolder and keeps it open, as the server does, until
+    # Stop-CatalogHolder closes its input. Answers once the writes are in.
+    function Start-CatalogHolder {
+        param([string]$DataFolder, [string]$Sql)
+
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new("sqlite3")
+        $startInfo.ArgumentList.Add((Join-Path $DataFolder "library.db"))
+        $startInfo.RedirectStandardInput = $true
+        $startInfo.RedirectStandardOutput = $true
+        $holder = [System.Diagnostics.Process]::Start($startInfo)
+        $holder.StandardInput.WriteLine($Sql)
+        $holder.StandardInput.WriteLine("SELECT 'written';")
+        $holder.StandardInput.Flush()
+        $line = $holder.StandardOutput.ReadLineAsync()
+        if (-not $line.Wait(5000) -or $line.Result -cne "written") { throw "the holder never wrote to the catalog" }
+        return $holder
+    }
+
+    function Stop-CatalogHolder {
+        param([System.Diagnostics.Process]$Holder)
+
+        $Holder.StandardInput.Close()
+        $Holder.WaitForExit()
+        $Holder.Dispose()
+    }
+
+    Test-Case "copies a catalog a connection holds open without waiting, with what it wrote and no new file beside it" {
+        $data = New-DataFolder (Join-Path $workDir "copy-held-data")
+        $holder = Start-CatalogHolder $data "INSERT INTO items VALUES ('c');"
         try {
-            $deadline = [datetime]::UtcNow.AddSeconds(5)
-            while (-not (Test-Path "$catalog-wal")) {
-                if ([datetime]::UtcNow -gt $deadline) { return "the writer never opened the catalog" }
-                Start-Sleep -Milliseconds 20
-            }
-            $result = Invoke-Copier "copy-wait" @{ REELROULETTE_DATA_DIR = $data }
+            $before = Get-CopiedNames $data
+            $result = Invoke-Copier "copy-held" @{ REELROULETTE_DATA_DIR = $data }
+            $after = Get-CopiedNames $data
         }
         finally {
-            $writer.WaitForExit()
-            $writer.Dispose()
+            Stop-CatalogHolder $holder
         }
         $copy = Get-OnlyCopy $result
         if (-not $copy) { return $script:copyProblem }
+        if ($result.Errors.Contains("Waiting")) { return "it waited. Errors:`n$($result.Errors)" }
+        if ($result.Output -cne $copy) { return "printed '$($result.Output)' instead of the copy's path" }
+        $names = Get-CopiedNames $copy
+        if ($names -cne "core-settings.json, library.db") { return "copied $names" }
         $items = & sqlite3 (Join-Path $copy "library.db") "SELECT group_concat(path) FROM items;"
         if ($items -cne "a,b,c") { return "the copied catalog holds '$items'" }
-        if (-not $result.Errors.Contains("Waiting for the server to finish with the catalog.")) { return "it did not say it waited. Errors:`n$($result.Errors)" }
+        if ($after -cne $before) { return "the data folder held $before, and then $after" }
+        $left = (Get-ChildItem -Path $data -Filter "library.db*").Name -join ", "
+        if ($left -cne "library.db") { return "once the connection closed, $left was left" }
+    }
+
+    Test-Case "copies a catalog that is written to during the whole copy" {
+        $data = New-DataFolder (Join-Path $workDir "copy-busy-data")
+        # Large enough that the copy takes many steps, each of which a write in between would start over.
+        $holder = Start-CatalogHolder $data "CREATE TABLE filler(bytes BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) INSERT INTO filler SELECT randomblob(3000) FROM n;"
+        $stop = Join-Path $workDir "copy-busy.stop"
+        $writer = Start-ThreadJob -ArgumentList $holder, $stop {
+            param($holder, $stop)
+            while (-not (Test-Path $stop)) {
+                $holder.StandardInput.WriteLine("UPDATE items SET path = path || 'x' WHERE path LIKE 'a%';")
+                $holder.StandardInput.Flush()
+                Start-Sleep -Milliseconds 1
+            }
+        }
+        try {
+            $result = Invoke-Copier "copy-busy" @{ REELROULETTE_DATA_DIR = $data; PATH = "$(New-LimitedSqliteShim "copy-busy")$([System.IO.Path]::PathSeparator)$env:PATH"; REAL_SQLITE3 = $realSqlite }
+        }
+        finally {
+            New-Item -ItemType File -Path $stop | Out-Null
+            $writer | Wait-Job | Remove-Job
+            Stop-CatalogHolder $holder
+        }
+        $copy = Get-OnlyCopy $result
+        if (-not $copy) { return $script:copyProblem }
+        $check = & sqlite3 (Join-Path $copy "library.db") "PRAGMA integrity_check; SELECT count(*) FROM filler;"
+        if (($check -join ",") -cne "ok,20000") { return "the copy's check said '$($check -join ",")'" }
+    }
+
+    # The state a last connection leaves while it closes: its files still there, and SQLite's exclusive lock on the
+    # catalog, which is a write lock on 510 bytes from 0x40000002 (https://www.sqlite.org/src/raw/src/os.h?ci=trunk).
+    Test-Case "copies a catalog whose last connection is closing, once it has closed" {
+        $data = New-DataFolder (Join-Path $workDir "copy-closing-data")
+        $catalog = Join-Path $data "library.db"
+        $holder = Start-CatalogHolder $data "INSERT INTO items VALUES ('c');"
+        $holder.Kill()
+        $holder.WaitForExit()
+        $holder.Dispose()
+        $left = (Get-ChildItem -Path $data -Filter "library.db*").Name -join ", "
+        if ($left -cne "library.db, library.db-shm, library.db-wal") { return "the closing catalog's files were $left" }
+
+        # A sqlite3 first on PATH that runs the real one, and after a first failed run waits for the close to finish.
+        $shimDir = Join-Path $workDir "copy-closing-bin"
+        New-Item -ItemType Directory -Path $shimDir | Out-Null
+        $shim = Join-Path $shimDir "sqlite3"
+        Set-Content -Path $shim -Value @'
+#!/usr/bin/env bash
+"$REAL_SQLITE3" "$@" && exit
+code=$?
+touch "$SHIM_MARKER"
+for _ in $(seq 100); do [[ -e "$SHIM_MARKER.closed" ]] && break; sleep 0.05; done
+exit "$code"
+'@
+        & chmod +x $shim
+        $marker = Join-Path $workDir "copy-closing.failed"
+        $lock = [System.IO.FileStream]::new($catalog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+        $lock.Lock(0x40000002, 510)
+        $closer = Start-ThreadJob -ArgumentList $lock, $marker, $realSqlite, $catalog {
+            param($lock, $marker, $realSqlite, $catalog)
+            for ($i = 0; $i -lt 200 -and -not (Test-Path $marker); $i++) { Start-Sleep -Milliseconds 50 }
+            $lock.Dispose()
+            # Closes as the last connection, which empties the log into the catalog and removes its files.
+            & $realSqlite $catalog "SELECT count(*) FROM items;" | Out-Null
+            New-Item -ItemType File -Path "$marker.closed" | Out-Null
+        }
+        try {
+            $result = Invoke-Copier "copy-closing" @{
+                REELROULETTE_DATA_DIR = $data
+                PATH = "$shimDir$([System.IO.Path]::PathSeparator)$env:PATH"
+                REAL_SQLITE3 = $realSqlite
+                SHIM_MARKER = $marker
+            }
+        }
+        finally {
+            $closer | Wait-Job | Remove-Job
+        }
+        if (-not (Test-Path $marker)) { return "no backup failed while the catalog was locked" }
+        $copy = Get-OnlyCopy $result
+        if (-not $copy) { return $script:copyProblem }
+        $names = Get-CopiedNames $copy
+        if ($names -cne "core-settings.json, library.db") { return "copied $names" }
+        $items = & sqlite3 (Join-Path $copy "library.db") "SELECT group_concat(path) FROM items;"
+        if ($items -cne "a,b,c") { return "the copied catalog holds '$items'" }
+        $left = (Get-ChildItem -Path $data -Filter "library.db*").Name -join ", "
+        if ($left -cne "library.db") { return "the data folder was left with $left" }
     }
 
     # A sqlite3 first on PATH that runs the real one, and after the first .backup adds item 'c' through a normal
@@ -327,7 +448,7 @@ fi
         $result = Invoke-Copier "copy-changed" @{
             REELROULETTE_DATA_DIR = $data
             PATH = "$shimDir$([System.IO.Path]::PathSeparator)$env:PATH"
-            REAL_SQLITE3 = (Get-Command sqlite3 -CommandType Application | Select-Object -First 1).Source
+            REAL_SQLITE3 = $realSqlite
             SHIM_CATALOG = Join-Path $data "library.db"
             SHIM_MARKER = Join-Path $workDir "copy-changed.wrote"
         }
