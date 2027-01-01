@@ -15,6 +15,10 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Fixed
 
+- **Hidden and deleted files stay out of the library:** a refresh no longer adds hidden files, or files in the recycle bin, index, and snapshot folders of a NAS or a desktop. Moving a file into one of those folders now removes it from the library.
+- **A folder the server can't read no longer stops a refresh:** the refresh skips it, keeps the files it holds in the library, and carries on with everything else. The log says how many folders were skipped.
+- **Files renamed only by upper or lower case keep playing:** on Linux, changing just the case of a file's or folder's name left its files in the library but unable to play. A refresh now follows the new name, keeping their tags, ratings, and play history.
+
 ### Security
 
 ---

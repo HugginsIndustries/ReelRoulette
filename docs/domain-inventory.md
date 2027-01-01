@@ -160,7 +160,7 @@ Core/server domain services own business rules and persisted state semantics.
 - `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`
   - unified refresh pipeline stage execution (including `nameSortKeys`, which fills missing name sort keys and recomputes every key after a key version change, and `fingerprintScan` for per-file SHA-256 backfill), publishing one `itemsRemoved` for the items its source stage removes.
   - Each stage writes its own catalog columns as work finishes, and the source stage gives every file it adds the time the stage started as its date added.
-  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, and only then saves moves, adds, and removes. It lists the sources again before it removes missing items.
+  - The source stage lists every source, matches files moved within a source or between sources so their items keep their data, and only then saves moves, adds, and removes. It lists the sources again before it removes missing items. Its walk decides which files and folders a refresh leaves out, and which folders couldn't be read, whose items it keeps.
   - It lists every file in a source, whatever the source takes, then leaves the types it doesn't take out of the new files, and removes the listed items of those types whose files are still there.
   - Thumbnail reuse trusts the revision stored on the item and does not walk unchanged source files.
   - The stage writes that item's revision, width, and height as the item finishes, and a completed stage deletes a JPEG whose item is not in the catalog.

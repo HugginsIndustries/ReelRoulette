@@ -137,7 +137,7 @@ Known bugs: things that behave wrong. Improvements are planned work and go in `M
 - **Where**:
   - `FileFingerprintService.ComputeFingerprint` in `src/core/ReelRoulette.Core/Fingerprints/FileFingerprintService.cs`, called from the fingerprint stage in `src/core/ReelRoulette.Server/Services/RefreshPipelineService.cs`.
   - The source stage's move matching in `RefreshPipelineService.cs` hashes its candidates with the same call.
-  - `EnumerateMediaFiles` in `RefreshPipelineService.cs` walks a source with `Directory.EnumerateFiles`, which takes no cancellation.
+  - `EnumerateMediaFiles` in `RefreshPipelineService.cs` walks a source folder by folder, and takes no cancellation.
 
 ### A restarted server can replay events without a resync
 

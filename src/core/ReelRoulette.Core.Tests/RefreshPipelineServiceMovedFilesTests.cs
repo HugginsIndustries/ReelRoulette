@@ -552,7 +552,7 @@ public sealed partial class RefreshPipelineServiceTests
 
         library.Write("media", "added.mp4", "CONTENT");
 
-        Assert.Equal((1, 0, 0, 0, 0), Counts(await RefreshSourcesAsync(library.CreateService())));
+        Assert.Equal((1, 0, 1, 0, 0), Counts(await RefreshSourcesAsync(library.CreateService())));
     }
 
     [Fact]

@@ -259,7 +259,16 @@ ReelRoulette is a thin-client, API-first system:
   - The refresh inserts a file it found, or moves an item into a source, only while that source still exists, checked in the same statement, so a source removed during its source stage gets no item.
 - Refresh removes items whose files are gone, except from a disabled source, a source whose folder is missing, or a source whose folder exists but lists no media files while the library holds items from it, such as a mount point whose drive or share isn't mounted: those items stay.
   - In that last case `last.log` gets a warning with the source's id, and the refresh status lists the source by id with its kept item count in `keptSources`, which each run starts empty. This covers only the first listing: the items kept after the second one count as unmatched.
-- A refresh lists every media file in a source, whatever it takes, so a source with only files it doesn't take isn't one that lists none. It treats the ones a source doesn't take this way:
+- A refresh leaves out hidden files and the folders systems keep deleted files, indexes, and snapshots in, anywhere below a source's own folder, which is listed whatever its name:
+  - files and folders whose name starts with a dot, such as AppleDouble `._` files and `.Trash-*`, and those the system marks hidden;
+  - folders named `@Recycle`, `@Recently-Snapshot`, `#recycle`, `@eaDir`, `$RECYCLE.BIN`, and `System Volume Information`, ignoring case.
+  - An item already in one stays while its file is there. A file moved into one counts as gone, so its item is removed.
+- A refresh carries on past a folder the server has no permission to read, and `last.log` gets one warning for the source, with how many there were.
+  - The items under it are neither removed nor matched, whichever of the refresh's two listings couldn't read it. A file moved out of it is added as new. One moved into it counts as gone, since nothing shows where it went.
+  - A source whose own folder can't be read keeps its items, as one that lists no media files does.
+  - Any other error while listing, such as a share that stopped answering, fails the refresh, which then saves nothing.
+- An item counts as gone only when the system says its file isn't there, not when it can't tell, such as in a folder the server may not enter.
+- A refresh lists every other media file in a source, whatever it takes, so a source with only files it doesn't take isn't one that lists none. It treats the ones a source doesn't take this way:
   - They are never added or matched with a missing item, and never keep one, so a photo moved to a source that takes only videos leaves the library.
   - A listed item of a type its source doesn't take is removed with its data, only while its file is there, and counts as removed. Its file stays on disk.
   - A listed item whose file has gone since stays for the next refresh, since the file may have moved or its drive or share may have gone.
@@ -275,12 +284,13 @@ ReelRoulette is a thin-client, API-first system:
     - Both sources have to stay available until a refresh has matched the files. When the folder of the one they moved to is missing, or lists no media files, both times the refresh lists it, their items are removed.
     - A file in the item's own source comes before one in another, and then the file whose path ends most like the item's, its name first and then its folders.
     - The moves are saved up to 1,000 in one commit, with the size and write time of the file that was read, so its fingerprint stays ready.
+    - A file or folder renamed only by case keeps its item, which takes the listed path and name, when nothing opens at its stored path. It counts as renamed. Where the file system ignores case, the stored path still opens the file and stays.
     - A copy isn't a move: while the item's own file is there, a copy is added as a new item. If the item's file goes later, the copy stays an item of its own, and the first item is removed with its data. This happens when a refresh runs during a move between drives, which copies each file before its original goes.
   - When the source stage can't tell whether a file moved, it leaves the item and the file for the next refresh and counts them as unmatched:
     - A new file that can't be read in full, changes while it's read, or whose size can't be read is left out, and a missing item it could be is kept.
     - A missing item is kept, for one refresh, while a new file has its type and size but other content, and that file is added.
     - Before it removes a missing item, it lists the sources again. A missing item that could be a file which appeared since the first listing is kept, and so are the missing items of a source whose folder is missing or lists no media files by then. If listing again fails, the refresh fails and saves nothing.
-    - A new file that could be a listed item whose file has gone since is left out. The listed item's file is checked by its listed name, since its stored path can differ in case, and the stored path stays as it is.
+    - A new file that could be a listed item whose file has gone since is left out. The listed item's file is checked by its listed name, since its stored path can differ in case.
   - A listed file that isn't there, because it vanished or is a broken link, is neither added nor a reason to wait.
   - A favorite, tag, blacklist, or playback change that commits during a stage stays.
 - Thumbnail reuse trusts the revision stored on the item, which is that item's fingerprint, size, and write time, and does not walk those source files when that revision still matches.

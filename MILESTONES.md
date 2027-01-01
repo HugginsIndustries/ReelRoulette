@@ -46,51 +46,6 @@ Keep library changes fast, and refreshes dependable whatever a source's folders 
 
 - Writing each item's changes in one commit, and an index on `items.position`: with the keeper, they would save seconds on thousands of files, and the index would take a new catalog version.
 
-### Refresh Past Hidden, Unreadable, and Renamed Files
-
-- **Status**: ⏳ Planned
-- **Goal**: A refresh never adds hidden or deleted files, carries on past a folder the server can't read, and follows a file renamed only by case on Linux.
-
-#### Scope
-
-- Hidden and recycled files: the walk skips, anywhere below a source's own folder:
-  - files and folders whose name starts with a dot, which covers AppleDouble `._` files and `.Trash-*`, and those the system marks hidden;
-  - the recycle, index, and snapshot folders of NAS and desktop systems: `@Recycle`, `@Recently-Snapshot`, `#recycle`, `@eaDir`, `$RECYCLE.BIN`, and `System Volume Information`.
-- Unreadable folder: a subfolder the server can't read no longer fails the refresh. The walk goes folder by folder, keeps the items under a folder it can't read as they are, and logs one warning for the source, with how many folders it couldn't read.
-- Case-only rename: when a file is listed in another casing than its item's stored path, and nothing opens at the stored path, the refresh stores the listed full path, relative path, and file name, and counts it as it counts any other rename.
-
-#### Traps
-
-- Hidden and recycled files:
-  - The walk (`EnumerateMediaFiles` in `RefreshPipelineService.cs`) uses `Directory.EnumerateFiles` with `AllDirectories`, which skips nothing. A walk returned `._d.mp4`, `.hidden/b.mp4`, `#recycle/c.mp4`, and `a.mp4` (measured).
-  - A source's own folder may be hidden, or inside a hidden folder, and is still walked.
-  - On Windows, an AppleDouble `._` file written over SMB isn't marked hidden, so skipping it takes the name rule (inferred).
-  - An item whose file is still there but wasn't listed stays as it is, so an item already in a skipped folder isn't removed.
-  - No item in the developer's catalog sits in a hidden, recycle, index, or snapshot folder: 0 of 55,560, on 2026-12-31 (measured).
-- Unreadable folder:
-  - A subfolder with permissions `000` makes the walk throw `UnauthorizedAccessException` (measured), and nothing catches it, so every refresh fails at "Refreshing sources failed." and no later stage runs for any source. A Linux drive's own `lost+found`, which only root can read, does the same when the drive's top folder is a source (inferred).
-  - `IgnoreInaccessible = true` alone would make the unreadable folder's items look missing, so refresh would remove them.
-  - The source stage can list the sources twice, and it can move a missing item to another source, not only remove it. So items under a folder that can't be read in either listing stay out of matching as well as removal.
-  - An I/O error, as from a share that stopped answering, isn't an unreadable folder: it still fails the run, which keeps every item.
-  - The tests also run on Windows in CI, where a folder can't be made unreadable with Unix permissions (inferred).
-- Case-only rename:
-  - The source stage compares paths ignoring case, and already keeps each present item's path as it was listed (`presentPaths`), so the stored path stays in the old casing. On a case-sensitive disk it then opens nothing, and the item can't play.
-  - Checking that nothing opens at the stored path leaves Windows and case-insensitive shares as they are, and leaves an item alone while both casings exist.
-  - `LibraryCatalogSession.MoveItems` already rewrites an item's full path, relative path, and file name together, with their lowercase columns and its name sort key.
-  - A query of the developer's 55,560-item catalog found no two items whose paths differ only by case, on 2026-12-31 (measured).
-
-#### Acceptance
-
-- The walk skips hidden files and folders and each named folder, and still walks a source whose own folder is hidden, in refresh pipeline tests.
-- A refresh with an unreadable subfolder refreshes the rest of the source, neither removes nor moves that folder's items, and logs the warning, in refresh pipeline tests with an unreadable folder.
-- On Linux, a refresh after a file or its folder is renamed only by case keeps the item with its data, and its stored path opens the file, in refresh pipeline tests.
-- `dotnet test ReelRoulette.sln` passes.
-
-#### Not included
-
-- Two files in one folder whose names differ only by case, which stay one item.
-- Giving up on a source whose storage stops responding: the server logs a slow source, and the refresh ends once the storage answers or fails.
-
 ## v0.20.0 — Subtitles
 
 Show subtitles from files beside a video and tracks inside it, over the picture on every device, and download missing ones for movies.

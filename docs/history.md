@@ -4,6 +4,16 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Refresh Past Hidden, Unreadable, and Renamed Files
+
+- A refresh now leaves out hidden files and the folders a NAS or a desktop keeps deleted files, indexes, and snapshots in, carries on past a folder it has no permission to read, and follows a file or folder renamed only by case on Linux.
+- Before, one unreadable folder anywhere made every refresh fail for every source. Now its items stay, the log gets one warning, and the other files are refreshed. A share that stops answering still fails the refresh, which changes nothing.
+- The session found that the old check for a missing file also said "gone" when permission was refused, so an item is now removed only when the system says its file isn't there.
+- Moving a file into a hidden or recycle folder now removes its item, with its tags and plays. Before, the item followed the file there.
+- The advisor's review found one new way to lose an item's data, left as it is: a file moved into a folder the server can't read counts as gone. Keeping such items would stop all removals for as long as any unreadable folder stays.
+- The old and new walks made the same file-system calls on a made tree of 60,000 files, so a network share is asked for nothing more. They were counted on the CachyOS desktop, and no share was timed.
+- It landed on its tests and the advisor's check, without a test by the developer. The tests haven't run on Windows yet.
+
 ### Docs: Cut v0.19.0 down to two smaller milestones
 
 - The developer dropped Sharper Thumbnails: "I've been using it for a while, and I think the thumbnails overall look fine, even at the highest, like the largest zoom level. So I don't think it's really worth doing that."

@@ -232,6 +232,7 @@ Control-plane endpoints under `/control/*` provide:
   - The probe stage, `videoProbe`, probes each video without a current probe result, by the size and write time the fingerprint stage has just read, or every video in a forced rescan. The thumbnail stage after it picks a video's frames from the stored duration.
   - The loudness stage scans one video at a time and scans a video with audio again when it was scanned under an older loudness analysis version.
   - Each stage after the source stage writes the columns it owns as each file finishes.
+  - The source stage walks each source folder by folder, so a folder the server has no permission to read is left out, with its items kept, while any other error fails the run.
   - The source stage saves nothing until it has matched every file. Then it saves the moves, up to 1,000 in one commit, adds each new file, and removes each missing item and each listed one of a type its source doesn't take.
   - A catalog backup for that refresh is taken after the refresh finishes and still follows the backup gap. A shorter backup gap applies on the next catalog save.
 - Thumbnail generation is pipeline-owned and retrieval is API-served.

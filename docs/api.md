@@ -791,6 +791,7 @@ Reconnect/resync behavior:
   - The source stage adds, removes, moves, and renames items, except that a disabled source, a source whose folder is missing, and a source whose folder lists no media files while the catalog holds items from it, such as a drive or share that isn't mounted, lose none of their items.
   - In that last case, `last.log` gets a warning with the source's id and the items kept, and the refresh status's `keptSources` lists the source by its id with the number of items kept, without the folder, since the status goes to every client.
   - The list starts empty with each run and covers only the stage's first listing. The items kept after the second one count as unmatched instead.
+  - A folder the server has no permission to read loses none of its items either: the refresh leaves the folder out and carries on, and `last.log` gets a warning with the source's id and how many such folders it has.
 - The loudness stage measures each video's integrated loudness and true peak with ffmpeg's `ebur128` filter, one video at a time, so a scan over a network share leaves room for playback from it.
   - A value the scan doesn't measure is stored as none, and a track it measures as digital silence, at the −70 LUFS floor with a `-inf` peak, counts as no audio, the same as a file without an audio track, in the audio filter, the library stats, and the baseline.
   - A scan that fails keeps the stored loudness and peak and records its error, and the next refresh scans that video again.

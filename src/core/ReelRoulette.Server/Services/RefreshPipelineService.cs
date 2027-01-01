@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Enumeration;
 using System.Threading;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -94,7 +95,7 @@ public sealed class RefreshPipelineService : BackgroundService
     private (bool Ffmpeg, bool Ffprobe)? _toolAvailability;
     private Func<string, string, TimeSpan?, CancellationToken, Task<FileLoudnessInfo?>> _analyzeLoudness = AnalyzeLoudnessAsync;
     private readonly VideoProbeService _videoProbes;
-    private Func<string, IEnumerable<string>> _listMediaFiles = EnumerateMediaFiles;
+    private Func<string, ICollection<string>, IEnumerable<string>> _listMediaFiles = EnumerateMediaFiles;
     private Func<string, FileFingerprintResult> _readCandidate;
     private Func<string, FileCheck?> _checkFile = CheckFile;
     // The clock that times a run, its stages, the walks, and the file checks.
@@ -387,7 +388,7 @@ public sealed class RefreshPipelineService : BackgroundService
     internal void SetMediaFileLister(Func<string, Func<string, IEnumerable<string>>, IEnumerable<string>> list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        _listMediaFiles = root => list(root, EnumerateMediaFiles);
+        _listMediaFiles = (root, unreadable) => list(root, folder => EnumerateMediaFiles(folder, unreadable));
     }
 
     /// <summary>
@@ -670,6 +671,8 @@ public sealed class RefreshPipelineService : BackgroundService
         var itemsBySource = _catalog.Session.ReadRefreshItems().ToLookup(item => item.SourceId, StringComparer.OrdinalIgnoreCase);
 
         var listed = ListSources(sources, FirstListing, cancellationToken);
+        LogUnreadableFolders(listed);
+        var unreadable = new UnreadableFolders(listed);
 
         // Each present item's path as it was listed. Paths compare ignoring case, so on a case-sensitive disk the item's
         // own spelling may not open the file.
@@ -677,7 +680,7 @@ public sealed class RefreshPipelineService : BackgroundService
         // The present items of a type their source doesn't take.
         var notTaken = new List<CatalogRefreshItem>();
         var missing = new List<CatalogRefreshItem>();
-        foreach (var (source, paths) in listed)
+        foreach (var (source, paths, _) in listed)
         {
             var sourceItems = itemsBySource[source.Id].ToList();
 
@@ -707,8 +710,9 @@ public sealed class RefreshPipelineService : BackgroundService
                         notTaken.Add(item);
                     }
                 }
-                // An item whose file is still there, though it wasn't listed, stays as it is and never matches.
-                else if (!File.Exists(item.FullPath))
+                // An item whose file is still there, though it wasn't listed, or that is under a folder that can't be
+                // read, stays as it is and never matches.
+                else if (!unreadable.Hold(item) && IsGone(item.FullPath))
                 {
                     missing.Add(item);
                 }
@@ -734,6 +738,8 @@ public sealed class RefreshPipelineService : BackgroundService
             // again, and an item that a file which appeared since could be is kept. So are the items of a source whose
             // folder is missing now or lists no media files, since its drive or share may have gone.
             var listedAgain = ListSources(sources, SecondListing, cancellationToken);
+            var warned = listed.Where(source => source.UnreadableFolders.Count > 0).Select(source => source.Source.Id).ToHashSet();
+            LogUnreadableFolders(listedAgain.Where(source => !warned.Contains(source.Source.Id)));
             var knownPaths = newFiles.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var appeared = FindNewFiles(listedAgain, itemsBySource).Where(file => !knownPaths.Contains(file.Path)).ToList();
             ReadInfo(appeared, cancellationToken);
@@ -745,6 +751,14 @@ public sealed class RefreshPipelineService : BackgroundService
                 .Where(item => stillThere.Contains(item.SourceId))
                 .Except(appeared.SelectMany(missingBySize.ThatCouldBe))
                 .ToList();
+
+            // A folder that can't be read now keeps its items too. One already matched waits, with its file, for the next refresh.
+            unreadable = new UnreadableFolders(listed.Concat(listedAgain));
+            gone.RemoveAll(unreadable.Hold);
+            foreach (var item in moves.Keys.Where(unreadable.Hold).ToList())
+            {
+                moves.Remove(item);
+            }
         }
 
         // It may also have been seen in both places, so a new file that could be a listed item whose file has gone since
@@ -763,16 +777,27 @@ public sealed class RefreshPipelineService : BackgroundService
         var unmatchedItems = missing.Count - moves.Count - gone.Count;
         var unmatchedFiles = newFiles.Count - moves.Count - toAdd.Count;
 
+        // The matched items, and the present ones whose file or folder was renamed only by case.
+        var sourcesById = sources.ToLookup(source => source.Id, StringComparer.OrdinalIgnoreCase);
+        var toSave = moves
+            .Select(move => (Item: move.Key, Move: MoveTo(move.Value, move.Key, move.Value.SizeBytes!.Value, move.Value.LastWriteTimeUtc!.Value)))
+            .Concat(presentPaths
+                .ExceptBy(notTaken, present => present.Key)
+                .Where(present => IsRenamedByCase(present.Key, present.Value, unreadable))
+                .Select(present => (Item: present.Key, Move: CaseRename(present.Key, new FoundFile(sourcesById[present.Key.SourceId].First(), present.Value))))
+                .Where(rename => rename.Move != null)
+                .Select(rename => (rename.Item, Move: rename.Move!)))
+            .ToList();
         var renamed = 0;
         var moved = 0;
-        foreach (var batch in moves.Chunk(MoveBatchSize))
+        foreach (var batch in toSave.Chunk(MoveBatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var saved = SaveMoves(batch);
-            foreach (var (item, file) in batch.Where(move => saved.Contains(move.Key.Id)))
+            var saved = SaveMoves(batch.Select(entry => entry.Move).ToList());
+            foreach (var (item, move) in batch.Where(entry => saved.Contains(entry.Item.Id)))
             {
-                // Paths compare ignoring case, so a match in the same folder always has another name.
-                if (string.Equals(Path.GetDirectoryName(item.FullPath), Path.GetDirectoryName(file.Path), StringComparison.OrdinalIgnoreCase))
+                // A file in the same folder, ignoring case, has another name or another casing.
+                if (string.Equals(Path.GetDirectoryName(item.FullPath), Path.GetDirectoryName(move.FullPath), StringComparison.OrdinalIgnoreCase))
                 {
                     renamed++;
                 }
@@ -801,7 +826,7 @@ public sealed class RefreshPipelineService : BackgroundService
             foreach (var item in gone)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!File.Exists(item.FullPath) && DeleteRefreshItem(item))
+                if (IsGone(item.FullPath) && DeleteRefreshItem(item))
                 {
                     removedIds.Add(item.Id);
                 }
@@ -865,10 +890,11 @@ public sealed class RefreshPipelineService : BackgroundService
             var source = sources[index];
             var started = _time.GetTimestamp();
             HashSet<string>? paths;
+            var unreadable = new List<string>();
             try
             {
                 paths = Directory.Exists(source.RootPath)
-                    ? _listMediaFiles(source.RootPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    ? _listMediaFiles(source.RootPath, unreadable).ToHashSet(StringComparer.OrdinalIgnoreCase)
                     : null;
             }
             catch (Exception ex)
@@ -888,7 +914,7 @@ public sealed class RefreshPipelineService : BackgroundService
             LogWalk(source.Id, listing, paths, _time.GetElapsedTime(started));
             if (paths != null)
             {
-                listed.Add(new ListedSource(source, paths));
+                listed.Add(new ListedSource(source, paths, unreadable));
             }
         }
 
@@ -915,14 +941,105 @@ public sealed class RefreshPipelineService : BackgroundService
             (long)elapsed.TotalMilliseconds);
     }
 
-    /// <summary>A source whose folder exists, and the media files in it.</summary>
-    private sealed record ListedSource(CatalogRefreshSource Source, HashSet<string> Paths);
+    /// <summary>Warns once for each source the walk left folders out of, with how many, never their names.</summary>
+    private void LogUnreadableFolders(IEnumerable<ListedSource> listed)
+    {
+        foreach (var source in listed.Where(source => source.UnreadableFolders.Count > 0))
+        {
+            _logger.LogEntry(
+                LogLevel.Warning,
+                Fields("ListSource"),
+                "Source id={SourceId} has {UnreadableFolders} folders the server has no permission to read; their items were kept as they are.",
+                source.Source.Id,
+                source.UnreadableFolders.Count);
+        }
+    }
+
+    /// <summary>A source whose folder exists, the media files in it, and the folders in it that the server has no permission to read.</summary>
+    private sealed record ListedSource(CatalogRefreshSource Source, HashSet<string> Paths, IReadOnlyList<string> UnreadableFolders);
+
+    /// <summary>The folders that couldn't be read, whose items' files can't be told to be there or gone.</summary>
+    private sealed class UnreadableFolders(IEnumerable<ListedSource> listed)
+    {
+        private readonly HashSet<string> _folders = listed
+            .SelectMany(source => source.UnreadableFolders)
+            .Select(Path.TrimEndingDirectorySeparator)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Whether the item's stored path is anywhere under one of them.</summary>
+        public bool Hold(CatalogRefreshItem item)
+        {
+            if (_folders.Count == 0)
+            {
+                return false;
+            }
+
+            for (var folder = Path.GetDirectoryName(item.FullPath); folder != null; folder = Path.GetDirectoryName(folder))
+            {
+                if (_folders.Contains(folder))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the system says no file is at the path. <see cref="File.Exists(string)"/> also answers false when it
+    /// can't tell, as in a folder the server may not enter, and an item is never removed or moved for that.
+    /// </summary>
+    private static bool IsGone(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return true;
+        }
+
+        try
+        {
+            return File.GetAttributes(path).HasFlag(FileAttributes.Directory);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether a present item was listed in another casing than its stored path, which opens nothing. Where the file
+    /// system ignores case the stored path still opens the file, and while files of both casings exist it opens its own.
+    /// </summary>
+    private static bool IsRenamedByCase(CatalogRefreshItem item, string listedPath, UnreadableFolders unreadable) =>
+        !string.Equals(item.FullPath, listedPath, StringComparison.Ordinal) && !unreadable.Hold(item) && IsGone(item.FullPath);
+
+    /// <summary>
+    /// The save of a file renamed only by case, or null when it's gone again. It keeps the size and write time the item
+    /// has, so a file that also changed is still seen to have changed by the fingerprint stage.
+    /// </summary>
+    private static CatalogItemMove? CaseRename(CatalogRefreshItem item, FoundFile file)
+    {
+        if ((item.FileSizeBytes == null || item.LastWriteTimeUtc == null) && (!file.ReadInfo() || file.IsUnreadable))
+        {
+            return null;
+        }
+
+        return MoveTo(file, item, item.FileSizeBytes ?? file.SizeBytes!.Value, item.LastWriteTimeUtc ?? file.LastWriteTimeUtc!.Value);
+    }
+
+    private static CatalogItemMove MoveTo(FoundFile file, CatalogRefreshItem item, long sizeBytes, DateTime lastWriteTimeUtc) =>
+        new(item.Id, file.Source.Id, file.Path, GetRelativePath(file.Source.RootPath, file.Path), file.FileName, sizeBytes, lastWriteTimeUtc);
 
     /// <summary>The listed files of a type their source takes that it has no item for.</summary>
     private static List<FoundFile> FindNewFiles(IEnumerable<ListedSource> listed, ILookup<string, CatalogRefreshItem> itemsBySource)
     {
         var newFiles = new List<FoundFile>();
-        foreach (var (source, paths) in listed)
+        foreach (var (source, paths, _) in listed)
         {
             var itemPaths = itemsBySource[source.Id].Select(item => item.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
             newFiles.AddRange(paths
@@ -1725,24 +1842,14 @@ public sealed class RefreshPipelineService : BackgroundService
 
     /// <summary>
     /// Saves where each item moved to, and returns the ids of those it saved, leaving out any whose new source was
-    /// removed since the run started. Each file's size and write time are the ones its fingerprint was read with, so the
-    /// item's fingerprint stays ready.
+    /// removed since the run started. Each one's size and write time are the ones its fingerprint was read with, so the
+    /// fingerprint stays ready.
     /// </summary>
-    private IReadOnlySet<string> SaveMoves(IEnumerable<KeyValuePair<CatalogRefreshItem, FoundFile>> moves)
+    private IReadOnlySet<string> SaveMoves(IReadOnlyList<CatalogItemMove> moves)
     {
-        var rows = moves
-            .Select(move => new CatalogItemMove(
-                move.Key.Id,
-                move.Value.Source.Id,
-                move.Value.Path,
-                GetRelativePath(move.Value.Source.RootPath, move.Value.Path),
-                move.Value.FileName,
-                move.Value.SizeBytes!.Value,
-                move.Value.LastWriteTimeUtc!.Value))
-            .ToList();
         lock (_catalogWriteLock)
         {
-            return _catalog.Session.MoveItems(rows);
+            return _catalog.Session.MoveItems(moves);
         }
     }
 
@@ -1951,17 +2058,77 @@ public sealed class RefreshPipelineService : BackgroundService
         return $"{item.Fingerprint ?? string.Empty}|{size}|{utc.ToString("O", CultureInfo.InvariantCulture)}";
     }
 
-    private static IEnumerable<string> EnumerateMediaFiles(string rootPath)
+    // Folders a NAS or a desktop keeps its recycle bin, media index, or snapshots in, whose files are deleted ones or copies.
+    private static readonly HashSet<string> SystemFolders = new(
+        ["@Recycle", "@Recently-Snapshot", "#recycle", "@eaDir", "$RECYCLE.BIN", "System Volume Information"],
+        StringComparer.OrdinalIgnoreCase);
+
+    // Everything is listed, and nothing skipped unseen: the walk itself decides what to leave out.
+    private static readonly EnumerationOptions ListEverything = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
+
+    /// <summary>
+    /// The media files anywhere in a source's folder, leaving out hidden files and folders and <see cref="SystemFolders"/>,
+    /// though never the source's own folder. It goes folder by folder, so a folder the server has no permission to read
+    /// is added to <paramref name="unreadable"/> and the rest still listed, while any other error ends the walk. What it
+    /// needs comes with each folder's listing, so it asks a network share nothing more for a file.
+    /// </summary>
+    private static IEnumerable<string> EnumerateMediaFiles(string rootPath, ICollection<string> unreadable)
     {
-        var all = Directory.EnumerateFiles(rootPath, "*", SearchOption.AllDirectories);
-        foreach (var path in all)
+        var folders = new Queue<string>([rootPath]);
+        while (folders.TryDequeue(out var folder))
         {
-            var ext = Path.GetExtension(path);
-            if (SupportedMediaExtensions.IsSupportedExtension(ext))
+            var files = new List<string>();
+            try
             {
-                yield return path;
+                var entries = new FileSystemEnumerable<(string Path, bool IsFolder)>(
+                    folder,
+                    (ref FileSystemEntry entry) => (entry.ToSpecifiedFullPath(), entry.IsDirectory),
+                    ListEverything)
+                {
+                    ShouldIncludePredicate = IsListed
+                };
+                foreach (var (path, isFolder) in entries)
+                {
+                    if (isFolder)
+                    {
+                        folders.Enqueue(path);
+                    }
+                    else
+                    {
+                        files.Add(path);
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                unreadable.Add(folder);
+            }
+            catch (DirectoryNotFoundException) when (folder != rootPath)
+            {
+                // It went away after its own folder was listed.
+            }
+
+            foreach (var file in files)
+            {
+                yield return file;
             }
         }
+    }
+
+    /// <summary>
+    /// Whether the walk takes an entry. A name that starts with a dot is hidden on every system, since an AppleDouble file
+    /// written to a Windows share isn't marked hidden.
+    /// </summary>
+    private static bool IsListed(ref FileSystemEntry entry)
+    {
+        if (entry.FileName.StartsWith('.') || entry.IsHidden)
+        {
+            return false;
+        }
+
+        return entry.IsDirectory
+            ? !SystemFolders.Contains(entry.FileName.ToString())
+            : SupportedMediaExtensions.IsSupportedExtension(Path.GetExtension(entry.FileName).ToString());
     }
 
     private static string GetRelativePath(string rootPath, string fullPath) =>
