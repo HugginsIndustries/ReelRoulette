@@ -232,7 +232,7 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 
 | Slice | Status | Delivers |
 | --- | --- | --- |
-| Server | ⏳ Planned | Each video's subtitle offsets in the catalog. |
+| Server | ⏳ Planned | Each video's subtitle offsets in the catalog, and an index that makes adding files faster. |
 | Contract | ⏳ Planned | Each subtitle's offset in the subtitle list, a route that saves it, the generated WebUI types, and `docs/api.md`. |
 | WebUI | ⏳ Planned | Subtitle timing in the player's menu. |
 
@@ -240,19 +240,25 @@ Show subtitles from files beside a video and tracks inside it, over the picture 
 
 **Scope**
 
-- The catalog keeps each subtitle's offset by item id and subtitle id, in a table of its own, which the next version's upgrade step adds. It's the release's one catalog change, so this milestone adds the release's upgrade step.
+- The catalog keeps each subtitle's offset by item id and subtitle id, in a table of its own, which the next version's upgrade step adds. No other milestone in the release changes the catalog, so this one adds the release's upgrade step.
 - An offset goes when its item leaves the library, and stays with an item that moves.
+- The same upgrade step adds an index on `items.position`, and a new catalog gets it too, so adding a file no longer reads the whole `items` table for the last position. It's here because this is the release's one catalog change, not because subtitles need it.
 
 **Traps**
 
 - `resume_positions` keeps per-item playback data in a table of its own, which the upgrade step to the current version added (`LibraryCatalogStore.cs`).
 - `CLAUDE.md`'s One schema version per release rule applies.
 - A subtitle file renamed beside its video gets a new id, so its offset doesn't follow it (inferred).
+- `InsertItem` finds the next position with `NextPosition`'s `SELECT MAX(position) FROM items` (`LibraryCatalogSession.cs`), and `items` has no index on `position`.
+- On a copy of the developer's 55,560-item catalog, that query took about 16 ms of the 20 ms an add took, on 2026-12-31 on a Ryzen 9 7950X (the query and the add measured, its share inferred). That's about 35 s on a refresh that adds 2,190 files (inferred).
+- The index also changes how SQLite runs reads that end in `ORDER BY items.position`: on a made-up table it walked the index instead of reading the table and sorting (measured). That can be slower for a read of every item, so time those reads before and after (inferred).
 
 **Acceptance**
 
 - Offsets are kept by item and subtitle, survive a restart, and go with their item, in catalog tests.
-- A catalog from the previous version upgrades with the new table, in catalog upgrade tests.
+- A catalog from the previous version upgrades with the new table and index, in catalog upgrade tests.
+- Finding the next position uses the index, in a catalog test of its query plan.
+- The time to add an item, and to read every item in order, before and after, is measured on a copy of the developer's catalog and recorded in the Evidence. The ordered reads get no slower.
 - `dotnet test ReelRoulette.sln` passes, and SystemChecks passes.
 
 #### Contract slice

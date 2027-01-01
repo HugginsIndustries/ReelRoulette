@@ -4,6 +4,12 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Docs: Plan an index for faster adding in v0.20.0
+
+- The index was dropped from Catalog Write Speed when it was thought to save only seconds. That milestone then measured that finding the last position is most of the time an add still takes, about 35 s on a refresh that adds 2,190 files, and the developer agreed to add it to v0.20.0.
+- It's part of Subtitle Timing Nudge's Server slice, since that adds v0.20.0's one catalog upgrade. A milestone of its own would have nothing to do with the release's theme.
+- v0.19.0's three commits passed CI, after one Windows test about removing posters failed once and passed when run again on the same commit.
+
 ### Catalog Write Speed
 
 - The server now keeps one connection to the library open while it runs. Before, each write opened and closed the last connection, and that close emptied SQLite's log into the library and waited for the disk.
