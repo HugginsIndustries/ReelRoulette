@@ -34,7 +34,7 @@ public sealed class ServerStateService
 
     public VersionResponse GetVersion()
     {
-        return ApiContractMapper.MapVersion(assetsVersion: "0.18.0-dev.2");
+        return ApiContractMapper.MapVersion(assetsVersion: "0.18.0");
     }
 
     public ReplayResult GetReplayAfter(long revision)

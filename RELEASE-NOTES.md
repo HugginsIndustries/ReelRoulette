@@ -36,7 +36,14 @@ Ever wonder what ReelRoulette was up to when something went sideways? This one's
 
 ## Verification
 
-<!-- TODO: manual validation -->
+The full build and all the automated tests passed on v0.18.0, and a smoke test of the packaged Linux server passed on its first test build.
+
+The first test build, v0.18.0-dev.1, went onto a real library through the in-app update from v0.17.0 on the CachyOS desktop running the server, and the second, v0.18.0-dev.2, brought Find related entries. Across the two:
+
+- **The basics:** The app menu entry still opening ReelRoulette after the update, the tray icon with its restart and stop, the admin section's version and uptime, and browsing the library and playing a video in Firefox on the desktop and on a Pixel 8 Pro over Tailscale.
+- **The Log Viewer:** Find related entries showing one play's entries from both the page and the server, and an open page's entries showing it lose the connection and get it back when the server restarted.
+
+Everything passed. Nothing on Windows or an iPad was tested by hand this time: the Windows build and its automated tests passed.
 
 ## Notes
 

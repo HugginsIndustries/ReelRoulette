@@ -3,7 +3,7 @@
     <TargetFrameworks>net11.0;net11.0-windows</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.18.0-dev.2</Version>
+    <Version>0.18.0</Version>
     <ApplicationIcon>..\..\..\assets\logo\app.ico</ApplicationIcon>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)'=='net11.0'">

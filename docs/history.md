@@ -4,6 +4,14 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Release v0.18.0, Behind the Scenes
+
+- The developer's manual pass ran on v0.18.0-dev.1, on their real library through the in-app update from v0.17.0, and on v0.18.0-dev.2 for Find related entries. All seven checks passed, and they signed the release off.
+- On Find related entries, the developer said: "Yeah, looks like it's working. It's a very nice feature to have".
+- The entries they pasted also showed the page holding a log entry for about 40 minutes before the server wrote it, which fits the server having been stopped meanwhile. It's the first sign of the log queue getting through an outage in a real browser.
+- The release workflow's first two runs on .NET 11, for the two dev builds, built, packed, and uploaded the Linux and Windows servers.
+- Nothing was tested by hand on Windows or the iPad.
+
 ### Improvement: Find a play's other entries from any one of them in the Log Viewer
 
 - The v0.18.0 pass asked for one play's entries to be found by their trace id, and the developer found no easy way to do it: "I don't think there's an easy way for me to copy the trace ID unless I'm missing something." Text in the app can't be selected, and Copy line copies the whole entry.

@@ -2,10 +2,6 @@
 
 Planned work, release by release, with each milestone's scope, acceptance criteria, and evidence. Its format and upkeep rules are in the tracker skill.
 
-## v0.18.0 — Structured Log Migration
-
-Move every server and WebUI log to the structured API.
-
 ## v0.19.0 — Library Robustness and Speed
 
 Keep refreshes, thumbnails, and the catalog fast and dependable on a large library over a network share.

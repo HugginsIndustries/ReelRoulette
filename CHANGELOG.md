@@ -7,6 +7,22 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+---
+
+## [0.18.0] — Behind the Scenes (2026-12-31)
+
+### Added
+
 - **More in the Log Viewer:** the log now covers much more of what the server does: how long each library refresh's steps and sources took, changes to settings, presets, playlists, profiles, tags, and sources, devices connecting and leaving, and requests the server turned away. It also warns when a drive or network share is slow to answer.
 
 ### Changed
@@ -16,15 +32,9 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 - **Camera RAW photos:** ReelRoulette no longer adds camera RAW photos, such as CR2 and NEF files, to the library, since browsers mostly can't show them. Any already in it stay, but no longer open.
 - **Tray icon:** on Linux, pointing at the server's tray icon now shows its name.
 
-### Deprecated
-
-### Removed
-
 ### Fixed
 
 - **Interrupted update downloads:** when the download of a ReelRoulette update is interrupted, such as by closing the page, you can now check for updates and download it again right away, rather than only after restarting the server.
-
-### Security
 
 ---
 
@@ -1291,7 +1301,8 @@ This file follows a Keep a Changelog style format. Its style rules are in the tr
 
 ---
 
-[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...v0.15.1
