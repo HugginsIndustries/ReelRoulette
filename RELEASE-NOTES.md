@@ -124,6 +124,8 @@ Nothing on Windows was tested by hand: its build and automated tests passed.
 - **The first refresh takes a while.** After updating, the first library refresh reads every video once, which takes several minutes on a big library. It shows "Probing videos" while it works, and your videos play as usual meanwhile.
 - **Updating is one way, but there's a way back.** The first start upgrades your library, and v0.16.0 can't open it after that. v0.17.0 backs up the library first, and the Backups card marks that backup "(before upgrade)". To go back to v0.16.0, put that backup in place of the library by hand, as the README's "ReelRoulette won't load after an update" explains. Plays, resume points, and playlists from after the update aren't in it.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.16.0...v0.17.0
+
 ---
 
 ## v0.16.0 — Double Feature
@@ -187,6 +189,8 @@ Nothing failed.
 - **Updating is one way, but there's a way back.** The first start upgrades your library, and v0.15.1 can't open it after that. v0.16.0 backs up the library first, and the Backups card marks that backup "(before upgrade)". To go back to v0.15.1, put that backup in place of the library by hand, as the README's "ReelRoulette won't load after an update" explains. Plays and tags from after the update aren't in it.
 - **TMDB has the last word on movies.** Each fetch replaces a movie's title, release date, genres, directors, collection, and edition with TMDB's, so a change you make to those in ReelRoulette won't last. Fix it on TMDB instead. The movie's other tags stay as they are.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.1...v0.16.0
+
 ---
 
 ## v0.15.1 — For the Record
@@ -234,6 +238,8 @@ Nothing failed.
 - **There's no recovery page anymore.** If ReelRoulette won't load after an update, install a release that worked from GitHub Releases, as the README explains.
 - **Older log lines don't show in the Log Viewer.** Lines written before the update stay in the log file, but the Log Viewer shows only the new kind.
 - **After a restart, the terminal goes quiet.** If you started the server from a terminal and restart it from the admin section or the tray, the new server doesn't write there. Its log still has everything.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.15.0...v0.15.1
 
 ---
 
@@ -304,6 +310,8 @@ Nothing failed.
 - **Sound can drift on iPhone and iPad.** With Enhanced audio on, which is the default, a looping video's sound can fall out of step with its picture. Turning it off in Settings, under Audio, fixes that. It also turns off the matched loudness and the compression on every device that uses that profile. The volume slider stays on iPad, but may go away on iPhone.
 - **On KDE, the app menu may show the old icon after you update.** Logging out and back in should refresh it.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.1...v0.15.0
+
 ---
 
 ## v0.14.1 — Safe & Snappy
@@ -350,6 +358,8 @@ A few known issues are still open:
 
 - **Upgrading is one way.** The first start upgrades your library in about a second. After that, don't go back to v0.14.0 or earlier, since those versions would set the upgraded library aside. Libraries exported from v0.14.0 still import fine.
 - **The library file grows by about a third.** That's the price of the speedup.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.14.0...v0.14.1
 
 ---
 
@@ -406,6 +416,8 @@ A few known issues are still open:
 
 - **On v0.12.0 or earlier? Stop at v0.13.0 first.** v0.14.0 no longer converts the old library format and starts with an empty library instead. Start v0.13.0 once so your library gets converted, then update.
 - **Opening the Operator from another machine?** Have the control token ready. Find it under Control Settings in the Operator on the server machine, or in `core-settings.json` on a server without a browser. A proxy on the server machine, such as Tailscale Serve, counts as local and won't ask.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.13.0...v0.14.0
 
 ---
 
@@ -464,6 +476,8 @@ A few known issues are still open:
 - **Refresh after an import.** Importing a library doesn't bring thumbnails along. Run a refresh afterward to rebuild them.
 - **Windows portable ZIP is gone.** Windows installs through `Setup.exe` only.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.12.0...v0.13.0
+
 ---
 
 ## v0.12.0 — Stay Current
@@ -509,6 +523,8 @@ Full build, test, and WebUI verify passed. Manual validation covered CachyOS (de
 - **Updates never apply themselves.** Check is automatic; download, apply, and restart wait for you.
 - **Desktop is grid-only.** The library list view is removed. A leftover `libraryGridViewEnabled` setting is ignored if it's still in your desktop settings.
 - **Android PWA install** still adds a shortcut that opens in the browser rather than a standalone shell. Full PWA behavior is working on iOS.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.11.0...v0.12.0
 
 ---
 
@@ -560,6 +576,8 @@ Full build, test, and smoke checks passed. Manual validation covered Linux porta
 - **Windows tray:** The tray icon is currently non-functional on Windows in this release. The server runs correctly; use the Operator UI directly at `http://localhost:{PORT}/operator` in the meantime.
 - **Android PWA install:** Install to Home Screen on Android currently adds a shortcut that opens in the browser rather than a standalone shell. Full PWA behavior is working on iOS.
 
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.10.0...v0.11.0
+
 ---
 
 ## v0.10.0 — Out of the Terminal
@@ -592,6 +610,8 @@ v0.10.0 is a focused polish release — no sweeping feature additions, just the 
 ## Verification
 
 Full build, test, and smoke checks passed. Manual validation covered the Windows tray baseline and packaged runtime behavior.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/compare/v0.9.0...v0.10.0
 
 ---
 
@@ -628,3 +648,5 @@ Full build, test, web verification, and deployment smoke checks passed before si
 
 - This is the first official baseline. Some rough edges remain — that's what v0.10.0 is for.
 - Linux support is coming in a future release.
+
+**Full Changelog**: https://github.com/HugginsIndustries/ReelRoulette/commits/v0.9.0

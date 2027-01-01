@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Docs: End every release's notes with its Full Changelog link
+
+- The developer asked for the line in every entry of `RELEASE-NOTES.md`, and for it to be pushed before v0.18.0 is released, so the release has the right file: "All of the releases on GitHub have that line in it, and I just never bothered putting it into the file."
+- The links for v0.12.0 to v0.17.0 match the ones on GitHub. The GitHub releases for v0.9.0, v0.10.0, and v0.11.0 don't have the line, so those three are new here. v0.9.0 has no release before it, so its link lists its commits.
+
 ### Docs: End v0.18.0's release notes with its Full Changelog link
 
 - The developer usually adds this line on GitHub, with its generated release notes. They're trying out creating the release with a command that reads the notes from `RELEASE-NOTES.md`, so the line has to be in the file: "we could go ahead and just add those to the release notes file itself."
