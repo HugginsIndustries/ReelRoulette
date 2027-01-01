@@ -4,6 +4,11 @@ What landed on main, by date, newest first: what changed and why, the decisions 
 
 ## 2026-12-31
 
+### Chore: Start v0.19.0 at v0.19.0-dev.1
+
+- v0.18.0 is published from `81200dfc`. Its package build passed on Linux and Windows, and only the AppImage and the Setup.exe are attached.
+- It's the first release the developer created with a command instead of on GitHub's page. The command takes the notes straight from `RELEASE-NOTES.md`.
+
 ### Docs: End every release's notes with its Full Changelog link
 
 - The developer asked for the line in every entry of `RELEASE-NOTES.md`, and for it to be pushed before v0.18.0 is released, so the release has the right file: "All of the releases on GitHub have that line in it, and I just never bothered putting it into the file."

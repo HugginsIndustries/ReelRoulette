@@ -22,7 +22,7 @@ An agent runs these and ticks them.
 - [x] `./tools/scripts/verify-linux-packaged-server-smoke.sh` passes.
 - [x] `pwsh ./tools/scripts/verify-web-deploy.ps1` passes.
 - [x] `pwsh ./tools/scripts/tests/test-scripts.ps1` passes.
-- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.17.0 -Release` passes.
+- [x] `pwsh ~/.claude/skills/tracker/scripts/check-milestones.ps1 -BaseRef v0.18.0 -Release` passes.
 - [x] Workflow YAML files in `.github/workflows` are valid, and default CI runs build, test, and web verify.
 - [x] `release.yml` runs on a tag and on `workflow_dispatch`, and publishes Velopack feeds.
 - [x] Docs review: `CLAUDE.md`, `README.md`, `CONTEXT.md`, `MILESTONES.md`, `docs/api.md`, `docs/architecture.md`, `docs/dev-setup.md`, and `docs/domain-inventory.md` match current behavior.
@@ -46,14 +46,9 @@ A quick pass over the basics no automated test covers end to end.
 
 An agent verifies these from the repo, its docs, or the release workflow's runs during the pass, and ticks them.
 
-- [x] `release.yml` builds, packs, and uploads this version's dev build for Linux and Windows on .NET 11.
-
 ### Manual checks
 
 These need a person or real devices.
-
-- [x] In the Log Viewer, **Find related entries** in the menu of one of a play's entries shows that play's entries from the page and from the server.
-- [x] After **Restart Server** in the tray with ReelRoulette open in the browser, the Log Viewer shows that page losing the connection and getting it back.
 
 ## Release Flow
 
